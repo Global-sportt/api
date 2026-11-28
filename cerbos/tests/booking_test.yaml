@@ -37,6 +37,18 @@ principals:
       establishmentId: "E1"
       membershipStatus: "active"
       isPlatformAdmin: false
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "establishment"
+        booking:create: "establishment"
+        booking:cancel: "establishment"
+        booking:manage: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
   platform_admin:
     id: "user_admin"
     roles: ["authenticated"]
@@ -83,6 +95,16 @@ resources:
     kind: "booking"
     attr:
       playerId: "user_b"
+      establishmentId: "E2"
+  booking_notice_e1:
+    id: "notice_e1"
+    kind: "booking"
+    attr:
+      establishmentId: "E1"
+  booking_notice_e2:
+    id: "notice_e2"
+    kind: "booking"
+    attr:
       establishmentId: "E2"
 tests:
   - name: "player A can read own booking"
@@ -283,3 +305,43 @@ tests:
         resource: "booking_b_e1"
         actions:
           manage: EFFECT_DENY
+  - name: "staff E1 can read the E1 booking notice inbox resource"
+    input:
+      principals: ["staff_e1"]
+      resources: ["booking_notice_e1"]
+      actions: ["read"]
+    expected:
+      - principal: "staff_e1"
+        resource: "booking_notice_e1"
+        actions:
+          read: EFFECT_ALLOW
+  - name: "owner E1 can read the E1 booking notice inbox resource"
+    input:
+      principals: ["owner_e1"]
+      resources: ["booking_notice_e1"]
+      actions: ["read"]
+    expected:
+      - principal: "owner_e1"
+        resource: "booking_notice_e1"
+        actions:
+          read: EFFECT_ALLOW
+  - name: "owner E1 cannot read the E2 booking notice inbox resource"
+    input:
+      principals: ["owner_e1"]
+      resources: ["booking_notice_e2"]
+      actions: ["read"]
+    expected:
+      - principal: "owner_e1"
+        resource: "booking_notice_e2"
+        actions:
+          read: EFFECT_DENY
+  - name: "player A cannot read the establishment booking notice inbox resource"
+    input:
+      principals: ["player_a"]
+      resources: ["booking_notice_e1"]
+      actions: ["read"]
+    expected:
+      - principal: "player_a"
+        resource: "booking_notice_e1"
+        actions:
+          read: EFFECT_DENY

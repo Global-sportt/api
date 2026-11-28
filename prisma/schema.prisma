@@ -53,6 +53,27 @@ enum PaymentMethod {
   card
 }
 
+/// Internal establishment inbox notice. `delivered` means the recipients can
+/// already read it in their inbox; `failed` means no recipient could be
+/// resolved and the row is kept for a retry.
+enum BookingNoticeStatus {
+  delivered
+  failed
+}
+
+enum BookingNoticeDeliveryStatus {
+  delivered
+  failed
+}
+
+/// Why a member of the establishment received the notice. `staff` is the
+/// establishment administrator and is notified always; `owner` is the venue
+/// owner and is notified only when `notifyOwnerOnBooking` is enabled.
+enum BookingNoticeRecipientRole {
+  staff
+  owner
+}
+
 enum UserStatus {
   active
   suspended
@@ -92,17 +113,18 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile            Profile?
-  sessions           Session[]
-  oauthAccounts      OAuthAccount[]
-  verificationTokens VerificationToken[]
-  authEvents         AuthEvent[]
-  memberships        Membership[]
-  globalGroups       UserGlobalGroup[]
-  bookingsAsPlayer   Booking[]           @relation("BookingPlayer")
-  bookingsCreated    Booking[]           @relation("BookingCreatedBy")
-  dayClosesClosed    DayClose[]          @relation("DayCloseClosedBy")
-  dayClosesReopened  DayClose[]          @relation("DayCloseReopenedBy")
+  profile                 Profile?
+  sessions                Session[]
+  oauthAccounts           OAuthAccount[]
+  verificationTokens      VerificationToken[]
+  authEvents              AuthEvent[]
+  memberships             Membership[]
+  globalGroups            UserGlobalGroup[]
+  bookingsAsPlayer        Booking[]               @relation("BookingPlayer")
+  bookingsCreated         Booking[]               @relation("BookingCreatedBy")
+  dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
+  dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
+  bookingNoticeDeliveries BookingNoticeDelivery[]
 
   @@index([status])
   @@map("users")
@@ -310,6 +332,7 @@ model Establishment {
   memberships    Membership[]
   spaces         Space[]
   bookings       Booking[]
+  bookingNotices BookingNotice[]
   dayCloses      DayClose[]
 
   @@map("establishments")
@@ -470,6 +493,8 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
+  notice BookingNotice?
+
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
   @@index([playerId, startsAt])
@@ -525,4 +550,64 @@ model DayCloseSpaceTotal {
 
   @@unique([dayCloseId, spaceId])
   @@map("day_close_space_totals")
+}
+
+/// One internal notice per booking. It snapshots the court, schedule, client,
+/// amount and payment method so the inbox keeps working even if the booking is
+/// later edited by an unrelated change. `deliveries` holds one row per
+/// recipient; when no recipient can be resolved the notice is still persisted
+/// as `failed` with `attempts`/`failureReason`/`nextAttemptAt` for the retry
+/// job. `bookingId` is unique: a replayed creation never duplicates the notice.
+model BookingNotice {
+  id              String              @id @default(uuid()) @db.Uuid
+  establishmentId String              @map("establishment_id") @db.Uuid
+  bookingId       String              @unique @map("booking_id") @db.Uuid
+  spaceId         String              @map("space_id") @db.Uuid
+  playerId        String              @map("player_id") @db.Uuid
+  startsAt        DateTime            @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime            @map("ends_at") @db.Timestamptz(6)
+  totalMinor      BigInt              @map("total_minor")
+  currency        String
+  paymentMethod   PaymentMethod       @map("payment_method")
+  status          BookingNoticeStatus @default(delivered)
+  attempts        Int                 @default(1)
+  failureReason   String?             @map("failure_reason")
+  nextAttemptAt   DateTime?           @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment           @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking                 @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  deliveries    BookingNoticeDelivery[]
+
+  // Composite key used by the delivery FK: a delivery can never reference a
+  // notice from another establishment.
+  @@unique([id, establishmentId])
+  @@index([establishmentId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@map("booking_notices")
+}
+
+/// Per-recipient delivery state of a booking notice. The inbox is in-app, so a
+/// persisted row is `delivered`; `failed` exists for the retry path.
+model BookingNoticeDelivery {
+  id              String                      @id @default(uuid()) @db.Uuid
+  noticeId        String                      @map("notice_id") @db.Uuid
+  establishmentId String                      @map("establishment_id") @db.Uuid
+  recipientUserId String                      @map("recipient_user_id") @db.Uuid
+  recipientRole   BookingNoticeRecipientRole  @map("recipient_role")
+  status          BookingNoticeDeliveryStatus @default(delivered)
+  attempts        Int                         @default(1)
+  failureReason   String?                     @map("failure_reason")
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  notice    BookingNotice @relation(fields: [noticeId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  recipient User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  // Explicit short names: the generated ones exceed PostgreSQL's 63-byte
+  // identifier limit and would be truncated inconsistently.
+  @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
+  @@map("booking_notice_deliveries")
 }
