@@ -25,6 +25,7 @@ const OWNER_GROUP = {
   name: 'Dueño de sede',
 };
 const STAFF_GROUP = { id: 'group-staff-e1', slug: 'staff', name: 'Staff' };
+const TRANSFER_KEY = 'llave-transferencia-unitaria';
 
 const ESTABLISHMENT = {
   id: 'e1',
@@ -63,7 +64,11 @@ interface TxMock {
 
 function buildTx(): TxMock {
   return {
-    $queryRaw: jest.fn().mockResolvedValue([{ id: ESTABLISHMENT.id }]),
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: TRANSFER_KEY },
+      ]),
     user: { findUnique: jest.fn() },
     establishment: {
       create: jest.fn().mockResolvedValue(ESTABLISHMENT),
@@ -188,6 +193,7 @@ describe('EstablishmentsService', () => {
       ownerUserId: 'u-owner',
       timezone: 'America/Bogota',
       currency: 'cop',
+      transferKey: TRANSFER_KEY,
     };
 
     it('crea sede, grupos, membresía owner activa y asignación en una transacción', async () => {
@@ -211,6 +217,7 @@ describe('EstablishmentsService', () => {
             slug: 'cancha-norte',
             status: EstablishmentStatus.active,
             currency: 'COP',
+            transferKey: TRANSFER_KEY,
           }),
         }),
       );
@@ -282,6 +289,19 @@ describe('EstablishmentsService', () => {
         400,
         'VALIDATION_ERROR',
       );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.establishment.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza la llave de transferencias vacía o fuera de rango', async () => {
+      for (const transferKey of ['', '   ', 'abc', 'x'.repeat(121)]) {
+        await expectAppError(
+          service.create('admin-1', { ...dto, transferKey }),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.establishment.create).not.toHaveBeenCalled();
@@ -437,6 +457,26 @@ describe('EstablishmentsService', () => {
       );
 
       expect(result.groups[0]?.slug).toBe(OWNER_GROUP.slug);
+    });
+
+    it('no permite asignar owner a una sede sin llave (422 TRANSFER_KEY_REQUIRED)', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: null },
+      ]);
+
+      await expectAppError(
+        service.addMembership(
+          tenant(true),
+          'admin-1',
+          ESTABLISHMENT.id,
+          { userId: 'u-target', groupSlug: 'owner' },
+        ),
+        422,
+        'TRANSFER_KEY_REQUIRED',
+      );
+
+      expect(tx.membership.create).not.toHaveBeenCalled();
+      expect(tx.membershipGroup.create).not.toHaveBeenCalled();
     });
 
     it('rechaza usuario inexistente con 404 USER_NOT_FOUND', async () => {
@@ -636,6 +676,34 @@ describe('EstablishmentsService', () => {
       );
 
       expect(tx.membership.update).not.toHaveBeenCalled();
+    });
+
+    it('no promueve staff a owner sin llave (422 TRANSFER_KEY_REQUIRED)', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: null },
+      ]);
+      tx.membership.findFirst.mockResolvedValue(
+        activeOwnerMembership({
+          id: 'm-staff',
+          userId: 'u-staff',
+          slugs: [STAFF_GROUP.slug],
+        }),
+      );
+
+      await expectAppError(
+        service.updateMembership(
+          tenant(true),
+          'admin-1',
+          ESTABLISHMENT.id,
+          'm-staff',
+          { groupSlug: 'owner' },
+        ),
+        422,
+        'TRANSFER_KEY_REQUIRED',
+      );
+
+      expect(tx.membership.update).not.toHaveBeenCalled();
+      expect(tx.membershipGroup.deleteMany).not.toHaveBeenCalled();
     });
   });
 
@@ -865,6 +933,41 @@ describe('EstablishmentsService', () => {
         expect.objectContaining({
           data: { address: null, contactEmail: null },
         }),
+      );
+    });
+
+    it('actualiza, recorta y limpia la llave de transferencias sin auditarla', async () => {
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        transferKey: '  nueva-llave-2026  ',
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { transferKey: 'nueva-llave-2026' },
+        }),
+      );
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'establishment.updated',
+          changedFields: ['transferKey'],
+        }),
+        'establishment.updated',
+      );
+      expect(JSON.stringify(logger.raw.info.mock.calls)).not.toContain(
+        'nueva-llave-2026',
+      );
+
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        transferKey: '   ',
+      });
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { transferKey: null } }),
+      );
+
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, { transferKey: 'abc' }),
+        400,
+        'VALIDATION_ERROR',
       );
     });
 

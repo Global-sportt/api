@@ -24,6 +24,7 @@ jest.setTimeout(60_000);
 
 const ORIGIN = 'http://localhost:5173';
 const PASSWORD = 'frase-segura-2026';
+const TRANSFER_KEY = 'llave-transferencia-e2e';
 const MISSING_ESTABLISHMENT = '00000000-0000-4000-8000-000000000000';
 const MISSING_USER = '99999999-9999-4999-8999-999999999999';
 
@@ -54,6 +55,7 @@ interface EstablishmentBody {
   name: string;
   slug: string;
   status: string;
+  transferKey: string | null;
   owner?: {
     membershipId: string;
     userId: string;
@@ -278,6 +280,7 @@ describe('Establishments y membresías (e2e)', () => {
           slug: `e2e-norte-${Date.now()}`,
           timezone: 'America/Bogota',
           currency: 'COP',
+          transferKey: TRANSFER_KEY,
           ownerUserId: owner1.userId,
         }),
       admin.token,
@@ -285,12 +288,19 @@ describe('Establishments y membresías (e2e)', () => {
 
     e1 = response.body as EstablishmentBody;
     expect(e1.status).toBe('active');
+    expect(e1.transferKey).toBe(TRANSFER_KEY);
     expect(e1.owner).toEqual({
       membershipId: expect.any(String),
       userId: owner1.userId,
       status: 'active',
       groups: ['owner'],
     });
+
+    const storedKey = await prisma.establishment.findUnique({
+      where: { id: e1.id },
+      select: { transferKey: true },
+    });
+    expect(storedKey?.transferKey).toBe(TRANSFER_KEY);
 
     const membership = await prisma.membership.findUnique({
       where: {
@@ -325,6 +335,7 @@ describe('Establishments y membresías (e2e)', () => {
         .send({
           name: 'Sin owner',
           slug,
+          transferKey: TRANSFER_KEY,
           ownerUserId: MISSING_USER,
         }),
       admin.token,
@@ -359,6 +370,7 @@ describe('Establishments y membresías (e2e)', () => {
     const deniedBodies = {
       name: 'No permitido',
       slug: `e2e-denegado-${Date.now()}`,
+      transferKey: TRANSFER_KEY,
       ownerUserId: player.userId,
     };
 
@@ -386,6 +398,7 @@ describe('Establishments y membresías (e2e)', () => {
         .send({
           name: 'E2E Admin Extra',
           slug: `e2e-admin-${Date.now()}`,
+          transferKey: TRANSFER_KEY,
           ownerUserId: owner2.userId,
         }),
       admin.token,
@@ -425,6 +438,7 @@ describe('Establishments y membresías (e2e)', () => {
         .send({
           name: 'E2E Cancha Sur',
           slug: `e2e-sur-${Date.now()}`,
+          transferKey: TRANSFER_KEY,
           ownerUserId: owner2.userId,
         }),
       admin.token,
@@ -1029,6 +1043,7 @@ describe('Establishments y membresías (e2e)', () => {
             slug: `e2e-ciclo-vida-${Date.now()}-${lifecycleIpBase}`,
             timezone: TIMEZONE,
             currency: 'COP',
+            transferKey: TRANSFER_KEY,
             ownerUserId: lifecycleOwner.userId,
           }),
         admin.token,
@@ -1319,6 +1334,7 @@ describe('Establishments y membresías (e2e)', () => {
           .send({
             name,
             slug: `e2e-perfil-${slugCounter}-${Date.now()}`,
+            transferKey: TRANSFER_KEY,
             ownerUserId,
           }),
         admin.token,
@@ -1526,6 +1542,8 @@ describe('Establishments y membresías (e2e)', () => {
       );
       expect(response.body).not.toHaveProperty('id');
       expect(response.body).not.toHaveProperty('status');
+      expect(response.body).not.toHaveProperty('transferKey');
+      expect(JSON.stringify(response.body)).not.toContain(TRANSFER_KEY);
 
       const stored = await prisma.establishment.findUnique({
         where: { id: own.id },
@@ -1556,6 +1574,261 @@ describe('Establishments y membresías (e2e)', () => {
         .set('Origin', ORIGIN)
         .expect(404);
       expect(missing.body.code).toBe('ESTABLISHMENT_NOT_FOUND');
+    });
+  });
+
+  describe('Llave de transferencias (e2e)', () => {
+    let keyOwner: TestUser;
+    let keySecondOwner: TestUser;
+    let keyStaff: TestUser;
+    let keyEstablishment: EstablishmentBody;
+    let staffMembershipId: string;
+
+    function createEstablishment(
+      token: string,
+      body: Record<string, unknown>,
+    ): request.Test {
+      return bearer(
+        request(server()).post('/api/v1/admin/establishments').send(body),
+        token,
+      );
+    }
+
+    function patchEstablishment(
+      establishmentId: string,
+      token: string,
+      body: Record<string, unknown>,
+    ): request.Test {
+      return bearer(
+        request(server())
+          .patch(`/api/v1/establishments/${establishmentId}`)
+          .send(body),
+        token,
+      );
+    }
+
+    beforeAll(async () => {
+      keyOwner = await registerUser('transfer-owner');
+      keySecondOwner = await registerUser('transfer-owner-2');
+      keyStaff = await registerUser('transfer-staff');
+
+      const created = await createEstablishment(admin.token, {
+        name: 'E2E Llave de Transferencias',
+        slug: `e2e-llave-${Date.now()}`,
+        transferKey: TRANSFER_KEY,
+        ownerUserId: keyOwner.userId,
+      }).expect(201);
+      keyEstablishment = created.body as EstablishmentBody;
+
+      const staff = await bearer(
+        request(server())
+          .post(`/api/v1/establishments/${keyEstablishment.id}/memberships`)
+          .send({ userId: keyStaff.userId, groupSlug: 'staff' }),
+        keyOwner.token,
+      ).expect(201);
+      staffMembershipId = (staff.body as MembershipBody).id;
+    });
+
+    it('el alta guarda y devuelve la llave', async () => {
+      expect(keyEstablishment.transferKey).toBe(TRANSFER_KEY);
+
+      const stored = await prisma.establishment.findUnique({
+        where: { id: keyEstablishment.id },
+        select: { transferKey: true },
+      });
+      expect(stored?.transferKey).toBe(TRANSFER_KEY);
+    });
+
+    it('rechaza el alta sin llave, vacía o fuera de rango con 400', async () => {
+      const invalidKeys: Array<string | undefined> = [
+        undefined,
+        '',
+        '    ',
+        'abc',
+        'x'.repeat(121),
+      ];
+
+      for (const transferKey of invalidKeys) {
+        const slug = `e2e-llave-invalida-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 8)}`;
+        const body: Record<string, unknown> = {
+          name: 'E2E Sin llave',
+          slug,
+          ownerUserId: keyOwner.userId,
+        };
+        if (transferKey !== undefined) body.transferKey = transferKey;
+
+        const rejected = await createEstablishment(admin.token, body).expect(
+          400,
+        );
+        expect(rejected.body.code).toBe('VALIDATION_ERROR');
+        expect(rejected.body.details).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ field: 'transferKey' }),
+          ]),
+        );
+        expect(
+          await prisma.establishment.findUnique({
+            where: { slug },
+            select: { id: true },
+          }),
+        ).toBeNull();
+      }
+    });
+
+    it('el perfil público no expone la llave', async () => {
+      const response = await request(server())
+        .get(`/api/v1/public/establishments/${keyEstablishment.slug}`)
+        .set('Origin', ORIGIN)
+        .expect(200);
+
+      expect(response.body).not.toHaveProperty('transferKey');
+      expect(JSON.stringify(response.body)).not.toContain(TRANSFER_KEY);
+    });
+
+    it('el dueño actualiza la llave y el audit solo registra el campo', async () => {
+      const info = jest.spyOn(app.get(AppLogger).raw, 'info');
+      info.mockClear();
+
+      const updated = await patchEstablishment(
+        keyEstablishment.id,
+        keyOwner.token,
+        { transferKey: '  llave-actualizada-e2e  ' },
+      ).expect(200);
+
+      expect(updated.body.transferKey).toBe('llave-actualizada-e2e');
+      const stored = await prisma.establishment.findUnique({
+        where: { id: keyEstablishment.id },
+        select: { transferKey: true },
+      });
+      expect(stored?.transferKey).toBe('llave-actualizada-e2e');
+
+      const call = info.mock.calls.find(
+        ([payload]) =>
+          (payload as { event?: string }).event === 'establishment.updated',
+      );
+      expect(call).toBeDefined();
+      expect(call?.[0]).toMatchObject({ changedFields: ['transferKey'] });
+      expect(JSON.stringify(call)).not.toContain('llave-actualizada-e2e');
+
+      info.mockRestore();
+    });
+
+    it('el dueño limpia la llave con null o en blanco', async () => {
+      const cleared = await patchEstablishment(
+        keyEstablishment.id,
+        keyOwner.token,
+        { transferKey: null },
+      ).expect(200);
+      expect(cleared.body.transferKey).toBeNull();
+
+      const blank = await patchEstablishment(
+        keyEstablishment.id,
+        keyOwner.token,
+        { transferKey: '   ' },
+      ).expect(200);
+      expect(blank.body.transferKey).toBeNull();
+    });
+
+    it('staff y player no pueden actualizar la llave (403)', async () => {
+      await patchEstablishment(keyEstablishment.id, keyStaff.token, {
+        transferKey: 'llave-del-staff',
+      }).expect(403);
+
+      const playerDenied = await patchEstablishment(
+        keyEstablishment.id,
+        player.token,
+        { transferKey: 'llave-del-player' },
+      ).expect(403);
+      expect(playerDenied.body.code).toBe('TENANT_FORBIDDEN');
+
+      const stored = await prisma.establishment.findUnique({
+        where: { id: keyEstablishment.id },
+        select: { transferKey: true },
+      });
+      expect(stored?.transferKey).toBeNull();
+    });
+
+    it('no asigna owner a una sede sin llave; con llave responde 201', async () => {
+      await prisma.establishment.update({
+        where: { id: keyEstablishment.id },
+        data: { transferKey: null },
+      });
+
+      const rejected = await bearer(
+        request(server())
+          .post(`/api/v1/establishments/${keyEstablishment.id}/memberships`)
+          .send({ userId: keySecondOwner.userId, groupSlug: 'owner' }),
+        admin.token,
+      ).expect(422);
+      expect(rejected.body.code).toBe('TRANSFER_KEY_REQUIRED');
+      expect(rejected.body.message).toContain('llave de transferencias');
+
+      expect(
+        await prisma.membership.findUnique({
+          where: {
+            userId_establishmentId: {
+              userId: keySecondOwner.userId,
+              establishmentId: keyEstablishment.id,
+            },
+          },
+        }),
+      ).toBeNull();
+
+      const restored = await patchEstablishment(
+        keyEstablishment.id,
+        keyOwner.token,
+        { transferKey: TRANSFER_KEY },
+      ).expect(200);
+      expect(restored.body.transferKey).toBe(TRANSFER_KEY);
+
+      const created = await bearer(
+        request(server())
+          .post(`/api/v1/establishments/${keyEstablishment.id}/memberships`)
+          .send({ userId: keySecondOwner.userId, groupSlug: 'owner' }),
+        admin.token,
+      ).expect(201);
+      expect(created.body.groups[0].slug).toBe('owner');
+    });
+
+    it('no promueve staff a owner sin llave; con llave responde 200', async () => {
+      await prisma.establishment.update({
+        where: { id: keyEstablishment.id },
+        data: { transferKey: null },
+      });
+
+      const rejected = await bearer(
+        request(server())
+          .patch(
+            `/api/v1/establishments/${keyEstablishment.id}/memberships/${staffMembershipId}`,
+          )
+          .send({ groupSlug: 'owner' }),
+        admin.token,
+      ).expect(422);
+      expect(rejected.body.code).toBe('TRANSFER_KEY_REQUIRED');
+
+      const unchanged = await prisma.membership.findUnique({
+        where: { id: staffMembershipId },
+        include: { groups: { include: { group: true } } },
+      });
+      expect(
+        unchanged?.groups.map((assignment) => assignment.group.slug),
+      ).toEqual(['staff']);
+
+      await patchEstablishment(keyEstablishment.id, keyOwner.token, {
+        transferKey: TRANSFER_KEY,
+      }).expect(200);
+
+      const promoted = await bearer(
+        request(server())
+          .patch(
+            `/api/v1/establishments/${keyEstablishment.id}/memberships/${staffMembershipId}`,
+          )
+          .send({ groupSlug: 'owner' }),
+        admin.token,
+      ).expect(200);
+      expect(promoted.body.groups[0].slug).toBe('owner');
     });
   });
 });
