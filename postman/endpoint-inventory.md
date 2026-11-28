@@ -2,7 +2,7 @@
 
 **Fuente:** OpenAPI real en `http://127.0.0.1:3000/api/v1/docs-json` + controllers/DTOs del repo.
 **Prefijo:** `/api/v1`. **Health:** fuera del prefijo (`/health/live`, `/health/ready`).
-**Fecha:** 2026-11-27.
+**Fecha:** 2026-11-28.
 
 ## Convenciones
 
@@ -81,6 +81,15 @@ Idempotencia: misma clave + mismo hash (incluye `paymentMethod`) → 200 replay;
 | GET | `/admin/dashboard` | Bearer; `report:read` platform | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?` | 200; 400; 403 P |
 
 Periodo por defecto: últimos 30 días incluido hoy. Máximo 366 días y `from <= to`; las fronteras son días locales en `America/Bogota`. Respuesta: `period`, `establishments`, `users`, `bookings` (`period`, `today`, `byStatus`, `revenueMinor`, `currency`), `topEstablishments` (máx. 5) y `recentBookings` (máx. 10). `revenueMinor` suma `confirmed`, `checked_in`, `completed` y `no_show`; los BigInt se serializan como string. Un dueño/staff con scope `establishment` recibe 403: la ruta no lleva `establishmentId` y es solo de plataforma.
+
+## Payments (ledger de pagos)
+
+| Método | Ruta | Auth / permiso | Query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/payments` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?`, `status?`, `paymentMethod?`, `spaceId?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/payments/summary` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?` | 200; 400; 403 T/P; 404 |
+
+`from`/`to` son días locales del establecimiento e inclusivos, aplicados sobre `startsAt`; por defecto, `to` es el día local actual y `from` el día 1 de ese mes (máximo 366 días). El listado incluye canceladas y cada fila trae `bookingId`, `publicCode`, `espacio {id,name}`, `jugador {id,displayName}`, `startsAt`, `endsAt`, `status`, `paymentMethod`, `totalMinor` (string), `currency` y `cancelledAt` (derivado de `updatedAt` en canceladas; `null` en el resto). El resumen trae `totalBookings`, `collected` por `cash`/`transfer`/`card` (`confirmed`, `checked_in`, `completed`, `no_show`) con `count`/`totalMinor` y su `total`, `cancelled` por método, `pendingPayment` y `expired`; todos los montos son string. `owner`/`staff` solo su sede; `platform-admin` cualquiera; jugador 403.
 
 ## Health
 
