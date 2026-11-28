@@ -39,6 +39,18 @@ export class CreateEstablishmentDto {
   currency?: string;
 
   @ApiProperty({
+    description:
+      'Llave de transferencias de la sede (4 a 120 caracteres, se recorta).',
+    example: '**** **** **** 1234',
+    minLength: 4,
+    maxLength: 120,
+  })
+  @IsString()
+  @IsNotEmpty()
+  @Length(4, 120)
+  transferKey!: string;
+
+  @ApiProperty({
     description: 'Usuario que quedará como primer owner activo',
     format: 'uuid',
   })

@@ -2187,6 +2187,7 @@
                   "  pm.expect(body.slug).to.eql(pm.environment.get(\"uniqueSlug\"));",
                   "  pm.expect(body.status).to.eql(\"active\");",
                   "  pm.expect(body.currency).to.eql(\"COP\");",
+                  "  pm.expect(body.transferKey).to.eql(\"llave-demo-postman-2026\");",
                   "  pm.expect(body.timezone).to.eql(\"America/Bogota\");",
                   "  pm.expect(body.owner).to.be.an(\"object\");",
                   "  pm.expect(body.owner.membershipId).to.be.a(\"string\").and.not.empty;",
@@ -2235,7 +2236,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"ownerUserId\": \"{{owner1UserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{owner1UserId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2314,7 +2315,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

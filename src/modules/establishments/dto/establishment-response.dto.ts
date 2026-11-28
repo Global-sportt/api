@@ -39,6 +39,14 @@ export class EstablishmentResponseDto {
   @ApiPropertyOptional({ nullable: true, maxLength: 4000 })
   rules!: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 120,
+    description:
+      'Llave de transferencias. Solo se devuelve con establishment:read; nunca en el perfil público.',
+  })
+  transferKey!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }

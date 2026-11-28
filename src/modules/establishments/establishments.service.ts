@@ -37,6 +37,7 @@ const establishmentSelect = {
   cancellationPolicy: true,
   usagePolicy: true,
   rules: true,
+  transferKey: true,
   status: true,
   createdAt: true,
 } satisfies Prisma.EstablishmentSelect;
@@ -185,6 +186,16 @@ export class EstablishmentsService {
       );
     }
 
+    // The DTO enforces 4-120 raw characters; the trimmed value is revalidated
+    // here so blank strings and direct service callers get the same contract.
+    const transferKey = dto.transferKey?.trim();
+    if (!transferKey || transferKey.length < 4 || transferKey.length > 120) {
+      throw validationError(
+        'transferKey',
+        'La llave de transferencias debe tener entre 4 y 120 caracteres.',
+      );
+    }
+
     if (dto.timezone && !isValidTimeZone(dto.timezone)) {
       throw new AppError(
         400,
@@ -213,6 +224,7 @@ export class EstablishmentsService {
           name,
           slug: dto.slug,
           status: EstablishmentStatus.active,
+          transferKey,
           ...(dto.timezone ? { timezone: dto.timezone } : {}),
           ...(dto.currency ? { currency: dto.currency.toUpperCase() } : {}),
         },
@@ -425,6 +437,18 @@ export class EstablishmentsService {
       changedFields.push('rules');
     }
 
+    if (dto.transferKey !== undefined) {
+      const transferKey = normalizeProfileText(dto.transferKey, 'transferKey', 120);
+      if (transferKey !== null && transferKey.length < 4) {
+        throw validationError(
+          'transferKey',
+          'La llave de transferencias debe tener entre 4 y 120 caracteres.',
+        );
+      }
+      data.transferKey = transferKey;
+      changedFields.push('transferKey');
+    }
+
     if (changedFields.length === 0) {
       throw new AppError(
         400,
@@ -581,7 +605,11 @@ export class EstablishmentsService {
     assertCanAssignGroup(tenant, dto.groupSlug);
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockEstablishment(tx, establishmentId);
+      const { transferKey } = await lockEstablishment(tx, establishmentId);
+
+      if (dto.groupSlug === OWNER_GROUP_SLUG) {
+        assertTransferKeyConfigured(transferKey);
+      }
 
       const user = await tx.user.findUnique({
         where: { id: dto.userId },
@@ -709,7 +737,7 @@ export class EstablishmentsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      await lockEstablishment(tx, establishmentId);
+      const { transferKey } = await lockEstablishment(tx, establishmentId);
 
       const membership = await tx.membership.findFirst({
         where: { id: membershipId, establishmentId },
@@ -742,6 +770,16 @@ export class EstablishmentsService {
           'PERMISSION_DENIED',
           'Solo un administrador de plataforma puede asignar el grupo owner.',
         );
+      }
+
+      // Reactivating a removed owner or promoting staff to owner needs a
+      // configured transfer key, same as creating a brand-new owner.
+      if (
+        nextStatus === MembershipStatus.active &&
+        nextIsOwner &&
+        !wasActiveOwner
+      ) {
+        assertTransferKeyConfigured(transferKey);
       }
 
       if (
@@ -931,6 +969,20 @@ function assertCanAssignGroup(
   }
 }
 
+/**
+ * Only the establishment owner charges by transfer, so a new or promoted
+ * owner cannot exist while the establishment has no transfer key.
+ */
+function assertTransferKeyConfigured(transferKey: string | null): void {
+  if (!transferKey) {
+    throw new AppError(
+      422,
+      'TRANSFER_KEY_REQUIRED',
+      'La sede debe tener configurada una llave de transferencias antes de asignar un dueño.',
+    );
+  }
+}
+
 async function findTenantGroup(
   tx: Prisma.TransactionClient,
   establishmentId: string,
@@ -959,14 +1011,15 @@ async function findTenantGroup(
 /**
  * Serializes membership mutations per establishment. `FOR UPDATE` on the
  * establishment row plus the active-owner count makes the last-owner check
- * safe under concurrent removals/demotions.
+ * safe under concurrent removals/demotions. The locked row also carries the
+ * transfer key so owner assignment can validate it in the same transaction.
  */
 async function lockEstablishment(
   tx: Prisma.TransactionClient,
   establishmentId: string,
-): Promise<void> {
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id::text AS id
+): Promise<{ transferKey: string | null }> {
+  const rows = await tx.$queryRaw<Array<{ transfer_key: string | null }>>`
+    SELECT id::text AS id, transfer_key
     FROM establishments
     WHERE id = ${establishmentId}::uuid
     FOR UPDATE
@@ -975,6 +1028,8 @@ async function lockEstablishment(
   if (rows.length === 0) {
     throw establishmentNotFound();
   }
+
+  return { transferKey: rows[0].transfer_key };
 }
 
 async function assertNotLastOwner(

@@ -37,7 +37,7 @@
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
-| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `ownerUserId` | 201; 422 `OWNER_NOT_FOUND` |
+| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `transferKey` (4–120), `ownerUserId` | 201; 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
 | GET | `/admin/establishments` | Bearer; `establishment:read` platform | — | 200 |
 | GET | `/me/establishments` | Bearer (sin Cerbos) | — | 200 |
 | GET | `/establishments/:id` | Bearer + Tenant; `establishment:read` | — | 200; 403 T; 404 |
@@ -46,7 +46,7 @@
 | PATCH | `/establishments/:establishmentId/memberships/:membershipId` | Bearer + Tenant; `membership:manage` | `status?`, `groupSlug?` | 200; 403 P/T; 404; 409 |
 | DELETE | `/establishments/:establishmentId/memberships/:membershipId` | Bearer + Tenant; `membership:manage` | — | 200; 403 P/T; 404; 409 |
 
-Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último owner no se puede quitar/degradar/suspender (`409 INVALID_STATE`).
+Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último owner no se puede quitar/degradar/suspender (`409 INVALID_STATE`). Asignar o promover un `owner` exige que la sede tenga `transferKey`; si no, responde `422 TRANSFER_KEY_REQUIRED`. El alta de sede exige `transferKey` (4–120) y `GET /public/establishments/:slug` nunca la expone. `PATCH /establishments/:id` permite al owner o platform-admin actualizarla o limpiarla (`null`/vacío).
 
 ## Spaces / availability
 

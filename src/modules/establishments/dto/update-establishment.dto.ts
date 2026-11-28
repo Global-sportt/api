@@ -108,4 +108,16 @@ export class UpdateEstablishmentDto {
   @IsString()
   @MaxLength(4000)
   rules?: string | null;
+
+  @ApiPropertyOptional({
+    example: '**** **** **** 1234',
+    description:
+      'Llave de transferencias (4 a 120 caracteres). Un valor vacío o null la limpia.',
+    maxLength: 120,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  transferKey?: string | null;
 }
