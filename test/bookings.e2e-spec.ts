@@ -282,6 +282,7 @@ async function createEstablishment(
   name: string,
   slug: string,
   ownerUserId: string,
+  transferKey = 'llave-transferencia-e2e',
 ): Promise<EstablishmentBody> {
   const response = await bearer(
     request(server())
@@ -291,7 +292,7 @@ async function createEstablishment(
         slug,
         timezone: TIMEZONE,
         currency: 'COP',
-        transferKey: 'llave-transferencia-e2e',
+        transferKey,
         ownerUserId,
       }),
     adminToken,
@@ -1466,6 +1467,391 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
     expect(tenantIds).toContain(foreign.id);
     expect(tenantIds).toContain(ownId);
   });
+
+  describe('pago por transferencia', () => {
+    const TRANSFER_KEY = 'llave-transferencia-e4-2026';
+    const OTHER_TRANSFER_KEY = 'llave-transferencia-e2e';
+    const ROTATED_KEY = 'llave-transferencia-rotada-2026';
+
+    let e4: EstablishmentBody;
+    let e5: EstablishmentBody;
+    let s5: string;
+    let s6: string;
+
+    beforeAll(async () => {
+      e4 = await createEstablishment(
+        admin.token,
+        'E2E Booking Transferencia',
+        `e2e-booking-transfer-${Date.now()}`,
+        owner2.userId,
+        TRANSFER_KEY,
+      );
+      e5 = await createEstablishment(
+        admin.token,
+        'E2E Booking Sin Llave',
+        `e2e-booking-sin-llave-${Date.now()}`,
+        owner1.userId,
+      );
+
+      s5 = await createSpace(e4.id, `s5-${Date.now()}`, 'Cancha Transferencia');
+      s6 = await createSpace(e5.id, `s6-${Date.now()}`, 'Cancha Sin Llave');
+
+      // The admin create endpoint requires a key; the fixture clears it to
+      // reproduce a pre-existing establishment without transfer configured.
+      await prisma.establishment.update({
+        where: { id: e5.id },
+        data: { transferKey: null },
+      });
+    });
+
+    it('congela la llave al crear por transferencia y no la expone en la reserva', async () => {
+      const transferSlot = slotAt(day6, 15);
+      const created = await createOwnBooking(
+        playerA.token,
+        s5,
+        transferSlot,
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(201);
+
+      expect(created.body.paymentMethod).toBe(PaymentMethod.transfer);
+      expect(created.body).not.toHaveProperty('transferKeySnapshot');
+      expect(created.body).not.toHaveProperty('transferKey');
+      expect(JSON.stringify(created.body)).not.toContain(TRANSFER_KEY);
+
+      const stored = await prisma.booking.findUniqueOrThrow({
+        where: { id: created.body.id as string },
+        select: { paymentMethod: true, transferKeySnapshot: true },
+      });
+      expect(stored.paymentMethod).toBe(PaymentMethod.transfer);
+      expect(stored.transferKeySnapshot).toBe(TRANSFER_KEY);
+
+      // The snapshot comes from the booking's own establishment: another
+      // venue keeps its distinct key even in the same test run.
+      const otherVenue = await createOwnBooking(
+        playerB.token,
+        s3,
+        slotAt(day6, 15),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(201);
+      const otherStored = await prisma.booking.findUniqueOrThrow({
+        where: { id: otherVenue.body.id as string },
+        select: { transferKeySnapshot: true },
+      });
+      expect(otherStored.transferKeySnapshot).toBe(OTHER_TRANSFER_KEY);
+      expect(otherStored.transferKeySnapshot).not.toBe(stored.transferKeySnapshot);
+
+      const cash = await createOwnBooking(
+        playerA.token,
+        s5,
+        slotAt(day6, 16),
+        undefined,
+        PaymentMethod.cash,
+      ).expect(201);
+      const cashStored = await prisma.booking.findUniqueOrThrow({
+        where: { id: cash.body.id as string },
+        select: { transferKeySnapshot: true },
+      });
+      expect(cashStored.transferKeySnapshot).toBeNull();
+
+      const list = await bearer(
+        request(server()).get('/api/v1/me/bookings'),
+        playerA.token,
+      ).expect(200);
+      expect(JSON.stringify(list.body)).not.toContain(TRANSFER_KEY);
+
+      const detail = await bearer(
+        request(server()).get(`/api/v1/me/bookings/${created.body.id as string}`),
+        playerA.token,
+      ).expect(200);
+      expect(detail.body).not.toHaveProperty('transferKey');
+      expect(detail.body).not.toHaveProperty('transferKeySnapshot');
+      expect(JSON.stringify(detail.body)).not.toContain(TRANSFER_KEY);
+    });
+
+    it('rotar la llave no altera las reservas existentes y las nuevas usan la nueva', async () => {
+      const oldBooking = await createOwnBooking(
+        playerA.token,
+        s5,
+        slotAt(day6, 17),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(201);
+
+      const rotated = await bearer(
+        request(server())
+          .patch(`/api/v1/establishments/${e4.id}`)
+          .send({ transferKey: ROTATED_KEY }),
+        owner2.token,
+      ).expect(200);
+      expect(rotated.body.transferKey).toBe(ROTATED_KEY);
+
+      const oldStored = await prisma.booking.findUniqueOrThrow({
+        where: { id: oldBooking.body.id as string },
+        select: { transferKeySnapshot: true },
+      });
+      expect(oldStored.transferKeySnapshot).toBe(TRANSFER_KEY);
+
+      const fresh = await createOwnBooking(
+        playerA.token,
+        s5,
+        slotAt(day6, 18),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(201);
+      const freshStored = await prisma.booking.findUniqueOrThrow({
+        where: { id: fresh.body.id as string },
+        select: { transferKeySnapshot: true },
+      });
+      expect(freshStored.transferKeySnapshot).toBe(ROTATED_KEY);
+    });
+
+    it('entrega la llave solo al jugador dueño, por transferencia y pendiente de pago', async () => {
+      const pending = await createOwnBooking(
+        playerA.token,
+        s5,
+        slotAt(day6, 19),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(201);
+      const pendingId = pending.body.id as string;
+      const expiresAt = new Date(Date.now() + 10 * 60_000);
+
+      await prisma.booking.update({
+        where: { id: pendingId },
+        data: {
+          status: BookingStatus.pending_payment,
+          expiresAt,
+        },
+      });
+
+      const response = await bearer(
+        request(server()).get(`/api/v1/me/bookings/${pendingId}/transfer-instructions`),
+        playerA.token,
+      ).expect(200);
+
+      expect(response.body).toEqual({
+        bookingId: pendingId,
+        publicCode: pending.body.publicCode,
+        paymentMethod: PaymentMethod.transfer,
+        status: BookingStatus.pending_payment,
+        totalMinor: '25000',
+        currency: 'COP',
+        expiresAt: expiresAt.toISOString(),
+        transferKey: ROTATED_KEY,
+      });
+
+      // Another player, staff from another establishment and platform-admin
+      // cannot see the key: ownership is enforced before any condition.
+      for (const token of [playerB.token, staff1.token, admin.token]) {
+        const denied = await bearer(
+          request(server()).get(
+            `/api/v1/me/bookings/${pendingId}/transfer-instructions`,
+          ),
+          token,
+        ).expect(404);
+        expect(denied.body.code).toBe('BOOKING_NOT_FOUND');
+        expect(JSON.stringify(denied.body)).not.toContain(ROTATED_KEY);
+      }
+
+      // The public establishment profile never exposes the key.
+      const publicProfile = await request(server())
+        .get(`/api/v1/public/establishments/${e4.slug}`)
+        .expect(200);
+      expect(publicProfile.body).not.toHaveProperty('transferKey');
+      expect(JSON.stringify(publicProfile.body)).not.toContain(ROTATED_KEY);
+
+      // A pending cash booking is rejected without the key.
+      const cash = await prisma.booking.findFirstOrThrow({
+        where: { playerId: playerA.userId, spaceId: s5, paymentMethod: PaymentMethod.cash },
+        select: { id: true },
+      });
+      await prisma.booking.update({
+        where: { id: cash.id },
+        data: { status: BookingStatus.pending_payment, expiresAt },
+      });
+      const cashDenied = await bearer(
+        request(server()).get(`/api/v1/me/bookings/${cash.id}/transfer-instructions`),
+        playerA.token,
+      ).expect(409);
+      expect(cashDenied.body.code).toBe('PAYMENT_METHOD_NOT_TRANSFER');
+      expect(JSON.stringify(cashDenied.body)).not.toContain(TRANSFER_KEY);
+
+      // A confirmed transfer booking is not payable yet.
+      const confirmed = await prisma.booking.findFirstOrThrow({
+        where: {
+          playerId: playerA.userId,
+          spaceId: s5,
+          paymentMethod: PaymentMethod.transfer,
+          status: BookingStatus.confirmed,
+        },
+        select: { id: true },
+      });
+      const confirmedDenied = await bearer(
+        request(server()).get(
+          `/api/v1/me/bookings/${confirmed.id}/transfer-instructions`,
+        ),
+        playerA.token,
+      ).expect(409);
+      expect(confirmedDenied.body.code).toBe('BOOKING_NOT_PENDING_PAYMENT');
+
+      // An expired hold is not payable even while its status is pending.
+      await prisma.booking.update({
+        where: { id: confirmed.id },
+        data: {
+          status: BookingStatus.pending_payment,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+      const expired = await bearer(
+        request(server()).get(
+          `/api/v1/me/bookings/${confirmed.id}/transfer-instructions`,
+        ),
+        playerA.token,
+      ).expect(409);
+      expect(expired.body.code).toBe('BOOKING_EXPIRED');
+
+      // Legacy/handmade transfer rows without a snapshot never fall back to
+      // the establishment's current key.
+      const legacy = await prisma.booking.create({
+        data: {
+          publicCode: `BKLEGACY${Date.now()}`,
+          establishmentId: e4.id,
+          spaceId: s5,
+          playerId: playerA.userId,
+          createdByUserId: playerA.userId,
+          startsAt: new Date(slotAt(day6, 20).startsAt),
+          endsAt: new Date(slotAt(day6, 20).endsAt),
+          status: BookingStatus.pending_payment,
+          paymentMethod: PaymentMethod.transfer,
+          totalMinor: 25_000n,
+          currency: 'COP',
+          expiresAt,
+        },
+      });
+      const legacyDenied = await bearer(
+        request(server()).get(
+          `/api/v1/me/bookings/${legacy.id}/transfer-instructions`,
+        ),
+        playerA.token,
+      ).expect(409);
+      expect(legacyDenied.body.code).toBe('TRANSFER_KEY_NOT_AVAILABLE');
+      expect(JSON.stringify(legacyDenied.body)).not.toContain(ROTATED_KEY);
+    });
+
+    it('bloquea la transferencia sin llave en ambos altas y permite efectivo y tarjeta', async () => {
+      const before = await prisma.booking.count({ where: { spaceId: s6 } });
+
+      const ownDenied = await createOwnBooking(
+        playerA.token,
+        s6,
+        slotAt(day6, 9),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(422);
+      expect(ownDenied.body.code).toBe('TRANSFER_KEY_REQUIRED');
+
+      const tenantDenied = await createTenantBooking(
+        owner1.token,
+        e5.id,
+        s6,
+        playerB.userId,
+        slotAt(day6, 10),
+        PaymentMethod.transfer,
+      ).expect(422);
+      expect(tenantDenied.body.code).toBe('TRANSFER_KEY_REQUIRED');
+
+      expect(await prisma.booking.count({ where: { spaceId: s6 } })).toBe(before);
+
+      const cash = await createOwnBooking(
+        playerA.token,
+        s6,
+        slotAt(day6, 11),
+        undefined,
+        PaymentMethod.cash,
+      ).expect(201);
+      const card = await createOwnBooking(
+        playerA.token,
+        s6,
+        slotAt(day6, 12),
+        undefined,
+        PaymentMethod.card,
+      ).expect(201);
+      const tenantCash = await createTenantBooking(
+        owner1.token,
+        e5.id,
+        s6,
+        playerB.userId,
+        slotAt(day6, 13),
+        PaymentMethod.cash,
+      ).expect(201);
+
+      const snapshots = await prisma.booking.findMany({
+        where: {
+          id: {
+            in: [
+              cash.body.id as string,
+              card.body.id as string,
+              tenantCash.body.id as string,
+            ],
+          },
+        },
+        select: { transferKeySnapshot: true },
+      });
+      expect(snapshots).toHaveLength(3);
+      expect(snapshots.every((row) => row.transferKeySnapshot === null)).toBe(true);
+    });
+
+    it('el replay idempotente sigue funcionando aunque la sede pierda la llave', async () => {
+      const slot = slotAt(day6, 14);
+      const key = `K-TRANSFER-REPLAY-${Date.now()}`;
+
+      const first = await createOwnBooking(
+        playerA.token,
+        s5,
+        slot,
+        key,
+        PaymentMethod.transfer,
+      ).expect(201);
+
+      // Clearing the key blocks new transfers but must not invalidate a
+      // previously created booking or its idempotent replay.
+      await bearer(
+        request(server())
+          .patch(`/api/v1/establishments/${e4.id}`)
+          .send({ transferKey: null }),
+        owner2.token,
+      ).expect(200);
+
+      const replay = await createOwnBooking(
+        playerA.token,
+        s5,
+        slot,
+        key,
+        PaymentMethod.transfer,
+      ).expect(200);
+      expect(replay.headers['idempotent-replay']).toBe('true');
+      expect(replay.body.id).toBe(first.body.id);
+
+      const blocked = await createOwnBooking(
+        playerA.token,
+        s5,
+        slotAt(day6, 13),
+        undefined,
+        PaymentMethod.transfer,
+      ).expect(422);
+      expect(blocked.body.code).toBe('TRANSFER_KEY_REQUIRED');
+
+      await bearer(
+        request(server())
+          .patch(`/api/v1/establishments/${e4.id}`)
+          .send({ transferKey: ROTATED_KEY }),
+        owner2.token,
+      ).expect(200);
+    });
+  });
+
 
   describe('notificaciones de reserva', () => {
     function formatExpectedStart(startsAt: string): string {

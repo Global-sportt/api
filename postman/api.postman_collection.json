@@ -4271,6 +4271,104 @@
           "response": []
         },
         {
+          "name": "Transfer instructions for a cash booking are rejected",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"only transfer bookings expose instructions\", function () {",
+                  "  pm.expect(body.code).to.eql(\"PAYMENT_METHOD_NOT_TRANSFER\");",
+                  "});",
+                  "pm.test(\"the response never contains a transfer key\", function () {",
+                  "  pm.expect(body).to.not.have.property(\"transferKey\");",
+                  "  pm.expect(body).to.not.have.property(\"transferKeySnapshot\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/bookings/{{bookingId}}/transfer-instructions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "bookings",
+                "{{bookingId}}",
+                "transfer-instructions"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Another player cannot read transfer instructions (IDOR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"a foreign booking is indistinguishable from a missing one\", function () {",
+                  "  pm.expect(body.code).to.eql(\"BOOKING_NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/bookings/{{bookingId}}/transfer-instructions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "bookings",
+                "{{bookingId}}",
+                "transfer-instructions"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Another player cannot read the booking (IDOR)",
           "event": [
             {

@@ -33,6 +33,7 @@ const PASSWORD = process.env.POSTMAN_FIXTURE_PASSWORD ?? 'Postman-Fixture-2026!'
 const TIMEZONE = 'America/Bogota';
 const CURRENCY = 'COP';
 const PRICE_MINOR = 50_000n;
+const TRANSFER_KEY = 'llave-postman-transferencia-2026';
 
 interface FixtureUser {
   key: string;
@@ -158,12 +159,14 @@ async function ensureEstablishments(users: UserMap): Promise<EstablishmentMap> {
           slug: definition.slug,
           timezone: TIMEZONE,
           currency: CURRENCY,
+          transferKey: TRANSFER_KEY,
           status: EstablishmentStatus.active,
         },
         update: {
           name: definition.name,
           timezone: TIMEZONE,
           currency: CURRENCY,
+          transferKey: TRANSFER_KEY,
           status: EstablishmentStatus.active,
         },
         select: { id: true, slug: true },
