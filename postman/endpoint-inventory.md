@@ -69,10 +69,12 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 | GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?` | 200; 403 T/P |
 | POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409 |
 | PATCH | `/establishments/:establishmentId/bookings/:bookingId/status` | Bearer + Tenant; `booking:manage` | `status` | 200; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/booking-notices` | Bearer + Tenant; `booking:read` establishment | `status?`, `limit?` (1–100, default 50) | 200; 403 T/P |
 
 Estados: `pending_payment`, `confirmed`, `checked_in`, `completed`, `cancelled`, `expired`, `no_show`.
 Precio: calculado por el servidor desde la franja T5; el cliente no envía precio.
 Idempotencia: misma clave + mismo hash (incluye `paymentMethod`) → 200 replay; misma clave + hash distinto → 409; reserva terminal → 409.
+Avisos internos: al guardar una reserva se crea un aviso por sede para el Administrador (`staff`) siempre y para el Dueño (`owner`) solo si `notifyOwnerOnBooking` está activo; el cliente que reservó nunca es destinatario. Cada aviso devuelve `bookingId`, `bookingPublicCode`, cancha, horario, cliente, valor y `paymentMethod` para abrir la reserva. Sin destinatarios, la fila queda en `failed` con `failureReason: NO_RECIPIENTS`, `attempts` y `nextAttemptAt` para reintento. `PATCH /establishments/:id` acepta `notifyOwnerOnBooking` (booleano, default `false`).
 
 ## Dashboard
 
