@@ -108,6 +108,18 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'GET /establishments/:establishmentId/payments',
+      'authorize',
+      'report:read',
+    );
+    expectRoute(
+      byRoute,
+      'GET /establishments/:establishmentId/payments/summary',
+      'authorize',
+      'report:read',
+    );
+    expectRoute(
+      byRoute,
       'GET /public/establishments/:slug',
       'public',
     );
