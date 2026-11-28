@@ -40,7 +40,6 @@ describe('Authorization route registry (e2e)', () => {
     );
 
     expect(routes.length).toBeGreaterThan(10);
-
     for (const expectation of registryExpectations as RouteExpectation[]) {
       expectRoute(
         byRoute,
@@ -49,6 +48,7 @@ describe('Authorization route registry (e2e)', () => {
         expectation.permission,
       );
     }
+
   });
 });
 
