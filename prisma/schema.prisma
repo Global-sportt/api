@@ -302,6 +302,10 @@ model Establishment {
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  /// When true, a new booking also notifies the establishment owner. Staff
+  /// (the establishment administrator) is always notified.
+  notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
+
   securityGroups SecurityGroup[]
   memberships    Membership[]
   spaces         Space[]
