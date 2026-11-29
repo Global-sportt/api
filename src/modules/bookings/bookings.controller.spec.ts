@@ -1,0 +1,68 @@
+// `BookingsService` pulls in the ESM-only Cerbos Prisma adapter; the route
+// metadata unit test does not need it.
+jest.mock('@cerbos/orm-prisma', () => ({ queryPlanToPrisma: jest.fn() }));
+
+import 'reflect-metadata';
+import { RequestMethod } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import {
+  AUTHORIZE_METADATA_KEY,
+  type AuthorizeMetadata,
+} from '../../common/authz/authorize.decorator';
+import type { AuthenticatedPrincipal } from '../../common/types/express';
+import { EstablishmentBookingsController } from './bookings.controller';
+import type { BookingsService } from './bookings.service';
+
+const SUBJECT = EstablishmentBookingsController.prototype as unknown as Record<
+  string,
+  (...args: unknown[]) => unknown
+>;
+
+function metadataFor(handler: string): AuthorizeMetadata | undefined {
+  return Reflect.getMetadata(AUTHORIZE_METADATA_KEY, SUBJECT[handler]) as
+    | AuthorizeMetadata
+    | undefined;
+}
+
+describe('EstablishmentBookingsController approve', () => {
+  it('declara POST :bookingId/approve con booking:confirm', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.approve)).toBe(
+      ':bookingId/approve',
+    );
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.approve)).toBe(
+      RequestMethod.POST,
+    );
+    expect(metadataFor('approve')).toEqual({
+      resourceKind: 'booking',
+      action: 'confirm',
+      permission: 'booking:confirm',
+    });
+  });
+
+  it('delega en BookingsService.approve con actor, sede y reserva del path', async () => {
+    const approve = jest.fn().mockResolvedValue({ status: 'confirmed' });
+    const bookings = { approve } as unknown as BookingsService;
+    const controller = new EstablishmentBookingsController(bookings);
+    const user: AuthenticatedPrincipal = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+    };
+
+    await expect(
+      controller.approve(user, 'establishment-1', 'booking-1'),
+    ).resolves.toEqual({ status: 'confirmed' });
+    expect(approve).toHaveBeenCalledWith(
+      'user-1',
+      'establishment-1',
+      'booking-1',
+    );
+  });
+
+  it('mantiene PATCH :bookingId/status con booking:manage', () => {
+    expect(metadataFor('updateStatus')).toEqual({
+      resourceKind: 'booking',
+      action: 'manage',
+      permission: 'booking:manage',
+    });
+  });
+});
