@@ -96,6 +96,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Genera políticas Cerbos y matriz desde PERMISSION_CATALOG y falla si el
+      # artefacto commiteado no coincide. Cierra la clase de deriva catálogo ↔
+      # política, no solo un caso.
+      - name: Verificar artefactos de autorización
+        run: npm run authz:artifacts:check
+
       - name: Pruebas unitarias
         run: npm test -- --runInBand
 
