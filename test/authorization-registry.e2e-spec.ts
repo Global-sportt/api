@@ -54,6 +54,12 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'POST /establishments/:establishmentId/bookings/:bookingId/deny',
+      'authorize',
+      'booking:cancel',
+    );
+    expectRoute(
+      byRoute,
       'PATCH /admin/establishments/:id/status',
       'authorize',
       'establishment:suspend',
