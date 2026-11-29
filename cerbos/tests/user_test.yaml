@@ -1,0 +1,177 @@
+---
+name: "UserSuite"
+description: "user:block — platform scope can block anyone, owner only its own establishment"
+principals:
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        user:block: "platform"
+      establishmentId: null
+      isPlatformAdmin: true
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        user:block: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  staff_e1:
+    id: "user_staff_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        establishment:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "own"
+      isPlatformAdmin: false
+  wrong_scope:
+    id: "user_wrong_scope"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        user:block: "own"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  no_permissions:
+    id: "user_no_permissions"
+    roles: ["authenticated"]
+    attr:
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  anonymous:
+    id: "anonymous"
+    roles: ["anonymous"]
+    attr: {}
+resources:
+  user_e1:
+    id: "U_E1"
+    kind: "user"
+    attr:
+      establishmentId: "E1"
+  user_e2:
+    id: "U_E2"
+    kind: "user"
+    attr:
+      establishmentId: "E2"
+  user_global:
+    id: "U_GLOBAL"
+    kind: "user"
+    attr: {}
+tests:
+  - name: "platform admin can block a user in any establishment"
+    input:
+      principals: ["platform_admin"]
+      resources: ["user_e1", "user_e2"]
+      actions: ["block"]
+    expected:
+      - principal: "platform_admin"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_ALLOW
+      - principal: "platform_admin"
+        resource: "user_e2"
+        actions:
+          block: EFFECT_ALLOW
+  - name: "platform admin can block a global user (admin users route)"
+    input:
+      principals: ["platform_admin"]
+      resources: ["user_global"]
+      actions: ["block"]
+    expected:
+      - principal: "platform_admin"
+        resource: "user_global"
+        actions:
+          block: EFFECT_ALLOW
+  - name: "owner E1 can block a user of its establishment"
+    input:
+      principals: ["owner_e1"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "owner_e1"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_ALLOW
+  - name: "owner E1 cannot block a user of another establishment"
+    input:
+      principals: ["owner_e1"]
+      resources: ["user_e2"]
+      actions: ["block"]
+    expected:
+      - principal: "owner_e1"
+        resource: "user_e2"
+        actions:
+          block: EFFECT_DENY
+  - name: "owner E1 cannot block a user outside a tenant context"
+    input:
+      principals: ["owner_e1"]
+      resources: ["user_global"]
+      actions: ["block"]
+    expected:
+      - principal: "owner_e1"
+        resource: "user_global"
+        actions:
+          block: EFFECT_DENY
+  - name: "staff cannot block users"
+    input:
+      principals: ["staff_e1"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "staff_e1"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_DENY
+  - name: "player cannot block users"
+    input:
+      principals: ["player_a"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "player_a"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_DENY
+  - name: "own scope is not valid for user:block"
+    input:
+      principals: ["wrong_scope"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "wrong_scope"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_DENY
+  - name: "authenticated principal without the permission map is denied"
+    input:
+      principals: ["no_permissions"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "no_permissions"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_DENY
+  - name: "anonymous is denied"
+    input:
+      principals: ["anonymous"]
+      resources: ["user_e1"]
+      actions: ["block"]
+    expected:
+      - principal: "anonymous"
+        resource: "user_e1"
+        actions:
+          block: EFFECT_DENY

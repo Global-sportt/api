@@ -54,6 +54,18 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'PATCH /admin/users/:userId/status',
+      'authorize',
+      'user:block',
+    );
+    expectRoute(
+      byRoute,
+      'PATCH /establishments/:establishmentId/memberships/:membershipId/user-status',
+      'authorize',
+      'user:block',
+    );
+    expectRoute(
+      byRoute,
       'GET /establishments/:id/spaces',
       'authorize',
       'space:read',
