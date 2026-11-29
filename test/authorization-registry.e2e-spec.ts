@@ -60,6 +60,12 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'GET /establishments/:establishmentId/customers',
+      'authorize',
+      'report:read',
+    );
+    expectRoute(
+      byRoute,
       'POST /establishments/:id/spaces',
       'authorize',
       'space:create',
