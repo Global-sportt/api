@@ -51,8 +51,9 @@ npx --yes newman run postman/api.postman_collection.json \
   --reporter-cli-no-assertions --timeout-request 10000
 ```
 
-La colección tiene **92 ítems**. Newman reporta **93 solicitudes HTTP** porque el
-pre-request de disponibilidad ejecuta un `pm.sendRequest` auxiliar.
+La corrida histórica tenía **92 ítems**. Newman reporta **93 solicitudes HTTP** porque el
+pre-request de disponibilidad ejecuta un `pm.sendRequest` auxiliar. La colección
+actual tiene 98 ítems.
 
 ## Corrida inicial (fallida)
 
@@ -152,16 +153,22 @@ colección.
 
 ## Cobertura de endpoints
 
-**34/34 operaciones del inventario**:
+**36/36 operaciones del inventario**:
 
 - Auth: 14/14 (incluye OAuth start y callback inválido).
 - Establishments/memberships: 8/8.
+- Users/status: 2/2.
 - Spaces/availability: 3/3.
 - Bookings: 7/7.
 - Health: 2/2.
 
 Solicitudes por carpeta: Health 2, Auth 25, Establishments & Memberships 18,
-Spaces & Availability 13, Bookings 25, Error Scenarios 9. Total: **92**.
+Users (status) 6, Spaces & Availability 13, Bookings 25, Error Scenarios 9.
+Total: **98**.
+
+La corrida Newman registrada abajo corresponde a la colección de 92 ítems. Los
+6 ítems de Users (status) se validaron con el e2e dirigido; su total de
+aserciones Newman no se midió en este cambio.
 
 ## Discrepancias y matices del backend
 

@@ -61,6 +61,20 @@ describe('artefactos de autorización generados', () => {
     }
   });
 
+  it('la plantilla de user:block conserva la regla de objetivo', () => {
+    const policy = byResource.get('user');
+    expect(policy).toBeDefined();
+    expect(policy!.content).toContain(
+      'has(request.resource.attr.targetIsStaff)',
+    );
+    expect(policy!.content).toContain(
+      'request.resource.attr.targetIsStaff == true',
+    );
+    expect(policy!.content).toContain(
+      'request.resource.attr.targetIsOwner == false',
+    );
+  });
+
   it('la matriz Markdown y el HTML commiteados coinciden con el generador', () => {
     expect(read(join(AUTHZ_DOCS, 'matrix.md'))).toBe(renderMatrixMarkdown());
     expect(read(join(AUTHZ_DOCS, 'matrix.html'))).toBe(renderMatrixHtml());

@@ -55,6 +55,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': null,
   'report:read': null,
   'day:close': null,
+  'user:block': null,
 };
 
 const PLATFORM_ADMIN_MATRIX: Record<string, ExpectedScope> = Object.fromEntries(
@@ -85,6 +86,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  'user:block': 'establishment',
 };
 
 const STAFF_MATRIX: Record<string, ExpectedScope> = {
@@ -110,6 +112,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  'user:block': null,
 };
 
 const MATRICES: Record<GroupName, Record<string, ExpectedScope>> = {
@@ -184,10 +187,15 @@ function resourceAttrs(
   if (permission.resource === 'booking' && input.playerId !== undefined) {
     attrs.playerId = input.playerId;
   }
+  if (permissionCode === 'user:block') {
+    // The object-level policy requires an explicit target: staff and not owner.
+    attrs.targetIsStaff = true;
+    attrs.targetIsOwner = false;
+  }
   return attrs;
 }
 
-describe('Matriz de autorización M-* (92 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (96 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -358,15 +366,15 @@ describe('Matriz de autorización M-* (92 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 92 IDs M-* únicos (23 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(92);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(92);
+  it('genera exactamente 96 IDs M-* únicos (24 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(96);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(96);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(31); // 31 celdas DENY del contrato
+    ).toHaveLength(35); // 35 celdas DENY del contrato
   });
 
   it.each(CELLS)(

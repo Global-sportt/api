@@ -203,6 +203,13 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  {
+    code: 'user:block',
+    resource: 'user',
+    action: 'block',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];
@@ -257,6 +264,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:manage',
   'report:read',
   'day:close',
+  'user:block',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [

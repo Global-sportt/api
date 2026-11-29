@@ -21,6 +21,10 @@ export interface GeneratedPolicyFile {
 type Scope = 'own' | 'establishment' | 'platform';
 
 function rule(permission: PermissionDefinition): string {
+  if (permission.code === 'user:block') {
+    return userBlockRule(permission);
+  }
+
   const code = permission.code as PermissionCode;
   const scopes = new Set<Scope>(permission.allowedScopes as readonly Scope[]);
   const lines = [
@@ -72,6 +76,40 @@ function rule(permission: PermissionDefinition): string {
 
   lines.push('            (', branches.join(' ||\n'), '            )');
   return lines.join('\n');
+}
+
+/**
+ * `user:block` is the only policy whose establishment branch is not just the
+ * tenant equality: the target must be staff and must not be an owner. That is
+ * a business rule, not a projection of `allowedScopes`, so it has an explicit
+ * template here. Without it a generic regeneration would silently allow
+ * owner→owner again.
+ */
+function userBlockRule(permission: PermissionDefinition): string {
+  return [
+    `    - actions: ["${permission.action}"]`,
+    '      effect: EFFECT_ALLOW',
+    '      roles: ["authenticated"]',
+    '      condition:',
+    '        match:',
+    '          expr: |',
+    '            has(request.principal.attr.permissions) &&',
+    '            "user:block" in request.principal.attr.permissions &&',
+    '            (',
+    '              request.principal.attr.permissions["user:block"] == "platform" ||',
+    '              (',
+    '                request.principal.attr.permissions["user:block"] == "establishment" &&',
+    '                has(request.principal.attr.establishmentId) &&',
+    '                request.principal.attr.establishmentId != null &&',
+    '                has(request.resource.attr.establishmentId) &&',
+    '                request.principal.attr.establishmentId == request.resource.attr.establishmentId &&',
+    '                has(request.resource.attr.targetIsStaff) &&',
+    '                request.resource.attr.targetIsStaff == true &&',
+    '                has(request.resource.attr.targetIsOwner) &&',
+    '                request.resource.attr.targetIsOwner == false',
+    '              )',
+    '            )',
+  ].join('\n');
 }
 
 export function renderPolicyFiles(): GeneratedPolicyFile[] {
