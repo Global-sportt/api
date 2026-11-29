@@ -15,6 +15,7 @@ import {
   AUTHORIZE_METADATA_KEY,
   AuthorizeMetadata,
 } from './authorize.decorator';
+import { PERMISSION_CATALOG } from './permissions';
 import {
   AUTHORIZATION_SERVICE,
   AUTHZ_PERMISSION_RESOLVER,
@@ -42,6 +43,12 @@ interface AuthorizationState {
    */
   authorizationResource?: unknown;
 }
+
+const SENSITIVE_PERMISSIONS = new Set<string>(
+  PERMISSION_CATALOG.filter((permission) => permission.isSensitive).map(
+    (permission) => permission.code,
+  ),
+);
 
 @Injectable()
 export class AuthorizationGuard implements CanActivate {
@@ -160,6 +167,7 @@ export class AuthorizationGuard implements CanActivate {
       action: metadata.action,
       permission: metadata.permission,
       decision: result.allowed ? 'allow' : 'deny',
+      sensitive: SENSITIVE_PERMISSIONS.has(metadata.permission),
       ...(result.cerbosCallId
         ? { cerbosCallId: result.cerbosCallId }
         : {}),
@@ -214,6 +222,7 @@ export class AuthorizationGuard implements CanActivate {
         action: decision.action,
         permission: decision.permission,
         decision: decision.decision,
+        sensitive: decision.sensitive,
         cerbosCallId: decision.cerbosCallId ?? null,
         cerbosRequestId: decision.requestId ?? null,
       },
