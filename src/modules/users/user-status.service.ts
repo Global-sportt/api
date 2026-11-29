@@ -1,5 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { MembershipStatus, Prisma, UserStatus } from '@prisma/client';
+import {
+  AUTHZ_PERMISSION_RESOLVER,
+  AUTHORIZATION_SERVICE,
+  type AuthorizationService,
+  type AuthorizedPrincipal,
+  type PermissionResolver,
+} from '../../common/authz/authorization.types';
 import {
   OWNER_GROUP_SLUG,
   STAFF_GROUP_SLUG,
@@ -79,7 +86,38 @@ export class UserStatusService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    @Inject(AUTHORIZATION_SERVICE)
+    private readonly authorization: AuthorizationService,
+    @Inject(AUTHZ_PERMISSION_RESOLVER)
+    private readonly permissions: PermissionResolver,
   ) {}
+
+  private async authorizeBlock(
+    principal: AuthorizedPrincipal,
+    establishmentId: string,
+    targetUserId: string,
+    targetIsOwner: boolean,
+    targetIsStaff: boolean,
+  ): Promise<boolean> {
+    const resource = {
+      id: targetUserId,
+      establishmentId,
+      targetIsOwner,
+      targetIsStaff,
+    };
+
+    if (typeof this.authorization.decide === 'function') {
+      const decision = await this.authorization.decide(
+        principal,
+        'user',
+        'block',
+        resource,
+      );
+      return decision.allowed;
+    }
+
+    return this.authorization.can(principal, 'user', 'block', resource);
+  }
 
   /** Platform route: `PATCH /admin/users/:userId/status`. */
   async changePlatformStatus(
@@ -161,10 +199,36 @@ export class UserStatusService {
       }
 
       const slugs = membership.groups.map((assignment) => assignment.group.slug);
+      const ownerMemberships = await countOwnerMemberships(
+        tx,
+        membership.userId,
+      );
 
       if (!tenant.isPlatformAdmin) {
         assertOwnerCanBlock(membership, slugs);
-        await assertTargetIsNotOwnerElsewhere(tx, membership.userId);
+        if (ownerMemberships > 0) throw ownerBlocked();
+      }
+
+      // Object-level authorization: the route only proves identity and
+      // tenant; the PDP decides with the target's attributes.
+      const principal = await this.permissions.resolve(
+        actorId,
+        establishmentId,
+      );
+      const allowed = await this.authorizeBlock(
+        principal,
+        establishmentId,
+        membership.userId,
+        ownerMemberships > 0,
+        slugs.includes(STAFF_GROUP_SLUG),
+      );
+
+      if (!allowed) {
+        throw new AppError(
+          403,
+          'PERMISSION_DENIED',
+          'No puedes cambiar el estado de este usuario.',
+        );
       }
 
       await lockUser(tx, membership.userId);
@@ -323,11 +387,11 @@ function assertOwnerCanBlock(
  * establishment may be an owner somewhere else. Suspending the global account
  * would strip that other tenant's owner, so the owner route rejects it.
  */
-async function assertTargetIsNotOwnerElsewhere(
+async function countOwnerMemberships(
   tx: Prisma.TransactionClient,
   userId: string,
-): Promise<void> {
-  const ownerMemberships = await tx.membership.count({
+): Promise<number> {
+  return tx.membership.count({
     where: {
       userId,
       status: MembershipStatus.active,
@@ -338,14 +402,14 @@ async function assertTargetIsNotOwnerElsewhere(
       },
     },
   });
+}
 
-  if (ownerMemberships > 0) {
-    throw new AppError(
-      403,
-      'PERMISSION_DENIED',
-      'No puedes bloquear a un usuario que es dueño de un establecimiento.',
-    );
-  }
+function ownerBlocked(): AppError {
+  return new AppError(
+    403,
+    'PERMISSION_DENIED',
+    'No puedes bloquear a un usuario que es dueño de un establecimiento.',
+  );
 }
 
 async function revokeUserSessions(

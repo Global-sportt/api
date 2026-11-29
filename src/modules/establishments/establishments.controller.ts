@@ -254,11 +254,11 @@ export class MembershipsController {
   }
 
   @Patch(':membershipId/user-status')
-  @Authorize('user', 'block')
+  @AuthenticatedOnly()
   @ApiOperation({
     summary: 'Bloquear o reactivar la cuenta de una membresía',
     description:
-      'El dueño solo puede cambiar el estado de cuentas con membresía staff activa de su establecimiento; no puede tocar owners ni usuarios de otra sede. Un usuario que es owner en cualquier establecimiento queda fuera del alcance del dueño porque la suspensión es global. Suspender revoca las sesiones y refresh tokens del usuario. Repetir el estado actual responde 200 sin escribir.',
+      'Autorización de objeto en el servicio: exige user:block y que el objetivo sea staff activo y no owner en ninguna sede. El guard solo valida identidad y tenant; la decisión con los atributos del objetivo la hace el PDP. Suspender revoca las sesiones y refresh tokens del usuario. Repetir el estado actual responde 200 sin escribir.',
   })
   @ApiOkResponse({
     type: MembershipUserStatusResponseDto,

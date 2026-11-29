@@ -61,8 +61,7 @@ describe('Authorization route registry (e2e)', () => {
     expectRoute(
       byRoute,
       'PATCH /establishments/:establishmentId/memberships/:membershipId/user-status',
-      'authorize',
-      'user:block',
+      'authenticated-only',
     );
     expectRoute(
       byRoute,

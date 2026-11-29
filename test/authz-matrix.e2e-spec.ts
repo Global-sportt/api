@@ -179,6 +179,11 @@ function resourceAttrs(
   if (permission.resource === 'booking' && input.playerId !== undefined) {
     attrs.playerId = input.playerId;
   }
+  if (permissionCode === 'user:block') {
+    // The object-level policy requires an explicit target: staff and not owner.
+    attrs.targetIsStaff = true;
+    attrs.targetIsOwner = false;
+  }
   return attrs;
 }
 
