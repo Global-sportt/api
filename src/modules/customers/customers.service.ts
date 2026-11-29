@@ -17,8 +17,11 @@ import type { ListCustomersQueryDto } from './dto/list-customers-query.dto';
  * - `bookingsCount`: all bookings of that player in the establishment,
  *   regardless of status.
  * - `lastBookingAt`: the maximum `startsAt` of those bookings.
- * - Order: `playerId` ascending, so the response is stable while the
- *   booking-count ranking (CU-17tj301jmkj) is not implemented yet.
+ * - Order: `bookingsCount` descending, then `lastBookingAt` descending, then
+ *   `playerId` ascending. The sort runs in the aggregate query, before `take`,
+ *   so `limit` always returns the top of the ranking (CU-17tj301jmkj).
+ * - `rank`: 1-based position in that order; with `limit` it ranks the returned
+ *   page (1..n) as a top-N leaderboard, not the whole customer base.
  * - `limit`: bounded page size (default 50, max 100).
  *
  * Isolation is the `establishmentId` filter on the aggregate query: a booking
@@ -42,7 +45,15 @@ export class CustomersService {
       where: { establishmentId },
       _count: { _all: true },
       _max: { startsAt: true },
-      orderBy: { playerId: 'asc' },
+      // Ranking: most bookings first, most recent booking as tie-breaker and
+      // the player id as the final stable tie-breaker. Prisma translates this
+      // to ORDER BY COUNT(...) DESC, MAX(starts_at) DESC, player_id ASC, so the
+      // `take` below keeps the highest-ranked customers, not an arbitrary page.
+      orderBy: [
+        { _count: { playerId: 'desc' } },
+        { _max: { startsAt: 'desc' } },
+        { playerId: 'asc' },
+      ],
       take: limit,
     });
 
@@ -58,22 +69,24 @@ export class CustomersService {
     });
     const userById = new Map(users.map((user) => [user.id, user]));
 
-    // Preserve the aggregate order (playerId asc) instead of the users query
-    // order, which Prisma does not guarantee.
-    return groups.flatMap((group) => {
+    // Preserve the aggregate order (ranking) instead of the users query order,
+    // which Prisma does not guarantee. `rank` is the position in the final
+    // list, so a defensively dropped row never leaves a hole in the sequence.
+    const customers: EstablishmentCustomerDto[] = [];
+    for (const group of groups) {
       const user = userById.get(group.playerId);
       const lastBookingAt = group._max.startsAt;
-      if (!user || !lastBookingAt) return [];
+      if (!user || !lastBookingAt) continue;
 
-      return [
-        {
-          id: user.id,
-          displayName: user.profile?.displayName ?? null,
-          email: user.email,
-          bookingsCount: group._count._all,
-          lastBookingAt: lastBookingAt.toISOString(),
-        },
-      ];
-    });
+      customers.push({
+        rank: customers.length + 1,
+        id: user.id,
+        displayName: user.profile?.displayName ?? null,
+        email: user.email,
+        bookingsCount: group._count._all,
+        lastBookingAt: lastBookingAt.toISOString(),
+      });
+    }
+    return customers;
   }
 }

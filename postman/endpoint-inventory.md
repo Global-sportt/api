@@ -88,7 +88,7 @@ Periodo por defecto: últimos 30 días incluido hoy. Máximo 366 días y `from <
 |---|---|---|---|---|
 | GET | `/establishments/:establishmentId/customers` | Bearer + Tenant; `report:read` establishment | `limit?` (1–100; 50 por defecto) | 200; 400; 403 T; 404 |
 
-Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes: la lista se calcula agrupando `bookings` por `player_id` y completando con `users`/`profiles`. Cada cliente devuelve `id`, `displayName` (`null` si no lo definió), `email`, `bookingsCount` (todas las reservas de esa sede, cualquier estado) y `lastBookingAt` (inicio de la reserva más reciente). Orden estable por id de jugador; el ranking por cantidad y la exclusión de canceladas llegan en entregas posteriores. `limit` acota la página y nunca supera 100; el aislamiento es siempre el `establishmentId` del path.
+Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes: la lista se calcula agrupando `bookings` por `player_id` y completando con `users`/`profiles`. Cada cliente devuelve `rank` (1 = más reservas), `id`, `displayName` (`null` si no lo definió), `email`, `bookingsCount` (todas las reservas de esa sede, cualquier estado) y `lastBookingAt` (inicio de la reserva más reciente). Orden: `bookingsCount` descendente, `lastBookingAt` descendente y `id` ascendente, resuelto en la consulta antes del `take`; `limit` (máx. 100) devuelve el top-N del ranking y `rank` numera la página 1..n. La exclusión de canceladas llega en una entrega posterior; el aislamiento es siempre el `establishmentId` del path.
 
 ## Health
 

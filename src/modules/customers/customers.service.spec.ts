@@ -47,19 +47,24 @@ function user(
   return { id, email, profile: { displayName } };
 }
 
-describe('CustomersService — clientes fieles por establecimiento', () => {
-  it('agrupa por jugador, conserva el orden del agregado y expone la última reserva', async () => {
+describe('CustomersService — ranking de clientes por reservas', () => {
+  it('pide el orden cantidad desc, última reserva desc, id asc y numera el ranking', async () => {
     const { service, prisma } = buildService();
     const lastA = new Date('2026-11-20T15:00:00.000Z');
     const lastB = new Date('2026-11-10T09:30:00.000Z');
+    const lastC = new Date('2026-11-01T09:30:00.000Z');
 
+    // The aggregate already returns the ranking: 3 bookings, then two ties
+    // (USER_B before USER_C because its last booking is more recent).
     prisma.booking.groupBy.mockResolvedValue([
       group(USER_A, 3, lastA),
-      group(USER_B, 1, lastB),
+      group(USER_B, 2, lastB),
+      group(USER_C, 2, lastC),
     ]);
     // The users query returns a different order on purpose: the service must
-    // keep the aggregate order (playerId asc), not the lookup order.
+    // keep the aggregate ranking order, not the lookup order.
     prisma.user.findMany.mockResolvedValue([
+      user(USER_C, 'carla@example.test', 'Carla Cliente'),
       user(USER_B, 'bruno@example.test', null),
       user(USER_A, 'ana@example.test', 'Ana Cliente'),
     ]);
@@ -69,8 +74,15 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       {},
     );
 
+    expect(customers.map((customer) => customer.rank)).toEqual([1, 2, 3]);
+    expect(customers.map((customer) => customer.id)).toEqual([
+      USER_A,
+      USER_B,
+      USER_C,
+    ]);
     expect(customers).toEqual([
       {
+        rank: 1,
         id: USER_A,
         displayName: 'Ana Cliente',
         email: 'ana@example.test',
@@ -78,13 +90,36 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         lastBookingAt: lastA.toISOString(),
       },
       {
+        rank: 2,
         id: USER_B,
         displayName: null,
         email: 'bruno@example.test',
-        bookingsCount: 1,
+        bookingsCount: 2,
         lastBookingAt: lastB.toISOString(),
       },
+      {
+        rank: 3,
+        id: USER_C,
+        displayName: 'Carla Cliente',
+        email: 'carla@example.test',
+        bookingsCount: 2,
+        lastBookingAt: lastC.toISOString(),
+      },
     ]);
+    // The ranking is delegated to the aggregate query, before `take`, so the
+    // limit keeps the top of the ranking and not an arbitrary page.
+    expect(prisma.booking.groupBy).toHaveBeenCalledWith({
+      by: ['playerId'],
+      where: { establishmentId: ESTABLISHMENT_ID },
+      _count: { _all: true },
+      _max: { startsAt: true },
+      orderBy: [
+        { _count: { playerId: 'desc' } },
+        { _max: { startsAt: 'desc' } },
+        { playerId: 'asc' },
+      ],
+      take: CUSTOMERS_DEFAULT_LIMIT,
+    });
   });
 
   it('filtra estrictamente por establishmentId y aplica el límite pedido', async () => {
@@ -105,7 +140,11 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       where: { establishmentId: ESTABLISHMENT_ID },
       _count: { _all: true },
       _max: { startsAt: true },
-      orderBy: { playerId: 'asc' },
+      orderBy: [
+        { _count: { playerId: 'desc' } },
+        { _max: { startsAt: 'desc' } },
+        { playerId: 'asc' },
+      ],
       take: 2,
     });
     // Only ids returned by the scoped aggregate are looked up: a booking from
@@ -163,8 +202,10 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       {},
     );
 
+    // The dropped rows leave no holes: the only customer is rank 1.
     expect(customers).toEqual([
       {
+        rank: 1,
         id: USER_C,
         displayName: 'Carla Cliente',
         email: 'carla@example.test',
