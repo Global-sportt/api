@@ -111,18 +111,6 @@ export class UpdateEstablishmentDto {
   rules?: string | null;
 
   @ApiPropertyOptional({
-    example: '**** **** **** 1234',
-    description:
-      'Llave de transferencias (4 a 120 caracteres). Un valor vacío o null la limpia.',
-    maxLength: 120,
-    nullable: true,
-  })
-  @IsOptional()
-  @IsString()
-  @MaxLength(120)
-  transferKey?: string | null;
-
-  @ApiPropertyOptional({
     example: true,
     description:
       'Notificar al Dueño cuando se crea una reserva. El Administrador (staff) se notifica siempre.',

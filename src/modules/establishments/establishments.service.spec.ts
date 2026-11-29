@@ -162,6 +162,7 @@ describe('EstablishmentsService', () => {
     membership: { findMany: jest.Mock };
   };
   let logger: { raw: { info: jest.Mock } };
+  let permissions: { resolve: jest.Mock };
   let service: EstablishmentsService;
 
   beforeEach(() => {
@@ -179,12 +180,14 @@ describe('EstablishmentsService', () => {
       (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
     );
     logger = { raw: { info: jest.fn() } };
+    permissions = { resolve: jest.fn() };
     provisionMock.mockReset();
     provisionMock.mockResolvedValue(undefined);
 
     service = new EstablishmentsService(
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
+      permissions as never,
     );
   });
 
@@ -938,39 +941,75 @@ describe('EstablishmentsService', () => {
       );
     });
 
-    it('actualiza, recorta y limpia la llave de transferencias sin auditarla', async () => {
-      await service.update('owner-1', ESTABLISHMENT.id, {
-        transferKey: '  nueva-llave-2026  ',
+    it('rota y limpia la llave en una transacción con lock y audita actor/alcance sin el valor', async () => {
+      permissions.resolve.mockResolvedValue({
+        permissions: { 'establishment:transfer-key': 'establishment' },
+      });
+      tx.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        transferKey: 'nueva-llave-2026',
       });
 
-      expect(prisma.establishment.update).toHaveBeenCalledWith(
+      const result = await service.rotateTransferKey(
+        'owner-1',
+        ESTABLISHMENT.id,
+        '  nueva-llave-2026  ',
+      );
+
+      expect(permissions.resolve).toHaveBeenCalledWith(
+        'owner-1',
+        ESTABLISHMENT.id,
+      );
+      expect(tx.$queryRaw).toHaveBeenCalled();
+      expect(tx.establishment.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: { transferKey: 'nueva-llave-2026' },
         }),
       );
+      expect(result.transferKey).toBe('nueva-llave-2026');
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
-          event: 'establishment.updated',
-          changedFields: ['transferKey'],
+          event: 'establishment.transfer_key_rotated',
+          actorId: 'owner-1',
+          establishmentId: ESTABLISHMENT.id,
+          scope: 'establishment',
+          cleared: false,
+          changed: true,
         }),
-        'establishment.updated',
+        'establishment.transfer_key_rotated',
       );
       expect(JSON.stringify(logger.raw.info.mock.calls)).not.toContain(
         'nueva-llave-2026',
       );
 
-      await service.update('owner-1', ESTABLISHMENT.id, {
-        transferKey: '   ',
+      tx.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        transferKey: null,
       });
-      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+      await service.rotateTransferKey('owner-1', ESTABLISHMENT.id, '   ');
+      expect(tx.establishment.update).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: { transferKey: null } }),
       );
+      expect(logger.raw.info).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cleared: true, changed: true }),
+        'establishment.transfer_key_rotated',
+      );
+    });
 
+    it('rechaza un body sin llave o una llave corta sin abrir transacción', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, { transferKey: 'abc' }),
+        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, undefined),
         400,
         'VALIDATION_ERROR',
       );
+      await expectAppError(
+        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, 'abc'),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(permissions.resolve).not.toHaveBeenCalled();
     });
 
     it('audita actor, sede y nombres de campos sin registrar valores', async () => {
