@@ -5681,6 +5681,435 @@
       ]
     },
     {
+      "name": "Payments",
+      "item": [
+        {
+          "name": "List payment ledger (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns the payment ledger as an array\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\").that.is.not.empty;",
+                  "  const row = body[0];",
+                  "  pm.expect(row.bookingId).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(row.publicCode).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(row.espacio.id).to.be.a(\"string\");",
+                  "  pm.expect(row.jugador.id).to.be.a(\"string\");",
+                  "  pm.expect(row.totalMinor).to.be.a(\"string\");",
+                  "  pm.expect(row.currency).to.eql(\"COP\");",
+                  "});",
+                  "pm.test(\"includes the cancelled booking with cancelledAt\", function () {",
+                  "  const cancelled = body.find(function (row) {",
+                  "    return row.bookingId === pm.environment.get(\"bookingIdCancelled\");",
+                  "  });",
+                  "  pm.expect(cancelled).to.not.be.undefined;",
+                  "  pm.expect(cancelled.status).to.eql(\"cancelled\");",
+                  "  pm.expect(cancelled.cancelledAt).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "pm.test(\"includes the booked rows with string amounts\", function () {",
+                  "  const booking = body.find(function (row) {",
+                  "    return row.bookingId === pm.environment.get(\"bookingId\");",
+                  "  });",
+                  "  pm.expect(booking).to.not.be.undefined;",
+                  "  pm.expect(booking.cancelledAt).to.be.null;",
+                  "  pm.expect(booking.totalMinor).to.be.a(\"string\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/payments?from={{bookingDate}}&to={{bookingDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{bookingDate}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payment summary (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"responds for the requested local range\", function () {",
+                  "  pm.expect(body.from).to.eql(pm.environment.get(\"bookingDate\"));",
+                  "  pm.expect(body.to).to.eql(pm.environment.get(\"bookingDate\"));",
+                  "  pm.expect(body.timezone).to.eql(\"America/Bogota\");",
+                  "  pm.expect(body.currency).to.eql(\"COP\");",
+                  "  pm.expect(body.totalBookings).to.be.a(\"number\").that.is.at.least(1);",
+                  "});",
+                  "pm.test(\"groups every method with string amounts\", function () {",
+                  "  [\"cash\", \"transfer\", \"card\"].forEach(function (method) {",
+                  "    pm.expect(body.collected.byMethod[method].count).to.be.a(\"number\");",
+                  "    pm.expect(body.collected.byMethod[method].totalMinor).to.be.a(\"string\");",
+                  "  });",
+                  "  pm.expect(body.collected.total.totalMinor).to.be.a(\"string\");",
+                  "  pm.expect(body.cancelled.total.totalMinor).to.be.a(\"string\");",
+                  "  pm.expect(body.pendingPayment.totalMinor).to.be.a(\"string\");",
+                  "  pm.expect(body.expired.totalMinor).to.be.a(\"string\");",
+                  "});",
+                  "pm.test(\"collected methods reconcile with the collected total\", function () {",
+                  "  const methods = [\"cash\", \"transfer\", \"card\"];",
+                  "  const count = methods.reduce(function (total, method) {",
+                  "    return total + body.collected.byMethod[method].count;",
+                  "  }, 0);",
+                  "  const amount = methods.reduce(function (total, method) {",
+                  "    return total + BigInt(body.collected.byMethod[method].totalMinor);",
+                  "  }, 0n);",
+                  "  pm.expect(count).to.eql(body.collected.total.count);",
+                  "  pm.expect(amount.toString()).to.eql(body.collected.total.totalMinor);",
+                  "});",
+                  "pm.test(\"reports the cancelled booking separately\", function () {",
+                  "  pm.expect(body.cancelled.total.count).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/payments/summary?from={{bookingDate}}&to={{bookingDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "payments",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{bookingDate}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payment summary forbidden for player",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"player is rejected by the tenant layer\", function () {",
+                  "  pm.expect(body.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/payments/summary?from={{bookingDate}}&to={{bookingDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "payments",
+                "summary"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{bookingDate}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payment ledger cross-tenant access is 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"cross-tenant ledger is rejected by the tenant guard\", function () {",
+                  "  pm.expect(body.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishment2Id}}/payments?from={{bookingDate}}&to={{bookingDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishment2Id}}",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{bookingDate}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payment ledger readable by platform-admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"platform-admin can read any tenant ledger\", function () {",
+                  "  pm.expect(pm.response.json()).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishment2Id}}/payments?from={{bookingDate}}&to={{bookingDate}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishment2Id}}",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "{{bookingDate}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Payment ledger invalid range is 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"problem code is VALIDATION_ERROR\", function () {",
+                  "  pm.expect(body.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/payments?from={{bookingDate}}&to=2020-01-01",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "{{bookingDate}}"
+                },
+                {
+                  "key": "to",
+                  "value": "2020-01-01"
+                }
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Error Scenarios",
       "item": [
         {
