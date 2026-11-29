@@ -438,25 +438,30 @@ model PriceRule {
 }
 
 model Booking {
-  id              String        @id @default(uuid()) @db.Uuid
-  publicCode      String        @unique @map("public_code")
-  establishmentId String        @map("establishment_id") @db.Uuid
-  spaceId         String        @map("space_id") @db.Uuid
-  playerId        String        @map("player_id") @db.Uuid
-  createdByUserId String        @map("created_by_user_id") @db.Uuid
-  startsAt        DateTime      @map("starts_at") @db.Timestamptz(6)
-  endsAt          DateTime      @map("ends_at") @db.Timestamptz(6)
-  status          BookingStatus @default(confirmed)
+  id                  String        @id @default(uuid()) @db.Uuid
+  publicCode          String        @unique @map("public_code")
+  establishmentId     String        @map("establishment_id") @db.Uuid
+  spaceId             String        @map("space_id") @db.Uuid
+  playerId            String        @map("player_id") @db.Uuid
+  createdByUserId     String        @map("created_by_user_id") @db.Uuid
+  startsAt            DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt              DateTime      @map("ends_at") @db.Timestamptz(6)
+  status              BookingStatus @default(confirmed)
   // Obligatorio en la API: no hay default para que una reserva sin método de
   // pago falle en la validación y nunca se guarde en silencio.
-  paymentMethod   PaymentMethod @map("payment_method")
-  totalMinor      BigInt        @map("total_minor")
-  currency        String
-  idempotencyKey  String?       @map("idempotency_key")
-  requestHash     String?       @map("request_hash")
-  expiresAt       DateTime?     @map("expires_at") @db.Timestamptz(6)
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  paymentMethod       PaymentMethod @map("payment_method")
+  // Frozen snapshot of the transfer key that was current when the booking was
+  // created. It is only written for `paymentMethod = transfer`, is never
+  // rewritten and is never exposed in listings. Nullable because historical
+  // bookings predate the snapshot.
+  transferKeySnapshot String?       @map("transfer_key_snapshot")
+  totalMinor          BigInt        @map("total_minor")
+  currency            String
+  idempotencyKey      String?       @map("idempotency_key")
+  requestHash         String?       @map("request_hash")
+  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   // FK simple histórica (Prisma) y FK compuesta de aislamiento multi-sede

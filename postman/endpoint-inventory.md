@@ -62,17 +62,19 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 
 | Método | Ruta | Auth / permiso | Cuerpo / query | Respuestas |
 |---|---|---|---|---|
-| POST | `/bookings` | Bearer; `booking:create` own | `spaceId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 409 `SLOT_TAKEN`/`IDEMPOTENCY_KEY_REUSED` |
+| POST | `/bookings` | Bearer; `booking:create` own | `spaceId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 409 `SLOT_TAKEN`/`IDEMPOTENCY_KEY_REUSED`; 422 `TRANSFER_KEY_REQUIRED` |
 | GET | `/me/bookings` | Bearer; `booking:read` own | `status?`, `spaceId?`, `playerId?` | 200 |
 | GET | `/me/bookings/:id` | Bearer; `booking:read` own | — | 200; 404 |
+| GET | `/me/bookings/:id/transfer-instructions` | Bearer; `booking:read` own | — | 200; 404 `BOOKING_NOT_FOUND`; 409 `PAYMENT_METHOD_NOT_TRANSFER`/`BOOKING_NOT_PENDING_PAYMENT`/`BOOKING_EXPIRED`/`TRANSFER_KEY_NOT_AVAILABLE` |
 | POST | `/me/bookings/:id/cancel` | Bearer; `booking:cancel` own | — | 200; 404; 409 `INVALID_STATE`/`CANCELLATION_WINDOW_CLOSED`/`BOOKING_EXPIRED` |
 | GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?` | 200; 403 T/P |
-| POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409 |
+| POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409; 422 `TRANSFER_KEY_REQUIRED` |
 | PATCH | `/establishments/:establishmentId/bookings/:bookingId/status` | Bearer + Tenant; `booking:manage` | `status` | 200; 403 T/P; 404; 409 |
 
 Estados: `pending_payment`, `confirmed`, `checked_in`, `completed`, `cancelled`, `expired`, `no_show`.
 Precio: calculado por el servidor desde la franja T5; el cliente no envía precio.
 Idempotencia: misma clave + mismo hash (incluye `paymentMethod`) → 200 replay; misma clave + hash distinto → 409; reserva terminal → 409.
+Transferencia: al crear con `paymentMethod=transfer` la reserva congela la llave vigente de la sede en `transfer_key_snapshot`; si la sede no tiene llave, ambos altas responden 422 `TRANSFER_KEY_REQUIRED`. El snapshot nunca se reescribe ni aparece en listados o en `GET /me/bookings/:id`. `GET /me/bookings/:id/transfer-instructions` devuelve la llave congelada solo al jugador dueño y solo si la reserva sigue pendiente de pago; la rotación posterior de la llave de la sede no altera reservas existentes.
 
 ## Dashboard
 
