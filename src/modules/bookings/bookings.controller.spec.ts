@@ -58,6 +58,39 @@ describe('EstablishmentBookingsController approve', () => {
     );
   });
 
+  it('declara POST :bookingId/deny con booking:cancel', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.deny)).toBe(
+      ':bookingId/deny',
+    );
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.deny)).toBe(
+      RequestMethod.POST,
+    );
+    expect(metadataFor('deny')).toEqual({
+      resourceKind: 'booking',
+      action: 'cancel',
+      permission: 'booking:cancel',
+    });
+  });
+
+  it('delega en BookingsService.deny con actor, sede y reserva del path', async () => {
+    const deny = jest.fn().mockResolvedValue({ status: 'cancelled' });
+    const bookings = { deny } as unknown as BookingsService;
+    const controller = new EstablishmentBookingsController(bookings);
+    const user: AuthenticatedPrincipal = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+    };
+
+    await expect(
+      controller.deny(user, 'establishment-1', 'booking-1'),
+    ).resolves.toEqual({ status: 'cancelled' });
+    expect(deny).toHaveBeenCalledWith(
+      'user-1',
+      'establishment-1',
+      'booking-1',
+    );
+  });
+
   it('mantiene PATCH :bookingId/status con booking:manage', () => {
     expect(metadataFor('updateStatus')).toEqual({
       resourceKind: 'booking',

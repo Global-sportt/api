@@ -641,6 +641,28 @@ export class BookingsService {
     );
   }
 
+  /**
+   * `POST /establishments/:establishmentId/bookings/:bookingId/deny`.
+   *
+   * Denegar desde el aviso es la misma transición a `cancelled` que
+   * `PATCH .../status`, pero la ruta exige `booking:cancel` en lugar de
+   * `booking:manage`. Al salir de los estados activos, la franja vuelve a
+   * quedar libre para el predicado de exclusión.
+   */
+  async deny(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+  ): Promise<BookingResponse> {
+    return this.transitionStatus(
+      actorId,
+      establishmentId,
+      bookingId,
+      BookingStatus.cancelled,
+      'booking.denied',
+    );
+  }
+
   private async transitionStatus(
     actorId: string,
     establishmentId: string,
