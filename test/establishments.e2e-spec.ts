@@ -5,6 +5,7 @@ import {
   GroupScope,
   MembershipStatus,
   PaymentMethod,
+  PermissionScope,
   SpaceStatus,
 } from '@prisma/client';
 import request from 'supertest';
@@ -1622,7 +1623,20 @@ describe('Establishments y membresías (e2e)', () => {
       );
     }
 
-    function patchEstablishment(
+    function putTransferKey(
+      establishmentId: string,
+      token: string,
+      body: Record<string, unknown>,
+    ): request.Test {
+      return bearer(
+        request(server())
+          .put(`/api/v1/establishments/${establishmentId}/transfer-key`)
+          .send(body),
+        token,
+      );
+    }
+
+    function patchProfile(
       establishmentId: string,
       token: string,
       body: Record<string, unknown>,
@@ -1715,11 +1729,11 @@ describe('Establishments y membresías (e2e)', () => {
       expect(JSON.stringify(response.body)).not.toContain(TRANSFER_KEY);
     });
 
-    it('el dueño actualiza la llave y el audit solo registra el campo', async () => {
+    it('el dueño rota la llave y el audit registra actor y alcance, nunca el valor', async () => {
       const info = jest.spyOn(app.get(AppLogger).raw, 'info');
       info.mockClear();
 
-      const updated = await patchEstablishment(
+      const updated = await putTransferKey(
         keyEstablishment.id,
         keyOwner.token,
         { transferKey: '  llave-actualizada-e2e  ' },
@@ -1734,24 +1748,46 @@ describe('Establishments y membresías (e2e)', () => {
 
       const call = info.mock.calls.find(
         ([payload]) =>
-          (payload as { event?: string }).event === 'establishment.updated',
+          (payload as { event?: string }).event ===
+          'establishment.transfer_key_rotated',
       );
       expect(call).toBeDefined();
-      expect(call?.[0]).toMatchObject({ changedFields: ['transferKey'] });
+      expect(call?.[0]).toMatchObject({
+        actorId: keyOwner.userId,
+        establishmentId: keyEstablishment.id,
+        scope: 'establishment',
+        cleared: false,
+        changed: true,
+      });
       expect(JSON.stringify(call)).not.toContain('llave-actualizada-e2e');
 
       info.mockRestore();
     });
 
+    it('el PATCH de perfil ya no acepta transferKey', async () => {
+      const rejected = await patchProfile(
+        keyEstablishment.id,
+        keyOwner.token,
+        { transferKey: 'no-va-por-patch' },
+      ).expect(400);
+
+      expect(rejected.body.code).toBe('VALIDATION_ERROR');
+      const stored = await prisma.establishment.findUnique({
+        where: { id: keyEstablishment.id },
+        select: { transferKey: true },
+      });
+      expect(stored?.transferKey).toBe('llave-actualizada-e2e');
+    });
+
     it('el dueño limpia la llave con null o en blanco', async () => {
-      const cleared = await patchEstablishment(
+      const cleared = await putTransferKey(
         keyEstablishment.id,
         keyOwner.token,
         { transferKey: null },
       ).expect(200);
       expect(cleared.body.transferKey).toBeNull();
 
-      const blank = await patchEstablishment(
+      const blank = await putTransferKey(
         keyEstablishment.id,
         keyOwner.token,
         { transferKey: '   ' },
@@ -1760,11 +1796,11 @@ describe('Establishments y membresías (e2e)', () => {
     });
 
     it('staff y player no pueden actualizar la llave (403)', async () => {
-      await patchEstablishment(keyEstablishment.id, keyStaff.token, {
+      await putTransferKey(keyEstablishment.id, keyStaff.token, {
         transferKey: 'llave-del-staff',
       }).expect(403);
 
-      const playerDenied = await patchEstablishment(
+      const playerDenied = await putTransferKey(
         keyEstablishment.id,
         player.token,
         { transferKey: 'llave-del-player' },
@@ -1776,6 +1812,62 @@ describe('Establishments y membresías (e2e)', () => {
         select: { transferKey: true },
       });
       expect(stored?.transferKey).toBeNull();
+    });
+
+    it('un principal con establishment:update pero sin transfer-key no rota la llave', async () => {
+      const suffix = Date.now().toString(36).slice(-6);
+      const group = await prisma.securityGroup.create({
+        data: {
+          establishmentId: keyEstablishment.id,
+          slug: `profile-only-${suffix}`,
+          name: 'Solo perfil',
+          scope: GroupScope.establishment,
+          isSystem: false,
+        },
+        select: { id: true },
+      });
+      const permission = await prisma.permission.findUniqueOrThrow({
+        where: { code: 'establishment:update' },
+        select: { id: true },
+      });
+
+      await prisma.securityGroupPermission.create({
+        data: {
+          groupId: group.id,
+          permissionId: permission.id,
+          scope: PermissionScope.establishment,
+        },
+      });
+      await prisma.membershipGroup.create({
+        data: {
+          membershipId: staffMembershipId,
+          groupId: group.id,
+          establishmentId: keyEstablishment.id,
+        },
+      });
+
+      try {
+        // Tiene establishment:update: puede editar el perfil.
+        await patchProfile(keyEstablishment.id, keyStaff.token, {
+          notifyOwnerOnBooking: true,
+        }).expect(200);
+
+        // Pero no establishment:transfer-key: la llave sigue fuera de alcance.
+        const denied = await putTransferKey(
+          keyEstablishment.id,
+          keyStaff.token,
+          { transferKey: 'no-autorizada' },
+        ).expect(403);
+        expect(denied.body.code).toBe('PERMISSION_DENIED');
+      } finally {
+        await prisma.membershipGroup.deleteMany({
+          where: { membershipId: staffMembershipId, groupId: group.id },
+        });
+        await prisma.securityGroup.delete({ where: { id: group.id } });
+        await patchProfile(keyEstablishment.id, keyOwner.token, {
+          notifyOwnerOnBooking: false,
+        });
+      }
     });
 
     it('no asigna owner a una sede sin llave; con llave responde 201', async () => {
@@ -1804,7 +1896,7 @@ describe('Establishments y membresías (e2e)', () => {
         }),
       ).toBeNull();
 
-      const restored = await patchEstablishment(
+      const restored = await putTransferKey(
         keyEstablishment.id,
         keyOwner.token,
         { transferKey: TRANSFER_KEY },
@@ -1844,7 +1936,7 @@ describe('Establishments y membresías (e2e)', () => {
         unchanged?.groups.map((assignment) => assignment.group.slug),
       ).toEqual(['staff']);
 
-      await patchEstablishment(keyEstablishment.id, keyOwner.token, {
+      await putTransferKey(keyEstablishment.id, keyOwner.token, {
         transferKey: TRANSFER_KEY,
       }).expect(200);
 

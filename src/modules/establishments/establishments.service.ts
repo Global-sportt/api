@@ -1,11 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   EstablishmentStatus,
   GroupScope,
   MembershipStatus,
+  PermissionScope,
   Prisma,
   UserStatus,
 } from '@prisma/client';
+import {
+  AUTHZ_PERMISSION_RESOLVER,
+  type PermissionResolver,
+} from '../../common/authz/authorization.types';
 import {
   OWNER_GROUP_SLUG,
   STAFF_GROUP_SLUG,
@@ -161,6 +166,8 @@ export class EstablishmentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    @Inject(AUTHZ_PERMISSION_RESOLVER)
+    private readonly permissions: PermissionResolver,
   ) {}
 
   /**
@@ -438,18 +445,6 @@ export class EstablishmentsService {
       changedFields.push('rules');
     }
 
-    if (dto.transferKey !== undefined) {
-      const transferKey = normalizeProfileText(dto.transferKey, 'transferKey', 120);
-      if (transferKey !== null && transferKey.length < 4) {
-        throw validationError(
-          'transferKey',
-          'La llave de transferencias debe tener entre 4 y 120 caracteres.',
-        );
-      }
-      data.transferKey = transferKey;
-      changedFields.push('transferKey');
-    }
-
     if (dto.notifyOwnerOnBooking !== undefined) {
       // `null` passes @IsOptional but cannot be stored in a boolean column:
       // reject it instead of silently clearing the preference.
@@ -493,6 +488,59 @@ export class EstablishmentsService {
     });
 
     return updated;
+  }
+
+  /**
+   * Rotates or clears the transfer key under its own permission.
+   *
+   * `establishment:update` edits the profile; this action controls the key
+   * that enables transfer payments and is frozen into every booking, so it is
+   * sensitive and not granted to `staff`. The audit event carries the actor,
+   * the effective scope and whether the key was cleared, never the key value.
+   */
+  async rotateTransferKey(
+    actorId: string,
+    establishmentId: string,
+    transferKey: string | null | undefined,
+  ): Promise<EstablishmentSummary> {
+    if (transferKey === undefined) {
+      throw validationError('transferKey', 'transferKey es obligatorio.');
+    }
+
+    const normalized = normalizeProfileText(transferKey, 'transferKey', 120);
+    if (normalized !== null && normalized.length < 4) {
+      throw validationError(
+        'transferKey',
+        'La llave de transferencias debe tener entre 4 y 120 caracteres.',
+      );
+    }
+
+    const principal = await this.permissions.resolve(actorId, establishmentId);
+    const scope: PermissionScope | null =
+      principal.permissions['establishment:transfer-key'] ?? null;
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      // FOR UPDATE serializes the rotation with a booking that is taking
+      // FOR SHARE on the same row to freeze the key.
+      const current = await lockEstablishment(tx, establishmentId);
+      const updated = await tx.establishment.update({
+        where: { id: establishmentId },
+        data: { transferKey: normalized },
+        select: establishmentSelect,
+      });
+
+      return { updated, changed: current.transferKey !== normalized };
+    });
+
+    this.audit('establishment.transfer_key_rotated', {
+      actorId,
+      establishmentId,
+      scope,
+      cleared: normalized === null,
+      changed: result.changed,
+    });
+
+    return result.updated;
   }
 
   /**

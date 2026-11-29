@@ -114,6 +114,12 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'PUT /establishments/:id/transfer-key',
+      'authorize',
+      'establishment:transfer-key',
+    );
+    expectRoute(
+      byRoute,
       'GET /public/establishments/:slug',
       'public',
     );
