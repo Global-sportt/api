@@ -43,6 +43,10 @@ export function setupSwagger(
     .addTag(
       'Portal web',
       'Operaciones que consume el portal web de gestión: autenticación, establecimientos, membresías, canchas, agenda, reservas de sede, cierre de día, tablero y reglas de precio.',
+    )
+    .addTag(
+      'App móvil',
+      'Operaciones que consume la app móvil: autenticación, reservas propias, disponibilidad pública y notificaciones push.',
     );
 
   const document = SwaggerModule.createDocument(app, builder.build(), {

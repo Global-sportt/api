@@ -37,7 +37,7 @@ import { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'App móvil')
 @ApiBearerAuth()
 @Controller('bookings')
 @UseGuards(AuthorizationGuard)
@@ -74,7 +74,7 @@ export class BookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'App móvil')
 @ApiBearerAuth()
 @Controller('me/bookings')
 @UseGuards(AuthorizationGuard)
