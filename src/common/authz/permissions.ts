@@ -147,6 +147,18 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    /**
+     * Aprobar una reserva desde el aviso operativo. Es una transición de
+     * estado privilegiada: no se concede a `own` ni reemplaza a
+     * `booking:manage` en `PATCH .../status`.
+     */
+    code: 'booking:confirm',
+    resource: 'booking',
+    action: 'confirm',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'booking:manage',
     resource: 'booking',
     action: 'manage',
@@ -215,6 +227,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'booking:confirm',
   'booking:manage',
   'report:read',
   'day:close',
@@ -228,6 +241,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'booking:confirm',
   'booking:manage',
   'report:read',
   'day:close',
