@@ -62,6 +62,7 @@ const platformPrincipal: AuthorizedPrincipal = {
 interface PrismaMock {
   space: { findUnique: jest.Mock; findFirst: jest.Mock };
   user: { findUnique: jest.Mock };
+  establishment: { findUnique: jest.Mock };
   booking: {
     findUnique: jest.Mock;
     findFirst: jest.Mock;
@@ -87,6 +88,7 @@ function buildService(): ServiceMocks {
   const prisma: PrismaMock = {
     space: { findUnique: jest.fn(), findFirst: jest.fn() },
     user: { findUnique: jest.fn() },
+    establishment: { findUnique: jest.fn() },
     booking: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -752,5 +754,211 @@ describe('CU-17tj301jmm7 — rejected booking attempts', () => {
     expect(slots.generate).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
     expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * CU-17tj301jmma — cancellation.
+ *
+ * `cancelMine` loads the row, asks Cerbos with the real attributes, then checks
+ * the operational day close (`establishment.timezone` + `dayClose`) and the
+ * player cancellation rules before writing. The harness only needs those two
+ * extra reads; the rest reuses the mocks from the describes above.
+ */
+describe('CU-17tj301jmma — booking cancellation', () => {
+  // `bookings_no_overlap` (prisma/migrations/20261127020000_bookings) is a
+  // partial GiST constraint: only these statuses hold the slot. A cancelled
+  // row falls out of the predicate, so the same range can be booked again.
+  // The constraint itself lives in PostgreSQL, so from a mocked client we can
+  // only assert the resulting status and the UPDATE, not the exclusion check.
+  const SLOT_HOLDING_STATUSES: BookingStatus[] = [
+    BookingStatus.pending_payment,
+    BookingStatus.confirmed,
+    BookingStatus.checked_in,
+  ];
+
+  /** Own, Cerbos-allowed booking whose local day is open. */
+  function cancellableContext(row: Record<string, unknown> = bookingRow()) {
+    const mocks = buildService();
+    mocks.prisma.booking.findUnique.mockResolvedValue(row);
+    mocks.prisma.establishment.findUnique.mockResolvedValue({
+      timezone: 'America/Bogota',
+    });
+    mocks.prisma.dayClose.findUnique.mockResolvedValue(null);
+    mocks.permissions.resolve.mockResolvedValue(playerPrincipal);
+    mocks.authorization.can.mockResolvedValue(true);
+    return mocks;
+  }
+
+  /** Runs the `$transaction` callback against a fake tx client. */
+  function installCancelTransaction(
+    prisma: PrismaMock,
+    updated: Record<string, unknown>,
+    changedCount = 1,
+  ) {
+    const tx = {
+      booking: {
+        updateMany: jest.fn().mockResolvedValue({ count: changedCount }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(updated),
+      },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  it('cancels the caller booking, keeps totalMinor and paymentMethod, and frees the slot', async () => {
+    const row = bookingRow({
+      paymentMethod: PaymentMethod.transfer,
+      totalMinor: 42_000n,
+    });
+    const cancelled = {
+      ...row,
+      status: BookingStatus.cancelled,
+      updatedAt: new Date('2026-11-29T12:00:00.000Z'),
+    };
+    const { service, prisma, notifications } = cancellableContext(row);
+    const tx = installCancelTransaction(prisma, cancelled);
+
+    const result = await service.cancelMine(USER_ID, BOOKING_ID);
+
+    // Same booking, now cancelled, with its money fields untouched.
+    expect(result).toEqual(
+      expect.objectContaining({
+        id: BOOKING_ID,
+        publicCode: row.publicCode,
+        playerId: USER_ID,
+        status: BookingStatus.cancelled,
+        paymentMethod: PaymentMethod.transfer,
+        totalMinor: '42000',
+        currency: 'COP',
+      }),
+    );
+
+    // The only write is a status-only UPDATE scoped to the caller and a live
+    // status: price and payment method are never sent, so they cannot change.
+    expect(tx.booking.updateMany).toHaveBeenCalledTimes(1);
+    const update = tx.booking.updateMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    };
+    expect(update.where).toEqual({
+      id: BOOKING_ID,
+      playerId: USER_ID,
+      status: {
+        in: [BookingStatus.pending_payment, BookingStatus.confirmed],
+      },
+    });
+    expect(update.data).toEqual({ status: BookingStatus.cancelled });
+
+    // The row survives: the transaction reads the same row back after the
+    // UPDATE (no DELETE) and the response keeps its identity.
+    expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID },
+      select: expect.any(Object),
+    });
+    expect(SLOT_HOLDING_STATUSES).not.toContain(result.status);
+
+    // The cancellation notice is requested once for the cancelled booking.
+    expect(notifications.notifyCancelled).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
+
+  it('answers a generic 404 for a foreign booking even when Cerbos allows the action', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(
+      bookingRow({ playerId: OTHER_USER_ID, createdByUserId: OTHER_USER_ID }),
+    );
+    permissions.resolve.mockResolvedValue(platformPrincipal);
+    authorization.can.mockResolvedValue(true);
+
+    const error = await expectAppError(
+      service.cancelMine(USER_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+
+    // Exactly the missing-booking response: ownership is never disclosed.
+    expect((error.getResponse() as { message: string }).message).toBe(
+      'La reserva no existe.',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 CANCELLATION_WINDOW_CLOSED once the slot already started', async () => {
+    const startsAt = new Date(Date.now() - 60_000);
+    const { service, prisma, notifications } = cancellableContext(
+      bookingRow({
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+      }),
+    );
+
+    await expectAppError(
+      service.cancelMine(USER_ID, BOOKING_ID),
+      409,
+      'CANCELLATION_WINDOW_CLOSED',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    BookingStatus.cancelled,
+    BookingStatus.expired,
+    BookingStatus.completed,
+    BookingStatus.no_show,
+    BookingStatus.checked_in,
+  ])('answers 409 INVALID_STATE for a booking in %s', async (status) => {
+    const { service, prisma, notifications } = cancellableContext(
+      bookingRow({ status }),
+    );
+
+    await expectAppError(
+      service.cancelMine(USER_ID, BOOKING_ID),
+      409,
+      'INVALID_STATE',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 BOOKING_EXPIRED for a pending hold past expiresAt', async () => {
+    const { service, prisma, notifications } = cancellableContext(
+      bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() - 1_000),
+      }),
+    );
+
+    await expectAppError(
+      service.cancelMine(USER_ID, BOOKING_ID),
+      409,
+      'BOOKING_EXPIRED',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 INVALID_STATE when the row changed between the read and the UPDATE', async () => {
+    const { service, prisma, notifications } = cancellableContext();
+    const tx = installCancelTransaction(prisma, bookingRow(), 0);
+
+    await expectAppError(
+      service.cancelMine(USER_ID, BOOKING_ID),
+      409,
+      'INVALID_STATE',
+    );
+
+    // The optimistic guard matched no row, so the read-back never runs.
+    expect(tx.booking.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.booking.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(notifications.notifyCancelled).not.toHaveBeenCalled();
   });
 });
