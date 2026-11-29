@@ -148,6 +148,18 @@ export const PERMISSION_CATALOG = [
   },
   {
     /**
+     * Denegar una reserva desde el aviso interno. Es una transición de estado
+     * privilegiada y sensible; no se concede a `own`. El jugador cancela con
+     * `booking:cancel` por `/me/bookings/:id/cancel`.
+     */
+    code: 'booking:deny',
+    resource: 'booking',
+    action: 'deny',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    /**
      * Aprobar una reserva desde el aviso operativo. Es una transición de
      * estado privilegiada: no se concede a `own` ni reemplaza a
      * `booking:manage` en `PATCH .../status`.
@@ -228,6 +240,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:create',
   'booking:cancel',
   'booking:confirm',
+  'booking:deny',
   'booking:manage',
   'report:read',
   'day:close',
@@ -242,6 +255,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'booking:create',
   'booking:cancel',
   'booking:confirm',
+  'booking:deny',
   'booking:manage',
   'report:read',
   'day:close',

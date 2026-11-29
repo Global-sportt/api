@@ -192,12 +192,12 @@ export class EstablishmentBookingsController {
   }
 
   @Post(':bookingId/deny')
-  @Authorize('booking', 'cancel')
+  @Authorize('booking', 'deny')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Denegar una reserva desde el aviso (tenant)',
     description:
-      'Cancela una reserva pendiente o confirmada con el grafo de estados existente. Exige booking:cancel; PATCH .../status sigue exigiendo booking:manage.',
+      'Cancela una reserva pendiente o confirmada con el grafo de estados existente. Exige booking:deny, separado de booking:cancel del jugador; PATCH .../status sigue exigiendo booking:manage.',
   })
   @ApiOkResponse({ description: 'Reserva cancelada' })
   deny(
