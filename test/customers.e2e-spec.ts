@@ -34,6 +34,13 @@ jest.setTimeout(90_000);
  * only be right if the `establishmentId` filter holds. A player's booking in
  * the other establishment uses a later date on purpose, so a leaked row would
  * also change `lastBookingAt`.
+ *
+ * A third establishment holds the ranking fixtures: a leader with 3 bookings,
+ * a runner-up with 2 (and a later last booking, so a bug sorting by date
+ * first would flip them), and three players tied at 1 booking. The latest of
+ * the tied bookings belongs to the player with the largest UUID, so
+ * `lastBookingAt` desc must win over `playerId` asc; the other two share the
+ * same date and are ordered by id asc.
  */
 
 const ORIGIN = 'http://localhost:5173';
@@ -58,7 +65,7 @@ const scopePdp: AuthorizationService = {
   },
 };
 
-type PrincipalName = 'player' | 'staffE1' | 'ownerE1' | 'ownerE2';
+type PrincipalName = 'player' | 'staffE1' | 'ownerE1' | 'ownerE2' | 'ownerE3';
 
 interface FixtureUser {
   id: string;
@@ -67,6 +74,7 @@ interface FixtureUser {
 }
 
 interface CustomerBody {
+  rank: number;
   id: string;
   displayName: string | null;
   email: string;
@@ -78,8 +86,12 @@ let app: INestApplication;
 let prisma: PrismaService;
 let e1: string;
 let e2: string;
+let e3: string;
 let spaceE1: string;
 let spaceE2: string;
+let spaceE3: string;
+let spaceE3b: string;
+let rankingOrder: string[];
 
 const users: Partial<Record<PrincipalName, FixtureUser>> = {};
 const playerIds: Record<'a' | 'b' | 'c', string> = { a: '', b: '', c: '' };
@@ -254,6 +266,16 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       },
       select: { id: true },
     });
+    const e3Row = await prisma.establishment.create({
+      data: {
+        name: `Clientes Ranking ${suffix}`,
+        slug: `clientes-ranking-${suffix}`,
+        timezone: TIMEZONE,
+        currency: 'COP',
+        status: EstablishmentStatus.active,
+      },
+      select: { id: true },
+    });
     const e2Row = await prisma.establishment.create({
       data: {
         name: `Clientes Sur ${suffix}`,
@@ -266,10 +288,12 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     });
     e1 = e1Row.id;
     e2 = e2Row.id;
+    e3 = e3Row.id;
 
     await prisma.$transaction(async (tx) => {
       await provisionEstablishmentGroups(tx, e1);
       await provisionEstablishmentGroups(tx, e2);
+      await provisionEstablishmentGroups(tx, e3);
     });
 
     users.ownerE1 = await createUser('owner1', playerGroup.id);
@@ -282,6 +306,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     await addMembership(users.ownerE1.id, e1, 'owner');
     await addMembership(users.staffE1.id, e1, 'staff');
     await addMembership(users.ownerE2.id, e2, 'owner');
+    users.ownerE3 = await createUser('owner3', playerGroup.id);
+    await addMembership(users.ownerE3.id, e3, 'owner');
 
     playerIds.a = users.player.id;
     const playerB = await createUser('player2', playerGroup.id, {
@@ -293,6 +319,11 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
 
     spaceE1 = await createSpace(e1, 'clientes-norte', 'Cancha Norte');
     spaceE2 = await createSpace(e2, 'clientes-sur', 'Cancha Sur');
+    spaceE3 = await createSpace(e3, 'clientes-ranking', 'Cancha Ranking');
+    // The two tied players share the exact same last booking instant; they
+    // need different spaces because `bookings_no_overlap` forbids two
+    // overlapping bookings on the same space.
+    spaceE3b = await createSpace(e3, 'clientes-ranking-b', 'Cancha Ranking B');
 
     const fixtures: Array<{
       establishmentId: string;
@@ -372,12 +403,96 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
         publicCode: `CUST-${suffix}-${index}`,
       });
     }
+
+    // Ranking fixtures in E3. The leader has 3 bookings but an older last
+    // booking than the runner-up (2), so ordering by date before count would
+    // be visible. The tied trio is assigned dates from their ids: the largest
+    // id gets the newest booking, which id asc alone would put last.
+    const rankLead = await createUser('rank1', playerGroup.id, {
+      displayName: 'Líder Ranking',
+    });
+    const rankSecond = await createUser('rank2', playerGroup.id, {
+      displayName: 'Segundo Ranking',
+    });
+    const tied: FixtureUser[] = [];
+    for (const label of ['rank3', 'rank4', 'rank5']) {
+      tied.push(await createUser(label, playerGroup.id));
+    }
+    const tiedIds = tied.map((user) => user.id).sort();
+    const tieLatestId = tiedIds[2];
+    const tieEarliestIds = tiedIds.slice(0, 2);
+
+    rankingOrder = [
+      rankLead.id,
+      rankSecond.id,
+      tieLatestId,
+      ...tieEarliestIds,
+    ];
+
+    const rankingFixtures: Array<{
+      playerId: string;
+      spaceId: string;
+      startsAt: Date;
+    }> = [
+      {
+        playerId: rankLead.id,
+        spaceId: spaceE3,
+        startsAt: at('2026-10-01', 9),
+      },
+      {
+        playerId: rankLead.id,
+        spaceId: spaceE3,
+        startsAt: at('2026-10-02', 9),
+      },
+      {
+        playerId: rankLead.id,
+        spaceId: spaceE3,
+        startsAt: at('2026-10-03', 9),
+      },
+      {
+        playerId: rankSecond.id,
+        spaceId: spaceE3,
+        startsAt: at('2026-10-05', 9),
+      },
+      {
+        playerId: rankSecond.id,
+        spaceId: spaceE3,
+        startsAt: at('2026-10-06', 9),
+      },
+      {
+        playerId: tieLatestId,
+        spaceId: spaceE3,
+        startsAt: at('2026-11-05', 10),
+      },
+      {
+        playerId: tieEarliestIds[0],
+        spaceId: spaceE3,
+        startsAt: at('2026-10-20', 10),
+      },
+      {
+        playerId: tieEarliestIds[1],
+        spaceId: spaceE3b,
+        startsAt: at('2026-10-20', 10),
+      },
+    ];
+
+    for (const fixture of rankingFixtures) {
+      index += 1;
+      await createBooking({
+        establishmentId: e3,
+        spaceId: fixture.spaceId,
+        playerId: fixture.playerId,
+        startsAt: fixture.startsAt,
+        status: BookingStatus.confirmed,
+        publicCode: `CUST-${suffix}-R${index}`,
+      });
+    }
   });
 
   afterAll(async () => {
     if (prisma) {
       await prisma.establishment.deleteMany({
-        where: { id: { in: [e1, e2].filter(Boolean) } },
+        where: { id: { in: [e1, e2, e3].filter(Boolean) } },
       });
       await prisma.user.deleteMany({
         where: {
@@ -388,6 +503,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
                 .filter((id): id is string => typeof id === 'string'),
               playerIds.b,
               playerIds.c,
+              ...(rankingOrder ?? []),
             ].filter(Boolean),
           },
         },
@@ -413,12 +529,13 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     });
   });
 
-  it('devuelve los clientes de la sede con cantidad y última reserva', async () => {
+  it('devuelve los clientes de la sede con cantidad, última reserva y rank', async () => {
     const response = await getCustomers('ownerE1', e1).expect(200);
     const body = response.body as CustomerBody[];
 
-    expect(byId(body)).toEqual([
+    expect(body).toEqual([
       {
+        rank: 1,
         id: playerIds.a,
         displayName: 'Jugador Fiel',
         email: users.player!.email,
@@ -426,6 +543,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
         lastBookingAt: at('2026-10-12', 9).toISOString(),
       },
       {
+        rank: 2,
         id: playerIds.b,
         displayName: 'Cliente Dos',
         email: expect.any(String),
@@ -433,40 +551,69 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
         lastBookingAt: at('2026-09-15', 18).toISOString(),
       },
     ]);
-
-    // Stable order by player id, independent of the lookup order.
-    expect(body.map((customer) => customer.id)).toEqual(
-      [...body.map((customer) => customer.id)].sort(),
-    );
     expect(body.map((customer) => customer.id)).not.toContain(playerIds.c);
   });
 
-  it('aísla el agregado: E2 cuenta solo sus reservas y no filtra clientes de E1', async () => {
+  it('aísla el agregado: E2 cuenta solo sus reservas y desempata por última reserva', async () => {
     const response = await getCustomers('ownerE2', e2).expect(200);
-    const body = byId(response.body as CustomerBody[]);
+    const body = response.body as CustomerBody[];
+
+    // B leads with 2 bookings. A and C tie at 1 and A wins the tie-break
+    // because its last booking (Nov 20) is more recent than C's (Oct 30).
+    expect(body).toEqual([
+      {
+        rank: 1,
+        id: playerIds.b,
+        displayName: 'Cliente Dos',
+        email: expect.any(String),
+        bookingsCount: 2,
+        lastBookingAt: at('2026-11-02', 20).toISOString(),
+      },
+      {
+        rank: 2,
+        id: playerIds.a,
+        displayName: 'Jugador Fiel',
+        email: users.player!.email,
+        bookingsCount: 1,
+        lastBookingAt: at('2026-11-20', 8).toISOString(),
+      },
+      {
+        rank: 3,
+        id: playerIds.c,
+        displayName: null,
+        email: expect.any(String),
+        bookingsCount: 1,
+        lastBookingAt: at('2026-10-30', 16).toISOString(),
+      },
+    ]);
+  });
+
+  it('ordena por cantidad desc, desempata por última reserva y por id, y numera 1..n', async () => {
+    const response = await getCustomers('ownerE3', e3).expect(200);
+    const body = response.body as CustomerBody[];
+
+    expect(body.map((customer) => customer.id)).toEqual(rankingOrder);
+    expect(body.map((customer) => customer.rank)).toEqual([1, 2, 3, 4, 5]);
+    expect(body.map((customer) => customer.bookingsCount)).toEqual([
+      3, 2, 1, 1, 1,
+    ]);
+    expect(body.map((customer) => customer.lastBookingAt)).toEqual([
+      at('2026-10-03', 9).toISOString(),
+      at('2026-10-06', 9).toISOString(),
+      at('2026-11-05', 10).toISOString(),
+      at('2026-10-20', 10).toISOString(),
+      at('2026-10-20', 10).toISOString(),
+    ]);
+  });
+
+  it('limit devuelve el top-N del ranking y conserva los ranks 1..n', async () => {
+    const response = await getCustomers('ownerE3', e3, '?limit=2').expect(200);
+    const body = response.body as CustomerBody[];
 
     expect(body.map((customer) => customer.id)).toEqual(
-      [playerIds.a, playerIds.b, playerIds.c].sort(),
+      rankingOrder.slice(0, 2),
     );
-    expect(body).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          id: playerIds.a,
-          bookingsCount: 1,
-          lastBookingAt: at('2026-11-20', 8).toISOString(),
-        }),
-        expect.objectContaining({
-          id: playerIds.b,
-          bookingsCount: 2,
-          lastBookingAt: at('2026-11-02', 20).toISOString(),
-        }),
-        expect.objectContaining({
-          id: playerIds.c,
-          bookingsCount: 1,
-          lastBookingAt: at('2026-10-30', 16).toISOString(),
-        }),
-      ]),
-    );
+    expect(body.map((customer) => customer.rank)).toEqual([1, 2]);
   });
 
   it('permite al staff de la sede y devuelve el mismo listado que al dueño', async () => {
@@ -495,7 +642,12 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
   it('aplica el tope de paginación y valida limit', async () => {
     const limited = await getCustomers('ownerE1', e1, '?limit=1').expect(200);
     expect(limited.body).toHaveLength(1);
-    expect(limited.body[0].id).toBe([playerIds.a, playerIds.b].sort()[0]);
+    // The page keeps the top of the ranking, not the first id.
+    expect(limited.body[0]).toMatchObject({
+      rank: 1,
+      id: playerIds.a,
+      bookingsCount: 3,
+    });
 
     expectProblem(
       await getCustomers('ownerE1', e1, '?limit=0'),
