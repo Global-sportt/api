@@ -1,3 +1,4 @@
+import { BookingStatus } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import {
   CUSTOMERS_DEFAULT_LIMIT,
@@ -110,7 +111,10 @@ describe('CustomersService — ranking de clientes por reservas', () => {
     // limit keeps the top of the ranking and not an arbitrary page.
     expect(prisma.booking.groupBy).toHaveBeenCalledWith({
       by: ['playerId'],
-      where: { establishmentId: ESTABLISHMENT_ID },
+      where: {
+        establishmentId: ESTABLISHMENT_ID,
+        status: { not: BookingStatus.cancelled },
+      },
       _count: { _all: true },
       _max: { startsAt: true },
       orderBy: [
@@ -137,7 +141,10 @@ describe('CustomersService — ranking de clientes por reservas', () => {
 
     expect(prisma.booking.groupBy).toHaveBeenCalledWith({
       by: ['playerId'],
-      where: { establishmentId: ESTABLISHMENT_ID },
+      where: {
+        establishmentId: ESTABLISHMENT_ID,
+        status: { not: BookingStatus.cancelled },
+      },
       _count: { _all: true },
       _max: { startsAt: true },
       orderBy: [
@@ -213,5 +220,51 @@ describe('CustomersService — ranking de clientes por reservas', () => {
         lastBookingAt: new Date('2026-11-01T15:00:00.000Z').toISOString(),
       },
     ]);
+  });
+
+  it('excluye las canceladas del conteo, de la última reserva y del ranking', async () => {
+    const { service, prisma } = buildService();
+    const lastA = new Date('2026-10-12T14:00:00.000Z');
+    const lastB = new Date('2026-10-20T23:00:00.000Z');
+
+    // USER_A has 3 bookings, but one of them is cancelled on Oct 25 (the most
+    // recent date). The aggregate only sees 2 and its MAX(starts_at) is the
+    // Oct 12 booking: the cancelled row must inflate neither the count nor the
+    // last-booking tie-break. USER_B also has 2 and a later last booking, so
+    // USER_B takes rank 1 and USER_A drops to rank 2.
+    // The aggregate already returns the ranking order: B first, A second.
+    prisma.booking.groupBy.mockResolvedValue([
+      group(USER_B, 2, lastB),
+      group(USER_A, 2, lastA),
+    ]);
+    prisma.user.findMany.mockResolvedValue([
+      user(USER_A, 'ana@example.test', 'Ana Cliente'),
+      user(USER_B, 'bruno@example.test', 'Bruno Cliente'),
+    ]);
+
+    const customers = await service.listForEstablishment(
+      ESTABLISHMENT_ID,
+      {},
+    );
+
+    expect(
+      customers.map((customer) => [
+        customer.id,
+        customer.rank,
+        customer.bookingsCount,
+        customer.lastBookingAt,
+      ]),
+    ).toEqual([
+      [USER_B, 1, 2, lastB.toISOString()],
+      [USER_A, 2, 2, lastA.toISOString()],
+    ]);
+    expect(prisma.booking.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          establishmentId: ESTABLISHMENT_ID,
+          status: { not: BookingStatus.cancelled },
+        },
+      }),
+    );
   });
 });

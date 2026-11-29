@@ -35,6 +35,12 @@ jest.setTimeout(90_000);
  * the other establishment uses a later date on purpose, so a leaked row would
  * also change `lastBookingAt`.
  *
+ * Player A has three bookings in E1, one of them cancelled on the most recent
+ * date. A correct response counts 2 for A and uses Oct 12 as `lastBookingAt`,
+ * which drops A behind B (2 bookings, last on Oct 20); counting the cancelled
+ * row would give A 3 bookings and timestamping it would win A the tie-break,
+ * so either bug flips the expected order.
+ *
  * A third establishment holds the ranking fixtures: a leader with 3 bookings,
  * a runner-up with 2 (and a later last booking, so a bug sorting by date
  * first would flip them), and three players tied at 1 booking. The latest of
@@ -332,14 +338,14 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       startsAt: Date;
       status: BookingStatus;
     }> = [
-      // Player A: three bookings in E1 (one cancelled, the count still includes
-      // it until the "exclude cancelled" task lands) and a later one in E2 that
-      // must never leak into the E1 response.
+      // Player A: three bookings in E1, one of them cancelled on the most
+      // recent date (CU-17tj301jmkk). The cancelled row must not count nor set
+      // lastBookingAt; a later booking in E2 must never leak into E1 either.
       {
         establishmentId: e1,
         spaceId: spaceE1,
         playerId: playerIds.a,
-        startsAt: at('2026-10-01', 10),
+        startsAt: at('2026-10-25', 10),
         status: BookingStatus.cancelled,
       },
       {
@@ -363,13 +369,21 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
         startsAt: at('2026-11-20', 8),
         status: BookingStatus.confirmed,
       },
-      // Player B: one booking in E1 and two later ones in E2.
+      // Player B: two bookings in E1 (the latest, Oct 20, outranks A once A's
+      // cancelled row is excluded) and two later ones in E2.
       {
         establishmentId: e1,
         spaceId: spaceE1,
         playerId: playerIds.b,
         startsAt: at('2026-09-15', 18),
         status: BookingStatus.no_show,
+      },
+      {
+        establishmentId: e1,
+        spaceId: spaceE1,
+        playerId: playerIds.b,
+        startsAt: at('2026-10-20', 18),
+        status: BookingStatus.confirmed,
       },
       {
         establishmentId: e2,
@@ -533,22 +547,26 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     const response = await getCustomers('ownerE1', e1).expect(200);
     const body = response.body as CustomerBody[];
 
+    // A has 3 bookings in E1 but one is cancelled: it counts 2 and drops to
+    // rank 2 behind B, whose last booking (Oct 20) is more recent than A's
+    // last non-cancelled one (Oct 12). Counting or timestamping the cancelled
+    // Oct 25 row would leave A at rank 1 with 3 bookings.
     expect(body).toEqual([
       {
         rank: 1,
-        id: playerIds.a,
-        displayName: 'Jugador Fiel',
-        email: users.player!.email,
-        bookingsCount: 3,
-        lastBookingAt: at('2026-10-12', 9).toISOString(),
-      },
-      {
-        rank: 2,
         id: playerIds.b,
         displayName: 'Cliente Dos',
         email: expect.any(String),
-        bookingsCount: 1,
-        lastBookingAt: at('2026-09-15', 18).toISOString(),
+        bookingsCount: 2,
+        lastBookingAt: at('2026-10-20', 18).toISOString(),
+      },
+      {
+        rank: 2,
+        id: playerIds.a,
+        displayName: 'Jugador Fiel',
+        email: users.player!.email,
+        bookingsCount: 2,
+        lastBookingAt: at('2026-10-12', 9).toISOString(),
       },
     ]);
     expect(body.map((customer) => customer.id)).not.toContain(playerIds.c);
@@ -645,8 +663,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     // The page keeps the top of the ranking, not the first id.
     expect(limited.body[0]).toMatchObject({
       rank: 1,
-      id: playerIds.a,
-      bookingsCount: 3,
+      id: playerIds.b,
+      bookingsCount: 2,
     });
 
     expectProblem(
