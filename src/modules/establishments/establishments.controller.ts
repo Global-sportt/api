@@ -44,7 +44,7 @@ import {
   type PublicEstablishment,
 } from './establishments.service';
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('admin/establishments')
 @UseGuards(AuthorizationGuard)
@@ -101,7 +101,7 @@ export class AdminEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('me/establishments')
 export class MyEstablishmentsController {
@@ -121,7 +121,7 @@ export class MyEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -162,7 +162,7 @@ export class EstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @Controller('public/establishments')
 export class PublicEstablishmentsController {
   constructor(private readonly establishments: EstablishmentsService) {}
@@ -191,7 +191,7 @@ export class PublicEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/memberships')
 @UseGuards(TenantGuard, AuthorizationGuard)

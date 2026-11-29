@@ -124,7 +124,7 @@ export class MyBookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/bookings')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -198,7 +198,7 @@ export class EstablishmentBookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/agenda')
 @UseGuards(TenantGuard, AuthorizationGuard)

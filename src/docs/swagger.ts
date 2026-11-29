@@ -39,7 +39,11 @@ export function setupSwagger(
       },
       'refresh-cookie',
     )
-    .addTag('auth', 'Registro, login, sesiones, OAuth y contraseñas');
+    .addTag('auth', 'Registro, login, sesiones, OAuth y contraseñas')
+    .addTag(
+      'Portal web',
+      'Operaciones que consume el portal web de gestión: autenticación, establecimientos, membresías, canchas, agenda, reservas de sede, cierre de día, tablero y reglas de precio.',
+    );
 
   const document = SwaggerModule.createDocument(app, builder.build(), {
     operationIdFactory: (controllerKey: string, methodKey: string) =>

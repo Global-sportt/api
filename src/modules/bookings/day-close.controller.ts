@@ -28,7 +28,7 @@ import {
   ListDayClosesQueryDto,
 } from './dto/day-close.dto';
 
-@ApiTags('day-closes')
+@ApiTags('day-closes', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/day-closes')
 @UseGuards(TenantGuard, AuthorizationGuard)

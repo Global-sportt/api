@@ -48,7 +48,7 @@ import {
   UserResponseDto,
 } from './dto/auth-response.dto';
 
-@ApiTags('auth')
+@ApiTags('auth', 'Portal web')
 @Controller('auth')
 export class AuthController {
   constructor(
