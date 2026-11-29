@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { IsString } from 'class-validator';
+import { CreateBookingDto } from '../../modules/bookings/dto/create-booking.dto';
 import { AppError } from '../errors/app-error';
 import { createValidationPipe, flattenValidationErrors } from './validation';
 
@@ -69,6 +70,32 @@ describe('validation helpers', () => {
       expect.arrayContaining([
         expect.objectContaining({ field: 'name' }),
         expect.objectContaining({ field: 'unexpected' }),
+      ]),
+    );
+  });
+});
+
+describe('booking creation DTO', () => {
+  it('rejects a body without paymentMethod as 400 VALIDATION_ERROR', async () => {
+    const pipe = createValidationPipe();
+    const error = await pipe
+      .transform(
+        {
+          spaceId: '44444444-4444-4444-8444-444444444444',
+          startsAt: '2026-12-01T14:00:00.000Z',
+          endsAt: '2026-12-01T15:00:00.000Z',
+        },
+        { type: 'body', metatype: CreateBookingDto },
+      )
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(AppError);
+    const appError = error as AppError;
+    expect(appError.getStatus()).toBe(400);
+    expect(appError.code).toBe('VALIDATION_ERROR');
+    expect(appError.details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'paymentMethod' }),
       ]),
     );
   });

@@ -433,42 +433,42 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
   });
 });
 
+function slotFor(startsAt: Date) {
+  return {
+    startsAt: startsAt.toISOString(),
+    endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+    priceMinor: '25000',
+    currency: 'COP',
+    available: true as const,
+  };
+}
+
+type Slot = ReturnType<typeof slotFor>;
+
+function requestFor(slot: Slot, paymentMethod: PaymentMethod) {
+  return {
+    spaceId: SPACE_ID,
+    paymentMethod,
+    startsAt: slot.startsAt,
+    endsAt: slot.endsAt,
+  };
+}
+
+/** Active space/establishment, no schedule exception and no day close. */
+function openAgenda(prisma: PrismaMock): void {
+  prisma.space.findUnique.mockResolvedValue({
+    id: SPACE_ID,
+    establishmentId: ESTABLISHMENT_ID,
+  });
+  prisma.space.findFirst.mockResolvedValue(
+    bookableSpace(EstablishmentStatus.active),
+  );
+  prisma.scheduleException.findFirst.mockResolvedValue(null);
+  prisma.dayClose.findUnique.mockResolvedValue(null);
+}
+
 describe('CU-17tj301jmm6 — valid own booking creation', () => {
   const IDEMPOTENCY_KEY = 'booking-create-0001';
-
-  function slotFor(startsAt: Date) {
-    return {
-      startsAt: startsAt.toISOString(),
-      endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
-      priceMinor: '25000',
-      currency: 'COP',
-      available: true as const,
-    };
-  }
-
-  type Slot = ReturnType<typeof slotFor>;
-
-  function requestFor(slot: Slot, paymentMethod: PaymentMethod) {
-    return {
-      spaceId: SPACE_ID,
-      paymentMethod,
-      startsAt: slot.startsAt,
-      endsAt: slot.endsAt,
-    };
-  }
-
-  /** Active space/establishment, no schedule exception and no day close. */
-  function openAgenda(prisma: PrismaMock): void {
-    prisma.space.findUnique.mockResolvedValue({
-      id: SPACE_ID,
-      establishmentId: ESTABLISHMENT_ID,
-    });
-    prisma.space.findFirst.mockResolvedValue(
-      bookableSpace(EstablishmentStatus.active),
-    );
-    prisma.scheduleException.findFirst.mockResolvedValue(null);
-    prisma.dayClose.findUnique.mockResolvedValue(null);
-  }
 
   /**
    * The insert goes through `prisma.$transaction(async (tx) => ...)`: this
@@ -646,5 +646,111 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
     );
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('CU-17tj301jmm7 — rejected booking attempts', () => {
+  // `paymentMethod` is required by CreateBookingDto (`@IsEnum`), so a missing
+  // value never reaches the service: the global ValidationPipe answers 400
+  // VALIDATION_ERROR. That DTO boundary is covered in
+  // src/common/validation/validation.spec.ts; the service has no duplicate
+  // check to assert here.
+
+  it('answers 409 SLOT_TAKEN with alternatives when the insert hits the exclusion constraint', async () => {
+    const { service, prisma, slots, notifications } = buildService();
+    const requested = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+    const nextSlot = slotFor(new Date(Date.now() + 3 * 60 * 60_000));
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested, nextSlot]);
+
+    // The generator still emits the slot (availability is a DB decision); the
+    // INSERT loses the race against another booking of the same range.
+    const tx = {
+      $executeRaw: jest.fn().mockRejectedValue({
+        code: 'P2010',
+        meta: { code: '23P01' },
+      }),
+      booking: { findUniqueOrThrow: jest.fn() },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    prisma.booking.findMany.mockResolvedValue([
+      {
+        startsAt: new Date(requested.startsAt),
+        endsAt: new Date(requested.endsAt),
+      },
+    ]);
+
+    const error = await expectAppError(
+      service.createForPlayer(USER_ID, requestFor(requested, PaymentMethod.cash)),
+      409,
+      'SLOT_TAKEN',
+    );
+
+    expect(error.details).toEqual({
+      spaceId: SPACE_ID,
+      alternatives: [
+        {
+          startsAt: nextSlot.startsAt,
+          endsAt: nextSlot.endsAt,
+          priceMinor: nextSlot.priceMinor,
+          currency: nextSlot.currency,
+        },
+      ],
+    });
+    expect(prisma.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ spaceId: SPACE_ID }),
+      }),
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.booking.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 SPACE_NOT_FOUND for an inactive space without generating slots', async () => {
+    const { service, prisma, slots } = buildService();
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.space.findFirst.mockResolvedValue({
+      ...bookableSpace(EstablishmentStatus.active),
+      status: SpaceStatus.inactive,
+    });
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, futureRequest()),
+      404,
+      'SPACE_NOT_FOUND',
+    );
+
+    expect(slots.generate).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 ESTABLISHMENT_NOT_FOUND for a suspended establishment on the tenant route', async () => {
+    const { service, prisma, slots, notifications } = buildService();
+    prisma.space.findFirst
+      .mockResolvedValueOnce({
+        id: SPACE_ID,
+        establishmentId: ESTABLISHMENT_ID,
+      })
+      .mockResolvedValueOnce(bookableSpace(EstablishmentStatus.suspended));
+    prisma.user.findUnique.mockResolvedValue({ status: UserStatus.active });
+
+    await expectAppError(
+      service.createForTenant(USER_ID, ESTABLISHMENT_ID, {
+        ...futureRequest(),
+        playerId: OTHER_USER_ID,
+      }),
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+    );
+
+    expect(slots.generate).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
   });
 });
