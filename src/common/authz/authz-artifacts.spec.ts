@@ -40,8 +40,8 @@ describe('artefactos de autorización generados', () => {
   });
 
   it('hay una regla por permiso y las ramas coinciden con allowedScopes', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(22);
-    expect(policies).toHaveLength(8);
+    expect(PERMISSION_CATALOG).toHaveLength(24);
+    expect(policies).toHaveLength(9);
 
     for (const permission of PERMISSION_CATALOG) {
       const policy = byResource.get(permission.resource);
