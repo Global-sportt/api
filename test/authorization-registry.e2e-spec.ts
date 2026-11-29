@@ -5,6 +5,7 @@ import {
   RoutePolicyRegistry,
   type RegisteredRoute,
 } from '../src/common/authz/route-policy.registry';
+import { BOOKING_ROUTE_PERMISSIONS } from '../src/modules/bookings/booking-transition-permissions';
 
 jest.setTimeout(60_000);
 
@@ -56,7 +57,7 @@ describe('Authorization route registry (e2e)', () => {
       byRoute,
       'POST /establishments/:establishmentId/bookings/:bookingId/deny',
       'authorize',
-      'booking:cancel',
+      'booking:deny',
     );
     expectRoute(
       byRoute,
@@ -124,6 +125,19 @@ describe('Authorization route registry (e2e)', () => {
       'public',
     );
     expectRoute(byRoute, 'GET /health/ready', 'public');
+  });
+
+  it('las rutas de transición de reserva exigen el permiso de la tabla única', () => {
+    const byRoute = new Map(
+      app
+        .get(RoutePolicyRegistry)
+        .inventory()
+        .map((route) => [`${route.httpMethod} ${route.path}`, route]),
+    );
+
+    for (const entry of BOOKING_ROUTE_PERMISSIONS) {
+      expectRoute(byRoute, entry.route, 'authorize', entry.permission);
+    }
   });
 });
 

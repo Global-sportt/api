@@ -27,6 +27,7 @@ principals:
         booking:create: "establishment"
         booking:cancel: "establishment"
         booking:confirm: "establishment"
+        booking:deny: "establishment"
         booking:manage: "establishment"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -47,6 +48,7 @@ principals:
         booking:create: "platform"
         booking:cancel: "platform"
         booking:confirm: "platform"
+        booking:deny: "platform"
         booking:manage: "platform"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -55,6 +57,26 @@ principals:
     id: "anonymous"
     roles: ["anonymous"]
     attr: {}
+  confirm_only:
+    id: "user_confirm_only"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "establishment"
+        booking:confirm: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  manage_only:
+    id: "user_manage_only"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "establishment"
+        booking:manage: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
 resources:
   booking_a_e1:
     id: "booking_a"
@@ -365,3 +387,73 @@ tests:
         resource: "booking_b_e1"
         actions:
           manage: EFFECT_DENY
+  - name: "anonymous cannot manage"
+    input:
+      principals: ["anonymous"]
+      resources: ["booking_a_e1"]
+      actions: ["manage"]
+    expected:
+      - principal: "anonymous"
+        resource: "booking_a_e1"
+        actions:
+          manage: EFFECT_DENY
+  - name: "staff E1 can deny a booking in E1"
+    input:
+      principals: ["staff_e1"]
+      resources: ["booking_a_e1"]
+      actions: ["deny"]
+    expected:
+      - principal: "staff_e1"
+        resource: "booking_a_e1"
+        actions:
+          deny: EFFECT_ALLOW
+  - name: "player with booking:cancel cannot deny through the tenant route"
+    input:
+      principals: ["player_a"]
+      resources: ["booking_a_e1"]
+      actions: ["deny"]
+    expected:
+      - principal: "player_a"
+        resource: "booking_a_e1"
+        actions:
+          deny: EFFECT_DENY
+  - name: "confirm-only cannot deny"
+    input:
+      principals: ["confirm_only"]
+      resources: ["booking_a_e1"]
+      actions: ["deny"]
+    expected:
+      - principal: "confirm_only"
+        resource: "booking_a_e1"
+        actions:
+          deny: EFFECT_DENY
+  - name: "confirm-only can approve"
+    input:
+      principals: ["confirm_only"]
+      resources: ["booking_a_e1"]
+      actions: ["confirm"]
+    expected:
+      - principal: "confirm_only"
+        resource: "booking_a_e1"
+        actions:
+          confirm: EFFECT_ALLOW
+  - name: "manage-only cannot approve through the dedicated route"
+    input:
+      principals: ["manage_only"]
+      resources: ["booking_a_e1"]
+      actions: ["confirm"]
+    expected:
+      - principal: "manage_only"
+        resource: "booking_a_e1"
+        actions:
+          confirm: EFFECT_DENY
+  - name: "manage-only can use the generic status route"
+    input:
+      principals: ["manage_only"]
+      resources: ["booking_a_e1"]
+      actions: ["manage"]
+    expected:
+      - principal: "manage_only"
+        resource: "booking_a_e1"
+        actions:
+          manage: EFFECT_ALLOW
