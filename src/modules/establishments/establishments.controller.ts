@@ -19,6 +19,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
+import { PORTAL_WEB_TAG } from '../../docs/swagger-tags';
 import { AuthenticatedOnly } from '../../common/authz/authenticated-only.decorator';
 import { Authorize } from '../../common/authz/authorize.decorator';
 import { AuthorizationGuard } from '../../common/authz/authorization.guard';
@@ -44,7 +45,7 @@ import {
   type PublicEstablishment,
 } from './establishments.service';
 
-@ApiTags('establishments', 'Portal web')
+@ApiTags('establishments', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('admin/establishments')
 @UseGuards(AuthorizationGuard)
@@ -101,7 +102,7 @@ export class AdminEstablishmentsController {
   }
 }
 
-@ApiTags('establishments', 'Portal web')
+@ApiTags('establishments', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('me/establishments')
 export class MyEstablishmentsController {
@@ -121,7 +122,7 @@ export class MyEstablishmentsController {
   }
 }
 
-@ApiTags('establishments', 'Portal web')
+@ApiTags('establishments', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -162,7 +163,7 @@ export class EstablishmentsController {
   }
 }
 
-@ApiTags('establishments', 'Portal web')
+@ApiTags('establishments', PORTAL_WEB_TAG)
 @Controller('public/establishments')
 export class PublicEstablishmentsController {
   constructor(private readonly establishments: EstablishmentsService) {}
@@ -191,7 +192,7 @@ export class PublicEstablishmentsController {
   }
 }
 
-@ApiTags('establishments', 'Portal web')
+@ApiTags('establishments', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/memberships')
 @UseGuards(TenantGuard, AuthorizationGuard)

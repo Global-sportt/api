@@ -21,6 +21,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { PORTAL_WEB_TAG, MOBILE_APP_TAG } from '../../docs/swagger-tags';
 import { Authorize } from '../../common/authz/authorize.decorator';
 import { AuthorizationGuard } from '../../common/authz/authorization.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -37,7 +38,7 @@ import { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 
-@ApiTags('bookings', 'Portal web', 'App móvil')
+@ApiTags('bookings', PORTAL_WEB_TAG, MOBILE_APP_TAG)
 @ApiBearerAuth()
 @Controller('bookings')
 @UseGuards(AuthorizationGuard)
@@ -74,7 +75,7 @@ export class BookingsController {
   }
 }
 
-@ApiTags('bookings', 'Portal web', 'App móvil')
+@ApiTags('bookings', PORTAL_WEB_TAG, MOBILE_APP_TAG)
 @ApiBearerAuth()
 @Controller('me/bookings')
 @UseGuards(AuthorizationGuard)
@@ -124,7 +125,7 @@ export class MyBookingsController {
   }
 }
 
-@ApiTags('bookings', 'Portal web')
+@ApiTags('bookings', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/bookings')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -198,7 +199,7 @@ export class EstablishmentBookingsController {
   }
 }
 
-@ApiTags('bookings', 'Portal web')
+@ApiTags('bookings', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/agenda')
 @UseGuards(TenantGuard, AuthorizationGuard)

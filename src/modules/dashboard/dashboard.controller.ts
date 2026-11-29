@@ -6,6 +6,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { PORTAL_WEB_TAG } from '../../docs/swagger-tags';
 import { Authorize } from '../../common/authz/authorize.decorator';
 import { AuthorizationGuard } from '../../common/authz/authorization.guard';
 import { DashboardQueryDto } from './dto/dashboard-query.dto';
@@ -17,7 +18,7 @@ import { DashboardService, type PlatformDashboardResponse } from './dashboard.se
  * `platform` scope. An owner/staff member (scope `establishment`) receives 403
  * because the global permission context never includes tenant grants.
  */
-@ApiTags('dashboard', 'Portal web')
+@ApiTags('dashboard', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('admin/dashboard')
 @UseGuards(AuthorizationGuard)

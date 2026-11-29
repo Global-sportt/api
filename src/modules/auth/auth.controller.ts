@@ -18,6 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
+import { PORTAL_WEB_TAG, MOBILE_APP_TAG } from '../../docs/swagger-tags';
 import { AuthenticatedOnly } from '../../common/authz/authenticated-only.decorator';
 import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
@@ -48,7 +49,7 @@ import {
   UserResponseDto,
 } from './dto/auth-response.dto';
 
-@ApiTags('auth', 'Portal web')
+@ApiTags('auth', PORTAL_WEB_TAG)
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -96,7 +97,7 @@ export class AuthController {
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
-  @ApiTags('App móvil')
+  @ApiTags(MOBILE_APP_TAG)
   @ApiOperation({
     summary: 'Iniciar sesión con correo y contraseña',
     description:
@@ -126,7 +127,7 @@ export class AuthController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(200)
   @ApiCookieAuth('refresh-cookie')
-  @ApiTags('App móvil')
+  @ApiTags(MOBILE_APP_TAG)
   @ApiOperation({
     summary: 'Rotar la sesión y obtener un access token nuevo',
     description:
@@ -164,7 +165,7 @@ export class AuthController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(204)
   @ApiCookieAuth('refresh-cookie')
-  @ApiTags('App móvil')
+  @ApiTags(MOBILE_APP_TAG)
   @ApiOperation({ summary: 'Cerrar la sesión actual' })
   async logout(
     @Body() dto: LogoutDto = {},
@@ -203,7 +204,7 @@ export class AuthController {
   @AuthenticatedOnly()
   @Get('me')
   @ApiBearerAuth('access-token')
-  @ApiTags('App móvil')
+  @ApiTags(MOBILE_APP_TAG)
   @ApiOperation({ summary: 'Perfil de la sesión actual' })
   @ApiOkResponse({ type: UserResponseDto })
   async me(

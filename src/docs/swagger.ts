@@ -2,21 +2,27 @@ import type { INestApplication } from '@nestjs/common';
 import {
   DocumentBuilder,
   SwaggerModule,
+  type OpenAPIObject,
 } from '@nestjs/swagger';
 import { AppConfigService } from '../config/app-config.service';
 import { CSRF_COOKIE, REFRESH_COOKIE } from '../modules/auth/auth.constants';
+import { SWAGGER_TAGS } from './swagger-tags';
 
-export function setupSwagger(
-  app: INestApplication,
-  config: AppConfigService,
-): void {
+/**
+ * Document metadata shared by the running app and the contract test. The
+ * client sections are declared first so Swagger UI lists `Portal web` before
+ * `App móvil`; module tags stay as a secondary index.
+ */
+export function buildSwaggerConfig(
+  apiPublicUrl: string,
+): Omit<OpenAPIObject, 'paths'> {
   const builder = new DocumentBuilder()
     .setTitle('API de reservas deportivas')
     .setDescription(
       'Autenticación con correo/contraseña y Google OAuth. Access token corto + refresh rotatorio.',
     )
     .setVersion('1.0.0')
-    .addServer(config.env.API_PUBLIC_URL)
+    .addServer(apiPublicUrl)
     .addBearerAuth(
       {
         type: 'http',
@@ -38,21 +44,27 @@ export function setupSwagger(
           '.',
       },
       'refresh-cookie',
-    )
-    .addTag('auth', 'Registro, login, sesiones, OAuth y contraseñas')
-    .addTag(
-      'Portal web',
-      'Operaciones que consume el portal web de gestión: autenticación, establecimientos, membresías, canchas, agenda, reservas de sede, cierre de día, tablero y reglas de precio.',
-    )
-    .addTag(
-      'App móvil',
-      'Operaciones que consume la app móvil: autenticación, reservas propias, disponibilidad pública y notificaciones push.',
     );
 
-  const document = SwaggerModule.createDocument(app, builder.build(), {
-    operationIdFactory: (controllerKey: string, methodKey: string) =>
-      `${controllerKey}_${methodKey}`,
-  });
+  for (const tag of SWAGGER_TAGS) {
+    builder.addTag(tag.name, tag.description);
+  }
+
+  return builder.build();
+}
+
+export function setupSwagger(
+  app: INestApplication,
+  config: AppConfigService,
+): void {
+  const document = SwaggerModule.createDocument(
+    app,
+    buildSwaggerConfig(config.env.API_PUBLIC_URL),
+    {
+      operationIdFactory: (controllerKey: string, methodKey: string) =>
+        `${controllerKey}_${methodKey}`,
+    },
+  );
 
   const docsPath = `${config.env.API_PREFIX}/docs`;
   SwaggerModule.setup(docsPath, app, document, {
@@ -60,7 +72,6 @@ export function setupSwagger(
     swaggerOptions: {
       persistAuthorization: true,
       displayRequestDuration: true,
-      tagsSorter: 'alpha',
     },
   });
 }
