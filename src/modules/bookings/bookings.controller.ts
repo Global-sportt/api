@@ -14,8 +14,10 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -35,6 +37,7 @@ import { AgendaQueryDto } from './dto/agenda-query.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import { TransferInstructionsResponseDto } from './dto/transfer-instructions-response.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 
 @ApiTags('bookings')
@@ -105,6 +108,31 @@ export class MyBookingsController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return this.bookings.getMine(user.userId, id);
+  }
+
+  @Get(':id/transfer-instructions')
+  @Authorize('booking', 'read')
+  @ApiOperation({
+    summary: 'Consultar la llave de transferencia de una reserva propia',
+    description:
+      'Solo el jugador dueño, solo si la reserva se paga por transferencia y sigue pendiente de pago. Devuelve la llave congelada al crear la reserva; una llave rotada después no cambia reservas existentes. Cualquier otra reserva responde 404 o 409 sin exponer la llave.',
+  })
+  @ApiOkResponse({
+    description: 'Llave de transferencia vigente al crear la reserva',
+    type: TransferInstructionsResponseDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'La reserva no existe o no pertenece al jugador.',
+  })
+  @ApiConflictResponse({
+    description:
+      'La reserva no es por transferencia, no está pendiente de pago, el hold expiró o no tiene llave asociada.',
+  })
+  getTransferInstructions(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.bookings.getTransferInstructions(user.userId, id);
   }
 
   @Post(':id/cancel')

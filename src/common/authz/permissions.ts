@@ -37,6 +37,18 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    /**
+     * Rotar o limpiar la llave de transferencias. Es sensible porque la llave
+     * habilita el flujo de pago por transferencia y se congela en cada reserva;
+     * no se concede a `staff`.
+     */
+    code: 'establishment:transfer-key',
+    resource: 'establishment',
+    action: 'transfer-key',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'establishment:suspend',
     resource: 'establishment',
     action: 'suspend',
@@ -191,6 +203,13 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  {
+    code: 'user:block',
+    resource: 'user',
+    action: 'block',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];
@@ -226,6 +245,7 @@ export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES
 export const OWNER_GRANT_CODES: PermissionCode[] = [
   'establishment:read',
   'establishment:update',
+  'establishment:transfer-key',
   'membership:read',
   'membership:manage',
   'space:read',
@@ -244,6 +264,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:manage',
   'report:read',
   'day:close',
+  'user:block',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
