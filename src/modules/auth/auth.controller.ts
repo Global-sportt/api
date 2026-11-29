@@ -96,6 +96,7 @@ export class AuthController {
   @Post('login')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
+  @ApiTags('App móvil')
   @ApiOperation({
     summary: 'Iniciar sesión con correo y contraseña',
     description:
@@ -125,6 +126,7 @@ export class AuthController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(200)
   @ApiCookieAuth('refresh-cookie')
+  @ApiTags('App móvil')
   @ApiOperation({
     summary: 'Rotar la sesión y obtener un access token nuevo',
     description:
@@ -162,6 +164,7 @@ export class AuthController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(204)
   @ApiCookieAuth('refresh-cookie')
+  @ApiTags('App móvil')
   @ApiOperation({ summary: 'Cerrar la sesión actual' })
   async logout(
     @Body() dto: LogoutDto = {},
