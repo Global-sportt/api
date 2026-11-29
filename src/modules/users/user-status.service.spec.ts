@@ -91,6 +91,8 @@ describe('UserStatusService', () => {
   let tx: TxMock;
   let prisma: { $transaction: jest.Mock };
   let logger: { raw: { info: jest.Mock } };
+  let authorization: { decide: jest.Mock; can: jest.Mock };
+  let permissions: { resolve: jest.Mock };
   let service: UserStatusService;
 
   beforeEach(() => {
@@ -102,9 +104,23 @@ describe('UserStatusService', () => {
       (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
     );
     logger = { raw: { info: jest.fn() } };
+    authorization = {
+      decide: jest.fn().mockResolvedValue({ allowed: true }),
+      can: jest.fn().mockResolvedValue(true),
+    };
+    permissions = {
+      resolve: jest.fn().mockResolvedValue({
+        userId: ACTOR_ID,
+        permissions: { 'user:block': 'establishment' },
+        establishmentId: ESTABLISHMENT_ID,
+        isPlatformAdmin: false,
+      }),
+    };
     service = new UserStatusService(
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
+      authorization as never,
+      permissions as never,
     );
   });
 
@@ -228,6 +244,17 @@ describe('UserStatusService', () => {
         status: UserStatus.suspended,
       });
       expect(tx.session.updateMany).toHaveBeenCalled();
+      expect(authorization.decide).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: ACTOR_ID }),
+        'user',
+        'block',
+        expect.objectContaining({
+          id: USER_ID,
+          establishmentId: ESTABLISHMENT_ID,
+          targetIsOwner: false,
+          targetIsStaff: true,
+        }),
+      );
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'user.status_changed',
@@ -259,6 +286,25 @@ describe('UserStatusService', () => {
         403,
         'PERMISSION_DENIED',
       );
+      expect(tx.user.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza si el PDP de objeto niega el bloqueo', async () => {
+      tx.membership.findFirst.mockResolvedValue(membership(['staff']));
+      authorization.decide.mockResolvedValue({ allowed: false });
+
+      await expectAppError(
+        service.changeMemberUserStatus(
+          tenant(),
+          ACTOR_ID,
+          ESTABLISHMENT_ID,
+          MEMBERSHIP_ID,
+          UserStatus.suspended,
+        ),
+        403,
+        'PERMISSION_DENIED',
+      );
+
       expect(tx.user.update).not.toHaveBeenCalled();
     });
 
@@ -337,6 +383,7 @@ describe('UserStatusService', () => {
 
     it('el platform-admin puede bloquear un owner desde la ruta de membresía', async () => {
       tx.membership.findFirst.mockResolvedValue(membership(['owner']));
+      tx.membership.count.mockResolvedValue(1);
 
       const result = await service.changeMemberUserStatus(
         tenant(true),
@@ -347,7 +394,15 @@ describe('UserStatusService', () => {
       );
 
       expect(result.status).toBe(UserStatus.suspended);
-      expect(tx.membership.count).not.toHaveBeenCalled();
+      expect(authorization.decide).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: ACTOR_ID }),
+        'user',
+        'block',
+        expect.objectContaining({
+          targetIsOwner: true,
+          targetIsStaff: false,
+        }),
+      );
     });
 
     it('repetir el estado actual es un no-op', async () => {
