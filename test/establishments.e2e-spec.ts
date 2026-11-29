@@ -1520,6 +1520,34 @@ describe('Establishments y membresías (e2e)', () => {
       info.mockRestore();
     });
 
+    it('el owner activa y desactiva notifyOwnerOnBooking en la sede', async () => {
+      const enabled = await patchProfile(own.id, profileOwner.token, {
+        notifyOwnerOnBooking: true,
+      }).expect(200);
+      expect(enabled.body.notifyOwnerOnBooking).toBe(true);
+
+      const fetched = await bearer(
+        request(server()).get(`/api/v1/establishments/${own.id}`),
+        profileOwner.token,
+      ).expect(200);
+      expect(fetched.body.notifyOwnerOnBooking).toBe(true);
+
+      const disabled = await patchProfile(own.id, profileOwner.token, {
+        notifyOwnerOnBooking: false,
+      }).expect(200);
+      expect(disabled.body.notifyOwnerOnBooking).toBe(false);
+
+      const invalid = await patchProfile(own.id, profileOwner.token, {
+        notifyOwnerOnBooking: 'si',
+      }).expect(400);
+      expect(invalid.body.code).toBe('VALIDATION_ERROR');
+
+      const nullValue = await patchProfile(own.id, profileOwner.token, {
+        notifyOwnerOnBooking: null,
+      }).expect(400);
+      expect(nullValue.body.code).toBe('VALIDATION_ERROR');
+    });
+
     it('la consulta pública devuelve el perfil de una sede activa sin autenticación', async () => {
       const response = await request(server())
         .get(`/api/v1/public/establishments/${own.slug}`)

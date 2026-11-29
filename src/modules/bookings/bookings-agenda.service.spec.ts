@@ -23,6 +23,7 @@ import { wallClockToUtc } from '../../common/time/zoned-time';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SlotsService } from '../spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
+import type { BookingNoticesService } from './booking-notices.service';
 import { BookingsService } from './bookings.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -63,6 +64,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
     notifyCreated: jest.fn().mockResolvedValue(undefined),
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
   };
+  const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
 
   return {
     service: new BookingsService(
@@ -72,6 +74,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       authorization as unknown as AuthorizationService,
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
+      notices as unknown as BookingNoticesService,
     ),
     prisma,
     permissions,

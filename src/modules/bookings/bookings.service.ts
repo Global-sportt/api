@@ -30,6 +30,7 @@ import {
   normalizeIdempotencyKey,
 } from './booking-idempotency';
 import { BookingNotificationsService } from './booking-notifications.service';
+import { BookingNoticesService } from './booking-notices.service';
 import {
   assertBookingTransition,
   replayErrorForBooking,
@@ -254,6 +255,7 @@ export class BookingsService {
     private readonly authorization: AuthorizationService,
     private readonly logger: AppLogger,
     private readonly notifications: BookingNotificationsService,
+    private readonly bookingNotices: BookingNoticesService,
   ) {}
 
   /**
@@ -324,6 +326,10 @@ export class BookingsService {
     // Only a real insert triggers the email; idempotent replays stay silent.
     if (!result.replay) {
       void this.notifications.notifyCreated(result.booking.id);
+      // Internal establishment notice, after the booking transaction has
+      // committed. The service never throws, so it cannot turn a persisted
+      // booking into an error response.
+      await this.bookingNotices.createForBooking(result.booking.id);
     }
 
     return result;
@@ -402,6 +408,10 @@ export class BookingsService {
     // Only a real insert triggers the email; idempotent replays stay silent.
     if (!result.replay) {
       void this.notifications.notifyCreated(result.booking.id);
+      // Internal establishment notice, after the booking transaction has
+      // committed. The service never throws, so it cannot turn a persisted
+      // booking into an error response.
+      await this.bookingNotices.createForBooking(result.booking.id);
     }
 
     return result;

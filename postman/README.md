@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 92 solicitudes en 6 carpetas: Health, Auth, Establishments & Memberships, Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 98 solicitudes en 6 carpetas: Health, Auth, Establishments & Memberships, Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,9 +71,11 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos, 242 aserciones**. Newman puede reportar 93
-solicitudes aunque la colección tenga 92: el pre-request de disponibilidad usa
-`pm.sendRequest` y Newman lo contabiliza aparte.
+Resultado esperado: **0 fallos**. La corrida previa registró 242 aserciones; las
+solicitudes de avisos y de transferencias agregan las suyas, así que el total
+aumenta y no se fija aquí. Newman puede reportar 99 solicitudes aunque la
+colección tenga 98: el pre-request de disponibilidad usa `pm.sendRequest` y
+Newman lo contabiliza aparte.
 
 Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 (10/minuto) puede devolver `429`. Esperar ~60 s entre corridas.

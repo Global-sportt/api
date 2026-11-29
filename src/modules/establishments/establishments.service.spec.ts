@@ -9,6 +9,7 @@ import type { AppLogger } from '../../common/logging/app-logger.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { TenantRequestContext } from '../../common/types/express';
 import { EstablishmentsService } from './establishments.service';
+import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 
 jest.mock('../../common/authz/establishment-groups', () => ({
   provisionEstablishmentGroups: jest.fn(),
@@ -30,6 +31,7 @@ const TRANSFER_KEY = 'llave-transferencia-unitaria';
 const ESTABLISHMENT = {
   id: 'e1',
   name: 'Cancha Norte',
+  notifyOwnerOnBooking: false,
   slug: 'cancha-norte',
   timezone: 'America/Bogota',
   currency: 'COP',
@@ -1003,6 +1005,30 @@ describe('EstablishmentsService', () => {
       expect(serialized).not.toContain(profile.contactEmail);
       expect(serialized).not.toContain(profile.address);
       expect(serialized).not.toContain(profile.rules);
+    });
+
+    it('guarda notifyOwnerOnBooking y lo incluye en la respuesta', async () => {
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        notifyOwnerOnBooking: true,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith({
+        where: { id: ESTABLISHMENT.id },
+        data: { notifyOwnerOnBooking: true },
+        select: expect.objectContaining({ notifyOwnerOnBooking: true }),
+      });
+    });
+
+    it('rechaza notifyOwnerOnBooking nulo', async () => {
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          notifyOwnerOnBooking: null,
+        } as unknown as UpdateEstablishmentDto),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
     });
   });
 

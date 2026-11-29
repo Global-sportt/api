@@ -47,6 +47,13 @@ export class EstablishmentResponseDto {
   })
   transferKey!: string | null;
 
+  @ApiProperty({
+    example: false,
+    description:
+      'Si es true, las reservas también notifican al Dueño. El Administrador (staff) se notifica siempre.',
+  })
+  notifyOwnerOnBooking!: boolean;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }

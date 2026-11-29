@@ -39,6 +39,7 @@ const establishmentSelect = {
   rules: true,
   transferKey: true,
   status: true,
+  notifyOwnerOnBooking: true,
   createdAt: true,
 } satisfies Prisma.EstablishmentSelect;
 
@@ -447,6 +448,19 @@ export class EstablishmentsService {
       }
       data.transferKey = transferKey;
       changedFields.push('transferKey');
+    }
+
+    if (dto.notifyOwnerOnBooking !== undefined) {
+      // `null` passes @IsOptional but cannot be stored in a boolean column:
+      // reject it instead of silently clearing the preference.
+      if (typeof dto.notifyOwnerOnBooking !== 'boolean') {
+        throw validationError(
+          'notifyOwnerOnBooking',
+          'notifyOwnerOnBooking debe ser booleano.',
+        );
+      }
+      data.notifyOwnerOnBooking = dto.notifyOwnerOnBooking;
+      changedFields.push('notifyOwnerOnBooking');
     }
 
     if (changedFields.length === 0) {

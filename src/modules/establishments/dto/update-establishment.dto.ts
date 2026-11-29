@@ -1,5 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsEmail,
   IsOptional,
   IsString,
@@ -120,4 +121,13 @@ export class UpdateEstablishmentDto {
   @IsString()
   @MaxLength(120)
   transferKey?: string | null;
+
+  @ApiPropertyOptional({
+    example: true,
+    description:
+      'Notificar al Dueño cuando se crea una reserva. El Administrador (staff) se notifica siempre.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyOwnerOnBooking?: boolean;
 }

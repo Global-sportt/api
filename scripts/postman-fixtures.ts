@@ -48,6 +48,7 @@ interface FixtureEstablishment {
   slug: string;
   owner: string;
   staff?: string;
+  notifyOwnerOnBooking?: boolean;
 }
 
 interface FixtureSpace {
@@ -68,7 +69,14 @@ const USERS: FixtureUser[] = [
 ];
 
 const ESTABLISHMENTS: FixtureEstablishment[] = [
-  { key: 'e1', name: 'Postman Arena', slug: 'postman-arena', owner: 'owner1', staff: 'staff1' },
+  {
+    key: 'e1',
+    name: 'Postman Arena',
+    slug: 'postman-arena',
+    owner: 'owner1',
+    staff: 'staff1',
+    notifyOwnerOnBooking: true,
+  },
   { key: 'e2', name: 'Postman Arena 2', slug: 'postman-arena-2', owner: 'owner2' },
 ];
 
@@ -161,6 +169,7 @@ async function ensureEstablishments(users: UserMap): Promise<EstablishmentMap> {
           currency: CURRENCY,
           transferKey: TRANSFER_KEY,
           status: EstablishmentStatus.active,
+          notifyOwnerOnBooking: definition.notifyOwnerOnBooking ?? false,
         },
         update: {
           name: definition.name,
@@ -168,6 +177,7 @@ async function ensureEstablishments(users: UserMap): Promise<EstablishmentMap> {
           currency: CURRENCY,
           transferKey: TRANSFER_KEY,
           status: EstablishmentStatus.active,
+          notifyOwnerOnBooking: definition.notifyOwnerOnBooking ?? false,
         },
         select: { id: true, slug: true },
       });
@@ -256,7 +266,13 @@ async function ensureSpaces(establishments: EstablishmentMap): Promise<SpaceMap>
 
     for (let dayOfWeek = 0; dayOfWeek <= 6; dayOfWeek += 1) {
       await prisma.operatingHour.upsert({
-        where: { spaceId_dayOfWeek: { spaceId: space.id, dayOfWeek } },
+        where: {
+          spaceId_dayOfWeek_opensAtMinutes: {
+            spaceId: space.id,
+            dayOfWeek,
+            opensAtMinutes: 8 * 60,
+          },
+        },
         create: {
           spaceId: space.id,
           dayOfWeek,

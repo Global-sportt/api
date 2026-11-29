@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "0bddd969-11dc-4aea-b2fe-6c400f2328c9",
-    "name": "API \u2014 Local",
-    "description": "Colecci\u00f3n local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
+    "name": "API — Local",
+    "description": "Colección local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -2375,6 +2375,65 @@
           "response": []
         },
         {
+          "name": "Enable owner booking notice (owner 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"owner booking notice is enabled\", function () {",
+                  "  pm.expect(body.notifyOwnerOnBooking).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notifyOwnerOnBooking\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Get establishment of another tenant (cross-tenant)",
           "event": [
             {
@@ -4542,6 +4601,106 @@
           "response": []
         },
         {
+          "name": "List booking notices (staff)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"staff notice points to the booking and the court\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\");",
+                  "  const notice = body.find((candidate) => candidate.bookingId === pm.environment.get(\"bookingId\"));",
+                  "  pm.expect(notice).to.not.be.undefined;",
+                  "  pm.expect(notice.recipient.role).to.eql(\"staff\");",
+                  "  pm.expect(notice.space.name).to.be.a(\"string\");",
+                  "  pm.expect(notice.paymentMethod).to.be.oneOf([\"cash\", \"transfer\", \"card\"]);",
+                  "  pm.expect(notice.totalMinor).to.be.a(\"string\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List booking notices (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"owner receives the notice because notifyOwnerOnBooking is enabled\", function () {",
+                  "  const notice = body.find((candidate) => candidate.bookingId === pm.environment.get(\"bookingId\"));",
+                  "  pm.expect(notice).to.not.be.undefined;",
+                  "  pm.expect(notice.recipient.role).to.eql(\"owner\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Tenant list bookings forbidden for player",
           "event": [
             {
@@ -6113,6 +6272,52 @@
                 {
                   "key": "token",
                   "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Booking notices forbidden for non-member player",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"non-member is rejected by the tenant guard\", function () {",
+                  "  pm.expect(body.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
                   "type": "string"
                 }
               ]
