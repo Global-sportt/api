@@ -26,6 +26,7 @@ import { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SlotsService } from '../spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
+import { computeBookingRequestHash } from './booking-idempotency';
 import {
   BOOKING_START_TOLERANCE_MS,
   BookingsService,
@@ -69,6 +70,7 @@ interface PrismaMock {
     findUniqueOrThrow: jest.Mock;
   };
   scheduleException: { findFirst: jest.Mock };
+  dayClose: { findUnique: jest.Mock };
   $transaction: jest.Mock;
 }
 
@@ -93,6 +95,7 @@ function buildService(): ServiceMocks {
       findUniqueOrThrow: jest.fn(),
     },
     scheduleException: { findFirst: jest.fn() },
+    dayClose: { findUnique: jest.fn() },
     $transaction: jest.fn(),
   };
   const slots = { generate: jest.fn() };
@@ -427,5 +430,221 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
       expect(permissions.resolve).not.toHaveBeenCalled();
       expect(authorization.can).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('CU-17tj301jmm6 — valid own booking creation', () => {
+  const IDEMPOTENCY_KEY = 'booking-create-0001';
+
+  function slotFor(startsAt: Date) {
+    return {
+      startsAt: startsAt.toISOString(),
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+      priceMinor: '25000',
+      currency: 'COP',
+      available: true as const,
+    };
+  }
+
+  type Slot = ReturnType<typeof slotFor>;
+
+  function requestFor(slot: Slot, paymentMethod: PaymentMethod) {
+    return {
+      spaceId: SPACE_ID,
+      paymentMethod,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+    };
+  }
+
+  /** Active space/establishment, no schedule exception and no day close. */
+  function openAgenda(prisma: PrismaMock): void {
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.space.findFirst.mockResolvedValue(
+      bookableSpace(EstablishmentStatus.active),
+    );
+    prisma.scheduleException.findFirst.mockResolvedValue(null);
+    prisma.dayClose.findUnique.mockResolvedValue(null);
+  }
+
+  /**
+   * The insert goes through `prisma.$transaction(async (tx) => ...)`: this
+   * double runs the callback with a fake client so the raw INSERT stays
+   * observable without a database.
+   */
+  function installInsertTransaction(
+    prisma: PrismaMock,
+    row: Record<string, unknown>,
+  ): { $executeRaw: jest.Mock; booking: { findUniqueOrThrow: jest.Mock } } {
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  it.each([PaymentMethod.cash, PaymentMethod.transfer, PaymentMethod.card])(
+    'creates a confirmed own booking paid with %s and persists payment_method in the raw INSERT',
+    async (paymentMethod) => {
+      const { service, prisma, slots, notifications } = buildService();
+      const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+      openAgenda(prisma);
+      slots.generate.mockReturnValue([slot]);
+      const tx = installInsertTransaction(
+        prisma,
+        bookingRow({
+          startsAt: new Date(slot.startsAt),
+          endsAt: new Date(slot.endsAt),
+          paymentMethod,
+        }),
+      );
+
+      const result = await service.createForPlayer(
+        USER_ID,
+        requestFor(slot, paymentMethod),
+      );
+
+      // The controller maps `replay: false` to 201 (see sendBookingResult).
+      expect(result.replay).toBe(false);
+      expect(result.booking).toEqual(
+        expect.objectContaining({
+          id: BOOKING_ID,
+          playerId: USER_ID,
+          createdByUserId: USER_ID,
+          status: BookingStatus.confirmed,
+          paymentMethod,
+          totalMinor: '25000',
+          currency: 'COP',
+        }),
+      );
+
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+      const [sql, ...values] = tx.$executeRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        ...unknown[],
+      ];
+      const statement = sql.join('?');
+      expect(statement).toContain('"payment_method"');
+      expect(statement).toContain('CAST(? AS "PaymentMethod")');
+      // The value is a bound parameter, not part of the SQL text.
+      expect(values).toContain(paymentMethod);
+      // player_id and created_by_user_id both point at the caller.
+      expect(values.filter((value) => value === USER_ID)).toHaveLength(2);
+      // The price comes from the generated slot, never from the client.
+      expect(values).toContain(25_000n);
+
+      expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyCreated).toHaveBeenCalledWith(BOOKING_ID);
+    },
+  );
+
+  it('replays the same key and hash with replay=true and no second INSERT', async () => {
+    const { service, prisma, slots, notifications } = buildService();
+    const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([slot]);
+    const inserted = bookingRow({
+      startsAt: new Date(slot.startsAt),
+      endsAt: new Date(slot.endsAt),
+      paymentMethod: PaymentMethod.card,
+      idempotencyKey: IDEMPOTENCY_KEY,
+    });
+    const tx = installInsertTransaction(prisma, inserted);
+
+    const first = await service.createForPlayer(
+      USER_ID,
+      requestFor(slot, PaymentMethod.card),
+      IDEMPOTENCY_KEY,
+    );
+    expect(first.replay).toBe(false);
+
+    const [, ...values] = tx.$executeRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    expect(values).toContain(IDEMPOTENCY_KEY);
+    const requestHash = values.find(
+      (value): value is string =>
+        typeof value === 'string' && /^[0-9a-f]{64}$/.test(value),
+    );
+    expect(requestHash).toBe(
+      computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.card,
+      }),
+    );
+
+    prisma.booking.findFirst.mockResolvedValue({ ...inserted, requestHash });
+    tx.$executeRaw.mockClear();
+    tx.booking.findUniqueOrThrow.mockClear();
+
+    const replay = await service.createForPlayer(
+      USER_ID,
+      requestFor(slot, PaymentMethod.card),
+      IDEMPOTENCY_KEY,
+    );
+
+    // Same key + same hash: the controller answers 200, never a second 201.
+    expect(replay.replay).toBe(true);
+    expect(replay.booking).toEqual(
+      expect.objectContaining({
+        id: BOOKING_ID,
+        paymentMethod: PaymentMethod.card,
+      }),
+    );
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.booking.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(prisma.booking.findFirst).toHaveBeenCalledWith({
+      where: { createdByUserId: USER_ID, idempotencyKey: IDEMPOTENCY_KEY },
+      select: expect.any(Object),
+    });
+    // A replay does not resolve the slot again nor email a second time.
+    expect(prisma.space.findFirst).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects the same key when the payment method changes', async () => {
+    const { service, prisma } = buildService();
+    const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.booking.findFirst.mockResolvedValue(
+      bookingRow({
+        paymentMethod: PaymentMethod.cash,
+        idempotencyKey: IDEMPOTENCY_KEY,
+        requestHash: computeBookingRequestHash({
+          establishmentId: ESTABLISHMENT_ID,
+          spaceId: SPACE_ID,
+          playerId: USER_ID,
+          startsAt: slot.startsAt,
+          endsAt: slot.endsAt,
+          paymentMethod: PaymentMethod.cash,
+        }),
+      }),
+    );
+
+    await expectAppError(
+      service.createForPlayer(
+        USER_ID,
+        requestFor(slot, PaymentMethod.transfer),
+        IDEMPOTENCY_KEY,
+      ),
+      409,
+      'IDEMPOTENCY_KEY_REUSED',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
