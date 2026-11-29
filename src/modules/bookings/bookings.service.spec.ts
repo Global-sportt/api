@@ -26,6 +26,7 @@ import { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { SlotsService } from '../spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
+import type { BookingNoticesService } from './booking-notices.service';
 import {
   BOOKING_START_TOLERANCE_MS,
   BookingsService,
@@ -79,6 +80,7 @@ interface ServiceMocks {
   permissions: { resolve: jest.Mock };
   authorization: { can: jest.Mock; plan: jest.Mock };
   notifications: { notifyCreated: jest.Mock; notifyCancelled: jest.Mock };
+  notices: { createForBooking: jest.Mock };
 }
 
 function buildService(): ServiceMocks {
@@ -103,6 +105,7 @@ function buildService(): ServiceMocks {
     notifyCreated: jest.fn().mockResolvedValue(undefined),
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
   };
+  const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
 
   return {
     service: new BookingsService(
@@ -112,12 +115,14 @@ function buildService(): ServiceMocks {
       authorization as unknown as AuthorizationService,
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
+      notices as unknown as BookingNoticesService,
     ),
     prisma,
     slots,
     permissions,
     authorization,
     notifications,
+    notices,
   };
 }
 
