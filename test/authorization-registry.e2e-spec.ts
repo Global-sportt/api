@@ -49,6 +49,12 @@ describe('Authorization route registry (e2e)', () => {
     expectRoute(byRoute, 'POST /bookings', 'authorize', 'booking:create');
     expectRoute(
       byRoute,
+      'GET /establishments/:establishmentId/booking-notices',
+      'authorize',
+      'booking:read',
+    );
+    expectRoute(
+      byRoute,
       'POST /establishments/:establishmentId/bookings/:bookingId/approve',
       'authorize',
       'booking:confirm',
@@ -118,6 +124,12 @@ describe('Authorization route registry (e2e)', () => {
       'PATCH /establishments/:id',
       'authorize',
       'establishment:update',
+    );
+    expectRoute(
+      byRoute,
+      'PUT /establishments/:id/transfer-key',
+      'authorize',
+      'establishment:transfer-key',
     );
     expectRoute(
       byRoute,

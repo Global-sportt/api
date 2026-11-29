@@ -37,6 +37,11 @@ class UnprotectedController {
   read(): void {}
 }
 
+class MembershipController {
+  @Authorize('membership', 'manage')
+  update(): void {}
+}
+
 const authorizedPrincipal: AuthorizedPrincipal = {
   userId: 'user-1',
   permissions: { 'booking:read': 'establishment' },
@@ -168,6 +173,7 @@ describe('AuthorizationGuard', () => {
       action: 'read',
       permission: 'booking:read',
       decision: 'allow',
+      sensitive: false,
     });
   });
 
@@ -302,6 +308,7 @@ describe('AuthorizationGuard', () => {
       action: 'create',
       permission: 'booking:create',
       decision: 'allow',
+      sensitive: false,
       cerbosCallId: 'call-1',
       requestId: 'req-123',
     });
@@ -353,6 +360,47 @@ describe('AuthorizationGuard', () => {
       expect.objectContaining({
         decision: 'deny',
         cerbosCallId: 'call-deny',
+      }),
+      'authorization_decision',
+    );
+  });
+
+  it('marca sensitive en la decisión y en el log cuando el permiso es sensible', async () => {
+    const info = jest.fn();
+    const logger = { raw: { info } } as unknown as AppLogger;
+    const { guard, authorization, permissions } = setup(logger);
+    const owner: AuthorizedPrincipal = {
+      userId: 'owner-1',
+      permissions: { 'membership:manage': 'establishment' },
+      establishmentId: 'E1',
+      membershipStatus: 'active',
+      isPlatformAdmin: false,
+    };
+    permissions.resolve.mockResolvedValue(owner);
+    authorization.decide = jest.fn().mockResolvedValue({ allowed: true });
+
+    const request = authenticatedRequest();
+
+    await expect(
+      guard.canActivate(
+        createContext(
+          MembershipController.prototype.update,
+          MembershipController,
+          request,
+        ),
+      ),
+    ).resolves.toBe(true);
+
+    expect(request.authz).toMatchObject({
+      permission: 'membership:manage',
+      decision: 'allow',
+      sensitive: true,
+    });
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        permission: 'membership:manage',
+        decision: 'allow',
+        sensitive: true,
       }),
       'authorization_decision',
     );
