@@ -2,7 +2,7 @@
 
 **Fuente:** OpenAPI real en `http://127.0.0.1:3000/api/v1/docs-json` + controllers/DTOs del repo.
 **Prefijo:** `/api/v1`. **Health:** fuera del prefijo (`/health/live`, `/health/ready`).
-**Fecha:** 2026-11-27.
+**Fecha:** 2026-11-29.
 
 ## Convenciones
 
@@ -47,6 +47,15 @@
 | DELETE | `/establishments/:establishmentId/memberships/:membershipId` | Bearer + Tenant; `membership:manage` | — | 200; 403 P/T; 404; 409 |
 
 Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último owner no se puede quitar/degradar/suspender (`409 INVALID_STATE`).
+
+## Users / status
+
+| Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| PATCH | `/admin/users/:userId/status` | Bearer; `user:block` platform | `status` (`active`/`suspended`) | 200; 400; 403 P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/memberships/:membershipId/user-status` | Bearer + Tenant; `user:block` establishment | `status` (`active`/`suspended`) | 200; 400; 403 P/T; 404; 409 |
+
+Reglas: `active <-> suspended`; repetir el estado actual es un 200 sin escritura. Suspender revoca sesiones y refresh tokens del usuario y el login responde `403 ACCOUNT_SUSPENDED`. El dueño solo alcanza membresías `staff` activas de su sede: no puede tocar owners (ni de su sede ni de otra) ni membresías de otra sede. Un administrador no puede cambiar el estado de su propia cuenta (`409 CANNOT_CHANGE_OWN_STATUS`).
 
 ## Spaces / availability
 

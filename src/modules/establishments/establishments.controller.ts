@@ -43,6 +43,11 @@ import {
   EstablishmentsService,
   type PublicEstablishment,
 } from './establishments.service';
+import {
+  MembershipUserStatusResponseDto,
+  UpdateUserStatusDto,
+} from '../users/dto/update-user-status.dto';
+import { UserStatusService } from '../users/user-status.service';
 
 @ApiTags('establishments')
 @ApiBearerAuth()
@@ -196,7 +201,10 @@ export class PublicEstablishmentsController {
 @Controller('establishments/:establishmentId/memberships')
 @UseGuards(TenantGuard, AuthorizationGuard)
 export class MembershipsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(
+    private readonly establishments: EstablishmentsService,
+    private readonly userStatus: UserStatusService,
+  ) {}
 
   @Get()
   @Authorize('membership', 'read')
@@ -242,6 +250,37 @@ export class MembershipsController {
       establishmentId,
       membershipId,
       dto,
+    );
+  }
+
+  @Patch(':membershipId/user-status')
+  @Authorize('user', 'block')
+  @ApiOperation({
+    summary: 'Bloquear o reactivar la cuenta de una membresía',
+    description:
+      'El dueño solo puede cambiar el estado de cuentas con membresía staff activa de su establecimiento; no puede tocar owners ni usuarios de otra sede. Un usuario que es owner en cualquier establecimiento queda fuera del alcance del dueño porque la suspensión es global. Suspender revoca las sesiones y refresh tokens del usuario. Repetir el estado actual responde 200 sin escribir.',
+  })
+  @ApiOkResponse({
+    type: MembershipUserStatusResponseDto,
+    description: 'Membresía y estado de la cuenta',
+  })
+  @ApiResponse({ status: 400, description: 'status inválido o ausente.' })
+  @ApiResponse({ status: 403, description: 'Sin permiso user:block o fuera de alcance.' })
+  @ApiResponse({ status: 404, description: 'Membresía no encontrada en la sede.' })
+  @ApiResponse({ status: 409, description: 'Transición de estado no permitida.' })
+  changeUserStatus(
+    @Req() request: Request,
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() dto: UpdateUserStatusDto,
+  ) {
+    return this.userStatus.changeMemberUserStatus(
+      tenantOf(request),
+      user.userId,
+      establishmentId,
+      membershipId,
+      dto.status,
     );
   }
 
