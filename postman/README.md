@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 92 solicitudes en 6 carpetas: Health, Auth, Establishments & Memberships, Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 94 solicitudes en 6 carpetas: Health, Auth, Establishments & Memberships, Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,7 +71,7 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos, 242 aserciones**. Newman puede reportar 93
+Resultado esperado: **0 fallos, 246 aserciones**. Newman puede reportar 95
 solicitudes aunque la colección tenga 92: el pre-request de disponibilidad usa
 `pm.sendRequest` y Newman lo contabiliza aparte.
 
@@ -107,11 +107,11 @@ Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 | Auth | 25 | registro, verificación, login web/móvil, CSRF, refresh, logout, logout-all, password change/forgot/reset, providers, OAuth start/callback inválido |
 | Establishments & Memberships | 18 | admin create/list, `/me`, getById, memberships list/add/patch/delete, escalamiento y último owner |
 | Spaces & Availability | 13 | espacios, disponibilidad tenant/pública, fechas inválidas, cancha de otro tenant |
-| Bookings | 25 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, IDOR, exclusión de disponibilidad |
-| Error Scenarios | 9 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant |
+| Bookings | 26 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, IDOR, exclusión de disponibilidad |
+| Error Scenarios | 10 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant |
 
-Cobertura: **34/34 operaciones del inventario** (14 auth + 8 establishments +
-3 spaces/availability + 7 bookings + 2 health). El callback OAuth se prueba solo
+Cobertura: **35/35 operaciones del inventario** (14 auth + 8 establishments +
+3 spaces/availability + 8 bookings + 2 health). El callback OAuth se prueba solo
 con `state` inválido; el intercambio real con Google no se ejecuta.
 
 ## Mantenimiento
