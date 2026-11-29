@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { BookingStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CUSTOMERS_DEFAULT_LIMIT,
@@ -11,12 +12,16 @@ import type { ListCustomersQueryDto } from './dto/list-customers-query.dto';
  * Customer summary of one establishment (owner dashboard, "Clientes fieles").
  *
  * The list is computed from `bookings` — there is no customers table and no
- * migration. Every distinct `playerId` with at least one booking in the
- * establishment is a customer:
+ * migration. Every distinct `playerId` with at least one non-cancelled booking
+ * in the establishment is a customer:
  *
- * - `bookingsCount`: all bookings of that player in the establishment,
- *   regardless of status.
- * - `lastBookingAt`: the maximum `startsAt` of those bookings.
+ * - `bookingsCount`: non-cancelled bookings of that player in the
+ *   establishment. A cancelled booking never counts, so a player whose only
+ *   bookings there were cancelled is not listed at all (CU-17tj301jmkk).
+ * - `lastBookingAt`: the maximum `startsAt` of those non-cancelled bookings.
+ *   Cancelled bookings are ignored here too: otherwise an activity that never
+ *   happened could decide the ranking tie-break and make the timestamp
+ *   inconsistent with the count.
  * - Order: `bookingsCount` descending, then `lastBookingAt` descending, then
  *   `playerId` ascending. The sort runs in the aggregate query, before `take`,
  *   so `limit` always returns the top of the ranking (CU-17tj301jmkj).
@@ -42,7 +47,8 @@ export class CustomersService {
 
     const groups = await this.prisma.booking.groupBy({
       by: ['playerId'],
-      where: { establishmentId },
+      // Cancelled bookings never count nor set `lastBookingAt` (CU-17tj301jmkk).
+      where: { establishmentId, status: { not: BookingStatus.cancelled } },
       _count: { _all: true },
       _max: { startsAt: true },
       // Ranking: most bookings first, most recent booking as tie-breaker and
