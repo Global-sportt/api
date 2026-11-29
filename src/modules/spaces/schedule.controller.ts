@@ -39,7 +39,7 @@ import {
  * resolves the tenant from the path and a space from another establishment
  * responds 404 before any write (cross-tenant isolation).
  */
-@ApiTags('schedule')
+@ApiTags('schedule', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/spaces/:spaceId')
 @UseGuards(TenantGuard, AuthorizationGuard)

@@ -35,7 +35,7 @@ import {
   TenantAvailabilityResponse,
 } from './spaces.service';
 
-@ApiTags('spaces')
+@ApiTags('spaces', 'Portal web')
 @Controller('public/establishments')
 export class PublicSpacesController {
   constructor(private readonly spaces: SpacesService) {}
@@ -61,7 +61,7 @@ export class PublicSpacesController {
   }
 }
 
-@ApiTags('spaces')
+@ApiTags('spaces', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:id/spaces')
 @UseGuards(TenantGuard, AuthorizationGuard)

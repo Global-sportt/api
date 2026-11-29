@@ -17,7 +17,7 @@ import { DashboardService, type PlatformDashboardResponse } from './dashboard.se
  * `platform` scope. An owner/staff member (scope `establishment`) receives 403
  * because the global permission context never includes tenant grants.
  */
-@ApiTags('dashboard')
+@ApiTags('dashboard', 'Portal web')
 @ApiBearerAuth()
 @Controller('admin/dashboard')
 @UseGuards(AuthorizationGuard)
