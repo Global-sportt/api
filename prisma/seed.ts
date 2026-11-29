@@ -1,156 +1,29 @@
-import {
-  GroupScope,
-  PermissionScope,
-  PrismaClient,
-} from '@prisma/client';
+import { GroupScope, PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
-import {
-  PERMISSION_CATALOG,
-  PLATFORM_ADMIN_GRANT_CODES,
-  PLATFORM_ADMIN_GROUP_SLUG,
-  PLAYER_GRANT_CODES,
-  PLAYER_GROUP_SLUG,
-  SYSTEM_KEY_PLATFORM_ADMIN,
-  SYSTEM_KEY_PLAYER,
-} from '../src/common/authz/permissions';
+import { reconcileAuthz } from '../src/common/authz/authz-provisioning';
 
 const prisma = new PrismaClient();
 
-type PermissionIds = Map<string, string>;
-
-async function seedPermissions(): Promise<PermissionIds> {
-  for (const permission of PERMISSION_CATALOG) {
-    await prisma.permission.upsert({
-      where: { code: permission.code },
-      create: {
-        code: permission.code,
-        resource: permission.resource,
-        action: permission.action,
-        allowedScopes: [...permission.allowedScopes],
-        isSensitive: permission.isSensitive,
-      },
-      update: {
-        resource: permission.resource,
-        action: permission.action,
-        allowedScopes: [...permission.allowedScopes],
-        isSensitive: permission.isSensitive,
-      },
-    });
-  }
-
-  const permissions = await prisma.permission.findMany({
-    select: { id: true, code: true },
-  });
-
-  return new Map(
-    permissions.map((permission) => [permission.code, permission.id]),
-  );
-}
-
-async function upsertGlobalGroup(
-  slug: string,
-  name: string,
-  systemKey: string,
-): Promise<{ id: string }> {
-  // El marcador estable manda; el slug solo se usa para adoptar una fila
-  // creada por una versión anterior del seed.
-  const existing =
-    (await prisma.securityGroup.findFirst({
-      where: { establishmentId: null, systemKey },
-      select: { id: true },
-    })) ??
-    (await prisma.securityGroup.findFirst({
-      where: { establishmentId: null, slug },
-      select: { id: true },
-    }));
-
-  if (existing) {
-    return prisma.securityGroup.update({
-      where: { id: existing.id },
-      data: {
-        slug,
-        name,
-        scope: GroupScope.global,
-        isSystem: true,
-        systemKey,
-      },
-      select: { id: true },
-    });
-  }
-
-  return prisma.securityGroup.create({
-    data: {
-      slug,
-      name,
-      scope: GroupScope.global,
-      isSystem: true,
-      systemKey,
-    },
-    select: { id: true },
-  });
-}
-
-async function grantPermissions(
-  groupId: string,
-  permissionIds: PermissionIds,
-  codes: readonly string[],
-  scope: PermissionScope,
-): Promise<void> {
-  for (const code of codes) {
-    const permissionId = permissionIds.get(code);
-    if (!permissionId) {
-      throw new Error(
-        `Falta el permiso "${code}" en el catálogo. Revisa PERMISSION_CATALOG.`,
-      );
-    }
-
-    await prisma.securityGroupPermission.upsert({
-      where: {
-        groupId_permissionId: { groupId, permissionId },
-      },
-      create: { groupId, permissionId, scope },
-      update: { scope },
-    });
-  }
-}
-
+/**
+ * Seeds the catalogue and reconciles the system groups.
+ *
+ * The same routine backs the deploy task (`npm run authz:reconcile`), so a
+ * `prisma db seed` on an existing database also repairs missing permissions
+ * and grants instead of only handling a fresh install.
+ */
 async function seedAuthorization(): Promise<{
   playerGroupId: string;
   platformAdminGroupId: string;
 }> {
-  const permissionIds = await seedPermissions();
-
-  const player = await upsertGlobalGroup(
-    PLAYER_GROUP_SLUG,
-    'Jugador',
-    SYSTEM_KEY_PLAYER,
-  );
-  const platformAdmin = await upsertGlobalGroup(
-    PLATFORM_ADMIN_GROUP_SLUG,
-    'Administrador de plataforma',
-    SYSTEM_KEY_PLATFORM_ADMIN,
-  );
-
-  await grantPermissions(
-    player.id,
-    permissionIds,
-    PLAYER_GRANT_CODES,
-    PermissionScope.own,
-  );
-  await grantPermissions(
-    platformAdmin.id,
-    permissionIds,
-    PLATFORM_ADMIN_GRANT_CODES,
-    PermissionScope.platform,
-  );
+  const result = await reconcileAuthz(prisma);
 
   console.log(
-    `Catálogo listo: ${PERMISSION_CATALOG.length} permisos; grupos globales ${PLAYER_GROUP_SLUG} y ${PLATFORM_ADMIN_GROUP_SLUG}.`,
+    `Catálogo listo: ${result.permissions} permisos; grupos globales reconciliados; ${result.establishments} sedes reconciliadas.`,
   );
 
   return {
-    playerGroupId: player.id,
-    platformAdminGroupId: platformAdmin.id,
+    playerGroupId: result.playerGroupId,
+    platformAdminGroupId: result.platformAdminGroupId,
   };
 }
 
