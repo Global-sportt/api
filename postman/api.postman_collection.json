@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "0bddd969-11dc-4aea-b2fe-6c400f2328c9",
-    "name": "API \u2014 Local",
-    "description": "Colecci\u00f3n local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
+    "name": "API — Local",
+    "description": "Colección local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -5643,7 +5643,7 @@
           "response": []
         },
         {
-          "name": "Deny booking from notice (staff, booking:cancel)",
+          "name": "Deny booking from notice (staff, booking:deny)",
           "event": [
             {
               "listen": "test",
