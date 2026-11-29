@@ -5,6 +5,7 @@ import {
   RoutePolicyRegistry,
   type RegisteredRoute,
 } from '../src/common/authz/route-policy.registry';
+import { BOOKING_ROUTE_PERMISSIONS } from '../src/modules/bookings/booking-transition-permissions';
 
 jest.setTimeout(60_000);
 
@@ -48,6 +49,12 @@ describe('Authorization route registry (e2e)', () => {
     expectRoute(byRoute, 'POST /bookings', 'authorize', 'booking:create');
     expectRoute(
       byRoute,
+      'GET /establishments/:establishmentId/booking-notices',
+      'authorize',
+      'booking:read',
+    );
+    expectRoute(
+      byRoute,
       'POST /establishments/:establishmentId/bookings/:bookingId/approve',
       'authorize',
       'booking:confirm',
@@ -56,13 +63,24 @@ describe('Authorization route registry (e2e)', () => {
       byRoute,
       'POST /establishments/:establishmentId/bookings/:bookingId/deny',
       'authorize',
-      'booking:cancel',
+      'booking:deny',
     );
     expectRoute(
       byRoute,
       'PATCH /admin/establishments/:id/status',
       'authorize',
       'establishment:suspend',
+    );
+    expectRoute(
+      byRoute,
+      'PATCH /admin/users/:userId/status',
+      'authorize',
+      'user:block',
+    );
+    expectRoute(
+      byRoute,
+      'PATCH /establishments/:establishmentId/memberships/:membershipId/user-status',
+      'authenticated-only',
     );
     expectRoute(
       byRoute,
@@ -120,10 +138,29 @@ describe('Authorization route registry (e2e)', () => {
     );
     expectRoute(
       byRoute,
+      'PUT /establishments/:id/transfer-key',
+      'authorize',
+      'establishment:transfer-key',
+    );
+    expectRoute(
+      byRoute,
       'GET /public/establishments/:slug',
       'public',
     );
     expectRoute(byRoute, 'GET /health/ready', 'public');
+  });
+
+  it('las rutas de transición de reserva exigen el permiso de la tabla única', () => {
+    const byRoute = new Map(
+      app
+        .get(RoutePolicyRegistry)
+        .inventory()
+        .map((route) => [`${route.httpMethod} ${route.path}`, route]),
+    );
+
+    for (const entry of BOOKING_ROUTE_PERMISSIONS) {
+      expectRoute(byRoute, entry.route, 'authorize', entry.permission);
+    }
   });
 });
 

@@ -47,6 +47,23 @@ resourcePolicy:
                 request.principal.attr.establishmentId == request.resource.attr.establishmentId
               )
             )
+    - actions: ["transfer-key"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "establishment:transfer-key" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["establishment:transfer-key"] == "platform" ||
+              (
+                request.principal.attr.permissions["establishment:transfer-key"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
     - actions: ["suspend"]
       effect: EFFECT_ALLOW
       roles: ["authenticated"]

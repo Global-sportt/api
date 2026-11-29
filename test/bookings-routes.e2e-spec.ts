@@ -911,7 +911,7 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
     }
   });
 
-  it('CU-17tj301jmbw: POST .../deny cancela con booking:cancel, 403 jugador/otra sede, 409 estado inválido y libera la franja', async () => {
+  it('CU-17tj301jmbw: POST .../deny cancela con booking:deny, 403 jugador/otra sede, 409 estado inválido y libera la franja', async () => {
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
 
     async function createBookingWithStatus(

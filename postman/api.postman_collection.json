@@ -1,8 +1,8 @@
 {
   "info": {
     "_postman_id": "0bddd969-11dc-4aea-b2fe-6c400f2328c9",
-    "name": "API \u2014 Local",
-    "description": "Colecci\u00f3n local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
+    "name": "API — Local",
+    "description": "Colección local de la API de reservas (Postman v2.1). Requiere los fixtures de apps/api/scripts/postman-fixtures.ts y el environment local. Sin secretos reales: solo credenciales de fixture locales.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -2187,6 +2187,7 @@
                   "  pm.expect(body.slug).to.eql(pm.environment.get(\"uniqueSlug\"));",
                   "  pm.expect(body.status).to.eql(\"active\");",
                   "  pm.expect(body.currency).to.eql(\"COP\");",
+                  "  pm.expect(body.transferKey).to.eql(\"llave-demo-postman-2026\");",
                   "  pm.expect(body.timezone).to.eql(\"America/Bogota\");",
                   "  pm.expect(body.owner).to.be.an(\"object\");",
                   "  pm.expect(body.owner.membershipId).to.be.a(\"string\").and.not.empty;",
@@ -2235,7 +2236,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"ownerUserId\": \"{{owner1UserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{owner1UserId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2314,7 +2315,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2358,6 +2359,125 @@
               "path": [
                 "establishments",
                 "{{establishmentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Enable owner booking notice (owner 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"owner booking notice is enabled\", function () {",
+                  "  pm.expect(body.notifyOwnerOnBooking).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"notifyOwnerOnBooking\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rotate transfer key (owner 1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"transfer key rotated\", function () {",
+                  "  pm.expect(body.transferKey).to.eql(\"llave-rotada-postman\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transferKey\": \"llave-rotada-postman\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/transfer-key",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "transfer-key"
               ]
             },
             "auth": {
@@ -3068,6 +3188,420 @@
                   "type": "string"
                 }
               ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Users (status)",
+      "item": [
+        {
+          "name": "Admin suspends staff 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"user is suspended\", function () {",
+                  "  pm.expect(body.id).to.eql(pm.environment.get(\"staff1UserId\"));",
+                  "  pm.expect(body.status).to.eql(\"suspended\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/{{staff1UserId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                "{{staff1UserId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"suspended\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Admin reactivates staff 1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"user is active again\", function () {",
+                  "  pm.expect(body.id).to.eql(pm.environment.get(\"staff1UserId\"));",
+                  "  pm.expect(body.status).to.eql(\"active\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/{{staff1UserId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                "{{staff1UserId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"active\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Owner blocks staff of own establishment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"membership user is suspended\", function () {",
+                  "  pm.expect(body.membershipId).to.eql(pm.environment.get(\"staffMembershipId\"));",
+                  "  pm.expect(body.userId).to.eql(pm.environment.get(\"staff1UserId\"));",
+                  "  pm.expect(body.status).to.eql(\"suspended\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/memberships/{{staffMembershipId}}/user-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "memberships",
+                "{{staffMembershipId}}",
+                "user-status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"suspended\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Owner reactivates staff of own establishment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"membership user is active again\", function () {",
+                  "  pm.expect(body.status).to.eql(\"active\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/memberships/{{staffMembershipId}}/user-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "memberships",
+                "{{staffMembershipId}}",
+                "user-status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"active\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Owner cannot block an owner",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is PERMISSION_DENIED\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"PERMISSION_DENIED\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/memberships/{{ownerMembershipId}}/user-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "memberships",
+                "{{ownerMembershipId}}",
+                "user-status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"suspended\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Player cannot block users",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is PERMISSION_DENIED\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"PERMISSION_DENIED\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/users/{{staff1UserId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "users",
+                "{{staff1UserId}}",
+                "status"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"suspended\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             }
           },
           "response": []
@@ -4270,6 +4804,104 @@
           "response": []
         },
         {
+          "name": "Transfer instructions for a cash booking are rejected",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409\", function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"only transfer bookings expose instructions\", function () {",
+                  "  pm.expect(body.code).to.eql(\"PAYMENT_METHOD_NOT_TRANSFER\");",
+                  "});",
+                  "pm.test(\"the response never contains a transfer key\", function () {",
+                  "  pm.expect(body).to.not.have.property(\"transferKey\");",
+                  "  pm.expect(body).to.not.have.property(\"transferKeySnapshot\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/bookings/{{bookingId}}/transfer-instructions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "bookings",
+                "{{bookingId}}",
+                "transfer-instructions"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Another player cannot read transfer instructions (IDOR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"a foreign booking is indistinguishable from a missing one\", function () {",
+                  "  pm.expect(body.code).to.eql(\"BOOKING_NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/me/bookings/{{bookingId}}/transfer-instructions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "bookings",
+                "{{bookingId}}",
+                "transfer-instructions"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player2Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Another player cannot read the booking (IDOR)",
           "event": [
             {
@@ -4427,6 +5059,106 @@
                 "establishments",
                 "{{establishmentId}}",
                 "bookings"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List booking notices (staff)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"staff notice points to the booking and the court\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\");",
+                  "  const notice = body.find((candidate) => candidate.bookingId === pm.environment.get(\"bookingId\"));",
+                  "  pm.expect(notice).to.not.be.undefined;",
+                  "  pm.expect(notice.recipient.role).to.eql(\"staff\");",
+                  "  pm.expect(notice.space.name).to.be.a(\"string\");",
+                  "  pm.expect(notice.paymentMethod).to.be.oneOf([\"cash\", \"transfer\", \"card\"]);",
+                  "  pm.expect(notice.totalMinor).to.be.a(\"string\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List booking notices (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"owner receives the notice because notifyOwnerOnBooking is enabled\", function () {",
+                  "  const notice = body.find((candidate) => candidate.bookingId === pm.environment.get(\"bookingId\"));",
+                  "  pm.expect(notice).to.not.be.undefined;",
+                  "  pm.expect(notice.recipient.role).to.eql(\"owner\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
               ]
             },
             "auth": {
@@ -4926,64 +5658,6 @@
                   "language": "json"
                 }
               }
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Approve booking from notice (staff, booking:confirm)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"status is 409 for an already confirmed booking\", function () {",
-                  "  pm.response.to.have.status(409);",
-                  "});",
-                  "pm.test(\"approve reuses the booking state machine\", function () {",
-                  "  pm.expect(pm.response.json().code).to.eql(\"INVALID_STATE\");",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text"
-              },
-              {
-                "key": "Origin",
-                "value": "{{origin}}",
-                "type": "text"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/bookings/{{bookingIdTenant}}/approve",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "establishments",
-                "{{establishmentId}}",
-                "bookings",
-                "{{bookingIdTenant}}",
-                "approve"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{staffToken}}",
-                  "type": "string"
-                }
-              ]
             }
           },
           "response": []
@@ -5578,6 +6252,64 @@
           "response": []
         },
         {
+          "name": "Approve booking from notice (staff, booking:confirm)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 409 for an already confirmed booking\", function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "pm.test(\"approve reuses the booking state machine\", function () {",
+                  "  pm.expect(pm.response.json().code).to.eql(\"INVALID_STATE\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/bookings/{{bookingIdTenant}}/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "bookings",
+                "{{bookingIdTenant}}",
+                "approve"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Create own booking for denial",
           "event": [
             {
@@ -5643,7 +6375,7 @@
           "response": []
         },
         {
-          "name": "Deny booking from notice (staff, booking:cancel)",
+          "name": "Deny booking from notice (staff, booking:deny)",
           "event": [
             {
               "listen": "test",
@@ -6257,6 +6989,52 @@
                 {
                   "key": "token",
                   "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Booking notices forbidden for non-member player",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"non-member is rejected by the tenant guard\", function () {",
+                  "  pm.expect(body.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/booking-notices",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "booking-notices"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
                   "type": "string"
                 }
               ]

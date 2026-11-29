@@ -37,6 +37,18 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    /**
+     * Rotar o limpiar la llave de transferencias. Es sensible porque la llave
+     * habilita el flujo de pago por transferencia y se congela en cada reserva;
+     * no se concede a `staff`.
+     */
+    code: 'establishment:transfer-key',
+    resource: 'establishment',
+    action: 'transfer-key',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'establishment:suspend',
     resource: 'establishment',
     action: 'suspend',
@@ -148,6 +160,18 @@ export const PERMISSION_CATALOG = [
   },
   {
     /**
+     * Denegar una reserva desde el aviso interno. Es una transición de estado
+     * privilegiada y sensible; no se concede a `own`. El jugador cancela con
+     * `booking:cancel` por `/me/bookings/:id/cancel`.
+     */
+    code: 'booking:deny',
+    resource: 'booking',
+    action: 'deny',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    /**
      * Aprobar una reserva desde el aviso operativo. Es una transición de
      * estado privilegiada: no se concede a `own` ni reemplaza a
      * `booking:manage` en `PATCH .../status`.
@@ -176,6 +200,13 @@ export const PERMISSION_CATALOG = [
     code: 'day:close',
     resource: 'day',
     action: 'close',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'user:block',
+    resource: 'user',
+    action: 'block',
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
@@ -214,6 +245,7 @@ export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES
 export const OWNER_GRANT_CODES: PermissionCode[] = [
   'establishment:read',
   'establishment:update',
+  'establishment:transfer-key',
   'membership:read',
   'membership:manage',
   'space:read',
@@ -228,9 +260,11 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:create',
   'booking:cancel',
   'booking:confirm',
+  'booking:deny',
   'booking:manage',
   'report:read',
   'day:close',
+  'user:block',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -242,6 +276,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'booking:create',
   'booking:cancel',
   'booking:confirm',
+  'booking:deny',
   'booking:manage',
   'report:read',
   'day:close',

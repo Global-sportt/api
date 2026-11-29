@@ -58,7 +58,7 @@ describe('EstablishmentBookingsController approve', () => {
     );
   });
 
-  it('declara POST :bookingId/deny con booking:cancel', () => {
+  it('declara POST :bookingId/deny con booking:deny', () => {
     expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.deny)).toBe(
       ':bookingId/deny',
     );
@@ -67,8 +67,8 @@ describe('EstablishmentBookingsController approve', () => {
     );
     expect(metadataFor('deny')).toEqual({
       resourceKind: 'booking',
-      action: 'cancel',
-      permission: 'booking:cancel',
+      action: 'deny',
+      permission: 'booking:deny',
     });
   });
 

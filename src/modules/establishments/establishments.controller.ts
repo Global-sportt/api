@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -39,10 +40,16 @@ import {
 import { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 import { UpdateEstablishmentStatusDto } from './dto/update-establishment-status.dto';
 import { UpdateMembershipDto } from './dto/update-membership.dto';
+import { UpdateTransferKeyDto } from './dto/update-transfer-key.dto';
 import {
   EstablishmentsService,
   type PublicEstablishment,
 } from './establishments.service';
+import {
+  MembershipUserStatusResponseDto,
+  UpdateUserStatusDto,
+} from '../users/dto/update-user-status.dto';
+import { UserStatusService } from '../users/user-status.service';
 
 @ApiTags('establishments')
 @ApiBearerAuth()
@@ -160,6 +167,35 @@ export class EstablishmentsController {
   ) {
     return this.establishments.update(user.userId, id, dto);
   }
+
+  @Put(':id/transfer-key')
+  @Authorize('establishment', 'transfer-key')
+  @ApiOperation({
+    summary: 'Rotar o limpiar la llave de transferencias',
+    description:
+      'Permiso propio, separado del perfil: un owner con establishment:update no puede rotar la llave si no tiene establishment:transfer-key. null o vacío la limpian; el body vacío responde 400. El evento queda auditado con actor y alcance, nunca con el valor de la llave.',
+  })
+  @ApiOkResponse({
+    type: EstablishmentResponseDto,
+    description: 'Establecimiento con la llave actualizada',
+  })
+  @ApiResponse({ status: 400, description: 'Llave inválida o body vacío.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Sin permiso establishment:transfer-key.',
+  })
+  @ApiResponse({ status: 404, description: 'Establecimiento no encontrado.' })
+  rotateTransferKey(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Body() dto: UpdateTransferKeyDto,
+  ) {
+    return this.establishments.rotateTransferKey(
+      user.userId,
+      id,
+      dto.transferKey,
+    );
+  }
 }
 
 @ApiTags('establishments')
@@ -196,7 +232,10 @@ export class PublicEstablishmentsController {
 @Controller('establishments/:establishmentId/memberships')
 @UseGuards(TenantGuard, AuthorizationGuard)
 export class MembershipsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(
+    private readonly establishments: EstablishmentsService,
+    private readonly userStatus: UserStatusService,
+  ) {}
 
   @Get()
   @Authorize('membership', 'read')
@@ -242,6 +281,37 @@ export class MembershipsController {
       establishmentId,
       membershipId,
       dto,
+    );
+  }
+
+  @Patch(':membershipId/user-status')
+  @AuthenticatedOnly()
+  @ApiOperation({
+    summary: 'Bloquear o reactivar la cuenta de una membresía',
+    description:
+      'Autorización de objeto en el servicio: exige user:block y que el objetivo sea staff activo y no owner en ninguna sede. El guard solo valida identidad y tenant; la decisión con los atributos del objetivo la hace el PDP. Suspender revoca las sesiones y refresh tokens del usuario. Repetir el estado actual responde 200 sin escribir.',
+  })
+  @ApiOkResponse({
+    type: MembershipUserStatusResponseDto,
+    description: 'Membresía y estado de la cuenta',
+  })
+  @ApiResponse({ status: 400, description: 'status inválido o ausente.' })
+  @ApiResponse({ status: 403, description: 'Sin permiso user:block o fuera de alcance.' })
+  @ApiResponse({ status: 404, description: 'Membresía no encontrada en la sede.' })
+  @ApiResponse({ status: 409, description: 'Transición de estado no permitida.' })
+  changeUserStatus(
+    @Req() request: Request,
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() dto: UpdateUserStatusDto,
+  ) {
+    return this.userStatus.changeMemberUserStatus(
+      tenantOf(request),
+      user.userId,
+      establishmentId,
+      membershipId,
+      dto.status,
     );
   }
 
