@@ -17,6 +17,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { PORTAL_WEB_TAG } from '../../docs/swagger-tags';
 import { Authorize } from '../../common/authz/authorize.decorator';
 import { AuthorizationGuard } from '../../common/authz/authorization.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -28,7 +29,7 @@ import {
   ListDayClosesQueryDto,
 } from './dto/day-close.dto';
 
-@ApiTags('day-closes', 'Portal web')
+@ApiTags('day-closes', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/day-closes')
 @UseGuards(TenantGuard, AuthorizationGuard)

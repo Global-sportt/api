@@ -17,6 +17,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
+import { PORTAL_WEB_TAG, MOBILE_APP_TAG } from '../../docs/swagger-tags';
 import { Authorize } from '../../common/authz/authorize.decorator';
 import { AuthorizationGuard } from '../../common/authz/authorization.guard';
 import { Public } from '../../common/decorators/public.decorator';
@@ -35,7 +36,7 @@ import {
   TenantAvailabilityResponse,
 } from './spaces.service';
 
-@ApiTags('spaces', 'Portal web', 'App móvil')
+@ApiTags('spaces', PORTAL_WEB_TAG, MOBILE_APP_TAG)
 @Controller('public/establishments')
 export class PublicSpacesController {
   constructor(private readonly spaces: SpacesService) {}
@@ -61,7 +62,7 @@ export class PublicSpacesController {
   }
 }
 
-@ApiTags('spaces', 'Portal web')
+@ApiTags('spaces', PORTAL_WEB_TAG)
 @ApiBearerAuth()
 @Controller('establishments/:id/spaces')
 @UseGuards(TenantGuard, AuthorizationGuard)
