@@ -20,6 +20,8 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "db:verify-constraints": "ts-node scripts/verify-db-constraints.ts",
+    "authz:reconcile": "ts-node scripts/authz-reconcile.ts",
+    "authz:check": "ts-node scripts/authz-reconcile.ts --check",
     "postman:fixtures": "ts-node scripts/postman-fixtures.ts",
     "lint": "eslint \"{src,test,prisma}/**/*.ts\"",
     "postinstall": "prisma generate"

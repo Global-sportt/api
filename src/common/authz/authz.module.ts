@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { AUTHORIZATION_SERVICE, AUTHZ_PERMISSION_RESOLVER } from './authorization.types';
+import { AuthzCatalogPreflight } from './authz-catalog-preflight.service';
 import { CerbosAuthorizationService } from './authorization.service';
 import { CerbosClient } from './cerbos.client';
 import { PermissionResolver } from './permission-resolver.service';
@@ -25,6 +26,7 @@ import { RoutePolicyRegistry } from './route-policy.registry';
   imports: [DiscoveryModule],
   providers: [
     RoutePolicyRegistry,
+    AuthzCatalogPreflight,
     PermissionResolver,
     CerbosClient,
     CerbosAuthorizationService,
