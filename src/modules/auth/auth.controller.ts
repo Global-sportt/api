@@ -203,6 +203,7 @@ export class AuthController {
   @AuthenticatedOnly()
   @Get('me')
   @ApiBearerAuth('access-token')
+  @ApiTags('App móvil')
   @ApiOperation({ summary: 'Perfil de la sesión actual' })
   @ApiOkResponse({ type: UserResponseDto })
   async me(
