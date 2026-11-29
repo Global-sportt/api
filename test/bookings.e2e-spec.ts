@@ -445,15 +445,18 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
   let owner1: TestUser;
   let owner2: TestUser;
   let staff1: TestUser;
+  let staff2: TestUser;
   let playerA: TestUser;
   let playerB: TestUser;
   let e1: EstablishmentBody;
   let e2: EstablishmentBody;
   let e3: EstablishmentBody;
+  let e4: EstablishmentBody;
   let s1: string;
   let s2: string;
   let s3: string;
   let s4: string;
+  let s5: string;
   let inactiveSpace: string;
 
   const day1 = localDate(1);
@@ -494,6 +497,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
     owner1 = await registerUser('owner1');
     owner2 = await registerUser('owner2');
     staff1 = await registerUser('staff1');
+    staff2 = await registerUser('staff2');
     playerA = await registerUser('playerA');
     playerB = await registerUser('playerB');
 
@@ -515,13 +519,32 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       `e2e-booking-estado-${Date.now()}`,
       owner1.userId,
     );
+    // Sin Administrador y con notifyOwnerOnBooking apagado: el aviso debe
+    // quedar como fallo reintentable y no viajar a otra sede.
+    e4 = await createEstablishment(
+      admin.token,
+      'E2E Booking Sin Staff',
+      `e2e-booking-sin-staff-${Date.now()}`,
+      owner1.userId,
+    );
 
     await addStaff(owner1.token, e1.id, staff1.userId);
+    await addStaff(owner2.token, e2.id, staff2.userId);
+
+    // E1 notifica también al Dueño; E2 arranca con la opción apagada para
+    // probar que el Dueño no queda en destinatarios.
+    await bearer(
+      request(server())
+        .patch(`/api/v1/establishments/${e1.id}`)
+        .send({ notifyOwnerOnBooking: true }),
+      owner1.token,
+    ).expect(200);
 
     s1 = await createSpace(e1.id, `s1-${Date.now()}`, 'Cancha 1');
     s2 = await createSpace(e2.id, `s2-${Date.now()}`, 'Cancha Sur');
     s3 = await createSpace(e1.id, `s3-${Date.now()}`, 'Cancha 3');
     s4 = await createSpace(e3.id, `s4-${Date.now()}`, 'Cancha Estado');
+    s5 = await createSpace(e4.id, `s5-${Date.now()}`, 'Cancha Sin Staff');
 
     const inactive = await prisma.space.create({
       data: {
@@ -1646,6 +1669,212 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       } finally {
         errorSpy.mockRestore();
       }
+    });
+  });
+
+  describe('avisos internos de reserva', () => {
+    async function noticeFor(bookingId: string) {
+      return prisma.bookingNotice.findUnique({
+        where: { bookingId },
+        include: { deliveries: true },
+      });
+    }
+
+    function listNotices(
+      token: string,
+      establishmentId: string,
+    ): request.Test {
+      return bearer(
+        request(server()).get(
+          `/api/v1/establishments/${establishmentId}/booking-notices`,
+        ),
+        token,
+      );
+    }
+
+    it('al crear la reserva avisa al Administrador y, con la opción activa, al Dueño', async () => {
+      const slot = slotAt(day6, 15);
+      const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
+      const bookingId = created.body.id as string;
+
+      const notice = await noticeFor(bookingId);
+      expect(notice).toMatchObject({
+        establishmentId: e1.id,
+        bookingId,
+        spaceId: s1,
+        playerId: playerA.userId,
+        startsAt: new Date(slot.startsAt),
+        endsAt: new Date(slot.endsAt),
+        totalMinor: 25_000n,
+        currency: 'COP',
+        paymentMethod: PaymentMethod.cash,
+        status: 'delivered',
+        attempts: 1,
+        failureReason: null,
+      });
+      expect(
+        notice?.deliveries.map((delivery) => delivery.recipientUserId).sort(),
+      ).toEqual([staff1.userId, owner1.userId].sort());
+      expect(
+        notice?.deliveries.some(
+          (delivery) => delivery.recipientUserId === playerA.userId,
+        ),
+      ).toBe(false);
+    });
+
+    it('cada destinatario lee su aviso y llega a la reserva', async () => {
+      const slot = slotAt(day6, 16);
+      const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
+      const bookingId = created.body.id as string;
+      const publicCode = created.body.publicCode as string;
+
+      const staffList = await listNotices(staff1.token, e1.id).expect(200);
+      const staffNotice = (staffList.body as Array<Record<string, unknown>>).find(
+        (notice) => notice.bookingId === bookingId,
+      );
+      expect(staffNotice).toMatchObject({
+        bookingId,
+        bookingPublicCode: publicCode,
+        space: { id: s1, name: 'Cancha 1' },
+        client: { id: playerA.userId },
+        totalMinor: '25000',
+        currency: 'COP',
+        paymentMethod: PaymentMethod.cash,
+        recipient: { role: 'staff', status: 'delivered' },
+      });
+
+      const ownerList = await listNotices(owner1.token, e1.id).expect(200);
+      const ownerNotice = (ownerList.body as Array<Record<string, unknown>>).find(
+        (notice) => notice.bookingId === bookingId,
+      );
+      expect(ownerNotice).toMatchObject({
+        bookingId,
+        recipient: { role: 'owner', status: 'delivered' },
+      });
+
+      // El aviso apunta a la reserva real del establecimiento.
+      const bookings = await bearer(
+        request(server()).get(`/api/v1/establishments/${e1.id}/bookings`),
+        owner1.token,
+      ).expect(200);
+      expect(
+        (bookings.body as BookingBody[]).some((booking) => booking.id === bookingId),
+      ).toBe(true);
+    });
+
+    it('con la opción apagada el Dueño no es destinatario aunque el Administrador sí', async () => {
+      const slot = slotAt(day6, 17);
+      const created = await createTenantBooking(
+        owner2.token,
+        e2.id,
+        s2,
+        playerB.userId,
+        slot,
+      ).expect(201);
+      const bookingId = created.body.id as string;
+
+      const notice = await noticeFor(bookingId);
+      expect(notice?.status).toBe('delivered');
+      expect(
+        notice?.deliveries.map((delivery) => delivery.recipientUserId),
+      ).toEqual([staff2.userId]);
+
+      const ownerList = await listNotices(owner2.token, e2.id).expect(200);
+      expect(
+        (ownerList.body as Array<Record<string, unknown>>).some(
+          (candidate) => candidate.bookingId === bookingId,
+        ),
+      ).toBe(false);
+
+      const staffList = await listNotices(staff2.token, e2.id).expect(200);
+      expect(
+        (staffList.body as Array<Record<string, unknown>>).some(
+          (candidate) => candidate.bookingId === bookingId,
+        ),
+      ).toBe(true);
+    });
+
+    it('al activar notifyOwnerOnBooking el Dueño entra en los siguientes avisos', async () => {
+      const updated = await bearer(
+        request(server())
+          .patch(`/api/v1/establishments/${e2.id}`)
+          .send({ notifyOwnerOnBooking: true }),
+        owner2.token,
+      ).expect(200);
+      expect(updated.body.notifyOwnerOnBooking).toBe(true);
+
+      const slot = slotAt(day6, 18);
+      const created = await createTenantBooking(
+        owner2.token,
+        e2.id,
+        s2,
+        playerB.userId,
+        slot,
+      ).expect(201);
+      const bookingId = created.body.id as string;
+
+      const notice = await noticeFor(bookingId);
+      expect(
+        notice?.deliveries.map((delivery) => delivery.recipientUserId).sort(),
+      ).toEqual([staff2.userId, owner2.userId].sort());
+
+      const ownerList = await listNotices(owner2.token, e2.id).expect(200);
+      expect(
+        (ownerList.body as Array<Record<string, unknown>>).some(
+          (candidate) => candidate.bookingId === bookingId,
+        ),
+      ).toBe(true);
+    });
+
+    it('sin Administrador y con el Dueño apagado registra el fallo sin cruzar de sede', async () => {
+      const slot = slotAt(day6, 19);
+      const created = await createTenantBooking(
+        owner1.token,
+        e4.id,
+        s5,
+        playerB.userId,
+        slot,
+      ).expect(201);
+      const bookingId = created.body.id as string;
+
+      const notice = await noticeFor(bookingId);
+      expect(notice).toMatchObject({
+        establishmentId: e4.id,
+        bookingId,
+        status: 'failed',
+        attempts: 1,
+        failureReason: 'NO_RECIPIENTS',
+      });
+      expect(notice?.nextAttemptAt).toBeInstanceOf(Date);
+      expect(notice?.deliveries).toEqual([]);
+
+      // El Dueño de E4 no recibe el aviso en E4 ni aparece en otra sede.
+      const e4List = await listNotices(owner1.token, e4.id).expect(200);
+      expect(
+        (e4List.body as Array<Record<string, unknown>>).some(
+          (candidate) => candidate.bookingId === bookingId,
+        ),
+      ).toBe(false);
+
+      const e1List = await listNotices(owner1.token, e1.id).expect(200);
+      expect(
+        (e1List.body as Array<Record<string, unknown>>).some(
+          (candidate) => candidate.bookingId === bookingId,
+        ),
+      ).toBe(false);
+    });
+
+    it('aísla la bandeja por sede y por membresía', async () => {
+      const playerDenied = await listNotices(playerA.token, e1.id).expect(403);
+      expect(playerDenied.body.code).toBe('TENANT_FORBIDDEN');
+
+      const crossTenant = await listNotices(owner2.token, e1.id).expect(403);
+      expect(crossTenant.body.code).toBe('TENANT_FORBIDDEN');
+
+      await request(server())
+        .get(`/api/v1/establishments/${e1.id}/booking-notices`)
+        .set('Origin', ORIGIN)
+        .expect(401);
     });
   });
 });
