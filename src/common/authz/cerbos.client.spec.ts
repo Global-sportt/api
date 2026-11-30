@@ -1,4 +1,4 @@
-import { AppError } from '../errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import { CerbosAuthorizationService } from './authorization.service';
 import type { AuthorizedPrincipal } from './authorization.types';
 import { PLAN_KIND } from './authorization.types';

@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
-import { AppConfigService } from '../../config/app-config.service';
-import { AuthzModule } from '../../common/authz/authz.module';
-import { UsersModule } from '../users/users.module';
+import { AppConfigService } from '@/config/app-config.service';
+import { AuthzModule } from '@/common/authz/authz.module';
+import { UsersModule } from '@/modules/users/users.module';
 import { AdminUsersController } from './admin-users.controller';
 import { AuthController } from './auth.controller';
 import { AuthService } from './services/auth.service';

@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
-import { assertCatalogMatches } from '../src/common/authz/authz-catalog-check';
-import { reconcileAuthz } from '../src/common/authz/authz-provisioning';
+import { assertCatalogMatches } from '@/common/authz/authz-catalog-check';
+import { reconcileAuthz } from '@/common/authz/authz-provisioning';
 
 /**
  * Idempotent authorization deploy task.

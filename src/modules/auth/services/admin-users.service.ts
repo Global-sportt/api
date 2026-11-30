@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { AuthEventType, UserStatus } from '@prisma/client';
-import { PermissionResolver } from '../../../common/authz/permission-resolver.service';
-import { AppError } from '../../../common/errors/app-error';
-import type { RequestMetadata } from '../../../common/http/request-metadata';
-import { UsersService, type PublicUser } from '../../users/users.service';
+import { PermissionResolver } from '@/common/authz/permission-resolver.service';
+import { AppError } from '@/common/errors/app-error';
+import type { RequestMetadata } from '@/common/http/request-metadata';
+import { UsersService, type PublicUser } from '@/modules/users/users.service';
 import { AuthEventsService } from './auth-events.service';
 import { PasswordService } from './password.service';
 import { SessionService } from './session.service';

@@ -5,16 +5,16 @@ import {
   Prisma,
   SpaceStatus,
 } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
-import { isValidDateOnly } from '../../common/time/zoned-time';
-import { PrismaService } from '../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import { isValidDateOnly } from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 import type { CreateSpaceDto } from './dto/create-space.dto';
 import type { ListSpacesQueryDto } from './dto/list-spaces-query.dto';
 import type { UpdateSpaceDto } from './dto/update-space.dto';
 import {
   slotOverlapsBookings,
   type BookingRange,
-} from '../bookings/booking-slot';
+} from '@/modules/bookings/booking-slot';
 import { SlotsService } from './slots.service';
 import type {
   GeneratedSlot,

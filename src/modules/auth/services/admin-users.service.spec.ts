@@ -1,5 +1,5 @@
 import { AuthEventType } from '@prisma/client';
-import { AppError } from '../../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import { AdminUsersService } from './admin-users.service';
 
 describe('AdminUsersService', () => {

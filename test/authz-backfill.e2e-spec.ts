@@ -1,13 +1,13 @@
 import { PermissionScope, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { assertCatalogMatches } from '../src/common/authz/authz-catalog-check';
-import { reconcileAuthz } from '../src/common/authz/authz-provisioning';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
+import { assertCatalogMatches } from '@/common/authz/authz-catalog-check';
+import { reconcileAuthz } from '@/common/authz/authz-provisioning';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import {
   PERMISSION_CATALOG,
   SYSTEM_KEY_OWNER,
   SYSTEM_KEY_STAFF,
-} from '../src/common/authz/permissions';
+} from '@/common/authz/permissions';
 
 jest.setTimeout(60_000);
 

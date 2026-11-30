@@ -1,8 +1,8 @@
-import type { AppConfigService } from '../../../config/app-config.service';
+import type { AppConfigService } from '@/config/app-config.service';
 import {
   sha256,
   sha256Base64Url,
-} from '../../../common/utils/crypto.util';
+} from '@/common/utils/crypto.util';
 import { OAuthService } from './oauth.service';
 
 function buildService(googleConfigured = true) {

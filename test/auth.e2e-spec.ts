@@ -1,10 +1,10 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
-import { AppConfigService } from '../src/config/app-config.service';
-import { PrismaService } from '../src/prisma/prisma.service';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
+import { AppConfigService } from '@/config/app-config.service';
+import { PrismaService } from '@/prisma/prisma.service';
 
 const ORIGIN = 'http://localhost:5173';
 const PASSWORD = 'frase-segura-2026';

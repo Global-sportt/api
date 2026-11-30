@@ -3,8 +3,8 @@ import {
   DocumentBuilder,
   SwaggerModule,
 } from '@nestjs/swagger';
-import { AppConfigService } from '../config/app-config.service';
-import { CSRF_COOKIE, REFRESH_COOKIE } from '../modules/auth/auth.constants';
+import { AppConfigService } from '@/config/app-config.service';
+import { CSRF_COOKIE, REFRESH_COOKIE } from '@/modules/auth/auth.constants';
 
 export function setupSwagger(
   app: INestApplication,

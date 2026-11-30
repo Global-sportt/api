@@ -16,15 +16,15 @@ jest.mock('@cerbos/core', () => ({
   },
 }));
 
-import type { AppLogger } from '../../common/logging/app-logger.service';
+import type { AppLogger } from '@/common/logging/app-logger.service';
 import type {
   AuthorizationService,
   AuthorizedPrincipal,
   PermissionResolver,
-} from '../../common/authz/authorization.types';
-import { AppError } from '../../common/errors/app-error';
-import type { PrismaService } from '../../prisma/prisma.service';
-import type { SlotsService } from '../spaces/slots.service';
+} from '@/common/authz/authorization.types';
+import { AppError } from '@/common/errors/app-error';
+import type { PrismaService } from '@/prisma/prisma.service';
+import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import { computeBookingRequestHash } from './booking-idempotency';
 import {

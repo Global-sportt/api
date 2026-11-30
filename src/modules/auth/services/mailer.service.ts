@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import nodemailer, { Transporter } from 'nodemailer';
-import { AppConfigService } from '../../../config/app-config.service';
-import { AppLogger } from '../../../common/logging/app-logger.service';
-import { AppError } from '../../../common/errors/app-error';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { AppError } from '@/common/errors/app-error';
 
 interface MailInput {
   to: string;

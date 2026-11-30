@@ -1,6 +1,6 @@
 import { JwtService } from '@nestjs/jwt';
-import type { AppConfigService } from '../../../config/app-config.service';
-import { AppError } from '../../../common/errors/app-error';
+import type { AppConfigService } from '@/config/app-config.service';
+import { AppError } from '@/common/errors/app-error';
 import { TokenService } from './token.service';
 
 describe('TokenService', () => {

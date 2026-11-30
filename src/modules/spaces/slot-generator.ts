@@ -3,7 +3,7 @@ import {
   isValidTimeZone,
   parseDateOnly,
   wallClockToUtc,
-} from '../../common/time/zoned-time';
+} from '@/common/time/zoned-time';
 import type {
   GenerateSlotsOptions,
   GeneratedSlot,

@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { GroupScope, Prisma, UserStatus } from '@prisma/client';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import {
   PLAYER_GROUP_SLUG,
   SYSTEM_KEY_PLAYER,
-} from '../../common/authz/permissions';
-import { normalizeEmail } from '../../common/utils/crypto.util';
+} from '@/common/authz/permissions';
+import { normalizeEmail } from '@/common/utils/crypto.util';
 
 export const userWithProfile = {
   profile: true,

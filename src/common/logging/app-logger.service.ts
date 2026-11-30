@@ -1,6 +1,6 @@
 import { Injectable, LoggerService } from '@nestjs/common';
 import pino, { Logger } from 'pino';
-import { AppConfigService } from '../../config/app-config.service';
+import { AppConfigService } from '@/config/app-config.service';
 
 @Injectable()
 export class AppLogger implements LoggerService {

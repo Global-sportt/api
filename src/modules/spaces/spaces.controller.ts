@@ -17,10 +17,10 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { Public } from '../../common/decorators/public.decorator';
-import { TenantGuard } from '../../common/guards/tenant.guard';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { Public } from '@/common/decorators/public.decorator';
+import { TenantGuard } from '@/common/guards/tenant.guard';
 import {
   AvailabilityQueryDto,
   PublicAvailabilityQueryDto,

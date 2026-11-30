@@ -1,6 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { IsString } from 'class-validator';
-import { AppError } from '../errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import { createValidationPipe, flattenValidationErrors } from './validation';
 
 class SampleDto {

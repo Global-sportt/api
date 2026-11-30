@@ -1,5 +1,5 @@
 import type { MembershipStatus } from '@prisma/client';
-import type { AuthorizationDecision } from '../authz/authorization.types';
+import type { AuthorizationDecision } from '@/common/authz/authorization.types';
 
 export type AuthErrorCode = 'invalid_token' | 'expired_token';
 
