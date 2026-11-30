@@ -1604,7 +1604,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
 
       const rotated = await bearer(
         request(server())
-          .patch(`/api/v1/establishments/${e4.id}`)
+          .put(`/api/v1/establishments/${e4.id}/transfer-key`)
           .send({ transferKey: ROTATED_KEY }),
         owner2.token,
       ).expect(200);
@@ -1842,7 +1842,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       // previously created booking or its idempotent replay.
       await bearer(
         request(server())
-          .patch(`/api/v1/establishments/${e4.id}`)
+          .put(`/api/v1/establishments/${e4.id}/transfer-key`)
           .send({ transferKey: null }),
         owner2.token,
       ).expect(200);
@@ -1868,7 +1868,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
 
       await bearer(
         request(server())
-          .patch(`/api/v1/establishments/${e4.id}`)
+          .put(`/api/v1/establishments/${e4.id}/transfer-key`)
           .send({ transferKey: ROTATED_KEY }),
         owner2.token,
       ).expect(200);
