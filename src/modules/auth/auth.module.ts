@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
-import { AppConfigService } from '../../config/app-config.service';
-import { UsersModule } from '../users/users.module';
+import { AppConfigService } from '@/config/app-config.service';
+import { UsersModule } from '@/modules/users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './services/auth.service';
 import { AuthEventsService } from './services/auth-events.service';

@@ -88,6 +88,14 @@ Avisos internos: al guardar una reserva se crea un aviso por sede para el Admini
 
 Periodo por defecto: últimos 30 días incluido hoy. Máximo 366 días y `from <= to`; las fronteras son días locales en `America/Bogota`. Respuesta: `period`, `establishments`, `users`, `bookings` (`period`, `today`, `byStatus`, `revenueMinor`, `currency`), `topEstablishments` (máx. 5) y `recentBookings` (máx. 10). `revenueMinor` suma `confirmed`, `checked_in`, `completed` y `no_show`; los BigInt se serializan como string. Un dueño/staff con scope `establishment` recibe 403: la ruta no lleva `establishmentId` y es solo de plataforma.
 
+## Customers
+
+| Método | Ruta | Auth / permiso | Query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/customers` | Bearer + Tenant; `report:read` establishment | `limit?` (1–100; 50 por defecto) | 200; 400; 403 T; 404 |
+
+Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes: la lista se calcula agrupando `bookings` por `player_id` y completando con `users`/`profiles`. Cada cliente devuelve `id`, `displayName` (`null` si no lo definió), `email`, `bookingsCount` (todas las reservas de esa sede, cualquier estado) y `lastBookingAt` (inicio de la reserva más reciente). Orden estable por id de jugador; el ranking por cantidad y la exclusión de canceladas llegan en entregas posteriores. `limit` acota la página y nunca supera 100; el aislamiento es siempre el `establishmentId` del path.
+
 ## Health
 
 | Método | Ruta | Auth | Respuesta |

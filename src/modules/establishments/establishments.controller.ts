@@ -20,17 +20,17 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { AuthenticatedOnly } from '../../common/authz/authenticated-only.decorator';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { Public } from '../../common/decorators/public.decorator';
-import { AppError } from '../../common/errors/app-error';
-import { TenantGuard } from '../../common/guards/tenant.guard';
+import { AuthenticatedOnly } from '@/common/authz/authenticated-only.decorator';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Public } from '@/common/decorators/public.decorator';
+import { AppError } from '@/common/errors/app-error';
+import { TenantGuard } from '@/common/guards/tenant.guard';
 import type {
   AuthenticatedPrincipal,
   TenantRequestContext,
-} from '../../common/types/express';
+} from '@/common/types/express';
 import { AddMembershipDto } from './dto/add-membership.dto';
 import { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import {
@@ -46,7 +46,7 @@ import {
   type PublicEstablishment,
 } from './establishments.service';
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('admin/establishments')
 @UseGuards(AuthorizationGuard)
@@ -103,7 +103,7 @@ export class AdminEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('me/establishments')
 export class MyEstablishmentsController {
@@ -123,7 +123,7 @@ export class MyEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -193,7 +193,7 @@ export class EstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @Controller('public/establishments')
 export class PublicEstablishmentsController {
   constructor(private readonly establishments: EstablishmentsService) {}
@@ -222,7 +222,7 @@ export class PublicEstablishmentsController {
   }
 }
 
-@ApiTags('establishments')
+@ApiTags('establishments', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/memberships')
 @UseGuards(TenantGuard, AuthorizationGuard)

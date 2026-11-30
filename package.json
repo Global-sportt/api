@@ -5,9 +5,9 @@
   "description": "API de la plataforma de reservas deportivas",
   "license": "UNLICENSED",
   "scripts": {
-    "build": "nest build",
-    "start": "nest start",
-    "dev": "nest start --watch",
+    "build": "nest build && tsc-alias -p tsconfig.build.json",
+    "start": "nest start --exec \"node -r tsconfig-paths/register\"",
+    "dev": "nest start --watch --exec \"node -r tsconfig-paths/register\"",
     "start:prod": "node dist/main.js",
     "typecheck": "tsc --noEmit",
     "test": "jest",
@@ -20,6 +20,8 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "db:verify-constraints": "ts-node scripts/verify-db-constraints.ts",
+    "authz:reconcile": "ts-node scripts/authz-reconcile.ts",
+    "authz:check": "ts-node scripts/authz-reconcile.ts --check",
     "postman:fixtures": "ts-node scripts/postman-fixtures.ts",
     "lint": "eslint \"{src,test,prisma}/**/*.ts\"",
     "postinstall": "prisma generate"
@@ -35,6 +37,9 @@
     ],
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
+    "moduleNameMapper": {
+      "^@/(.*)$": "<rootDir>/$1"
+    },
     "transform": {
       "^.+\\.(t|j)s$": "ts-jest"
     },
@@ -86,6 +91,7 @@
     "supertest": "^7.1.4",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
+    "tsc-alias": "^1.9.12",
     "tsconfig-paths": "^4.2.0",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.74.0"

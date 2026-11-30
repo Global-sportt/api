@@ -21,19 +21,19 @@ import type {
   Response as ExpressResponse,
 } from 'express';
 import { AuthEventType, UserStatus } from '@prisma/client';
-import type { RequestMetadata } from '../src/common/http/request-metadata';
-import type { AppConfigService } from '../src/config/app-config.service';
+import type { RequestMetadata } from '@/common/http/request-metadata';
+import type { AppConfigService } from '@/config/app-config.service';
 import {
   sha256,
   sha256Base64Url,
-} from '../src/common/utils/crypto.util';
-import { AuthController } from '../src/modules/auth/auth.controller';
-import { OAUTH_STATE_COOKIE } from '../src/modules/auth/auth.constants';
-import { AuthCookiesService } from '../src/modules/auth/services/auth-cookies.service';
+} from '@/common/utils/crypto.util';
+import { AuthController } from '@/modules/auth/auth.controller';
+import { OAUTH_STATE_COOKIE } from '@/modules/auth/auth.constants';
+import { AuthCookiesService } from '@/modules/auth/services/auth-cookies.service';
 import {
   OAuthCallbackError,
   OAuthService,
-} from '../src/modules/auth/services/oauth.service';
+} from '@/modules/auth/services/oauth.service';
 
 const CLIENT_ID = 'client-id.apps.googleusercontent.com';
 const CLIENT_SECRET = 'client-secret';

@@ -14,13 +14,13 @@ import {
 import {
   OWNER_GROUP_SLUG,
   STAFF_GROUP_SLUG,
-} from '../../common/authz/permissions';
-import { provisionEstablishmentGroups } from '../../common/authz/establishment-groups';
-import { AppError } from '../../common/errors/app-error';
-import { AppLogger } from '../../common/logging/app-logger.service';
-import { isValidTimeZone } from '../../common/time/zoned-time';
-import type { TenantRequestContext } from '../../common/types/express';
-import { PrismaService } from '../../prisma/prisma.service';
+} from '@/common/authz/permissions';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { isValidTimeZone } from '@/common/time/zoned-time';
+import type { TenantRequestContext } from '@/common/types/express';
+import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';

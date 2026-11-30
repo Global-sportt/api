@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { AuthEventType, Prisma } from '@prisma/client';
-import { AppConfigService } from '../../../config/app-config.service';
-import { AppLogger } from '../../../common/logging/app-logger.service';
-import { hashIdentifier } from '../../../common/utils/crypto.util';
-import { PrismaService } from '../../../prisma/prisma.service';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { hashIdentifier } from '@/common/utils/crypto.util';
+import { PrismaService } from '@/prisma/prisma.service';
 
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
 const LOCKOUT_THRESHOLD = 5;

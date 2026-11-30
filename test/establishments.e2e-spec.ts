@@ -9,17 +9,17 @@ import {
   SpaceStatus,
 } from '@prisma/client';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
-import { AppConfigService } from '../src/config/app-config.service';
-import { AppLogger } from '../src/common/logging/app-logger.service';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHORIZATION_SERVICE,
   PLAN_KIND,
   type AuthorizationService,
-} from '../src/common/authz/authorization.types';
-import { wallClockToUtc } from '../src/common/time/zoned-time';
-import { PrismaService } from '../src/prisma/prisma.service';
+} from '@/common/authz/authorization.types';
+import { wallClockToUtc } from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 
 jest.setTimeout(60_000);
 

@@ -3,25 +3,25 @@ import { Test } from '@nestjs/testing';
 import { BookingStatus, EstablishmentStatus, GroupScope, PaymentMethod, SpaceStatus } from '@prisma/client';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
-import { AppConfigService } from '../src/config/app-config.service';
-import { AppLogger } from '../src/common/logging/app-logger.service';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHORIZATION_SERVICE,
   PLAN_KIND,
   type AuthorizationService,
   type QueryPlan,
-} from '../src/common/authz/authorization.types';
-import { wallClockToUtc } from '../src/common/time/zoned-time';
+} from '@/common/authz/authorization.types';
+import { wallClockToUtc } from '@/common/time/zoned-time';
 import {
   MailerService,
   type BookingEmailDetails,
-} from '../src/modules/auth/services/mailer.service';
-import { BookingsExpiryService } from '../src/modules/bookings/bookings-expiry.service';
-import { computeBookingRequestHash } from '../src/modules/bookings/booking-idempotency';
-import { pgSqlState } from '../src/modules/bookings/booking-errors';
-import { PrismaService } from '../src/prisma/prisma.service';
+} from '@/modules/auth/services/mailer.service';
+import { BookingsExpiryService } from '@/modules/bookings/bookings-expiry.service';
+import { computeBookingRequestHash } from '@/modules/bookings/booking-idempotency';
+import { pgSqlState } from '@/modules/bookings/booking-errors';
+import { PrismaService } from '@/prisma/prisma.service';
 
 jest.setTimeout(90_000);
 

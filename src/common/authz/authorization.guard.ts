@@ -7,9 +7,9 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { AppError } from '../errors/app-error';
-import { AppLogger } from '../logging/app-logger.service';
+import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import { AUTHENTICATED_ONLY_METADATA_KEY } from './authenticated-only.decorator';
 import {
   AUTHORIZE_METADATA_KEY,

@@ -25,6 +25,7 @@ import { EstablishmentsModule } from './modules/establishments/establishments.mo
 import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { CustomersModule } from './modules/customers/customers.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     SpacesModule,
     BookingsModule,
     DashboardModule,
+    CustomersModule,
   ],
   providers: [
     {

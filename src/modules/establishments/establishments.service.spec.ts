@@ -3,15 +3,15 @@ import {
   MembershipStatus,
   UserStatus,
 } from '@prisma/client';
-import { provisionEstablishmentGroups } from '../../common/authz/establishment-groups';
-import { AppError } from '../../common/errors/app-error';
-import type { AppLogger } from '../../common/logging/app-logger.service';
-import type { PrismaService } from '../../prisma/prisma.service';
-import type { TenantRequestContext } from '../../common/types/express';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { PrismaService } from '@/prisma/prisma.service';
+import type { TenantRequestContext } from '@/common/types/express';
 import { EstablishmentsService } from './establishments.service';
 import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 
-jest.mock('../../common/authz/establishment-groups', () => ({
+jest.mock('@/common/authz/establishment-groups', () => ({
   provisionEstablishmentGroups: jest.fn(),
 }));
 

@@ -8,8 +8,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ClientType } from '../auth.constants';
-import { normalizeEmail } from '../../../common/utils/crypto.util';
+import { ClientType } from '@/modules/auth/auth.constants';
+import { normalizeEmail } from '@/common/utils/crypto.util';
 
 export class LoginDto {
   @ApiProperty({ example: 'jugador@example.com' })

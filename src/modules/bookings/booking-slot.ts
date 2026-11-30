@@ -1,4 +1,4 @@
-import type { GeneratedSlot } from '../spaces/slot-generator.types';
+import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
 
 export interface BookingRange {
   startsAt: Date;

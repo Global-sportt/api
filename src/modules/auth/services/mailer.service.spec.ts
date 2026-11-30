@@ -4,8 +4,8 @@ jest.mock('nodemailer', () => ({
 }));
 
 import nodemailer from 'nodemailer';
-import type { AppLogger } from '../../../common/logging/app-logger.service';
-import type { AppConfigService } from '../../../config/app-config.service';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { AppConfigService } from '@/config/app-config.service';
 import { MailerService, type BookingEmailDetails } from './mailer.service';
 
 const createTransport = nodemailer.createTransport as unknown as jest.Mock;

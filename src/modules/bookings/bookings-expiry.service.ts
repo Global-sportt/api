@@ -4,8 +4,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { BookingStatus } from '@prisma/client';
-import { AppLogger } from '../../common/logging/app-logger.service';
-import { PrismaService } from '../../prisma/prisma.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import { BOOKINGS_EXPIRY_INTERVAL_MS } from './booking.constants';
 
 /**

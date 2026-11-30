@@ -1,8 +1,8 @@
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { Public } from '../decorators/public.decorator';
-import { AppError } from '../errors/app-error';
-import type { AppLogger } from '../logging/app-logger.service';
+import { Public } from '@/common/decorators/public.decorator';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
 import { AuthenticatedOnly } from './authenticated-only.decorator';
 import { Authorize } from './authorize.decorator';
 import { AuthorizationGuard } from './authorization.guard';

@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { BookingStatus, Prisma } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
-import { AppLogger } from '../../common/logging/app-logger.service';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   getZonedDateTimeParts,
   isValidDateOnly,
   wallClockToUtc,
-} from '../../common/time/zoned-time';
-import { PrismaService } from '../../prisma/prisma.service';
+} from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 import { isUniqueViolation } from './booking-errors';
 import type { ListDayClosesQueryDto } from './dto/day-close.dto';
 

@@ -4,7 +4,7 @@ import {
   Prisma,
   PrismaClient,
 } from '@prisma/client';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 
 jest.setTimeout(60_000);
 

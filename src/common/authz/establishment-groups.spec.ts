@@ -6,31 +6,66 @@ import {
 import { provisionEstablishmentGroups } from './establishment-groups';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
+const ALL_CODES = [...new Set([...OWNER_GRANT_CODES, ...STAFF_GRANT_CODES])];
 
-type GroupRow = { id: string; slug: string };
+type GroupRow = { id: string; slug: string; systemKey?: string | null };
+type GrantRow = { permissionId: string; scope: PermissionScope };
 
-function buildTx(existingGroups: GroupRow[] = []) {
-  const permissions = [...OWNER_GRANT_CODES, ...STAFF_GRANT_CODES]
-    .filter((code, index, all) => all.indexOf(code) === index)
-    .map((code) => ({ id: `perm-${code}`, code }));
+function buildTx(
+  options: {
+    existingGroups?: GroupRow[];
+    grantsByGroup?: Record<string, GrantRow[]>;
+    permissionCodes?: string[];
+  } = {},
+) {
+  const existingGroups = options.existingGroups ?? [];
+  const grantsByGroup = options.grantsByGroup ?? {};
+  const permissionCodes = options.permissionCodes ?? ALL_CODES;
 
   const tx = {
-    permission: { findMany: jest.fn().mockResolvedValue(permissions) },
+    permission: {
+      findMany: jest
+        .fn()
+        .mockImplementation(
+          ({ where }: { where: { code: { in: string[] } } }) =>
+            Promise.resolve(
+              where.code.in
+                .filter((code) => permissionCodes.includes(code))
+                .map((code) => ({ id: `perm-${code}`, code })),
+            ),
+        ),
+    },
     securityGroup: {
       findFirst: jest
         .fn()
         .mockImplementation(
-          ({ where }: { where: { slug: string } }): Promise<GroupRow | null> =>
+          ({
+            where,
+          }: {
+            where: { systemKey?: string; slug?: string };
+          }): Promise<GroupRow | null> =>
             Promise.resolve(
-              existingGroups.find((group) => group.slug === where.slug) ??
-                null,
+              existingGroups.find(
+                (group) =>
+                  (where.systemKey !== undefined &&
+                    group.systemKey === where.systemKey) ||
+                  (where.slug !== undefined && group.slug === where.slug),
+              ) ?? null,
             ),
         ),
       create: jest
         .fn()
         .mockImplementation(
-          ({ data }: { data: { slug: string } }): Promise<GroupRow> =>
-            Promise.resolve({ id: `new-${data.slug}`, slug: data.slug }),
+          ({
+            data,
+          }: {
+            data: { slug: string; systemKey: string };
+          }): Promise<GroupRow> =>
+            Promise.resolve({
+              id: `new-${data.slug}`,
+              slug: data.slug,
+              systemKey: data.systemKey,
+            }),
         ),
       update: jest
         .fn()
@@ -43,7 +78,15 @@ function buildTx(existingGroups: GroupRow[] = []) {
         ),
     },
     securityGroupPermission: {
-      upsert: jest.fn().mockResolvedValue({}),
+      findMany: jest
+        .fn()
+        .mockImplementation(
+          ({ where }: { where: { groupId: string } }): Promise<GrantRow[]> =>
+            Promise.resolve(grantsByGroup[where.groupId] ?? []),
+        ),
+      create: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue({}),
+      delete: jest.fn().mockResolvedValue({}),
     },
   };
 
@@ -56,12 +99,6 @@ describe('provisionEstablishmentGroups', () => {
 
     await provisionEstablishmentGroups(tx as never, ESTABLISHMENT_ID);
 
-    expect(tx.permission.findMany).toHaveBeenCalledWith({
-      where: {
-        code: { in: [...OWNER_GRANT_CODES, ...STAFF_GRANT_CODES] },
-      },
-      select: { id: true, code: true },
-    });
     expect(tx.securityGroup.create).toHaveBeenCalledTimes(2);
     expect(tx.securityGroup.create).toHaveBeenCalledWith({
       data: {
@@ -74,62 +111,84 @@ describe('provisionEstablishmentGroups', () => {
       },
       select: { id: true },
     });
-    expect(tx.securityGroupPermission.upsert).toHaveBeenCalledTimes(
+    expect(tx.securityGroupPermission.create).toHaveBeenCalledTimes(
       OWNER_GRANT_CODES.length + STAFF_GRANT_CODES.length,
     );
-
-    const ownerGrant = tx.securityGroupPermission.upsert.mock.calls.find(
-      ([input]) => input.create.groupId === 'new-owner',
-    )?.[0];
-    expect(ownerGrant).toEqual(
-      expect.objectContaining({
-        create: expect.objectContaining({
-          scope: PermissionScope.establishment,
-        }),
-        update: { scope: PermissionScope.establishment },
-      }),
-    );
+    expect(tx.securityGroupPermission.create).toHaveBeenCalledWith({
+      data: {
+        groupId: 'new-owner',
+        permissionId: 'perm-establishment:read',
+        scope: PermissionScope.establishment,
+      },
+    });
+    expect(tx.securityGroupPermission.delete).not.toHaveBeenCalled();
   });
 
-  it('es idempotente: actualiza los grupos existentes en vez de duplicarlos', async () => {
-    const tx = buildTx([
-      { id: 'existing-owner', slug: 'owner' },
-      { id: 'existing-staff', slug: 'staff' },
-    ]);
+  it('es idempotente: no duplica grupos ni concesiones ya presentes', async () => {
+    const grantsByGroup = {
+      'existing-owner': OWNER_GRANT_CODES.map((code) => ({
+        permissionId: `perm-${code}`,
+        scope: PermissionScope.establishment,
+      })),
+      'existing-staff': STAFF_GRANT_CODES.map((code) => ({
+        permissionId: `perm-${code}`,
+        scope: PermissionScope.establishment,
+      })),
+    };
+    const tx = buildTx({
+      existingGroups: [
+        { id: 'existing-owner', slug: 'owner', systemKey: 'establishment:owner' },
+        { id: 'existing-staff', slug: 'staff', systemKey: 'establishment:staff' },
+      ],
+      grantsByGroup,
+    });
 
     await provisionEstablishmentGroups(tx as never, ESTABLISHMENT_ID);
 
     expect(tx.securityGroup.create).not.toHaveBeenCalled();
     expect(tx.securityGroup.update).toHaveBeenCalledTimes(2);
-    expect(tx.securityGroup.update).toHaveBeenCalledWith({
-      where: { id: 'existing-owner' },
-      data: {
-        slug: 'owner',
-        name: 'Dueño de sede',
-        scope: GroupScope.establishment,
-        isSystem: true,
-        systemKey: 'establishment:owner',
-      },
-      select: { id: true },
-    });
-    expect(
-      tx.securityGroupPermission.upsert.mock.calls.map(
-        ([input]) => input.create.groupId,
-      ),
-    ).toEqual(
-      expect.arrayContaining(['existing-owner', 'existing-staff']),
-    );
+    expect(tx.securityGroupPermission.create).not.toHaveBeenCalled();
+    expect(tx.securityGroupPermission.delete).not.toHaveBeenCalled();
   });
 
-  it('falla cerrado si el catálogo no tiene un permiso esperado', async () => {
-    const tx = buildTx();
-    tx.permission.findMany.mockResolvedValue([
-      { id: 'perm-booking:read', code: 'booking:read' },
-    ]);
+  it('elimina concesiones que ya no están en el contrato del grupo', async () => {
+    const tx = buildTx({
+      existingGroups: [
+        { id: 'existing-staff', slug: 'staff', systemKey: 'establishment:staff' },
+      ],
+      grantsByGroup: {
+        'existing-staff': [
+          ...STAFF_GRANT_CODES.map((code) => ({
+            permissionId: `perm-${code}`,
+            scope: PermissionScope.establishment,
+          })),
+          // `space:create` permite establishment, pero no está en STAFF_GRANT_CODES.
+          {
+            permissionId: 'perm-space:create',
+            scope: PermissionScope.establishment,
+          },
+        ],
+      },
+    });
+
+    await provisionEstablishmentGroups(tx as never, ESTABLISHMENT_ID);
+
+    expect(tx.securityGroupPermission.delete).toHaveBeenCalledWith({
+      where: {
+        groupId_permissionId: {
+          groupId: 'existing-staff',
+          permissionId: 'perm-space:create',
+        },
+      },
+    });
+  });
+
+  it('falla cerrado y nombra los permisos que faltan en la base', async () => {
+    const tx = buildTx({ permissionCodes: ['booking:read'] });
 
     await expect(
       provisionEstablishmentGroups(tx as never, ESTABLISHMENT_ID),
-    ).rejects.toThrow(/Falta el permiso "establishment:read"/);
-    expect(tx.securityGroupPermission.upsert).not.toHaveBeenCalled();
+    ).rejects.toThrow(/Catálogo incompleto: faltan los permisos/);
+    expect(tx.securityGroupPermission.create).not.toHaveBeenCalled();
   });
 });
