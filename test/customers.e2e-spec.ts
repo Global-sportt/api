@@ -417,22 +417,24 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     const response = await getCustomers('ownerE1', e1).expect(200);
     const body = response.body as CustomerBody[];
 
-    expect(byId(body)).toEqual([
-      {
-        id: playerIds.a,
-        displayName: 'Jugador Fiel',
-        email: users.player!.email,
-        bookingsCount: 3,
-        lastBookingAt: at('2026-10-12', 9).toISOString(),
-      },
-      {
-        id: playerIds.b,
-        displayName: 'Cliente Dos',
-        email: expect.any(String),
-        bookingsCount: 1,
-        lastBookingAt: at('2026-09-15', 18).toISOString(),
-      },
-    ]);
+    expect(byId(body)).toEqual(
+      [
+        {
+          id: playerIds.a,
+          displayName: 'Jugador Fiel',
+          email: users.player!.email,
+          bookingsCount: 3,
+          lastBookingAt: at('2026-10-12', 9).toISOString(),
+        },
+        {
+          id: playerIds.b,
+          displayName: 'Cliente Dos',
+          email: expect.any(String),
+          bookingsCount: 1,
+          lastBookingAt: at('2026-09-15', 18).toISOString(),
+        },
+      ].sort((left, right) => left.id.localeCompare(right.id)),
+    );
 
     // Stable order by player id, independent of the lookup order.
     expect(body.map((customer) => customer.id)).toEqual(

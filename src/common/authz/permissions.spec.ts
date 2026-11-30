@@ -40,6 +40,7 @@ const CONTRACT_CODES = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'booking:confirm',
   'booking:manage',
   'report:read',
   'day:close',
@@ -87,6 +88,10 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
     PermissionScope.establishment,
     PermissionScope.platform,
   ],
+  'booking:confirm': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
   'booking:manage': [
     PermissionScope.establishment,
     PermissionScope.platform,
@@ -118,19 +123,19 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 20,
+    expectedGrants: 21,
   },
   {
     slug: OWNER_GROUP_SLUG,
     codes: OWNER_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 18,
+    expectedGrants: 19,
   },
   {
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 10,
+    expectedGrants: 11,
   },
 ];
 
@@ -144,13 +149,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 20 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(20);
-    expect(PERMISSION_CODES).toHaveLength(20);
+  it('contiene exactamente 21 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(21);
+    expect(PERMISSION_CODES).toHaveLength(21);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      20,
+      21,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(20);
+    expect(new Set(PERMISSION_CODES).size).toBe(21);
   });
 
   it('coincide con los códigos del contrato congelado', () => {
