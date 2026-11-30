@@ -4,7 +4,7 @@ import {
   MembershipStatus,
   PermissionScope,
 } from '@prisma/client';
-import { PrismaService } from '../../prisma/prisma.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import { SYSTEM_KEY_PLATFORM_ADMIN } from './permissions';
 
 const PERMISSIONS_CACHE_TTL_MS = 60_000;

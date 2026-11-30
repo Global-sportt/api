@@ -1,9 +1,9 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
-import { AppConfigService } from '../../config/app-config.service';
-import { AppLogger } from '../logging/app-logger.service';
-import { hashIp } from '../utils/crypto.util';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { hashIp } from '@/common/utils/crypto.util';
 
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,128}$/;
 

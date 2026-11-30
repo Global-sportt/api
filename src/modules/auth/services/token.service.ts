@@ -2,9 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { JsonWebTokenError, TokenExpiredError } from 'jsonwebtoken';
-import { AppConfigService } from '../../../config/app-config.service';
-import { AppError } from '../../../common/errors/app-error';
-import type { AuthenticatedPrincipal } from '../../../common/types/express';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppError } from '@/common/errors/app-error';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
 
 interface AccessTokenPayload {
   sub?: string;

@@ -1,10 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { Public } from '../../common/decorators/public.decorator';
-import { CerbosClient } from '../../common/authz/cerbos.client';
-import { PrismaService } from '../../prisma/prisma.service';
-import { AppError } from '../../common/errors/app-error';
+import { Public } from '@/common/decorators/public.decorator';
+import { CerbosClient } from '@/common/authz/cerbos.client';
+import { PrismaService } from '@/prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
 
 @ApiExcludeController()
 @SkipThrottle()

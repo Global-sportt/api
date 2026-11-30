@@ -1,7 +1,7 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { TokenService } from '../../modules/auth/services/token.service';
-import { AppError } from '../errors/app-error';
+import { TokenService } from '@/modules/auth/services/token.service';
+import { AppError } from '@/common/errors/app-error';
 
 @Injectable()
 export class AuthenticationMiddleware implements NestMiddleware {

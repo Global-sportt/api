@@ -1,4 +1,4 @@
-import { generateSlots } from '../spaces/slot-generator';
+import { generateSlots } from '@/modules/spaces/slot-generator';
 import {
   findAlternativeSlots,
   findRequestedSlot,

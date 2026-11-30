@@ -4,7 +4,7 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator';
 import {
   CUSTOMERS_DEFAULT_LIMIT,
   CUSTOMERS_MAX_LIMIT,
-} from '../customers.constants';
+} from '@/modules/customers/customers.constants';
 
 export class ListCustomersQueryDto {
   @ApiPropertyOptional({

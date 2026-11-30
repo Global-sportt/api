@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { AppError } from '../../common/errors/app-error';
-import { isValidDateOnly, parseDateOnly } from '../../common/time/zoned-time';
-import { PrismaService } from '../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import { isValidDateOnly, parseDateOnly } from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 import {
   MAX_EXCEPTION_RANGE_DAYS,
   MAX_OPERATING_HOURS,

@@ -1,10 +1,10 @@
 import { ExecutionContext } from '@nestjs/common';
 import { MembershipStatus } from '@prisma/client';
-import type { PermissionResolver } from '../../common/authz/authorization.types';
-import { AppError } from '../../common/errors/app-error';
-import { TenantGuard } from '../../common/guards/tenant.guard';
-import type { AppLogger } from '../../common/logging/app-logger.service';
-import type { PrismaService } from '../../prisma/prisma.service';
+import type { PermissionResolver } from '@/common/authz/authorization.types';
+import { AppError } from '@/common/errors/app-error';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_ESTABLISHMENT_ID = '22222222-2222-4222-8222-222222222222';

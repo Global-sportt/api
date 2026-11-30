@@ -1,5 +1,5 @@
 import { BookingStatus } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import {
   ALLOWED_BOOKING_TRANSITIONS,
   assertBookingTransition,

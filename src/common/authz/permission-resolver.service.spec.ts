@@ -3,7 +3,7 @@ import {
   MembershipStatus,
   PermissionScope,
 } from '@prisma/client';
-import type { PrismaService } from '../../prisma/prisma.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 import { PermissionResolver } from './permission-resolver.service';
 import {
   OWNER_GRANT_CODES,

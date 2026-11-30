@@ -5,22 +5,22 @@ import {
   UserStatus,
   VerificationTokenType,
 } from '@prisma/client';
-import { AppConfigService } from '../../../config/app-config.service';
-import type { AuthenticatedPrincipal } from '../../../common/types/express';
-import { AppError } from '../../../common/errors/app-error';
-import { AppLogger } from '../../../common/logging/app-logger.service';
-import type { RequestMetadata } from '../../../common/http/request-metadata';
-import { normalizeEmail } from '../../../common/utils/crypto.util';
-import { UsersService } from '../../users/users.service';
+import { AppConfigService } from '@/config/app-config.service';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import type { RequestMetadata } from '@/common/http/request-metadata';
+import { normalizeEmail } from '@/common/utils/crypto.util';
+import { UsersService } from '@/modules/users/users.service';
 import { AuthEventsService } from './auth-events.service';
 import { MailerService } from './mailer.service';
 import { PasswordService } from './password.service';
 import { SessionService, type IssuedSession } from './session.service';
 import { VerificationTokenService } from './verification-token.service';
-import type { RegisterDto } from '../dto/register.dto';
-import type { LoginDto } from '../dto/login.dto';
-import type { ResetPasswordDto } from '../dto/reset-password.dto';
-import type { ChangePasswordDto } from '../dto/change-password.dto';
+import type { RegisterDto } from '@/modules/auth/dto/register.dto';
+import type { LoginDto } from '@/modules/auth/dto/login.dto';
+import type { ResetPasswordDto } from '@/modules/auth/dto/reset-password.dto';
+import type { ChangePasswordDto } from '@/modules/auth/dto/change-password.dto';
 
 const GENERIC_REGISTER_MESSAGE =
   'Si el correo puede registrarse, enviamos un enlace de verificación. Revisa tu bandeja de entrada y spam.';

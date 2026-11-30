@@ -10,18 +10,18 @@ import {
 import { randomUUID } from 'node:crypto';
 import { sign } from 'jsonwebtoken';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
 import {
   AUTHORIZATION_SERVICE,
   PLAN_KIND,
   type AuthorizationService,
-} from '../src/common/authz/authorization.types';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
-import { RoutePolicyRegistry } from '../src/common/authz/route-policy.registry';
-import { wallClockToUtc } from '../src/common/time/zoned-time';
-import { AppConfigService } from '../src/config/app-config.service';
-import { PrismaService } from '../src/prisma/prisma.service';
+} from '@/common/authz/authorization.types';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { RoutePolicyRegistry } from '@/common/authz/route-policy.registry';
+import { wallClockToUtc } from '@/common/time/zoned-time';
+import { AppConfigService } from '@/config/app-config.service';
+import { PrismaService } from '@/prisma/prisma.service';
 
 jest.setTimeout(90_000);
 

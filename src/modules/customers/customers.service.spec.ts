@@ -1,4 +1,4 @@
-import type { PrismaService } from '../../prisma/prisma.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 import {
   CUSTOMERS_DEFAULT_LIMIT,
   CUSTOMERS_MAX_LIMIT,

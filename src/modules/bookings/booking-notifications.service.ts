@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { AppLogger } from '../../common/logging/app-logger.service';
-import { PrismaService } from '../../prisma/prisma.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import {
   BookingEmailDetails,
   MailerService,
-} from '../auth/services/mailer.service';
+} from '@/modules/auth/services/mailer.service';
 
 export type BookingNotificationEvent = 'created' | 'cancelled';
 
