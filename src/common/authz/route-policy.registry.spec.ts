@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Controller, Get, Module, type DynamicModule, type Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { Public } from '../decorators/public.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { AuthenticatedOnly } from './authenticated-only.decorator';
 import { Authorize } from './authorize.decorator';
 import { RoutePolicyRegistry } from './route-policy.registry';

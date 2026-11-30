@@ -153,18 +153,19 @@ colección.
 
 ## Cobertura de endpoints
 
-**36/36 operaciones del inventario**:
+**37/38 operaciones del inventario**:
 
 - Auth: 14/14 (incluye OAuth start y callback inválido).
 - Establishments/memberships: 8/8.
+- Customers: 1/1.
 - Users/status: 2/2.
 - Spaces/availability: 3/3.
 - Bookings: 7/7.
 - Health: 2/2.
 
 Solicitudes por carpeta: Health 2, Auth 25, Establishments & Memberships 18,
-Users (status) 6, Spaces & Availability 13, Bookings 25, Error Scenarios 9.
-Total: **98**.
+Customers 6, Users (status) 6, Spaces & Availability 13, Bookings 25, Error
+Scenarios 9. Total: **104**.
 
 La corrida Newman registrada abajo corresponde a la colección de 92 ítems. Los
 6 ítems de Users (status) se validaron con el e2e dirigido; su total de

@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsUUID } from 'class-validator';
-import { OWNER_GROUP_SLUG, STAFF_GROUP_SLUG } from '../../../common/authz/permissions';
+import { OWNER_GROUP_SLUG, STAFF_GROUP_SLUG } from '@/common/authz/permissions';
 
 export const ASSIGNABLE_TENANT_GROUP_SLUGS = [
   STAFF_GROUP_SLUG,

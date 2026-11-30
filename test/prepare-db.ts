@@ -1,6 +1,6 @@
 import './setup-env';
 import { execFileSync } from 'node:child_process';
-import { assertTestDatabaseUrl } from '../src/config/test-database';
+import { assertTestDatabaseUrl } from '@/config/test-database';
 
 // setup-env already validated the URL, but prepare-db runs `migrate deploy` and
 // the seed before Jest starts; re-asserting here protects direct invocations.

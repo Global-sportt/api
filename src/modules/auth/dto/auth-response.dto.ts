@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { PublicUser } from '../../users/users.service';
+import type { PublicUser } from '@/modules/users/users.service';
 
 export class UserResponseDto {
   @ApiProperty({ format: 'uuid' })

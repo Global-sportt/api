@@ -1,11 +1,11 @@
 import type { Request, Response } from 'express';
-import type { AppConfigService } from '../../../config/app-config.service';
+import type { AppConfigService } from '@/config/app-config.service';
 import {
   CSRF_COOKIE,
   OAUTH_STATE_COOKIE,
   OAUTH_STATE_TTL_MS,
   REFRESH_COOKIE,
-} from '../auth.constants';
+} from '@/modules/auth/auth.constants';
 import { AuthCookiesService } from './auth-cookies.service';
 
 function buildService(

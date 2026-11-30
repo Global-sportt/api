@@ -1,14 +1,14 @@
 import { CanActivate, ExecutionContext, Inject, Injectable } from '@nestjs/common';
 import { MembershipStatus } from '@prisma/client';
 import type { Request } from 'express';
-import { AppError } from '../errors/app-error';
-import { AppLogger } from '../logging/app-logger.service';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHZ_PERMISSION_RESOLVER,
   type PermissionResolver,
-} from '../authz/authorization.types';
-import type { TenantRequestContext } from '../types/express';
-import { PrismaService } from '../../prisma/prisma.service';
+} from '@/common/authz/authorization.types';
+import type { TenantRequestContext } from '@/common/types/express';
+import { PrismaService } from '@/prisma/prisma.service';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

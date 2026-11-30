@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
-import { AppLogger } from '../logging/app-logger.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
 
 const TITLES: Record<number, string> = {
   400: 'Bad Request',

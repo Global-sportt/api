@@ -6,7 +6,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { ClientType } from '../auth.constants';
+import { ClientType } from '@/modules/auth/auth.constants';
 
 export class RefreshDto {
   @ApiPropertyOptional({

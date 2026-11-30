@@ -1,6 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import type { ValidationError } from 'class-validator';
-import { AppError } from '../errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 
 export interface ValidationIssue {
   field: string;

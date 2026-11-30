@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { AppConfigService } from '../../../config/app-config.service';
-import { randomToken } from '../../../common/utils/crypto.util';
+import { AppConfigService } from '@/config/app-config.service';
+import { randomToken } from '@/common/utils/crypto.util';
 import {
   CSRF_COOKIE,
   OAUTH_STATE_COOKIE,
   OAUTH_STATE_TTL_MS,
   REFRESH_COOKIE,
-} from '../auth.constants';
+} from '@/modules/auth/auth.constants';
 
 export interface SessionCookieInput {
   refreshToken: string;

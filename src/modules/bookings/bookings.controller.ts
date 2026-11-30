@@ -21,11 +21,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { TenantGuard } from '../../common/guards/tenant.guard';
-import type { AuthenticatedPrincipal } from '../../common/types/express';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
   IDEMPOTENCY_HEADER,
   IDEMPOTENT_REPLAY_HEADER,
@@ -124,7 +124,7 @@ export class MyBookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/bookings')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -198,7 +198,7 @@ export class EstablishmentBookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/agenda')
 @UseGuards(TenantGuard, AuthorizationGuard)
