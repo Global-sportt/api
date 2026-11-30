@@ -14,17 +14,17 @@ import {
   AUTHZ_PERMISSION_RESOLVER,
   type AuthorizationService,
   type PermissionResolver,
-} from '../../common/authz/authorization.types';
-import { AppError } from '../../common/errors/app-error';
-import { AppLogger } from '../../common/logging/app-logger.service';
+} from '@/common/authz/authorization.types';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   getZonedDateTimeParts,
   isValidDateOnly,
   wallClockToUtc,
-} from '../../common/time/zoned-time';
-import { PrismaService } from '../../prisma/prisma.service';
-import type { GeneratedSlot } from '../spaces/slot-generator.types';
-import { SlotsService } from '../spaces/slots.service';
+} from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
+import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
+import { SlotsService } from '@/modules/spaces/slots.service';
 import {
   computeBookingRequestHash,
   normalizeIdempotencyKey,

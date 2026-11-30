@@ -3075,6 +3075,305 @@
       ]
     },
     {
+      "name": "Customers",
+      "item": [
+        {
+          "name": "List establishment customers (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns an array of customers\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"customers expose the owner summary fields\", function () {",
+                  "  body.forEach(function (customer) {",
+                  "    pm.expect(customer.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(customer).to.have.property(\"displayName\");",
+                  "    pm.expect(customer.email).to.be.a(\"string\");",
+                  "    pm.expect(customer.bookingsCount).to.be.a(\"number\").and.at.least(1);",
+                  "    pm.expect(customer.lastBookingAt).to.be.a(\"string\").and.not.empty;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/customers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List establishment customers allowed for staff",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns an array of customers\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\");",
+                  "});",
+                  "pm.test(\"customers expose the owner summary fields\", function () {",
+                  "  body.forEach(function (customer) {",
+                  "    pm.expect(customer.id).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(customer).to.have.property(\"displayName\");",
+                  "    pm.expect(customer.email).to.be.a(\"string\");",
+                  "    pm.expect(customer.bookingsCount).to.be.a(\"number\").and.at.least(1);",
+                  "    pm.expect(customer.lastBookingAt).to.be.a(\"string\").and.not.empty;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/customers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staffToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List establishment customers forbidden for player",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is TENANT_FORBIDDEN\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/customers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List establishment customers cross-tenant is 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 403\", function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is TENANT_FORBIDDEN\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"TENANT_FORBIDDEN\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishment2Id}}/customers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishment2Id}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List establishment customers unknown establishment is 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 404\", function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is ESTABLISHMENT_NOT_FOUND\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"ESTABLISHMENT_NOT_FOUND\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{nonexistentEstablishmentId}}/customers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{nonexistentEstablishmentId}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List establishment customers rejects limit over cap",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "const problemBody = pm.response.json();",
+                  "pm.test(\"problem code is VALIDATION_ERROR\", function () {",
+                  "  pm.expect(problemBody.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/customers?limit=101",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "customers"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Spaces & Availability",
       "item": [
         {

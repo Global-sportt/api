@@ -1,6 +1,6 @@
 import { BookingStatus } from '@prisma/client';
-import type { AppLogger } from '../../common/logging/app-logger.service';
-import type { PrismaService } from '../../prisma/prisma.service';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 import { BookingsExpiryService } from './bookings-expiry.service';
 
 describe('BookingsExpiryService', () => {

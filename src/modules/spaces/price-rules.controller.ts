@@ -13,9 +13,9 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { TenantGuard } from '../../common/guards/tenant.guard';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { TenantGuard } from '@/common/guards/tenant.guard';
 import { ReplacePriceRulesDto } from './dto/price-rules.dto';
 import {
   PriceRulesResponse,
@@ -27,7 +27,7 @@ import {
  * resolves the tenant from the path and a space from another establishment
  * responds 404 before any write (cross-tenant isolation).
  */
-@ApiTags('price-rules')
+@ApiTags('price-rules', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/spaces/:spaceId')
 @UseGuards(TenantGuard, AuthorizationGuard)

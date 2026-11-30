@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 99 solicitudes en 6 carpetas: Health, Auth, Establishments & Memberships, Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 105 solicitudes en 7 carpetas: Health, Auth, Establishments & Memberships, Customers, Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,8 +71,8 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos, 257 aserciones**. Newman puede reportar 100
-solicitudes aunque la colección tenga 99: el pre-request de disponibilidad usa
+Resultado esperado: **0 fallos, 257 aserciones**. Newman puede reportar 106
+solicitudes aunque la colección tenga 105: el pre-request de disponibilidad usa
 `pm.sendRequest` y Newman lo contabiliza aparte.
 
 Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
@@ -106,13 +106,16 @@ Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 | Health | 2 | `live`, `ready` |
 | Auth | 25 | registro, verificación, login web/móvil, CSRF, refresh, logout, logout-all, password change/forgot/reset, providers, OAuth start/callback inválido |
 | Establishments & Memberships | 18 | admin create/list, `/me`, getById, memberships list/add/patch/delete, escalamiento y último owner |
+| Customers | 6 | clientes fieles por sede: dueño/staff, jugador, cross-tenant, sede inexistente, tope de `limit` |
 | Spaces & Availability | 13 | espacios, disponibilidad tenant/pública, fechas inválidas, cancha de otro tenant |
 | Bookings | 29 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, denegación, IDOR, exclusión de disponibilidad |
 | Error Scenarios | 12 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant y 403 de denegar |
 
-Cobertura: **36/36 operaciones del inventario** (14 auth + 8 establishments +
-3 spaces/availability + 9 bookings + 2 health). El callback OAuth se prueba solo
-con `state` inválido; el intercambio real con Google no se ejecuta.
+Cobertura: **37/38 operaciones del inventario** (14 auth + 8 establishments +
+1 customers + 3 spaces/availability + 9 bookings + 2 health). El callback OAuth
+se prueba solo con `state` inválido; el intercambio real con Google no se
+ejecuta. `GET /admin/dashboard` no forma parte de la corrida local (solo
+plataforma).
 
 ## Mantenimiento
 

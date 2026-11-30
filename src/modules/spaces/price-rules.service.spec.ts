@@ -1,4 +1,4 @@
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import type { PriceRuleDto } from './dto/price-rules.dto';
 import {
   assertValidPriceRules,

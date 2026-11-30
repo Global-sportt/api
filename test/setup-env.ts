@@ -1,4 +1,4 @@
-import { assertTestDatabaseUrl } from '../src/config/test-database';
+import { assertTestDatabaseUrl } from '@/config/test-database';
 
 /**
  * `@cerbos/orm-prisma` is CommonJS but imports the ESM-only `@cerbos/core`

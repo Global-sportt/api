@@ -10,19 +10,19 @@ import {
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { sign } from 'jsonwebtoken';
-import { AppError } from '../src/common/errors/app-error';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
-import { AppConfigService } from '../src/config/app-config.service';
+import { AppError } from '@/common/errors/app-error';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
+import { AppConfigService } from '@/config/app-config.service';
 import {
   AUTHORIZATION_SERVICE,
   PLAN_KIND,
   type AuthorizationService,
   type QueryPlan,
-} from '../src/common/authz/authorization.types';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
-import { dayOfWeekForDateOnly, wallClockToUtc } from '../src/common/time/zoned-time';
-import { PrismaService } from '../src/prisma/prisma.service';
+} from '@/common/authz/authorization.types';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { dayOfWeekForDateOnly, wallClockToUtc } from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 
 jest.setTimeout(90_000);
 
@@ -1147,5 +1147,221 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
     } finally {
       await failingApp.close();
     }
+  });
+
+  describe('CU-17tj301jmbx — el Cliente y el dueño de otra sede no aprueban/deniegan una reserva', () => {
+    let spaceCu403E1: string;
+    let spaceCu403E2: string;
+    let ownBooking: string;
+    let foreignPlayerBooking: string;
+    let crossTenantTarget: string;
+    let staffAllowedBooking: string;
+    let ownerAllowedBooking: string;
+    let e2Booking: string;
+
+    const statusPath = (establishmentId: string, bookingId: string) =>
+      `/api/v1/establishments/${establishmentId}/bookings/${bookingId}/status`;
+
+    const statusBody = (response: request.Response) => ({
+      status: response.status,
+      code: response.body.code,
+      title: response.body.title,
+      type: response.body.type,
+    });
+
+    async function createSpace(
+      establishmentId: string,
+      slug: string,
+    ): Promise<string> {
+      const created = await prisma.space.create({
+        data: {
+          establishmentId,
+          name: `CU403 ${slug}`,
+          slug,
+          sport: 'futbol',
+          slotMinutes: 60,
+          bufferMinutes: 0,
+          operatingHours: {
+            create: [
+              {
+                dayOfWeek: dayOfWeekForDateOnly(date),
+                opensAtMinutes: 8 * 60,
+                closesAtMinutes: 20 * 60,
+              },
+            ],
+          },
+        },
+        select: { id: true },
+      });
+      return created.id;
+    }
+
+    async function createConfirmedBooking(
+      establishmentId: string,
+      spaceId: string,
+      playerId: string,
+      minuteOfDay: number,
+    ): Promise<string> {
+      const startsAt = wallClockToUtc(date, minuteOfDay, TIMEZONE).instant;
+      const created = await prisma.booking.create({
+        data: {
+          publicCode: `CU403-${randomUUID()}`,
+          establishmentId,
+          spaceId,
+          playerId,
+          createdByUserId: playerId,
+          startsAt,
+          endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+          status: BookingStatus.confirmed,
+          paymentMethod: PaymentMethod.cash,
+          totalMinor: 0n,
+          currency: 'COP',
+        },
+        select: { id: true },
+      });
+      return created.id;
+    }
+
+    beforeAll(async () => {
+      const suffix = Date.now();
+      spaceCu403E1 = await createSpace(e1, `cu403-e1-${suffix}`);
+      spaceCu403E2 = await createSpace(e2, `cu403-e2-${suffix}`);
+
+      ownBooking = await createConfirmedBooking(
+        e1, spaceCu403E1, users.playerA!.id, 9 * 60,
+      );
+      foreignPlayerBooking = await createConfirmedBooking(
+        e1, spaceCu403E1, users.admin!.id, 10 * 60,
+      );
+      crossTenantTarget = await createConfirmedBooking(
+        e1, spaceCu403E1, users.playerA!.id, 11 * 60,
+      );
+      staffAllowedBooking = await createConfirmedBooking(
+        e1, spaceCu403E1, users.playerA!.id, 12 * 60,
+      );
+      ownerAllowedBooking = await createConfirmedBooking(
+        e1, spaceCu403E1, users.playerA!.id, 13 * 60,
+      );
+      e2Booking = await createConfirmedBooking(
+        e2, spaceCu403E2, users.playerA!.id, 9 * 60,
+      );
+    });
+
+    it('un Cliente —aun el que reservó— recibe 403 y la reserva no cambia', async () => {
+      for (const bookingId of [ownBooking, foreignPlayerBooking]) {
+        const denied = await auth(
+          request(server()).patch(statusPath(e1, bookingId)),
+          'playerA',
+        )
+          .send({ status: 'checked_in' })
+          .expect(403);
+
+        expectProblem(denied, 403, 'TENANT_FORBIDDEN');
+        expect(denied.body).not.toHaveProperty('booking');
+        expect(denied.body).not.toHaveProperty('publicCode');
+      }
+
+      const untouched = await prisma.booking.findMany({
+        where: { id: { in: [ownBooking, foreignPlayerBooking] } },
+        select: { status: true },
+      });
+      expect(
+        untouched.every((row) => row.status === BookingStatus.confirmed),
+      ).toBe(true);
+    });
+
+    it('staff/dueño de otra sede reciben 403 sin distinguir si la reserva existe', async () => {
+      const cases = [
+        {
+          principal: 'staffE1' as const,
+          establishmentId: e2,
+          realBookingId: e2Booking,
+        },
+        {
+          principal: 'ownerE1' as const,
+          establishmentId: e2,
+          realBookingId: e2Booking,
+        },
+        {
+          principal: 'ownerE2' as const,
+          establishmentId: e1,
+          realBookingId: crossTenantTarget,
+        },
+      ];
+
+      for (const { principal, establishmentId, realBookingId } of cases) {
+        for (const status of ['checked_in', 'cancelled'] as const) {
+          const real = await auth(
+            request(server()).patch(statusPath(establishmentId, realBookingId)),
+            principal,
+          )
+            .send({ status })
+            .expect(403);
+          const missing = await auth(
+            request(server()).patch(statusPath(establishmentId, randomUUID())),
+            principal,
+          )
+            .send({ status })
+            .expect(403);
+
+          expectProblem(real, 403, 'TENANT_FORBIDDEN');
+          expectProblem(missing, 403, 'TENANT_FORBIDDEN');
+          // Misma respuesta para un id real y uno inexistente: el 403 por
+          // tenant no filtra la existencia de la reserva de la otra sede.
+          expect(statusBody(real)).toEqual(statusBody(missing));
+
+          for (const body of [real.body, missing.body]) {
+            expect(body).not.toHaveProperty('id');
+            expect(body).not.toHaveProperty('publicCode');
+            expect(body).not.toHaveProperty('playerId');
+            expect(body).not.toHaveProperty('booking');
+          }
+        }
+      }
+
+      const untouched = await prisma.booking.findMany({
+        where: { id: { in: [e2Booking, crossTenantTarget] } },
+        select: { id: true, status: true },
+      });
+      expect(
+        untouched.every((row) => row.status === BookingStatus.confirmed),
+      ).toBe(true);
+    });
+
+    it('el staff y el dueño de la sede sí cambian el estado (camino permitido)', async () => {
+      const staffAllowed = await auth(
+        request(server()).patch(statusPath(e1, staffAllowedBooking)),
+        'staffE1',
+      )
+        .send({ status: 'checked_in' })
+        .expect(200);
+      expect(staffAllowed.body).toEqual(
+        expect.objectContaining({
+          id: staffAllowedBooking,
+          status: BookingStatus.checked_in,
+        }),
+      );
+
+      const ownerAllowed = await auth(
+        request(server()).patch(statusPath(e1, ownerAllowedBooking)),
+        'ownerE1',
+      )
+        .send({ status: 'checked_in' })
+        .expect(200);
+      expect(ownerAllowed.body).toEqual(
+        expect.objectContaining({
+          id: ownerAllowedBooking,
+          status: BookingStatus.checked_in,
+        }),
+      );
+
+      const persisted = await prisma.booking.findMany({
+        where: { id: { in: [staffAllowedBooking, ownerAllowedBooking] } },
+        select: { status: true },
+      });
+      expect(
+        persisted.every((row) => row.status === BookingStatus.checked_in),
+      ).toBe(true);
+    });
   });
 });

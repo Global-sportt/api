@@ -1,15 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { AuthEventType, UserStatus } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { AppConfigService } from '../../../config/app-config.service';
-import type { RequestMetadata } from '../../../common/http/request-metadata';
-import { AppError } from '../../../common/errors/app-error';
+import { AppConfigService } from '@/config/app-config.service';
+import type { RequestMetadata } from '@/common/http/request-metadata';
+import { AppError } from '@/common/errors/app-error';
 import {
   randomToken,
   sha256,
-} from '../../../common/utils/crypto.util';
-import { PrismaService } from '../../../prisma/prisma.service';
-import { REFRESH_TOKEN_PREFIX } from '../auth.constants';
+} from '@/common/utils/crypto.util';
+import { PrismaService } from '@/prisma/prisma.service';
+import { REFRESH_TOKEN_PREFIX } from '@/modules/auth/auth.constants';
 import { AuthEventsService } from './auth-events.service';
 import { TokenService } from './token.service';
 import {
@@ -17,7 +17,7 @@ import {
   userWithProfile,
   type PublicUser,
   type UserWithProfile,
-} from '../../users/users.service';
+} from '@/modules/users/users.service';
 
 const REFRESH_TOKEN_PATTERN =
   /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([A-Za-z0-9_-]{20,200})$/i;

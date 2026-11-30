@@ -7,7 +7,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { normalizeEmail } from '../../../common/utils/crypto.util';
+import { normalizeEmail } from '@/common/utils/crypto.util';
 
 export class RegisterDto {
   @ApiProperty({ example: 'jugador@example.com' })

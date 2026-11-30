@@ -4,17 +4,17 @@ import {
   MembershipStatus,
   PrismaClient,
 } from '@prisma/client';
-import { CerbosAuthorizationService } from '../src/common/authz/authorization.service';
-import { CerbosClient } from '../src/common/authz/cerbos.client';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
-import { PermissionResolver } from '../src/common/authz/permission-resolver.service';
-import { PERMISSION_CATALOG } from '../src/common/authz/permissions';
+import { CerbosAuthorizationService } from '@/common/authz/authorization.service';
+import { CerbosClient } from '@/common/authz/cerbos.client';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { PermissionResolver } from '@/common/authz/permission-resolver.service';
+import { PERMISSION_CATALOG } from '@/common/authz/permissions';
 import type {
   AuthorizationService,
   AuthorizedPrincipal,
-} from '../src/common/authz/authorization.types';
-import { PLAN_KIND } from '../src/common/authz/authorization.types';
-import type { PrismaService } from '../src/prisma/prisma.service';
+} from '@/common/authz/authorization.types';
+import { PLAN_KIND } from '@/common/authz/authorization.types';
+import type { PrismaService } from '@/prisma/prisma.service';
 
 jest.setTimeout(120_000);
 
