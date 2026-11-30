@@ -1,5 +1,5 @@
 import { PaymentMethod } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import {
   BOOKING_REQUEST_HASH_VERSION,
   canonicalBookingRequest,

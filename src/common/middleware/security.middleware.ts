@@ -1,8 +1,8 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { AppConfigService } from '../../config/app-config.service';
-import { safeEqual } from '../utils/crypto.util';
-import { CSRF_COOKIE, REFRESH_COOKIE } from '../../modules/auth/auth.constants';
+import { AppConfigService } from '@/config/app-config.service';
+import { safeEqual } from '@/common/utils/crypto.util';
+import { CSRF_COOKIE, REFRESH_COOKIE } from '@/modules/auth/auth.constants';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 

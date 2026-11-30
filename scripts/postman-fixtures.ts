@@ -21,11 +21,11 @@ import {
   UserStatus,
 } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { provisionEstablishmentGroups } from '../src/common/authz/establishment-groups';
+import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import {
   SYSTEM_KEY_PLATFORM_ADMIN,
   SYSTEM_KEY_PLAYER,
-} from '../src/common/authz/permissions';
+} from '@/common/authz/permissions';
 
 const prisma = new PrismaClient();
 

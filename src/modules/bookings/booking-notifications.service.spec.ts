@@ -1,6 +1,6 @@
-import type { AppLogger } from '../../common/logging/app-logger.service';
-import type { PrismaService } from '../../prisma/prisma.service';
-import type { MailerService } from '../auth/services/mailer.service';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { PrismaService } from '@/prisma/prisma.service';
+import type { MailerService } from '@/modules/auth/services/mailer.service';
 import {
   BookingNotificationsService,
   formatBookingAmount,

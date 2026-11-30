@@ -5,8 +5,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { AppError } from '../errors/app-error';
+import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
+import { AppError } from '@/common/errors/app-error';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {

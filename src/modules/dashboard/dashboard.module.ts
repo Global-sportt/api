@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
-import { AUTHZ_PERMISSION_RESOLVER } from '../../common/authz/authorization.types';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { AuthzModule } from '../../common/authz/authz.module';
-import { PermissionResolver } from '../../common/authz/permission-resolver.service';
+import { AUTHZ_PERMISSION_RESOLVER } from '@/common/authz/authorization.types';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { AuthzModule } from '@/common/authz/authz.module';
+import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
 

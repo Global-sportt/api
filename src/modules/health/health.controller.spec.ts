@@ -1,9 +1,9 @@
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import {
   CerbosClient,
   type CerbosTransport,
-} from '../../common/authz/cerbos.client';
-import type { PrismaService } from '../../prisma/prisma.service';
+} from '@/common/authz/cerbos.client';
+import type { PrismaService } from '@/prisma/prisma.service';
 import { HealthController } from './health.controller';
 
 function setup(): {

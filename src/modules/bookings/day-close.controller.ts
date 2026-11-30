@@ -17,11 +17,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { TenantGuard } from '../../common/guards/tenant.guard';
-import type { AuthenticatedPrincipal } from '../../common/types/express';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { DayCloseService } from './day-close.service';
 import {
   CloseDayDto,

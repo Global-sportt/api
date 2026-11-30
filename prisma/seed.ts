@@ -1,6 +1,6 @@
 import { GroupScope, PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
-import { reconcileAuthz } from '../src/common/authz/authz-provisioning';
+import { reconcileAuthz } from '@/common/authz/authz-provisioning';
 
 const prisma = new PrismaClient();
 

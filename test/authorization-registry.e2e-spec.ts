@@ -1,10 +1,10 @@
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
-import { AppModule } from '../src/app.module';
+import { AppModule } from '@/app.module';
 import {
   RoutePolicyRegistry,
   type RegisteredRoute,
-} from '../src/common/authz/route-policy.registry';
+} from '@/common/authz/route-policy.registry';
 
 jest.setTimeout(60_000);
 

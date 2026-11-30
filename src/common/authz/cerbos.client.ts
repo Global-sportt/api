@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { AppError } from '../errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import type { QueryPlan } from './authorization.types';
 import { PLAN_KIND } from './authorization.types';
 
