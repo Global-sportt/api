@@ -1,9 +1,9 @@
 name: Auto-merge
 
-# Arma el auto-merge nativo de GitHub en los PRs que apuntan a una rama
-# protegida (develop/main). El merge no ocurre aquí: lo dispara GitHub cuando
-# el PR cumple el ruleset de la rama, es decir 1 aprobación + el check
-# "Calidad" en verde.
+# Arma el auto-merge nativo de GitHub en los PRs que apuntan a develop. El
+# merge no ocurre aquí: lo dispara GitHub cuando el PR cumple el ruleset de
+# develop, es decir 1 aprobación + el check "Calidad" en verde. main queda
+# fuera a propósito: sus releases se mergean a mano.
 
 on:
   pull_request:
@@ -23,7 +23,7 @@ jobs:
   armar:
     if: >-
       github.event.pull_request.draft == false &&
-      contains(fromJSON('["develop", "main"]'), github.event.pull_request.base.ref)
+      github.event.pull_request.base.ref == 'develop'
     runs-on: ubuntu-latest
     steps:
       - name: Armar auto-merge
