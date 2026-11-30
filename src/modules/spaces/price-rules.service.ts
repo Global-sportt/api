@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { AppError } from '../../common/errors/app-error';
-import { PrismaService } from '../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import { PrismaService } from '@/prisma/prisma.service';
 import {
   MAX_PRICE_RULES,
   PRICE_RULE_CURRENCY_PATTERN,

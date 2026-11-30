@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { VerificationTokenType } from '@prisma/client';
-import { AppError } from '../../../common/errors/app-error';
-import { randomToken, sha256 } from '../../../common/utils/crypto.util';
-import { PrismaService } from '../../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import { randomToken, sha256 } from '@/common/utils/crypto.util';
+import { PrismaService } from '@/prisma/prisma.service';
 
 const TOKEN_TTL_MS: Record<VerificationTokenType, number> = {
   [VerificationTokenType.verify_email]: 24 * 60 * 60 * 1000,

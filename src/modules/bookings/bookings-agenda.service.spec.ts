@@ -10,18 +10,18 @@ jest.mock('@cerbos/core', () => ({
   },
 }));
 
-import type { AppLogger } from '../../common/logging/app-logger.service';
+import type { AppLogger } from '@/common/logging/app-logger.service';
 import {
   PLAN_KIND,
   type AuthorizationService,
   type AuthorizedPrincipal,
   type PermissionResolver,
   type QueryPlan,
-} from '../../common/authz/authorization.types';
-import { AppError } from '../../common/errors/app-error';
-import { wallClockToUtc } from '../../common/time/zoned-time';
-import type { PrismaService } from '../../prisma/prisma.service';
-import type { SlotsService } from '../spaces/slots.service';
+} from '@/common/authz/authorization.types';
+import { AppError } from '@/common/errors/app-error';
+import { wallClockToUtc } from '@/common/time/zoned-time';
+import type { PrismaService } from '@/prisma/prisma.service';
+import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import { BookingsService } from './bookings.service';
 

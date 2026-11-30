@@ -8,9 +8,9 @@ jest.mock('@cerbos/core', () => ({
   },
 }));
 
-import { AppError } from '../../common/errors/app-error';
-import type { AppLogger } from '../../common/logging/app-logger.service';
-import type { PrismaService } from '../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 import {
   DAY_CLOSE_MAX_RANGE_DAYS,
   DayCloseService,

@@ -17,10 +17,10 @@ import {
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
-import { AuthenticatedOnly } from '../../common/authz/authenticated-only.decorator';
-import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { requestMetadata } from '../../common/http/request-metadata';
-import type { AuthenticatedPrincipal } from '../../common/types/express';
+import { AuthenticatedOnly } from '@/common/authz/authenticated-only.decorator';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { requestMetadata } from '@/common/http/request-metadata';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AdminSetPasswordDto } from './dto/admin-set-password.dto';
 import { MessageResponseDto, UserResponseDto } from './dto/auth-response.dto';
 import { AdminUsersService } from './services/admin-users.service';

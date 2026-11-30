@@ -1,5 +1,5 @@
-import { AppError } from '../../common/errors/app-error';
-import type { PrismaService } from '../../prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
+import type { PrismaService } from '@/prisma/prisma.service';
 import {
   assertValidOperatingHours,
   findOperatingHourConflicts,

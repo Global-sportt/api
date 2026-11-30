@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PaymentMethod } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 
 // v2: incluye el método de pago en la identidad canónica. Una clave usada con
 // otro método es una petición distinta y debe responder IDEMPOTENCY_KEY_REUSED.

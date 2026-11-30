@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { AppError } from '../../../common/errors/app-error';
-import { randomToken } from '../../../common/utils/crypto.util';
+import { AppError } from '@/common/errors/app-error';
+import { randomToken } from '@/common/utils/crypto.util';
 
 const COMMON_PASSWORDS = new Set([
   '123456789012',

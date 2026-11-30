@@ -6,9 +6,9 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { TenantGuard } from '../../common/guards/tenant.guard';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { TenantGuard } from '@/common/guards/tenant.guard';
 import { CustomersService } from './customers.service';
 import { EstablishmentCustomerDto } from './dto/customer-response.dto';
 import { ListCustomersQueryDto } from './dto/list-customers-query.dto';

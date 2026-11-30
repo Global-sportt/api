@@ -1,4 +1,4 @@
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 
 // SQLSTATE: two-digit class + three alphanumeric characters (e.g. 23P01).
 // This deliberately does not match Prisma's `P2002` style codes.

@@ -2,20 +2,20 @@ import { Injectable } from '@nestjs/common';
 import { AuthEventType, Prisma, UserStatus } from '@prisma/client';
 import jwt, { type JwtPayload } from 'jsonwebtoken';
 import jwksClient from 'jwks-rsa';
-import { AppConfigService } from '../../../config/app-config.service';
-import { AppLogger } from '../../../common/logging/app-logger.service';
-import type { RequestMetadata } from '../../../common/http/request-metadata';
-import { AppError } from '../../../common/errors/app-error';
+import { AppConfigService } from '@/config/app-config.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import type { RequestMetadata } from '@/common/http/request-metadata';
+import { AppError } from '@/common/errors/app-error';
 import {
   isRelativePath,
   randomToken,
   safeEqual,
   sha256,
   sha256Base64Url,
-} from '../../../common/utils/crypto.util';
-import { PrismaService } from '../../../prisma/prisma.service';
-import { UsersService } from '../../users/users.service';
-import { OAUTH_STATE_TTL_MS } from '../auth.constants';
+} from '@/common/utils/crypto.util';
+import { PrismaService } from '@/prisma/prisma.service';
+import { UsersService } from '@/modules/users/users.service';
+import { OAUTH_STATE_TTL_MS } from '@/modules/auth/auth.constants';
 import { AuthEventsService } from './auth-events.service';
 import { SessionService } from './session.service';
 
