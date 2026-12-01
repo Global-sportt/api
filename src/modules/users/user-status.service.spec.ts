@@ -73,7 +73,7 @@ function membership(
 
 function expectBlockTarget(
   decide: jest.Mock,
-  target: { targetIsOwner: boolean; targetIsStaff: boolean },
+  target: Record<string, unknown>,
 ): void {
   expect(decide).toHaveBeenCalledWith(
     expect.objectContaining({ userId: ACTOR_ID }),
@@ -256,17 +256,12 @@ describe('UserStatusService', () => {
         status: UserStatus.suspended,
       });
       expect(tx.session.updateMany).toHaveBeenCalled();
-      expect(authorization.decide).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: ACTOR_ID }),
-        'user',
-        'block',
-        expect.objectContaining({
-          id: USER_ID,
-          establishmentId: ESTABLISHMENT_ID,
-          targetIsOwner: false,
-          targetIsStaff: true,
-        }),
-      );
+      expectBlockTarget(authorization.decide, {
+        id: USER_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        targetIsOwner: false,
+        targetIsStaff: true,
+      });
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'user.status_changed',
