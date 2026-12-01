@@ -95,6 +95,58 @@ revisan a mano en los PRs que tocan cada dominio.
 
 `auth` a 90 % es hoy el objetivo más caro: 563 líneas sin cubrir de 789.
 
+## Mutation testing (Stryker)
+
+La cobertura dice qué líneas se ejecutan; la mutación dice si los tests las
+comprueban de verdad. Se midió con StrykerJS 10.1.1 (`@stryker-mutator/core` y
+`@stryker-mutator/jest-runner`, versiones exactas), runner de Jest,
+`coverageAnalysis: perTest`, `concurrency: 1` y `jest.config.maxWorkers: 1` para
+no agotar la RAM del equipo (con `concurrency: 2` y Jest sin límite se abren
+decenas de workers de ts-jest y systemd-oomd mata el scope), más `--incremental`
+para poder retomar.
+
+La medición corre dentro de un cgroup con tope, de modo que un pico de memoria
+mate el scope de Stryker y no la sesión del agente:
+
+```bash
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+  npx stryker run --incremental                                   # authz
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+  npx stryker run stryker.bookings.conf.json --incremental        # bookings
+```
+
+Resultados medidos el 2026-12-01 (informes en `reports/mutation/*.json`,
+ignorados por git). «Score total» cuenta los mutantes sin cobertura como no
+matados; «score cubierto» los excluye:
+
+| Objetivo | Mutantes | Matados | Sobreviven | Sin cobertura | Score total | Score cubierto | Tiempo |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `common/authz/authorization.guard.ts` | 183 | 119 | 49 | 15 | 65,0 % | 70,8 % | 1 min 15 s |
+| `bookings/bookings.service.ts` | 671 | 242 | 194 | 235 | 36,1 % | 55,5 % | — |
+| `bookings/booking-notices.service.ts` | 173 | 76 | 90 | 7 | 43,9 % | 45,8 % | — |
+| **bookings (2 archivos)** | **844** | **318** | **284** | **242** | **37,7 %** | **52,8 %** | **2 min 41 s** |
+
+Lectura:
+
+- `authz` supera el umbral bajo (60) pero queda lejos del alto (80): sobreviven
+  49 mutantes, sobre todo en el parseo de atributos y en las ramas de decisión
+  del guard.
+- `bookings` queda por debajo del umbral bajo: sobreviven 284 mutantes y 242
+  caen en código que ningún test ejecuta. Los tests actuales mockean Prisma y
+  comprueban el flujo, no las condiciones.
+- Por eso Stryker **no entra todavía como check bloqueante** en CI: primero hay
+  que subir `bookings` y acordar un umbral por módulo. El `break` queda en
+  `null` a propósito.
+
+Alcance pendiente: de los 22 archivos (3.920 LOC) de `src/modules/bookings` solo
+se midieron los dos servicios principales. Quedan sin medir `bookings-expiry`,
+`day-close`, `booking-idempotency`, `booking-errors`, `booking-state`, los
+controladores y los DTOs. Para retomar sin repetir trabajo:
+
+```bash
+npx stryker run stryker.bookings.conf.json --incremental
+```
+
 ## Plan y límite
 
 El workflow `.github/workflows/sonarcloud.yml` declara el plan **Free** en su
@@ -191,3 +243,7 @@ fundamenta en las medidas actuales, no en el valor histórico.
       sigue siendo la gate efectiva.
 - [ ] Paso de auditoría en CI: entra con este PR; se activa en los PRs
       posteriores al merge.
+- [x] Spike de mutación medido (Stryker 10.1.1): `authz/authorization.guard.ts`
+      65,0 % y dos servicios de `bookings` 37,7 %; sin check bloqueante.
+- [ ] Mutación del resto de `modules/bookings` (20 archivos) y umbral por
+      módulo antes de plantear Stryker en CI.
