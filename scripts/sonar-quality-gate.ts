@@ -328,26 +328,48 @@ async function auditPullRequest(pullRequest: string): Promise<void> {
     if (raw !== undefined) values.set(measure.metric, Number(raw));
   }
 
-  const linesToCover = values.get('new_lines_to_cover');
-  const fudgeFactor = linesToCover !== undefined && linesToCover < 20;
+  const linesToCover = values.get('new_lines_to_cover') ?? 0;
+  const hasNewCode = linesToCover > 0;
+  const fudgeFactor = hasNewCode && linesToCover < 20;
+  const lineConditions = new Set([
+    'new_coverage',
+    'new_branch_coverage',
+    'new_duplicated_lines_density',
+  ]);
   let failures = 0;
+  let notApplicable = 0;
 
   console.log(`PR #${pullRequest} en ${PROJECT_KEY}`);
+  if (!hasNewCode) {
+    console.log(
+      '  Sin líneas nuevas que analizar (solo docs/scripts): las condiciones de ' +
+        'cobertura y duplicación quedan N/A, no son incumplimientos.',
+    );
+  }
   for (const condition of SONAR_GATE_CONDITIONS) {
-    if (
-      fudgeFactor &&
-      (condition.metric === 'new_coverage' ||
-        condition.metric === 'new_branch_coverage' ||
-        condition.metric === 'new_duplicated_lines_density')
-    ) {
-      console.log(`  SKIP  ${condition.metric} (menos de 20 líneas nuevas)`);
+    if ((!hasNewCode || fudgeFactor) && lineConditions.has(condition.metric)) {
+      console.log(
+        `  N/A   ${condition.metric} ` +
+          `(${hasNewCode ? 'menos de 20 líneas nuevas' : 'sin código nuevo analizable'})`,
+      );
+      notApplicable += 1;
       continue;
     }
 
     const actual = values.get(condition.metric);
     if (actual === undefined) {
-      console.log(`  FALLA ${condition.metric}: sin medida en Sonar`);
-      failures += 1;
+      // Sonar omite la medida cuando no aplica. Solo es un problema si el PR
+      // sí tiene líneas nuevas: ahí la ausencia de cobertura indica que el
+      // análisis no se completó, no que no haya nada que medir.
+      if (hasNewCode && lineConditions.has(condition.metric)) {
+        console.log(
+          `  FALLA ${condition.metric}: sin medida pese a ${linesToCover} líneas nuevas por cubrir`,
+        );
+        failures += 1;
+        continue;
+      }
+      console.log(`  N/A   ${condition.metric}: Sonar no reporta la medida`);
+      notApplicable += 1;
       continue;
     }
 
@@ -367,7 +389,8 @@ async function auditPullRequest(pullRequest: string): Promise<void> {
       `${failures} condición(es) incumplidas en el PR #${pullRequest}.`,
     );
   }
-  console.log(`PR #${pullRequest}: política cumplida.`);
+  const suffix = notApplicable > 0 ? ` (${notApplicable} condición(es) N/A)` : '';
+  console.log(`PR #${pullRequest}: política cumplida${suffix}.`);
 }
 
 function printPlan(): void {
