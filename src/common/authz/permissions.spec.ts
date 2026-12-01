@@ -40,6 +40,7 @@ const CONTRACT_CODES = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'booking:confirm',
   'booking:manage',
   'report:read',
   'day:close',
@@ -90,6 +91,10 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
     PermissionScope.establishment,
     PermissionScope.platform,
   ],
+  'booking:confirm': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
   'booking:manage': [
     PermissionScope.establishment,
     PermissionScope.platform,
@@ -136,7 +141,7 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 10,
+    expectedGrants: 11,
   },
 ];
 
@@ -154,9 +159,9 @@ describe('PERMISSION_CATALOG', () => {
     expect(PERMISSION_CATALOG).toHaveLength(23);
     expect(PERMISSION_CODES).toHaveLength(23);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      21,
+      23,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(21);
+    expect(new Set(PERMISSION_CODES).size).toBe(23);
   });
 
   it('coincide con los códigos del contrato congelado', () => {
