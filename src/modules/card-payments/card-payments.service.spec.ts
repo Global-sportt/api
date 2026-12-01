@@ -1,0 +1,776 @@
+import {
+  BookingStatus,
+  CardPaymentStatus,
+  PaymentMethod,
+  SettlementStatus,
+} from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { AppConfigService } from '@/config/app-config.service';
+import type { PrismaService } from '@/prisma/prisma.service';
+import { CardPaymentsService } from './card-payments.service';
+import type { PaymentGateway } from './gateway/payment-gateway.types';
+
+const BOOKING_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
+const PLAYER_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
+const PAYMENT_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
+const SETTLEMENT_ID = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
+const NOW = new Date('2026-12-01T15:00:00.000Z');
+
+interface Mocks {
+  service: CardPaymentsService;
+  prisma: {
+    booking: { findUnique: jest.Mock };
+    bookingPayment: {
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+      aggregate: jest.Mock;
+    };
+    settlement: { findMany: jest.Mock; groupBy: jest.Mock };
+    establishment: { findUnique: jest.Mock };
+    $transaction: jest.Mock;
+  };
+  tx: {
+    $queryRaw: jest.Mock;
+    booking: { update: jest.Mock; findUnique: jest.Mock };
+    bookingPayment: {
+      findMany: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    settlement: { create: jest.Mock; update: jest.Mock; findFirst: jest.Mock };
+  };
+  logger: { raw: { info: jest.Mock; warn: jest.Mock } };
+  gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
+}
+
+function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
+  const tx: Mocks['tx'] = {
+    $queryRaw: jest.fn(),
+    booking: { update: jest.fn(), findUnique: jest.fn() },
+    bookingPayment: {
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    settlement: {
+      create: jest.fn(),
+      update: jest.fn(),
+      findFirst: jest.fn(),
+    },
+  };
+
+  const prisma: Mocks['prisma'] = {
+    booking: { findUnique: jest.fn() },
+    bookingPayment: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
+      create: jest.fn(),
+      aggregate: jest.fn().mockResolvedValue({ _sum: { bookingAmountMinor: 0n } }),
+    },
+    settlement: {
+      findMany: jest.fn().mockResolvedValue([]),
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
+    establishment: {
+      findUnique: jest.fn().mockResolvedValue({ currency: 'COP' }),
+    },
+    $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
+      callback(tx),
+    ),
+  };
+
+  const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
+  const gateway = {
+    createCheckoutSession: jest.fn(),
+    parseConfirmation: jest.fn(),
+  };
+
+  const config = {
+    cardHoldTtlMs: 20 * 60 * 1000,
+    cardFeeRates: {
+      platformFeeRate: 0.0265,
+      gatewayFeeRate: 0.0264,
+      gatewayFixedFeeMinor: 69_000n,
+      ivaRate: 0.19,
+    },
+    davipayConfig: {
+      baseUrl: 'https://gateway.test',
+      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      publicKey: 'pub',
+      privateKey: 'priv',
+      customerId: 'customer',
+      pKey: 'pkey',
+      testMode: true,
+      rejectInternational: true,
+      internationalSurchargeRate: 0.008,
+    },
+    cardPaymentsEnabled: true,
+    env: { WEB_APP_URL: 'http://localhost:5173' },
+    apiPublicUrl: 'http://localhost:3000/api/v1',
+    ...overrides,
+  };
+
+  const service = new CardPaymentsService(
+    prisma as unknown as PrismaService,
+    config as unknown as AppConfigService,
+    logger as unknown as AppLogger,
+    gateway as unknown as PaymentGateway,
+  );
+
+  return { service, prisma, tx, logger, gateway };
+}
+
+function booking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: BOOKING_ID,
+    publicCode: 'BK0123456789ABCDEF0123',
+    establishmentId: ESTABLISHMENT_ID,
+    playerId: PLAYER_ID,
+    status: BookingStatus.pending_payment,
+    paymentMethod: PaymentMethod.card,
+    totalMinor: 10_000_000n,
+    currency: 'COP',
+    expiresAt: new Date(NOW.getTime() + 10 * 60_000),
+    ...overrides,
+  };
+}
+
+function paymentRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: PAYMENT_ID,
+    booking_id: BOOKING_ID,
+    status: CardPaymentStatus.pending,
+    provider_transaction_id: null,
+    total_minor: 10_682_700n,
+    currency: 'COP',
+    ...overrides,
+  };
+}
+
+function confirmation(overrides: Record<string, unknown> = {}) {
+  return {
+    reference: 'cp_reference',
+    providerRef: 'ref-payco',
+    providerTransactionId: 'tx-1',
+    status: 'approved',
+    rawStatus: 'Aceptada',
+    amountMinor: 10_682_700n,
+    currency: 'COP',
+    test: false,
+    ...overrides,
+  };
+}
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  status: number,
+  code: string,
+): Promise<void> {
+  try {
+    await promise;
+    throw new Error(`Se esperaba un AppError ${status} ${code}`);
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    const appError = error as AppError;
+    expect(appError.getStatus()).toBe(status);
+    expect(appError.code).toBe(code);
+  }
+}
+
+describe('CardPaymentsService — inicio del pago', () => {
+  it('rechaza la reserva de otro jugador sin revelar que existe', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+
+    await expectAppError(
+      service.startForPlayer('otro-jugador', BOOKING_ID, {}, NOW),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('rechaza una reserva que no pertenece a la sede del path', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+
+    await expectAppError(
+      service.startForTenant(PLAYER_ID, 'otra-sede', BOOKING_ID, {}, NOW),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('exige que la reserva se pague con tarjeta', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({ paymentMethod: PaymentMethod.cash }),
+    );
+
+    await expectAppError(
+      service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW),
+      409,
+      'CARD_PAYMENT_NOT_APPLICABLE',
+    );
+  });
+
+  it('exige que la reserva siga pendiente de pago', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({ status: BookingStatus.confirmed }),
+    );
+
+    await expectAppError(
+      service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW),
+      409,
+      'BOOKING_NOT_PENDING_PAYMENT',
+    );
+  });
+
+  it('rechaza un hold vencido', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({ expiresAt: new Date(NOW.getTime() - 1_000) }),
+    );
+
+    await expectAppError(
+      service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW),
+      409,
+      'BOOKING_HOLD_EXPIRED',
+    );
+  });
+
+  it('rechaza tarjetas internacionales cuando el interruptor está activo', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+
+    await expectAppError(
+      service.startForPlayer(
+        PLAYER_ID,
+        BOOKING_ID,
+        { cardOrigin: 'international' },
+        NOW,
+      ),
+      422,
+      'INTERNATIONAL_CARDS_REJECTED',
+    );
+  });
+
+  it('reutiliza la sesión viva en lugar de crear otro cobro', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.bookingPayment.findFirst.mockResolvedValue({
+      id: PAYMENT_ID,
+      reference: 'cp_existing',
+      checkoutSessionId: 'session-1',
+    });
+
+    const started = await service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW);
+
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    expect(prisma.bookingPayment.create).not.toHaveBeenCalled();
+    expect(started).toMatchObject({
+      paymentId: PAYMENT_ID,
+      reference: 'cp_existing',
+      bookingAmountMinor: '10000000',
+      platformFeeMinor: '265000',
+      gatewayFeeEstimatedMinor: '417718',
+      totalMinor: '10682700',
+      internationalCardsAllowed: false,
+      checkout: { sessionId: 'session-1', testMode: true },
+    });
+  });
+
+  it('crea la sesión en la pasarela y persiste el desglose completo', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    gateway.createCheckoutSession.mockResolvedValue({ sessionId: 'session-2' });
+    prisma.bookingPayment.create.mockResolvedValue({
+      id: PAYMENT_ID,
+      reference: 'cp_nueva',
+    });
+
+    const started = await service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW);
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountMinor: 10_682_700n,
+        currency: 'COP',
+        confirmationUrl: 'http://localhost:3000/api/v1/webhooks/davipay',
+        responseUrl: `http://localhost:5173/reservas/${BOOKING_ID}`,
+      }),
+    );
+    expect(prisma.bookingPayment.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        bookingId: BOOKING_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        currency: 'COP',
+        bookingAmountMinor: 10_000_000n,
+        platformFeeMinor: 265_000n,
+        gatewayFeeEstimatedMinor: 417_718n,
+        totalMinor: 10_682_700n,
+        checkoutSessionId: 'session-2',
+      }),
+      select: { id: true, reference: true },
+    });
+    expect(started.totalMinor).toBe('10682700');
+  });
+});
+
+describe('CardPaymentsService — confirmación del gateway', () => {
+  it('rechaza una transacción de pruebas en un entorno real', async () => {
+    const { service, gateway } = buildMocks({
+      davipayConfig: {
+        baseUrl: 'https://gateway.test',
+        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        publicKey: 'pub',
+        privateKey: 'priv',
+        customerId: 'customer',
+        pKey: 'pkey',
+        testMode: false,
+        rejectInternational: false,
+        internationalSurchargeRate: 0.008,
+      },
+    });
+    gateway.parseConfirmation.mockReturnValue(confirmation({ test: true }));
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      400,
+      'GATEWAY_TEST_TRANSACTION',
+    );
+  });
+
+  it('no procesa una referencia desconocida', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([]);
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      404,
+      'PAYMENT_NOT_FOUND',
+    );
+  });
+
+  it('reconoce un reintento de la misma transacción sin volver a escribir', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      paymentRow({
+        status: CardPaymentStatus.paid,
+        provider_transaction_id: 'tx-1',
+      }),
+    ]);
+    tx.booking.findUnique.mockResolvedValue({
+      status: BookingStatus.confirmed,
+    });
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result).toEqual({
+      reference: 'cp_reference',
+      paymentStatus: CardPaymentStatus.paid,
+      bookingStatus: BookingStatus.confirmed,
+      alreadyProcessed: true,
+    });
+    expect(tx.bookingPayment.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una segunda transacción sobre la misma referencia', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      paymentRow({ provider_transaction_id: 'tx-otra' }),
+    ]);
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      409,
+      'PAYMENT_REFERENCE_REUSED',
+    );
+  });
+
+  it('marca paid_unmatched cuando el monto no reconcilia', async () => {
+    const { service, gateway, tx, logger } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 9_000_000n }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+    expect(logger.raw.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'card_payment_amount_mismatch' }),
+      'card_payment_amount_mismatch',
+    );
+  });
+
+  it('confirma la reserva viva y deja el pago en paid', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: new Date(NOW.getTime() + 5 * 60_000),
+        },
+      ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.booking.update).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID },
+      data: { status: BookingStatus.confirmed },
+    });
+    expect(tx.bookingPayment.update).toHaveBeenCalledWith({
+      where: { id: PAYMENT_ID },
+      data: expect.objectContaining({
+        status: CardPaymentStatus.paid,
+        providerTransactionId: 'tx-1',
+        approvedAt: NOW,
+      }),
+    });
+    expect(result).toEqual({
+      reference: 'cp_reference',
+      paymentStatus: CardPaymentStatus.paid,
+      bookingStatus: BookingStatus.confirmed,
+      alreadyProcessed: false,
+    });
+  });
+
+  it('no revive una reserva cancelada: el pago queda como paid_unmatched', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.cancelled,
+          expires_at: null,
+        },
+      ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.booking.update).not.toHaveBeenCalled();
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(result.bookingStatus).toBe(BookingStatus.cancelled);
+  });
+
+  it('no revive un hold vencido aunque el importe coincida', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: new Date(NOW.getTime() - 1_000),
+        },
+      ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+  });
+
+  it('deja el pago en declined sin tocar la reserva', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ status: 'declined', rawStatus: 'Rechazada' }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.declined);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+    expect(tx.bookingPayment.update).toHaveBeenCalledWith({
+      where: { id: PAYMENT_ID },
+      data: expect.objectContaining({ approvedAt: null }),
+    });
+  });
+});
+
+describe('CardPaymentsService — libro y liquidaciones', () => {
+  it('expone el desglose con montos string y filtros de liquidación', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.bookingPayment.findMany.mockResolvedValue([
+      {
+        id: PAYMENT_ID,
+        reference: 'cp_reference',
+        status: CardPaymentStatus.paid,
+        providerStatus: 'Aceptada',
+        currency: 'COP',
+        bookingAmountMinor: 10_000_000n,
+        platformFeeMinor: 265_000n,
+        gatewayFeeEstimatedMinor: 417_718n,
+        gatewayFeeReportedMinor: 410_000n,
+        totalMinor: 10_682_700n,
+        approvedAt: NOW,
+        createdAt: NOW,
+        booking: {
+          id: BOOKING_ID,
+          publicCode: 'BK1',
+          startsAt: NOW,
+          endsAt: NOW,
+          status: BookingStatus.confirmed,
+          space: { name: 'Cancha 1' },
+          player: { profile: { displayName: 'Ana' } },
+        },
+        settlement: {
+          id: SETTLEMENT_ID,
+          status: SettlementStatus.pending,
+          reference: null,
+          paidAt: null,
+        },
+      },
+    ]);
+
+    const ledger = await service.list(ESTABLISHMENT_ID, {
+      status: CardPaymentStatus.paid,
+      settlement: 'pending',
+    });
+
+    expect(prisma.bookingPayment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          establishmentId: ESTABLISHMENT_ID,
+          status: CardPaymentStatus.paid,
+          settlementId: null,
+        },
+      }),
+    );
+    expect(ledger.entries[0]).toMatchObject({
+      totalMinor: '10682700',
+      gatewayFeeReportedMinor: '410000',
+      booking: { spaceName: 'Cancha 1', playerName: 'Ana' },
+    });
+    expect(ledger.totals).toEqual({
+      pendingMinor: '0',
+      unmatchedMinor: '0',
+      settledMinor: '0',
+      paidOutMinor: '0',
+      currency: 'COP',
+    });
+  });
+
+  it('filtra los pagos ya pagados a la sede sin tocar los pendientes', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.settlement.groupBy.mockResolvedValue([
+      { status: SettlementStatus.paid, _sum: { amountMinor: 500_000n } },
+    ]);
+
+    await service.list(ESTABLISHMENT_ID, { settlement: 'paid' });
+
+    expect(prisma.bookingPayment.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          establishmentId: ESTABLISHMENT_ID,
+          settlement: { is: { status: SettlementStatus.paid } },
+        },
+      }),
+    );
+  });
+
+  it('no crea una liquidación vacía', async () => {
+    const { service, tx } = buildMocks();
+    tx.bookingPayment.findMany.mockResolvedValue([]);
+
+    await expectAppError(
+      service.createSettlement(PLAYER_ID, ESTABLISHMENT_ID, {}),
+      409,
+      'NOTHING_TO_SETTLE',
+    );
+  });
+
+  it('rechaza mezclar monedas en una liquidación', async () => {
+    const { service, tx } = buildMocks();
+    tx.bookingPayment.findMany.mockResolvedValue([
+      { id: 'p1', bookingAmountMinor: 100n, currency: 'COP' },
+      { id: 'p2', bookingAmountMinor: 200n, currency: 'USD' },
+    ]);
+
+    await expectAppError(
+      service.createSettlement(PLAYER_ID, ESTABLISHMENT_ID, {}),
+      409,
+      'MIXED_CURRENCY_SETTLEMENT',
+    );
+  });
+
+  it('agrupa los pagos por el valor de las reservas y los marca liquidados', async () => {
+    const { service, tx } = buildMocks();
+    tx.bookingPayment.findMany.mockResolvedValue([
+      { id: 'p1', bookingAmountMinor: 10_000_000n, currency: 'COP' },
+      { id: 'p2', bookingAmountMinor: 5_000_000n, currency: 'COP' },
+    ]);
+    tx.settlement.create.mockResolvedValue({
+      id: SETTLEMENT_ID,
+      status: SettlementStatus.pending,
+      reference: null,
+      amountMinor: 15_000_000n,
+      currency: 'COP',
+      paidAt: null,
+      createdAt: NOW,
+    });
+
+    const settlement = await service.createSettlement(
+      PLAYER_ID,
+      ESTABLISHMENT_ID,
+      {},
+    );
+
+    expect(tx.settlement.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amountMinor: 15_000_000n }),
+      select: expect.any(Object),
+    });
+    expect(tx.bookingPayment.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['p1', 'p2'] } },
+      data: { settlementId: SETTLEMENT_ID },
+    });
+    expect(settlement).toMatchObject({
+      amountMinor: '15000000',
+      paymentCount: 2,
+    });
+  });
+
+  it('no encuentra una liquidación de otra sede', async () => {
+    const { service, tx } = buildMocks();
+    tx.settlement.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.markSettlementPaid(PLAYER_ID, ESTABLISHMENT_ID, SETTLEMENT_ID, {
+        reference: 'TRF-1',
+      }),
+      404,
+      'SETTLEMENT_NOT_FOUND',
+    );
+  });
+
+  it('devuelve una liquidación ya pagada sin reescribirla', async () => {
+    const { service, tx } = buildMocks();
+    tx.settlement.findFirst.mockResolvedValue({
+      id: SETTLEMENT_ID,
+      status: SettlementStatus.paid,
+      reference: 'TRF-1',
+      amountMinor: 15_000_000n,
+      currency: 'COP',
+      paidAt: NOW,
+      createdAt: NOW,
+      _count: { payments: 2 },
+    });
+
+    const settlement = await service.markSettlementPaid(
+      PLAYER_ID,
+      ESTABLISHMENT_ID,
+      SETTLEMENT_ID,
+      { reference: 'TRF-2' },
+      NOW,
+    );
+
+    expect(tx.settlement.update).not.toHaveBeenCalled();
+    expect(settlement.reference).toBe('TRF-1');
+  });
+
+  it('guarda la fecha y la referencia bancaria al pagar', async () => {
+    const { service, tx } = buildMocks();
+    tx.settlement.findFirst.mockResolvedValue({
+      id: SETTLEMENT_ID,
+      status: SettlementStatus.pending,
+      reference: null,
+      amountMinor: 15_000_000n,
+      currency: 'COP',
+      paidAt: null,
+      createdAt: NOW,
+      _count: { payments: 2 },
+    });
+    tx.settlement.update.mockResolvedValue({
+      id: SETTLEMENT_ID,
+      status: SettlementStatus.paid,
+      reference: 'TRF-1',
+      amountMinor: 15_000_000n,
+      currency: 'COP',
+      paidAt: NOW,
+      createdAt: NOW,
+      _count: { payments: 2 },
+    });
+
+    const settlement = await service.markSettlementPaid(
+      PLAYER_ID,
+      ESTABLISHMENT_ID,
+      SETTLEMENT_ID,
+      { reference: '  TRF-1  ' },
+      NOW,
+    );
+
+    expect(tx.settlement.update).toHaveBeenCalledWith({
+      where: { id: SETTLEMENT_ID },
+      data: { status: SettlementStatus.paid, reference: 'TRF-1', paidAt: NOW },
+      select: expect.any(Object),
+    });
+    expect(settlement).toMatchObject({
+      status: SettlementStatus.paid,
+      reference: 'TRF-1',
+      paidAt: NOW.toISOString(),
+      paymentCount: 2,
+    });
+  });
+
+  it('lista las liquidaciones con montos string y conteo de pagos', async () => {
+    const { service, prisma } = buildMocks();
+    prisma.settlement.findMany.mockResolvedValue([
+      {
+        id: SETTLEMENT_ID,
+        status: SettlementStatus.pending,
+        reference: null,
+        amountMinor: 15_000_000n,
+        currency: 'COP',
+        paidAt: null,
+        createdAt: NOW,
+        _count: { payments: 2 },
+      },
+    ]);
+
+    const settlements = await service.listSettlements(ESTABLISHMENT_ID);
+
+    expect(settlements).toEqual([
+      {
+        id: SETTLEMENT_ID,
+        status: SettlementStatus.pending,
+        reference: null,
+        amountMinor: '15000000',
+        currency: 'COP',
+        paidAt: null,
+        createdAt: NOW.toISOString(),
+        paymentCount: 2,
+      },
+    ]);
+  });
+});
+
+describe('CardPaymentsService — pasarela deshabilitada', () => {
+  it('responde 503 cuando el pago con tarjeta está apagado', async () => {
+    const { service, prisma } = buildMocks({
+      cardPaymentsEnabled: false,
+      davipayConfig: null,
+    });
+    prisma.booking.findUnique.mockResolvedValue(booking());
+
+    await expectAppError(
+      service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW),
+      503,
+      'CARD_PAYMENTS_DISABLED',
+    );
+  });
+});
