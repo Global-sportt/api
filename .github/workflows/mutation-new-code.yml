@@ -1,0 +1,63 @@
+name: Mutación (código nuevo)
+
+# Mide la cobertura de mutantes solo sobre las líneas que añade el PR. Nace en
+# modo reporte: publica el resultado en el step summary y no bloquea. Para
+# exigirlo, poner MUTATION_GATE_ENFORCE en 'true' (ver docs/quality-gate.md).
+
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'src/**/*.ts'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-new-code-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  new-code:
+    name: Mutantes en líneas nuevas (reporte)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Generar cliente Prisma
+        run: npx prisma generate
+
+      - name: Traer la rama base
+        run: git fetch --no-tags origin "${{ github.base_ref || 'develop' }}"
+
+      - name: Medir mutantes en las líneas nuevas
+        env:
+          # Reporte: un PR puede ver el número antes de que el umbral bloquee.
+          MUTATION_GATE_ENFORCE: 'false'
+          MUTATION_THRESHOLD: '60'
+        run: >
+          npx ts-node scripts/mutation-new-code.ts
+          --base "origin/${{ github.base_ref || 'develop' }}"
+
+      - name: Guardar el informe
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-new-code
+          path: reports/mutation/new-code.json
+          if-no-files-found: ignore
+          retention-days: 14
