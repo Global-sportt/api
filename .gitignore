@@ -24,6 +24,10 @@ npm-debug.log*
 # Cerbos / herramientas (artefactos locales de corrida)
 *.pid
 
+# Stryker (mutation testing)
+.stryker-tmp/
+reports/mutation/
+
 # Sistema
 .DS_Store
 Thumbs.db

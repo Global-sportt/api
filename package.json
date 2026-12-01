@@ -22,6 +22,10 @@
     "db:verify-constraints": "ts-node scripts/verify-db-constraints.ts",
     "authz:reconcile": "ts-node scripts/authz-reconcile.ts",
     "authz:check": "ts-node scripts/authz-reconcile.ts --check",
+    "quality-gate:plan": "ts-node scripts/sonar-quality-gate.ts --plan",
+    "quality-gate:apply": "ts-node scripts/sonar-quality-gate.ts",
+    "quality-gate:check": "ts-node scripts/sonar-quality-gate.ts --check",
+    "quality-gate:audit": "ts-node scripts/sonar-quality-gate.ts --audit-pr",
     "postman:fixtures": "ts-node scripts/postman-fixtures.ts",
     "lint": "eslint \"{src,test,prisma}/**/*.ts\"",
     "postinstall": "prisma generate"
@@ -82,6 +86,8 @@
   "devDependencies": {
     "@nestjs/cli": "^11.0.24",
     "@nestjs/testing": "^11.2.12",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/jest-runner": "10.1.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",

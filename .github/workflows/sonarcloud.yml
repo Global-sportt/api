@@ -92,3 +92,14 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # El plan actual no permite asignar gates personalizadas (ver
+      # docs/quality-gate.md). Este paso aplica la misma política por API,
+      # incluida la cobertura de ramas que `Sonar way` no evalúa.
+      - name: Política de calidad (Reservas way)
+        if: github.event_name == 'pull_request'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >-
+          npx ts-node scripts/sonar-quality-gate.ts
+          --audit-pr ${{ github.event.pull_request.number }}
