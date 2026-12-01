@@ -41,3 +41,25 @@ Con la app de SonarCloud instalada en GitHub, los PR muestran resumen y decoraci
 ## 5. Cliente (front)
 
 Este repo no incluye aún workflow Sonar. Mismo patrón: `sonar-project.properties` con `sonar.sources=src`, workflow y proyecto `Global-sportt_cliente` en SonarCloud.
+
+## 6. Error: CI analysis while Automatic Analysis is enabled
+
+Si el job **SonarCloud** falla con exit code **3** y en el log aparece:
+
+```text
+ERROR You are running CI analysis while Automatic Analysis is enabled.
+Please consider disabling one or the other.
+```
+
+El proyecto en SonarCloud tiene **Automatic Analysis** activo y al mismo tiempo el repo envía análisis vía **GitHub Actions** (`sonarqube-scan-action`). SonarCloud no permite los dos modos a la vez.
+
+**Corrección (recomendada):** mantener el workflow y desactivar el análisis automático.
+
+1. En [sonarcloud.io](https://sonarcloud.io), abre el proyecto **Global-sportt_api** (misma `projectKey` que en `sonar-project.properties`).
+2. Menú **Project Settings** (engranaje) → **Administration** → **Analysis Method**.
+3. Desactiva **Automatic Analysis** y deja el método basado en **CI** (GitHub Actions).
+4. Guarda y **re-ejecuta** el workflow SonarCloud en el PR (o haz un push vacío).
+
+**Permisos:** la opción solo la ve un **administrador del proyecto** en SonarCloud. Ser admin de la organización no basta si no tienes permisos sobre ese proyecto; pide a quien creó el proyecto o añádete como *Project Administrator*.
+
+**Alternativa (no usar aquí):** quitar el step de Sonar del workflow y dejar solo Automatic Analysis — perderías cobertura de Jest (`lcov`) y el quality gate ligado a CI.
