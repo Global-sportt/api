@@ -50,10 +50,10 @@ jobs:
         with:
           node-version: 22
 
-      # El repositorio de la API no versiona lockfile; por eso `npm install`
-      # en lugar de `npm ci`.
+      # El lockfile está versionado: `npm ci` instala exactamente el árbol del
+      # lock y falla si `package.json` y el lock se desincronizan.
       - name: Instalar dependencias
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Generar cliente Prisma
         run: npx prisma generate
