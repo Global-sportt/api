@@ -285,3 +285,68 @@ informe lo dice y omite el resto, para que la corrida no crezca sin límite.
 Stryker corre con `concurrency: 1` y `maxWorkers: 1` a propósito: en la máquina
 de desarrollo 16 GB no alcanzan para más y en el runner comparte CPU con el
 resto del job.
+
+## Línea base de mutación de reservas
+
+Medición del **2026-12-01** sobre `develop` (`7cc4f47`), Stryker 10.1.1 con
+`concurrency: 1` y `maxWorkers: 1`, `--incremental`, dentro de un cgroup de 3 GB.
+Los configs viven en el repo: `stryker.bookings.conf.json` (reservas) y
+`stryker.conf.json` (guard de autorización).
+
+```bash
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+  npx stryker run stryker.bookings.conf.json --incremental
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+  npx stryker run stryker.conf.json --incremental
+```
+
+### Archivos grandes
+
+| Archivo | Mutantes | Eliminados | Supervivientes | Sin cubrir | Cubierto | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| `bookings.service.ts` | 671 | 525 | 121 | 24 | 81,3 % | 78,4 % |
+| `booking-notices.service.ts` | 173 | 163 | 9 | 1 | 94,8 % | 94,2 % |
+| `authorization.guard.ts` | 183 | 175 | 8 | 0 | 95,6 % | 95,6 % |
+
+### Los 20 archivos restantes de `bookings`
+
+| Archivo | Mutantes | Eliminados | Supervivientes | Sin cubrir | Cubierto | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| `booking-errors.ts` | 100 | 72 | 28 | 0 | 72 % | 72 % |
+| `booking-idempotency.ts` | 36 | 22 | 12 | 2 | 65 % | 61 % |
+| `booking-notices.controller.ts` | 1 | 1 | 0 | 0 | 100 % | 100 % |
+| `booking-notifications.service.ts` | 45 | 43 | 1 | 1 | 98 % | 96 % |
+| `booking-slot.ts` | 44 | 43 | 1 | 0 | 98 % | 98 % |
+| `booking-state.ts` | 54 | 47 | 7 | 0 | 87 % | 87 % |
+| `booking.constants.ts` | 14 | 11 | 3 | 0 | 79 % | 79 % |
+| `bookings-expiry.service.ts` | 32 | 23 | 0 | 9 | 100 % | 72 % |
+| `bookings.controller.ts` | 20 | 3 | 0 | 17 | 100 % | 15 % |
+| `bookings.module.ts` | 0 | 0 | 0 | 0 | — | — |
+| `day-close.controller.ts` | 5 | 0 | 0 | 5 | — | 0 % |
+| `day-close.service.ts` | 234 | 138 | 93 | 3 | 60 % | 59 % |
+| `dto/agenda-query.dto.ts` | 8 | 0 | 8 | 0 | 0 % | 0 % |
+| `dto/create-booking.dto.ts` | 0 | 0 | 0 | 0 | — | — |
+| `dto/create-tenant-booking.dto.ts` | 0 | 0 | 0 | 0 | — | — |
+| `dto/day-close.dto.ts` | 8 | 0 | 0 | 8 | — | 0 % |
+| `dto/list-booking-notices-query.dto.ts` | 0 | 0 | 0 | 0 | — | — |
+| `dto/list-bookings-query.dto.ts` | 8 | 0 | 8 | 0 | 0 % | 0 % |
+| `dto/transfer-instructions-response.dto.ts` | 0 | 0 | 0 | 0 | — | — |
+| `dto/update-booking-status.dto.ts` | 0 | 0 | 0 | 0 | — | — |
+| **Total** | 609 | 403 | 161 | 45 | **71,5 %** | **66,2 %** |
+
+### Lectura
+
+- **`day-close.service.ts` es el hueco grande**: 234 mutantes y 59,7 % total.
+  Es el archivo con más mutantes sin cubrir de todo el módulo (93) y el que
+  más se beneficia del siguiente ciclo de tests.
+- **Controladores sin cobertura de sus guards**: `bookings.controller.ts` tiene
+  17 de 20 mutantes sin ejecutar y `day-close.controller.ts` los 5. Los tests
+  actuales cubren el servicio, no la ruta.
+- **DTOs con supervivientes**: los tres con `IsEnum`/`IsUUID`/`IsISO8601`
+  (8 mutantes cada uno) quedan al 0 % porque class-validator no se ejecuta en
+  los tests unitarios; son candidatos a un test de validación con
+  `validate()`.
+- **Fallo cerrado por archivo (ratchet)**: ningún archivo puede bajar de su
+  nivel actual. La comprobación se hace en revisión con esta tabla y, cuando
+  el check de código nuevo lleve dos sprints estable, se convierte en un paso
+  de CI que compara el informe de mutación con estos números.
