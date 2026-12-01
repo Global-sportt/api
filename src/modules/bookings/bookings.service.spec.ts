@@ -17,10 +17,11 @@ jest.mock('@cerbos/core', () => ({
 }));
 
 import type { AppLogger } from '@/common/logging/app-logger.service';
-import type {
-  AuthorizationService,
-  AuthorizedPrincipal,
-  PermissionResolver,
+import {
+  PLAN_KIND,
+  type AuthorizationService,
+  type AuthorizedPrincipal,
+  type PermissionResolver,
 } from '@/common/authz/authorization.types';
 import { AppError } from '@/common/errors/app-error';
 import { wallClockToUtc } from '@/common/time/zoned-time';
@@ -2272,5 +2273,126 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
       expect(built.prisma.$transaction).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('BookingsService — listados con filtros', () => {
+  const TZ = 'America/Bogota';
+  const OTHER_SPACE_ID = '99999999-9999-4999-8999-999999999999';
+
+  function allowPlan(authorization: { plan: jest.Mock }): void {
+    authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_ALLOWED });
+  }
+
+  it('lista /me con el plan, el dueño y el orden por fecha sin filtros', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.booking.findMany.mockResolvedValue([bookingRow()]);
+
+    const rows = await service.listMine(USER_ID, {});
+
+    expect(prisma.booking.findMany).toHaveBeenCalledWith({
+      where: { AND: [{}, { playerId: USER_ID }] },
+      select: expect.objectContaining({
+        id: true,
+        playerId: true,
+        startsAt: true,
+        status: true,
+        totalMinor: true,
+      }),
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(
+      expect.objectContaining({ id: BOOKING_ID, playerId: USER_ID }),
+    );
+  });
+
+  it('lista /me aplicando playerId, estado y cancha en ese orden', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listMine(USER_ID, {
+      playerId: USER_ID,
+      status: BookingStatus.confirmed,
+      spaceId: OTHER_SPACE_ID,
+    });
+
+    expect(prisma.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          AND: [
+            {},
+            { playerId: USER_ID },
+            { playerId: USER_ID },
+            { status: BookingStatus.confirmed },
+            { spaceId: OTHER_SPACE_ID },
+          ],
+        },
+      }),
+    );
+  });
+
+  it('no consulta nada cuando Cerbos niega el listado propio', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_DENIED });
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+
+    const rows = await service.listMine(USER_ID, {});
+
+    expect(rows).toEqual([]);
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+  });
+
+  it('lista el tenant con establecimiento, filtros y el día local pedido', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.establishment.findUnique.mockResolvedValue({
+      timezone: TZ,
+      currency: 'COP',
+    });
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listTenant(USER_ID, ESTABLISHMENT_ID, {
+      date: '2030-01-15',
+      playerId: USER_ID,
+      status: BookingStatus.checked_in,
+      spaceId: OTHER_SPACE_ID,
+    });
+
+    expect(prisma.booking.findMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          {},
+          { establishmentId: ESTABLISHMENT_ID },
+          { playerId: USER_ID },
+          { status: BookingStatus.checked_in },
+          { spaceId: OTHER_SPACE_ID },
+          {
+            startsAt: {
+              gte: wallClockToUtc('2030-01-15', 0, TZ).instant,
+              lt: wallClockToUtc('2030-01-16', 0, TZ).instant,
+            },
+          },
+        ],
+      },
+      select: expect.objectContaining({ id: true, establishmentId: true }),
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
+  });
+
+  it('no consulta nada cuando Cerbos niega el listado del tenant', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_DENIED });
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+
+    const rows = await service.listTenant(USER_ID, ESTABLISHMENT_ID, {});
+
+    expect(rows).toEqual([]);
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
   });
 });
