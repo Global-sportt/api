@@ -740,6 +740,325 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
     expect(allowed.body.status).toBe(BookingStatus.completed);
   });
 
+  it('CU-17tj301jmbv: POST .../approve confirma con booking:confirm; jugador y otra sede reciben 403', async () => {
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+
+    async function createPendingBooking(
+      principal: PrincipalName,
+      minute: number,
+    ): Promise<string> {
+      const window = slot(minute);
+      const row = await prisma.booking.create({
+        data: {
+          publicCode: `APR-${principal}-${suffix}`,
+          establishmentId: e1,
+          spaceId: spaceE1,
+          playerId: users.playerA!.id,
+          createdByUserId: users.staffE1!.id,
+          startsAt: new Date(window.startsAt),
+          endsAt: new Date(window.endsAt),
+          status: BookingStatus.pending_payment,
+          paymentMethod: PaymentMethod.cash,
+          totalMinor: 0n,
+          currency: 'COP',
+          expiresAt: new Date(Date.now() + 10 * 60_000),
+        },
+        select: { id: true },
+      });
+      return row.id;
+    }
+
+    const pending: Partial<Record<PrincipalName, string>> = {
+      staffE1: await createPendingBooking('staffE1', 20 * 60),
+      ownerE1: await createPendingBooking('ownerE1', 21 * 60),
+      admin: await createPendingBooking('admin', 22 * 60),
+    };
+
+    const pathFor = (id: string | undefined) =>
+      `/api/v1/establishments/${e1}/bookings/${id}/approve`;
+
+    const anonymous = await request(server())
+      .post(pathFor(pending.staffE1))
+      .set('Origin', ORIGIN)
+      .expect(401);
+    expectProblem(anonymous, 401, 'UNAUTHENTICATED');
+
+    for (const principal of ['playerA', 'ownerE2'] as const) {
+      const denied = await auth(
+        request(server()).post(pathFor(pending.staffE1)),
+        principal,
+      ).expect(403);
+      expectProblem(denied, 403, 'TENANT_FORBIDDEN');
+    }
+
+    const deniedIds = [pending.staffE1, pending.ownerE1, pending.admin];
+    const untouched = await prisma.booking.findMany({
+      where: { id: { in: deniedIds.filter((id): id is string => !!id) } },
+      select: { status: true },
+    });
+    expect(untouched.every((row) => row.status === BookingStatus.pending_payment)).toBe(
+      true,
+    );
+
+    for (const principal of ['staffE1', 'ownerE1', 'admin'] as const) {
+      const response = await auth(
+        request(server()).post(pathFor(pending[principal])),
+        principal,
+      ).expect(200);
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          id: pending[principal],
+          establishmentId: e1,
+          status: BookingStatus.confirmed,
+        }),
+      );
+    }
+
+    const approved = await prisma.booking.findMany({
+      where: { id: { in: deniedIds.filter((id): id is string => !!id) } },
+      select: { status: true },
+    });
+    expect(approved.every((row) => row.status === BookingStatus.confirmed)).toBe(
+      true,
+    );
+  });
+
+  it('CU-17tj301jmbv: sin el grant booking:confirm approve da 403 y PATCH status sigue con booking:manage', async () => {
+    const staffGroup = await prisma.securityGroup.findFirstOrThrow({
+      where: { establishmentId: e1, slug: 'staff' },
+      select: { id: true },
+    });
+    const confirm = await prisma.permission.findUniqueOrThrow({
+      where: { code: 'booking:confirm' },
+      select: { id: true },
+    });
+
+    const window = slot(23 * 60);
+    const booking = await prisma.booking.create({
+      data: {
+        publicCode: `APRNOCONF-${Date.now()}`,
+        establishmentId: e1,
+        spaceId: spaceE1,
+        playerId: users.playerA!.id,
+        createdByUserId: users.staffE1!.id,
+        startsAt: new Date(window.startsAt),
+        endsAt: new Date(window.endsAt),
+        status: BookingStatus.pending_payment,
+        paymentMethod: PaymentMethod.cash,
+        totalMinor: 0n,
+        currency: 'COP',
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      },
+      select: { id: true },
+    });
+    const approvePath = `/api/v1/establishments/${e1}/bookings/${booking.id}/approve`;
+    const statusPath = `/api/v1/establishments/${e1}/bookings/${booking.id}/status`;
+    const grant = await prisma.securityGroupPermission.findUniqueOrThrow({
+      where: {
+        groupId_permissionId: {
+          groupId: staffGroup.id,
+          permissionId: confirm.id,
+        },
+      },
+      select: { scope: true },
+    });
+
+    try {
+      await prisma.securityGroupPermission.delete({
+        where: {
+          groupId_permissionId: {
+            groupId: staffGroup.id,
+            permissionId: confirm.id,
+          },
+        },
+      });
+
+      const denied = await auth(
+        request(server()).post(approvePath),
+        'staffE1',
+      ).expect(403);
+      expectProblem(denied, 403, 'PERMISSION_DENIED');
+
+      const stillPending = await prisma.booking.findUniqueOrThrow({
+        where: { id: booking.id },
+        select: { status: true },
+      });
+      expect(stillPending.status).toBe(BookingStatus.pending_payment);
+
+      // booking:manage remains the permission for the generic transition.
+      const patched = await auth(
+        request(server()).patch(statusPath),
+        'staffE1',
+      )
+        .send({ status: 'confirmed' })
+        .expect(200);
+      expect(patched.body.status).toBe(BookingStatus.confirmed);
+    } finally {
+      await prisma.securityGroupPermission.upsert({
+        where: {
+          groupId_permissionId: {
+            groupId: staffGroup.id,
+            permissionId: confirm.id,
+          },
+        },
+        create: {
+          groupId: staffGroup.id,
+          permissionId: confirm.id,
+          scope: grant.scope,
+        },
+        update: { scope: grant.scope },
+      });
+    }
+  });
+
+  it('CU-17tj301jmbw: POST .../deny cancela con booking:cancel, 403 jugador/otra sede, 409 estado inválido y libera la franja', async () => {
+    const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+
+    async function createBookingWithStatus(
+      label: string,
+      minute: number,
+      status: BookingStatus,
+    ): Promise<string> {
+      const window = slot(minute);
+      const row = await prisma.booking.create({
+        data: {
+          publicCode: `DENY-${label}-${suffix}`,
+          establishmentId: e1,
+          spaceId: spaceE1,
+          playerId: users.playerA!.id,
+          createdByUserId: users.staffE1!.id,
+          startsAt: new Date(window.startsAt),
+          endsAt: new Date(window.endsAt),
+          status,
+          paymentMethod: PaymentMethod.cash,
+          totalMinor: 0n,
+          currency: 'COP',
+          ...(status === BookingStatus.pending_payment
+            ? { expiresAt: new Date(Date.now() + 10 * 60_000) }
+            : {}),
+        },
+        select: { id: true },
+      });
+      return row.id;
+    }
+
+    // 10:00, 11:00 and 12:00 were freed by RT-05; 13:00 is free until now.
+    const pending: Partial<Record<PrincipalName, string>> = {
+      staffE1: await createBookingWithStatus(
+        'staff',
+        10 * 60,
+        BookingStatus.pending_payment,
+      ),
+      ownerE1: await createBookingWithStatus(
+        'owner',
+        11 * 60,
+        BookingStatus.pending_payment,
+      ),
+      admin: await createBookingWithStatus(
+        'admin',
+        12 * 60,
+        BookingStatus.pending_payment,
+      ),
+    };
+    const checkedIn = await createBookingWithStatus(
+      'checked-in',
+      13 * 60,
+      BookingStatus.checked_in,
+    );
+
+    const pathFor = (id: string | undefined) =>
+      `/api/v1/establishments/${e1}/bookings/${id}/deny`;
+
+    const anonymous = await request(server())
+      .post(pathFor(pending.staffE1))
+      .set('Origin', ORIGIN)
+      .expect(401);
+    expectProblem(anonymous, 401, 'UNAUTHENTICATED');
+
+    for (const principal of ['playerA', 'ownerE2'] as const) {
+      const denied = await auth(
+        request(server()).post(pathFor(pending.staffE1)),
+        principal,
+      ).expect(403);
+      expectProblem(denied, 403, 'TENANT_FORBIDDEN');
+    }
+
+    const untouched = await prisma.booking.findMany({
+      where: {
+        id: {
+          in: [pending.staffE1, pending.ownerE1, pending.admin].filter(
+            (id): id is string => !!id,
+          ),
+        },
+      },
+      select: { status: true },
+    });
+    expect(untouched).toHaveLength(3);
+    expect(
+      untouched.every((row) => row.status === BookingStatus.pending_payment),
+    ).toBe(true);
+
+    for (const principal of ['staffE1', 'ownerE1', 'admin'] as const) {
+      const response = await auth(
+        request(server()).post(pathFor(pending[principal])),
+        principal,
+      ).expect(200);
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          id: pending[principal],
+          establishmentId: e1,
+          status: BookingStatus.cancelled,
+        }),
+      );
+    }
+
+    const cancelled = await prisma.booking.findMany({
+      where: {
+        id: {
+          in: [pending.staffE1, pending.ownerE1, pending.admin].filter(
+            (id): id is string => !!id,
+          ),
+        },
+      },
+      select: { status: true },
+    });
+    expect(
+      cancelled.every((row) => row.status === BookingStatus.cancelled),
+    ).toBe(true);
+
+    const invalidState = await auth(
+      request(server()).post(pathFor(pending.staffE1)),
+      'staffE1',
+    ).expect(409);
+    expectProblem(invalidState, 409, 'INVALID_STATE');
+
+    const notCancellable = await auth(
+      request(server()).post(pathFor(checkedIn)),
+      'staffE1',
+    ).expect(409);
+    expectProblem(notCancellable, 409, 'INVALID_STATE');
+
+    // The exclusion predicate only covers pending_payment/confirmed/checked_in,
+    // so the denied slot is bookable again through the normal player route.
+    const rebooked = await auth(
+      request(server())
+        .post('/api/v1/bookings')
+        .send({
+          spaceId: spaceE1,
+          paymentMethod: PaymentMethod.cash,
+          ...slot(10 * 60),
+        }),
+      'playerA',
+    ).expect(201);
+    expect(rebooked.body).toEqual(
+      expect.objectContaining({
+        establishmentId: e1,
+        spaceId: spaceE1,
+        status: BookingStatus.confirmed,
+      }),
+    );
+  });
+
   it('NEG-06: PDP no disponible → 503 AUTHORIZATION_UNAVAILABLE, público sigue 200 y sin escrituras', async () => {
     const before = await prisma.booking.count({
       where: { playerId: users.playerA!.id },

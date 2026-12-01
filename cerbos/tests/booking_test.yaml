@@ -1,6 +1,6 @@
 ---
 name: "BookingSuite"
-description: "booking read/create/cancel/manage — permission map + scope"
+description: "booking read/create/cancel/confirm/manage — permission map + scope"
 principals:
   player_a:
     id: "user_a"
@@ -26,6 +26,7 @@ principals:
         booking:read: "establishment"
         booking:create: "establishment"
         booking:cancel: "establishment"
+        booking:confirm: "establishment"
         booking:manage: "establishment"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -45,6 +46,7 @@ principals:
         booking:read: "platform"
         booking:create: "platform"
         booking:cancel: "platform"
+        booking:confirm: "platform"
         booking:manage: "platform"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -233,6 +235,86 @@ tests:
         resource: "booking_b_e1"
         actions:
           cancel: EFFECT_ALLOW
+  - name: "staff E1 cannot deny a booking in E2"
+    input:
+      principals: ["staff_e1"]
+      resources: ["booking_b_e2"]
+      actions: ["cancel"]
+    expected:
+      - principal: "staff_e1"
+        resource: "booking_b_e2"
+        actions:
+          cancel: EFFECT_DENY
+  - name: "platform admin can deny any booking"
+    input:
+      principals: ["platform_admin"]
+      resources: ["booking_b_e2"]
+      actions: ["cancel"]
+    expected:
+      - principal: "platform_admin"
+        resource: "booking_b_e2"
+        actions:
+          cancel: EFFECT_ALLOW
+  - name: "authenticated principal without the permission map cannot deny"
+    input:
+      principals: ["staff_e1_no_permissions"]
+      resources: ["booking_b_e1"]
+      actions: ["cancel"]
+    expected:
+      - principal: "staff_e1_no_permissions"
+        resource: "booking_b_e1"
+        actions:
+          cancel: EFFECT_DENY
+  - name: "staff E1 can confirm a booking in E1"
+    input:
+      principals: ["staff_e1"]
+      resources: ["booking_b_e1"]
+      actions: ["confirm"]
+    expected:
+      - principal: "staff_e1"
+        resource: "booking_b_e1"
+        actions:
+          confirm: EFFECT_ALLOW
+  - name: "player A cannot confirm bookings"
+    input:
+      principals: ["player_a"]
+      resources: ["booking_a_e1"]
+      actions: ["confirm"]
+    expected:
+      - principal: "player_a"
+        resource: "booking_a_e1"
+        actions:
+          confirm: EFFECT_DENY
+  - name: "staff E1 cannot confirm a booking in E2"
+    input:
+      principals: ["staff_e1"]
+      resources: ["booking_b_e2"]
+      actions: ["confirm"]
+    expected:
+      - principal: "staff_e1"
+        resource: "booking_b_e2"
+        actions:
+          confirm: EFFECT_DENY
+  - name: "platform admin can confirm any booking"
+    input:
+      principals: ["platform_admin"]
+      resources: ["booking_b_e2"]
+      actions: ["confirm"]
+    expected:
+      - principal: "platform_admin"
+        resource: "booking_b_e2"
+        actions:
+          confirm: EFFECT_ALLOW
+  - name: "authenticated principal without the permission map cannot confirm"
+    input:
+      principals: ["staff_e1_no_permissions"]
+      resources: ["booking_b_e1"]
+      actions: ["confirm"]
+    expected:
+      - principal: "staff_e1_no_permissions"
+        resource: "booking_b_e1"
+        actions:
+          confirm: EFFECT_DENY
   - name: "staff E1 can manage any booking in E1"
     input:
       principals: ["staff_e1"]

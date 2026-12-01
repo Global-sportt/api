@@ -49,6 +49,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:read': 'own',
   'booking:create': 'own',
   'booking:cancel': 'own',
+  'booking:confirm': null,
   'booking:manage': null,
   'report:read': null,
   'day:close': null,
@@ -77,6 +78,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:read': 'establishment',
   'booking:create': 'establishment',
   'booking:cancel': 'establishment',
+  'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
@@ -101,6 +103,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:read': 'establishment',
   'booking:create': 'establishment',
   'booking:cancel': 'establishment',
+  'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
@@ -187,7 +190,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (84 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (88 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -358,15 +361,15 @@ describe('Matriz de autorización M-* (84 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 84 IDs M-* únicos (21 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(84);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(84);
+  it('genera exactamente 88 IDs M-* únicos (22 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(88);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(88);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(31); // 31 celdas DENY del contrato
+    ).toHaveLength(32); // 32 celdas DENY del contrato
   });
 
   it.each(CELLS)(
