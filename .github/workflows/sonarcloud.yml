@@ -46,12 +46,32 @@ jobs:
         run: npx prisma generate
 
       - name: Pruebas unitarias y cobertura (lcov)
-        run: npm test -- --runInBand --coverage --coverageReporters=lcov,text
+        run: >-
+          npm test --
+          --runInBand
+          --coverage
+          --coverageReporters=lcov
+          --coverageReporters=text
 
       - name: Comprobar informe LCOV para Sonar
         run: |
-          test -s coverage/lcov.info
-          grep -m1 '^SF:src/' coverage/lcov.info
+          set -euo pipefail
+          if [ ! -s coverage/lcov.info ]; then
+            echo "::error::coverage/lcov.info missing or empty"
+            ls -la coverage 2>/dev/null || echo "no coverage directory"
+            exit 1
+          fi
+          count="$(grep -c '^SF:' coverage/lcov.info)"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::lcov has no SF records"
+            head -20 coverage/lcov.info
+            exit 1
+          fi
+          if ! grep -qE '^SF:src/' coverage/lcov.info; then
+            echo "::warning::SF paths missing src/ prefix; normalizing for Sonar"
+            sed -i 's|^SF:|SF:src/|' coverage/lcov.info
+          fi
+          grep -m1 '^SF:' coverage/lcov.info
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
