@@ -71,6 +71,18 @@ function membership(
   };
 }
 
+function expectBlockTarget(
+  decide: jest.Mock,
+  target: { targetIsOwner: boolean; targetIsStaff: boolean },
+): void {
+  expect(decide).toHaveBeenCalledWith(
+    expect.objectContaining({ userId: ACTOR_ID }),
+    'user',
+    'block',
+    expect.objectContaining(target),
+  );
+}
+
 async function expectAppError(
   promise: Promise<unknown>,
   status: number,
@@ -394,15 +406,7 @@ describe('UserStatusService', () => {
       );
 
       expect(result.status).toBe(UserStatus.suspended);
-      expect(authorization.decide).toHaveBeenCalledWith(
-        expect.objectContaining({ userId: ACTOR_ID }),
-        'user',
-        'block',
-        expect.objectContaining({
-          targetIsOwner: true,
-          targetIsStaff: false,
-        }),
-      );
+      expectBlockTarget(authorization.decide, { targetIsOwner: true, targetIsStaff: false });
     });
 
     it('repetir el estado actual es un no-op', async () => {

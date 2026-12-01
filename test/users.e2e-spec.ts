@@ -18,7 +18,12 @@ import {
   E2E_TEST_PASSWORD,
   E2E_WEAK_PASSWORD_SAMPLE,
 } from './e2e-fixtures';
-import { loginWithPassword } from './e2e-request';
+import {
+  adminListUsers,
+  adminResetPassword,
+  expectLoginFailure,
+  loginWithPassword,
+} from './e2e-request';
 
 jest.setTimeout(60_000);
 
@@ -192,23 +197,6 @@ function changePlatformStatus(
     request(server())
       .patch(`/api/v1/admin/users/${userId}/status`)
       .send({ status }),
-    token,
-  );
-}
-
-function listAdminUsers(token: string): request.Test {
-  return bearer(request(server()).get('/api/v1/admin/users'), token);
-}
-
-function resetUserPassword(
-  token: string,
-  userId: string,
-  password: string,
-): request.Test {
-  return bearer(
-    request(server())
-      .post(`/api/v1/admin/users/${userId}/password`)
-      .send({ password }),
     token,
   );
 }
@@ -533,82 +521,74 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       expect(denied.body.code).toBe('CANNOT_CHANGE_OWN_STATUS');
     });
   });
-});
 
-describe('Admin: directorio y contraseñas (e2e)', () => {
-  let admin: TestUser;
-  let owner1: TestUser;
-  let player: TestUser;
-  const NEW_PASSWORD = E2E_ALT_PASSWORD;
+  describe('Admin: directorio y contraseñas', () => {
+    const NEW_PASSWORD = E2E_ALT_PASSWORD;
 
-  beforeAll(async () => {
-    admin = await registerUser('admin-pass');
-    await assignPlatformAdmin(admin.userId);
-    admin = { ...admin, ...(await login(admin.email)) };
-    owner1 = await registerUser('owner-pass');
-    player = await registerUser('player-pass');
-  });
+    it('403 sin permiso user:read o user:reset-password', async () => {
+      for (const user of [owner1, player]) {
+        const listDenied = await adminListUsers(server(), user.token).expect(403);
+        expect(listDenied.body.code).toBe('PERMISSION_DENIED');
 
-  it('403 sin permiso user:read o user:reset-password', async () => {
-    for (const user of [owner1, player]) {
-      const listDenied = await listAdminUsers(user.token).expect(403);
-      expect(listDenied.body.code).toBe('PERMISSION_DENIED');
+        const resetDenied = await adminResetPassword(
+          server(),
+          user.token,
+          player.userId,
+          NEW_PASSWORD,
+        ).expect(403);
+        expect(resetDenied.body.code).toBe('PERMISSION_DENIED');
+      }
+    });
 
-      const resetDenied = await resetUserPassword(
-        user.token,
+    it('el maestro lista usuarios y restablece la contraseña', async () => {
+      const beforeSessions = await activeSessions(player.userId);
+      expect(beforeSessions).toBeGreaterThan(0);
+
+      const directory = await adminListUsers(server(), admin.token).expect(200);
+      expect(Array.isArray(directory.body)).toBe(true);
+      expect(
+        (directory.body as Array<{ id: string }>).some(
+          (entry) => entry.id === player.userId,
+        ),
+      ).toBe(true);
+
+      const reset = await adminResetPassword(
+        server(),
+        admin.token,
         player.userId,
         NEW_PASSWORD,
-      ).expect(403);
-      expect(resetDenied.body.code).toBe('PERMISSION_DENIED');
-    }
-  });
+      ).expect(200);
+      expect(reset.body.message).toMatch(/Contraseña actualizada/i);
 
-  it('el maestro lista usuarios y restablece la contraseña', async () => {
-    const beforeSessions = await activeSessions(player.userId);
-    expect(beforeSessions).toBeGreaterThan(0);
+      const afterSessions = await activeSessions(player.userId);
+      expect(afterSessions).toBe(0);
 
-    const directory = await listAdminUsers(admin.token).expect(200);
-    expect(Array.isArray(directory.body)).toBe(true);
-    expect(
-      (directory.body as Array<{ id: string }>).some(
-        (entry) => entry.id === player.userId,
-      ),
-    ).toBe(true);
+      await expectLoginFailure(server(), player.email, PASSWORD, nextIp);
 
-    const reset = await resetUserPassword(
-      admin.token,
-      player.userId,
-      NEW_PASSWORD,
-    ).expect(200);
-    expect(reset.body.message).toMatch(/Contraseña actualizada/i);
+      const accessToken = await loginWithPassword(
+        server(),
+        player.email,
+        NEW_PASSWORD,
+        nextIp,
+      );
+      expect(accessToken).toBeTruthy();
+    });
 
-    const afterSessions = await activeSessions(player.userId);
-    expect(afterSessions).toBe(0);
+    it('404 si el usuario no existe y 422 si la contraseña es débil', async () => {
+      await adminResetPassword(
+        server(),
+        admin.token,
+        MISSING_USER,
+        NEW_PASSWORD,
+      ).expect(404);
 
-    await request(server())
-      .post('/api/v1/auth/login')
-      .set('Origin', ORIGIN)
-      .set('X-Forwarded-For', nextIp())
-      .send({ email: player.email, password: PASSWORD })
-      .expect(401);
-
-    const accessToken = await loginWithPassword(
-      server(),
-      player.email,
-      NEW_PASSWORD,
-      nextIp,
-    );
-    expect(accessToken).toBeTruthy();
-  });
-
-  it('404 si el usuario no existe y 422 si la contraseña es débil', async () => {
-    await resetUserPassword(admin.token, MISSING_USER, NEW_PASSWORD).expect(404);
-
-    const weak = await resetUserPassword(
-      admin.token,
-      player.userId,
-      E2E_WEAK_PASSWORD_SAMPLE,
-    ).expect(422);
-    expect(weak.body.code).toBe('WEAK_PASSWORD');
+      const weak = await adminResetPassword(
+        server(),
+        admin.token,
+        player.userId,
+        E2E_WEAK_PASSWORD_SAMPLE,
+      ).expect(422);
+      expect(weak.body.code).toBe('WEAK_PASSWORD');
+    });
   });
 });
