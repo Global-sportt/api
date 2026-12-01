@@ -1,3 +1,4 @@
+import { AppConfigService } from '@/config/app-config.service';
 import {
   BookingStatus,
   EstablishmentStatus,
@@ -124,6 +125,7 @@ function buildService(): ServiceMocks {
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
+      { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
     ),
     prisma,
     slots,
@@ -644,8 +646,15 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
   }
 
   it.each([PaymentMethod.cash, PaymentMethod.transfer, PaymentMethod.card])(
-    'creates a confirmed own booking paid with %s and persists payment_method in the raw INSERT',
+    'creates an own booking paid with %s and persists payment_method in the raw INSERT',
     async (paymentMethod) => {
+      // Card bookings are holds until the gateway confirms; cash and transfer
+      // are confirmed on creation.
+      const expectedStatus =
+        paymentMethod === PaymentMethod.card
+          ? BookingStatus.pending_payment
+          : BookingStatus.confirmed;
+
       const { service, prisma, slots, notifications } = buildService();
       const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
       openAgenda(prisma);
@@ -656,6 +665,11 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
           startsAt: new Date(slot.startsAt),
           endsAt: new Date(slot.endsAt),
           paymentMethod,
+          status: expectedStatus,
+          expiresAt:
+            expectedStatus === BookingStatus.pending_payment
+              ? new Date(Date.now() + 20 * 60_000)
+              : null,
         }),
       );
 
@@ -671,7 +685,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
           id: BOOKING_ID,
           playerId: USER_ID,
           createdByUserId: USER_ID,
-          status: BookingStatus.confirmed,
+          status: expectedStatus,
           paymentMethod,
           totalMinor: '25000',
           currency: 'COP',
@@ -692,6 +706,28 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
       expect(values.filter((value) => value === USER_ID)).toHaveLength(2);
       // The price comes from the generated slot, never from the client.
       expect(values).toContain(25_000n);
+
+      const boundStatus = values.find(
+        (value) =>
+          value === BookingStatus.confirmed ||
+          value === BookingStatus.pending_payment,
+      );
+      expect(boundStatus).toBe(expectedStatus);
+
+      const boundDates = values.filter(
+        (value) => value instanceof Date,
+      ) as Date[];
+      if (expectedStatus === BookingStatus.pending_payment) {
+        // startsAt, endsAt and expires_at are the three bound timestamps.
+        expect(boundDates).toHaveLength(3);
+        expect(
+          boundDates.some((date) => date.getTime() > Date.now() + 5 * 60_000),
+        ).toBe(true);
+      } else {
+        // startsAt and endsAt only: the hold column is bound as null.
+        expect(boundDates).toHaveLength(2);
+        expect(values).toContain(null);
+      }
 
       expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
       expect(notifications.notifyCreated).toHaveBeenCalledWith(BOOKING_ID);

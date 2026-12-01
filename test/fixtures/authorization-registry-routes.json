@@ -131,5 +131,43 @@
     "key": "GET /establishments/:establishmentId/payments/summary",
     "policy": "authorize",
     "permission": "report:read"
+  },
+  {
+    "key": "POST /me/bookings/:id/card-payment",
+    "policy": "authorize",
+    "permission": "booking:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/bookings/:bookingId/card-payment",
+    "policy": "authorize",
+    "permission": "booking:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/card-payments",
+    "policy": "authorize",
+    "permission": "payment:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/settlements",
+    "policy": "authorize",
+    "permission": "payment:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/settlements",
+    "policy": "authorize",
+    "permission": "payment:settle"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/settlements/:settlementId",
+    "policy": "authorize",
+    "permission": "payment:settle"
+  },
+  {
+    "key": "POST /webhooks/davipay",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay",
+    "policy": "public"
   }
 ]

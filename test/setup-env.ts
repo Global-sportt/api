@@ -59,3 +59,16 @@ process.env.SMTP_SECURE = 'false';
 process.env.SMTP_USER = '';
 process.env.SMTP_PASS = '';
 process.env.MAIL_FROM = '';
+
+// Card payments run against the deterministic gateway: the signature and
+// payload parsing are the real ones, only the outbound session call is skipped.
+process.env.DAVIPAY_ENABLED = 'true';
+process.env.DAVIPAY_USE_MOCK = 'true';
+process.env.DAVIPAY_TEST_MODE = 'true';
+process.env.DAVIPAY_PUBLIC_KEY = 'test-public-key';
+process.env.DAVIPAY_PRIVATE_KEY = 'test-private-key';
+process.env.DAVIPAY_CUSTOMER_ID = 'test-customer-id';
+process.env.DAVIPAY_P_KEY = 'test-p-key';
+process.env.DAVIPAY_BASE_URL = 'https://apify.epayco.test';
+process.env.DAVIPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.epayco.test/checkout-v2.js';
+process.env.CARD_HOLD_TTL_MINUTES = '20';

@@ -1,3 +1,4 @@
+import { AppConfigService } from '@/config/app-config.service';
 import { BookingStatus } from '@prisma/client';
 
 // `@cerbos/orm-prisma` imports the ESM-only `@cerbos/core`; unit tests only
@@ -75,6 +76,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
+      { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
     ),
     prisma,
     permissions,
