@@ -711,6 +711,65 @@ export class BookingsService {
     bookingId: string,
     targetStatus: BookingStatus,
   ): Promise<BookingResponse> {
+    return this.transitionStatus(
+      actorId,
+      establishmentId,
+      bookingId,
+      targetStatus,
+      'booking.status_changed',
+    );
+  }
+
+  /**
+   * `POST /establishments/:establishmentId/bookings/:bookingId/approve`.
+   *
+   * Aprobar desde el aviso es la misma transición a `confirmed` que
+   * `PATCH .../status`, pero la ruta exige `booking:confirm` en lugar de
+   * `booking:manage`. No duplica el grafo de estados ni las validaciones.
+   */
+  async approve(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+  ): Promise<BookingResponse> {
+    return this.transitionStatus(
+      actorId,
+      establishmentId,
+      bookingId,
+      BookingStatus.confirmed,
+      'booking.approved',
+    );
+  }
+
+  /**
+   * `POST /establishments/:establishmentId/bookings/:bookingId/deny`.
+   *
+   * Denegar desde el aviso es la misma transición a `cancelled` que
+   * `PATCH .../status`, pero la ruta exige `booking:cancel` en lugar de
+   * `booking:manage`. Al salir de los estados activos, la franja vuelve a
+   * quedar libre para el predicado de exclusión.
+   */
+  async deny(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+  ): Promise<BookingResponse> {
+    return this.transitionStatus(
+      actorId,
+      establishmentId,
+      bookingId,
+      BookingStatus.cancelled,
+      'booking.denied',
+    );
+  }
+
+  private async transitionStatus(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+    targetStatus: BookingStatus,
+    auditEvent: string,
+  ): Promise<BookingResponse> {
     const row = await this.prisma.booking.findFirst({
       where: { id: bookingId, establishmentId },
       select: bookingSelect,
@@ -758,7 +817,7 @@ export class BookingsService {
       });
     });
 
-    this.audit('booking.status_changed', {
+    this.audit(auditEvent, {
       actorId,
       bookingId: updated.id,
       establishmentId: updated.establishmentId,

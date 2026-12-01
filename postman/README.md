@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 105 solicitudes en 7 carpetas: Health, Auth, Establishments & Memberships, Customers, Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 112 solicitudes en 7 carpetas: Health, Auth, Establishments & Memberships, Customers, Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,11 +71,11 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos**. La corrida previa registró 242 aserciones; las
-solicitudes de avisos y de transferencias agregan las suyas, así que el total
-aumenta y no se fija aquí. Newman puede reportar 106 solicitudes aunque la
-colección tenga 105: el pre-request de disponibilidad usa `pm.sendRequest` y
-Newman lo contabiliza aparte.
+Resultado esperado: **0 fallos**. La última corrida registró 257 aserciones; las
+solicitudes de transferencia y de aprobación/denegación agregan las suyas, así
+que el total aumenta y no se fija aquí. Newman puede reportar 113 solicitudes
+aunque la colección tenga 112: el pre-request de disponibilidad usa
+`pm.sendRequest` y Newman lo contabiliza aparte.
 
 Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 (10/minuto) puede devolver `429`. Esperar ~60 s entre corridas.
@@ -110,11 +110,11 @@ Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 | Establishments & Memberships | 20 | admin create/list, `/me`, getById, memberships list/add/patch/delete, escalamiento, último owner y transfer-key |
 | Customers | 6 | clientes fieles por sede: dueño/staff, jugador, cross-tenant, sede inexistente, tope de `limit` |
 | Spaces & Availability | 13 | espacios, disponibilidad tenant/pública, fechas inválidas, cancha de otro tenant |
-| Bookings | 29 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, IDOR, exclusión de disponibilidad, transferencia y avisos |
-| Error Scenarios | 10 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant |
+| Bookings | 33 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, aprobación/denegación, IDOR, exclusión de disponibilidad, transferencia y avisos |
+| Error Scenarios | 13 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant y 403 de aprobar/denegar |
 
 Cobertura: **39/40 operaciones del inventario** (14 auth + 10 establishments +
-1 customers + 3 spaces/availability + 9 bookings + 2 health). El callback OAuth
+1 customers + 3 spaces/availability + 11 bookings). El callback OAuth
 se prueba solo con `state` inválido; el intercambio real con Google no se
 ejecuta. `GET /admin/dashboard` no forma parte de la corrida local (solo
 plataforma).
