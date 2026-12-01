@@ -421,4 +421,39 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     };
     expect(call.where.AND).toEqual([{}, { playerId: USER_ID }]);
   });
+
+  it('convierte un plan condicional en filtro Prisma y lo combina con el tenant', async () => {
+    const { service, prisma, permissions } = buildService({
+      kind: PLAN_KIND.CONDITIONAL,
+      condition: {
+        operator: 'eq',
+        operands: [{ name: 'playerId' }, { value: PLAYER_ID }],
+      },
+    });
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listTenant(USER_ID, ESTABLISHMENT_ID, {});
+
+    // The plan is resolved with the path establishment as the active scope.
+    expect(permissions.resolve).toHaveBeenCalledWith(
+      USER_ID,
+      ESTABLISHMENT_ID,
+    );
+    const call = prisma.booking.findMany.mock.calls[0][0] as {
+      where: { AND: unknown[] };
+    };
+    expect(call.where.AND).toEqual([
+      { playerId: { equals: PLAYER_ID } },
+      { establishmentId: ESTABLISHMENT_ID },
+    ]);
+  });
+
+  it('resuelve el plan de /me sin establecimiento activo', async () => {
+    const { service, prisma, permissions } = buildService();
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listMine(USER_ID, {});
+
+    expect(permissions.resolve).toHaveBeenCalledWith(USER_ID, undefined);
+  });
 });
