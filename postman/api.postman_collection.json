@@ -330,6 +330,14 @@
       "key": "idempotencyKeyCancelled",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "settlementId",
+      "value": ""
+    },
+    {
+      "key": "cardPaymentReference",
+      "value": ""
     }
   ],
   "item": [
@@ -7336,6 +7344,508 @@
                   "value": "{{ownerToken}}",
                   "type": "string"
                 }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Start card payment (player)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const enabled = pm.response.code === 201;",
+                  "pm.test(\"responde 201 o el error documentado cuando el pago no aplica\", function () {",
+                  "  pm.expect([201, 409, 503]).to.include(pm.response.code);",
+                  "});",
+                  "if (enabled) {",
+                  "  const body = pm.response.json();",
+                  "  pm.test(\"devuelve el desglose completo y la sesion del checkout\", function () {",
+                  "    [\"bookingAmountMinor\", \"platformFeeMinor\", \"gatewayFeeEstimatedMinor\", \"totalMinor\"].forEach(function (key) {",
+                  "      pm.expect(body[key]).to.be.a(\"string\");",
+                  "    });",
+                  "    pm.expect(body.reference).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.checkout.sessionId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.checkout.checkoutScriptUrl).to.be.a(\"string\");",
+                  "  });",
+                  "  pm.test(\"no devuelve datos de tarjeta\", function () {",
+                  "    const text = JSON.stringify(body).toLowerCase();",
+                  "    [\"pan\", \"cvv\", \"cardnumber\", \"expiry\"].forEach(function (key) {",
+                  "      pm.expect(text).to.not.include(key);",
+                  "    });",
+                  "  });",
+                  "  pm.environment.set(\"cardPaymentReference\", body.reference);",
+                  "} else {",
+                  "  pm.test(\"el error trae un codigo del contrato\", function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect([\"CARD_PAYMENTS_DISABLED\", \"BOOKING_NOT_PENDING_PAYMENT\", \"CARD_PAYMENT_NOT_APPLICABLE\", \"BOOKING_HOLD_EXPIRED\"]).to.include(body.code);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cardOrigin\": \"national\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/me/bookings/{{bookingId}}/card-payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "me",
+                "bookings",
+                "{{bookingId}}",
+                "card-payment"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{player1Token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Start card payment (tenant)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const enabled = pm.response.code === 201;",
+                  "pm.test(\"responde 201 o el error documentado cuando el pago no aplica\", function () {",
+                  "  pm.expect([201, 409, 503]).to.include(pm.response.code);",
+                  "});",
+                  "if (enabled) {",
+                  "  const body = pm.response.json();",
+                  "  pm.test(\"devuelve el desglose completo y la sesion del checkout\", function () {",
+                  "    [\"bookingAmountMinor\", \"platformFeeMinor\", \"gatewayFeeEstimatedMinor\", \"totalMinor\"].forEach(function (key) {",
+                  "      pm.expect(body[key]).to.be.a(\"string\");",
+                  "    });",
+                  "    pm.expect(body.reference).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.checkout.sessionId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.checkout.checkoutScriptUrl).to.be.a(\"string\");",
+                  "  });",
+                  "  pm.test(\"no devuelve datos de tarjeta\", function () {",
+                  "    const text = JSON.stringify(body).toLowerCase();",
+                  "    [\"pan\", \"cvv\", \"cardnumber\", \"expiry\"].forEach(function (key) {",
+                  "      pm.expect(text).to.not.include(key);",
+                  "    });",
+                  "  });",
+                  "  pm.environment.set(\"cardPaymentReference\", body.reference);",
+                  "} else {",
+                  "  pm.test(\"el error trae un codigo del contrato\", function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect([\"CARD_PAYMENTS_DISABLED\", \"BOOKING_NOT_PENDING_PAYMENT\", \"CARD_PAYMENT_NOT_APPLICABLE\", \"BOOKING_HOLD_EXPIRED\"]).to.include(body.code);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cardOrigin\": \"national\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/bookings/{{bookingIdTenant}}/card-payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "bookings",
+                "{{bookingIdTenant}}",
+                "card-payment"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Card payments ledger (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"returns entries with the full split as strings\", function () {",
+                  "  pm.expect(body.entries).to.be.an(\"array\");",
+                  "  if (body.entries.length > 0) {",
+                  "    const row = body.entries[0];",
+                  "    [\"bookingAmountMinor\", \"platformFeeMinor\", \"gatewayFeeEstimatedMinor\", \"totalMinor\"].forEach(function (key) {",
+                  "      pm.expect(row[key]).to.be.a(\"string\");",
+                  "    });",
+                  "    pm.expect(row.booking.publicCode).to.be.a(\"string\");",
+                  "    pm.expect(row.settlement === null || typeof row.settlement === \"object\").to.be.true;",
+                  "  }",
+                  "});",
+                  "pm.test(\"totals are strings and never expose card data\", function () {",
+                  "  [\"pendingMinor\", \"unmatchedMinor\", \"settledMinor\", \"paidOutMinor\"].forEach(function (key) {",
+                  "    pm.expect(body.totals[key]).to.be.a(\"string\");",
+                  "  });",
+                  "  const text = JSON.stringify(body).toLowerCase();",
+                  "  [\"cvv\", \"cardnumber\"].forEach(function (key) {",
+                  "    pm.expect(text).to.not.include(key);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/card-payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "card-payments"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Settlements list (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"every settlement carries status, date and reference fields\", function () {",
+                  "  pm.expect(body).to.be.an(\"array\");",
+                  "  if (body.length > 0) {",
+                  "    const row = body[0];",
+                  "    pm.expect([\"pending\", \"paid\"]).to.include(row.status);",
+                  "    pm.expect(row.amountMinor).to.be.a(\"string\");",
+                  "    pm.expect(row).to.have.property(\"paidAt\");",
+                  "    pm.expect(row).to.have.property(\"reference\");",
+                  "    pm.environment.set(\"settlementId\", row.id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/settlements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "settlements"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create settlement (platform)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"creates the batch or reports nothing to settle\", function () {",
+                  "  pm.expect([201, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.test(\"the batch is pending and amounts are strings\", function () {",
+                  "    pm.expect(body.status).to.eql(\"pending\");",
+                  "    pm.expect(body.amountMinor).to.be.a(\"string\");",
+                  "    pm.expect(body.paymentCount).to.be.a(\"number\");",
+                  "  });",
+                  "  pm.environment.set(\"settlementId\", body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/settlements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "settlements"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark settlement paid (platform)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"pays the batch or reports it as not found\", function () {",
+                  "  pm.expect([200, 404]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  pm.test(\"stores the paid date and bank reference\", function () {",
+                  "    pm.expect(body.status).to.eql(\"paid\");",
+                  "    pm.expect(body.reference).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(body.paidAt).to.be.a(\"string\").and.not.empty;",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"TRF-POSTMAN-0001\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/settlements/{{settlementId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "settlements",
+                "{{settlementId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "DaviPay confirmation (unsigned)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"rejects a confirmation without a valid signature\", function () {",
+                  "  pm.expect([400, 503]).to.include(pm.response.code);",
+                  "});",
+                  "pm.test(\"the body is a problem document, never a paid booking\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql(pm.response.code);",
+                  "  pm.expect(body.code).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"x_ref_payco\": \"unsig-ned\",\n  \"x_transaction_id\": \"1\",\n  \"x_amount\": \"106827\",\n  \"x_currency_code\": \"COP\",\n  \"x_response\": \"Aceptada\",\n  \"x_signature\": \"invalida\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/davipay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "davipay"
               ]
             }
           },

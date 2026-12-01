@@ -70,6 +70,49 @@ export const envSchema = z
     SMTP_USER: optionalString,
     SMTP_PASS: optionalString,
     MAIL_FROM: optionalString,
+
+    // Card payments. The hold is generous on purpose: the customer has to go
+    // through the gateway checkout before the slot is released.
+    CARD_HOLD_TTL_MINUTES: z.coerce.number().int().min(5).max(60).default(20),
+
+    // Fee schedule. Everything here is configuration: the platform fee, the
+    // gateway commission and its fixed part, the IVA applied to that commission
+    // and the international surcharge the gateway publishes.
+    PLATFORM_FEE_RATE: z.coerce.number().min(0).max(1).default(0.0265),
+    DAVIPAY_FEE_RATE: z.coerce.number().min(0).max(1).default(0.0264),
+    DAVIPAY_FIXED_FEE_MINOR: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(69000),
+    DAVIPAY_IVA_RATE: z.coerce.number().min(0).max(1).default(0.19),
+    // International cards add this on top. It is not part of the total because
+    // the amount is fixed when the session is created, before the customer
+    // picks a card; it stays configurable for a later adjustment.
+    DAVIPAY_INTL_SURCHARGE_RATE: z.coerce
+      .number()
+      .min(0)
+      .max(1)
+      .default(0.008),
+    // While the surcharge is not charged, international cards lose money on
+    // every sale; this switch rejects them instead.
+    DAVIPAY_REJECT_INTERNATIONAL: booleanFromEnv.default(false),
+
+    DAVIPAY_ENABLED: booleanFromEnv.default(false),
+    // Creates sessions locally instead of calling the provider. Used by the e2e
+    // suite: the signing and parsing logic is still the real one, only the HTTP
+    // call is skipped, so tests never depend on the sandbox.
+    DAVIPAY_USE_MOCK: booleanFromEnv.default(false),
+    DAVIPAY_TEST_MODE: booleanFromEnv.default(true),
+    DAVIPAY_BASE_URL: z.string().url().default('https://apify.epayco.co'),
+    DAVIPAY_CHECKOUT_SCRIPT_URL: z
+      .string()
+      .url()
+      .default('https://checkout.epayco.co/checkout-v2.js'),
+    DAVIPAY_PUBLIC_KEY: optionalString,
+    DAVIPAY_PRIVATE_KEY: optionalString,
+    DAVIPAY_CUSTOMER_ID: optionalString,
+    DAVIPAY_P_KEY: optionalString,
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.AUTH_DEV_EXPOSE_TOKENS) {
@@ -139,6 +182,35 @@ export const envSchema = z
         path: ['COOKIE_SECURE'],
         message: 'debe ser true en producción',
       });
+    }
+
+    // The gateway needs both key pairs: the API pair to create the session and
+    // the customer id + P_KEY to validate the webhook signature. Half a
+    // configuration is worse than none, so it fails at boot.
+    if (env.DAVIPAY_ENABLED) {
+      const requiredKeys = [
+        'DAVIPAY_PUBLIC_KEY',
+        'DAVIPAY_PRIVATE_KEY',
+        'DAVIPAY_CUSTOMER_ID',
+        'DAVIPAY_P_KEY',
+      ] as const;
+      for (const key of requiredKeys) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'es obligatoria cuando DAVIPAY_ENABLED=true',
+          });
+        }
+      }
+
+      if (env.NODE_ENV === 'production' && env.DAVIPAY_TEST_MODE) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DAVIPAY_TEST_MODE'],
+          message: 'no puede estar activo en producción',
+        });
+      }
     }
   });
 

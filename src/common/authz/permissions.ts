@@ -199,6 +199,30 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    /**
+     * Reading the card payment ledger and its settlement state. It reuses the
+     * recaudo audience: owner and staff already see the money ledger with
+     * `report:read`.
+     */
+    code: 'payment:read',
+    resource: 'payment',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Grouping card payments into a payout batch and marking it as paid. The
+     * platform holds the money and transfers it to the venue, so only the
+     * platform scope gets it.
+     */
+    code: 'payment:settle',
+    resource: 'payment',
+    action: 'settle',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'day:close',
     resource: 'day',
     action: 'close',
@@ -266,6 +290,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:confirm',
   'booking:manage',
   'report:read',
+  'payment:read',
   'day:close',
   'user:block',
 ];
@@ -281,5 +306,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'booking:confirm',
   'booking:manage',
   'report:read',
+  'payment:read',
   'day:close',
 ];

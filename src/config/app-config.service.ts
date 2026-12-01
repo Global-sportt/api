@@ -1,5 +1,19 @@
 import { Injectable } from '@nestjs/common';
+import type { CardFeeRates } from '@/common/payments/card-totals';
 import { Env, validateEnv } from './env';
+
+/** Gateway credentials and endpoints. Null when the gateway is disabled. */
+export interface DavipayConfig {
+  baseUrl: string;
+  checkoutScriptUrl: string;
+  publicKey: string;
+  privateKey: string;
+  customerId: string;
+  pKey: string;
+  testMode: boolean;
+  rejectInternational: boolean;
+  internationalSurchargeRate: number;
+}
 
 @Injectable()
 export class AppConfigService {
@@ -97,5 +111,71 @@ export class AppConfigService {
       pass: this.env.SMTP_PASS,
       from: this.env.MAIL_FROM,
     };
+  }
+
+  /** How long a card booking keeps the slot while the customer pays. */
+  get cardHoldTtlMs(): number {
+    return this.env.CARD_HOLD_TTL_MINUTES * 60 * 1000;
+  }
+
+  /** Fee schedule used to solve the card total. */
+  get cardFeeRates(): CardFeeRates {
+    return {
+      platformFeeRate: this.env.PLATFORM_FEE_RATE,
+      gatewayFeeRate: this.env.DAVIPAY_FEE_RATE,
+      gatewayFixedFeeMinor: BigInt(this.env.DAVIPAY_FIXED_FEE_MINOR),
+      ivaRate: this.env.DAVIPAY_IVA_RATE,
+    };
+  }
+
+  /** Null when card payments are disabled or the keys are incomplete. */
+  get davipayConfig(): DavipayConfig | null {
+    const {
+      DAVIPAY_BASE_URL,
+      DAVIPAY_CHECKOUT_SCRIPT_URL,
+      DAVIPAY_PUBLIC_KEY,
+      DAVIPAY_PRIVATE_KEY,
+      DAVIPAY_CUSTOMER_ID,
+      DAVIPAY_P_KEY,
+    } = this.env;
+
+    if (
+      !DAVIPAY_PUBLIC_KEY ||
+      !DAVIPAY_PRIVATE_KEY ||
+      !DAVIPAY_CUSTOMER_ID ||
+      !DAVIPAY_P_KEY
+    ) {
+      return null;
+    }
+
+    return {
+      baseUrl: DAVIPAY_BASE_URL.replace(/\/$/, ''),
+      checkoutScriptUrl: DAVIPAY_CHECKOUT_SCRIPT_URL,
+      publicKey: DAVIPAY_PUBLIC_KEY,
+      privateKey: DAVIPAY_PRIVATE_KEY,
+      customerId: DAVIPAY_CUSTOMER_ID,
+      pKey: DAVIPAY_P_KEY,
+      testMode: this.env.DAVIPAY_TEST_MODE,
+      rejectInternational: this.env.DAVIPAY_REJECT_INTERNATIONAL,
+      internationalSurchargeRate: this.env.DAVIPAY_INTL_SURCHARGE_RATE,
+    };
+  }
+
+  /** Card payments need the switch on and both key pairs configured. */
+  get cardPaymentsEnabled(): boolean {
+    return this.env.DAVIPAY_ENABLED && this.davipayConfig !== null;
+  }
+
+  /** The e2e suite creates sessions locally instead of calling the provider. */
+  get davipayUseMock(): boolean {
+    return this.env.DAVIPAY_USE_MOCK;
+  }
+
+  /** Public base used to build the response and confirmation URLs. */
+  get apiPublicUrl(): string {
+    return `${this.env.API_PUBLIC_URL}/${this.env.API_PREFIX}`.replace(
+      /\/$/,
+      '',
+    );
   }
 }

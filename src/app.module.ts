@@ -27,6 +27,7 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 
 @Module({
   imports: [
@@ -60,6 +61,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     DashboardModule,
     CustomersModule,
     PaymentsModule,
+    CardPaymentsModule,
   ],
   providers: [
     {
