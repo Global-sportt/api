@@ -23,6 +23,7 @@ import type {
   PermissionResolver,
 } from '@/common/authz/authorization.types';
 import { AppError } from '@/common/errors/app-error';
+import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
@@ -61,6 +62,7 @@ const platformPrincipal: AuthorizedPrincipal = {
 };
 
 interface PrismaMock {
+  establishment: { findUnique: jest.Mock };
   space: { findUnique: jest.Mock; findFirst: jest.Mock };
   user: { findUnique: jest.Mock };
   booking: {
@@ -83,10 +85,12 @@ interface ServiceMocks {
   authorization: { can: jest.Mock; plan: jest.Mock };
   notifications: { notifyCreated: jest.Mock; notifyCancelled: jest.Mock };
   notices: { createForBooking: jest.Mock };
+  logger: { raw: { info: jest.Mock }; error: jest.Mock };
 }
 
 function buildService(): ServiceMocks {
   const prisma: PrismaMock = {
+    establishment: { findUnique: jest.fn() },
     space: { findUnique: jest.fn(), findFirst: jest.fn() },
     user: { findUnique: jest.fn() },
     booking: {
@@ -126,6 +130,7 @@ function buildService(): ServiceMocks {
     authorization,
     notifications,
     notices,
+    logger,
   };
 }
 
@@ -794,5 +799,624 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
     );
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('BookingsService — transiciones de estado, ocupación y soporte', () => {
+  const TIMEZONE = 'America/Bogota';
+
+  /** Establishment with its timezone resolved and no day close in force. */
+  function openDay(prisma: PrismaMock): void {
+    prisma.establishment.findUnique.mockResolvedValue({ timezone: TIMEZONE });
+    prisma.dayClose.findUnique.mockResolvedValue(null);
+  }
+
+  /**
+   * `transitionStatus` writes inside `prisma.$transaction(async (tx) => ...)`.
+   * This double runs the callback so the optimistic `updateMany` and the
+   * re-read stay observable.
+   */
+  function installTransition(
+    prisma: PrismaMock,
+    updated: Record<string, unknown>,
+    changedCount = 1,
+  ): {
+    booking: {
+      updateMany: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
+    };
+  } {
+    const tx = {
+      booking: {
+        updateMany: jest.fn().mockResolvedValue({ count: changedCount }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(updated),
+      },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  const ALLOWED_TRANSITIONS: ReadonlyArray<[BookingStatus, BookingStatus]> = [
+    [BookingStatus.pending_payment, BookingStatus.confirmed],
+    [BookingStatus.pending_payment, BookingStatus.cancelled],
+    [BookingStatus.pending_payment, BookingStatus.expired],
+    [BookingStatus.confirmed, BookingStatus.checked_in],
+    [BookingStatus.confirmed, BookingStatus.cancelled],
+    [BookingStatus.confirmed, BookingStatus.no_show],
+    [BookingStatus.checked_in, BookingStatus.completed],
+  ];
+
+  describe('transitionStatus: transiciones permitidas', () => {
+    it.each(ALLOWED_TRANSITIONS)(
+      'permite %s -> %s, actualiza el estado y audita booking.status_changed',
+      async (from, to) => {
+        const { service, prisma, logger, notifications } = buildService();
+        const row = bookingRow({
+          status: from,
+          expiresAt:
+            from === BookingStatus.pending_payment
+              ? new Date(Date.now() + 10 * 60_000)
+              : null,
+        });
+        openDay(prisma);
+        prisma.booking.findFirst.mockResolvedValue(row);
+        const tx = installTransition(prisma, { ...row, status: to });
+
+        const result = await service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          to,
+        );
+
+        expect(result.status).toBe(to);
+        expect(result.totalMinor).toBe('25000');
+        expect(prisma.booking.findFirst).toHaveBeenCalledWith({
+          where: { id: BOOKING_ID, establishmentId: ESTABLISHMENT_ID },
+          select: expect.objectContaining({ status: true, expiresAt: true }),
+        });
+        // The update is guarded by the status that was read (optimistic lock).
+        expect(tx.booking.updateMany).toHaveBeenCalledWith({
+          where: {
+            id: BOOKING_ID,
+            establishmentId: ESTABLISHMENT_ID,
+            status: from,
+          },
+          data: { status: to },
+        });
+        expect(logger.raw.info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'booking.status_changed',
+            actorId: USER_ID,
+            bookingId: BOOKING_ID,
+            fromStatus: from,
+            toStatus: to,
+            decision: 'allow',
+          }),
+          'booking.status_changed',
+        );
+
+        if (to === BookingStatus.cancelled) {
+          expect(notifications.notifyCancelled).toHaveBeenCalledWith(
+            BOOKING_ID,
+          );
+        } else {
+          expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it('permite confirmar un hold cuyo expiresAt todavía no venció', async () => {
+      const { service, prisma } = buildService();
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      installTransition(prisma, {
+        ...row,
+        status: BookingStatus.confirmed,
+      });
+
+      const result = await service.updateStatus(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        BOOKING_ID,
+        BookingStatus.confirmed,
+      );
+
+      expect(result.status).toBe(BookingStatus.confirmed);
+    });
+  });
+
+  describe('transitionStatus: rechazos', () => {
+    const FORBIDDEN_TRANSITIONS: ReadonlyArray<[BookingStatus, BookingStatus]> =
+      [
+        [BookingStatus.pending_payment, BookingStatus.checked_in],
+        [BookingStatus.pending_payment, BookingStatus.completed],
+        [BookingStatus.confirmed, BookingStatus.confirmed],
+        [BookingStatus.confirmed, BookingStatus.expired],
+        [BookingStatus.checked_in, BookingStatus.cancelled],
+        [BookingStatus.completed, BookingStatus.confirmed],
+        [BookingStatus.cancelled, BookingStatus.confirmed],
+        [BookingStatus.expired, BookingStatus.confirmed],
+        [BookingStatus.no_show, BookingStatus.checked_in],
+      ];
+
+    it.each(FORBIDDEN_TRANSITIONS)(
+      'rechaza %s -> %s con 409 INVALID_STATE sin escribir ni auditar',
+      async (from, to) => {
+        const { service, prisma, logger } = buildService();
+        openDay(prisma);
+        prisma.booking.findFirst.mockResolvedValue(bookingRow({ status: from }));
+
+        const error = await expectAppError(
+          service.updateStatus(USER_ID, ESTABLISHMENT_ID, BOOKING_ID, to),
+          409,
+          'INVALID_STATE',
+        );
+
+        expect(error.message).toContain('no puede pasar');
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(logger.raw.info).not.toHaveBeenCalled();
+      },
+    );
+
+    it('responde 404 BOOKING_NOT_FOUND cuando la reserva no existe en el tenant', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findFirst.mockResolvedValue(null);
+
+      await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.cancelled,
+        ),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+
+      expect(prisma.establishment.findUnique).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 ESTABLISHMENT_NOT_FOUND cuando la sede de la reserva ya no existe', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findFirst.mockResolvedValue(bookingRow());
+      prisma.establishment.findUnique.mockResolvedValue(null);
+
+      await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.cancelled,
+        ),
+        404,
+        'ESTABLISHMENT_NOT_FOUND',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rechaza confirmar un hold vencido con 409 BOOKING_EXPIRED', async () => {
+      const { service, prisma } = buildService();
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(
+        bookingRow({
+          status: BookingStatus.pending_payment,
+          expiresAt: new Date(Date.now() - 1_000),
+        }),
+      );
+
+      await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.confirmed,
+        ),
+        409,
+        'BOOKING_EXPIRED',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('responde 409 INVALID_STATE si la reserva cambió de estado entre la lectura y el update', async () => {
+      const { service, prisma, logger, notifications } = buildService();
+      const row = bookingRow({ status: BookingStatus.confirmed });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      installTransition(prisma, { ...row, status: BookingStatus.checked_in }, 0);
+
+      const error = await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.checked_in,
+        ),
+        409,
+        'INVALID_STATE',
+      );
+
+      expect(error.message).toContain('cambió de estado');
+      expect(logger.raw.info).not.toHaveBeenCalled();
+      expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('assertBookingDayOpen', () => {
+    it('bloquea el cambio cuando el día local de la reserva está cerrado', async () => {
+      const { service, prisma } = buildService();
+      prisma.establishment.findUnique.mockResolvedValue({ timezone: TIMEZONE });
+      // 23:30 local: el cierre se busca por el día local, no por el día UTC.
+      const startsAt = wallClockToUtc('2030-01-15', 23 * 60 + 30, TIMEZONE)
+        .instant;
+      prisma.booking.findFirst.mockResolvedValue(bookingRow({ startsAt }));
+      prisma.dayClose.findUnique.mockResolvedValue({
+        reopenedAt: null,
+      });
+
+      await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.cancelled,
+        ),
+        409,
+        'DAY_CLOSED',
+      );
+
+      expect(prisma.dayClose.findUnique).toHaveBeenCalledWith({
+        where: {
+          establishmentId_date: {
+            establishmentId: ESTABLISHMENT_ID,
+            date: new Date('2030-01-15T00:00:00.000Z'),
+          },
+        },
+        select: { reopenedAt: true },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('permite el cambio cuando el cierre del día fue reabierto', async () => {
+      const { service, prisma } = buildService();
+      const row = bookingRow();
+      prisma.establishment.findUnique.mockResolvedValue({ timezone: TIMEZONE });
+      prisma.booking.findFirst.mockResolvedValue(row);
+      prisma.dayClose.findUnique.mockResolvedValue({
+        reopenedAt: new Date('2030-01-15T12:00:00.000Z'),
+      });
+      installTransition(prisma, { ...row, status: BookingStatus.cancelled });
+
+      const result = await service.updateStatus(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        BOOKING_ID,
+        BookingStatus.cancelled,
+      );
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+    });
+  });
+
+  describe('approve / deny', () => {
+    it('approve confirma el hold y audita booking.approved', async () => {
+      const { service, prisma, logger } = buildService();
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      const tx = installTransition(prisma, {
+        ...row,
+        status: BookingStatus.confirmed,
+      });
+
+      const result = await service.approve(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        BOOKING_ID,
+      );
+
+      expect(result.status).toBe(BookingStatus.confirmed);
+      expect(tx.booking.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: BOOKING_ID,
+          establishmentId: ESTABLISHMENT_ID,
+          status: BookingStatus.pending_payment,
+        },
+        data: { status: BookingStatus.confirmed },
+      });
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'booking.approved' }),
+        'booking.approved',
+      );
+    });
+
+    it('deny cancela, audita booking.denied y avisa la cancelación', async () => {
+      const { service, prisma, logger, notifications } = buildService();
+      const row = bookingRow({ status: BookingStatus.confirmed });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      installTransition(prisma, { ...row, status: BookingStatus.cancelled });
+
+      const result = await service.deny(USER_ID, ESTABLISHMENT_ID, BOOKING_ID);
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'booking.denied' }),
+        'booking.denied',
+      );
+      expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
+    });
+  });
+
+  describe('assertActivePlayer', () => {
+    function tenantRequest() {
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      return {
+        spaceId: SPACE_ID,
+        playerId: OTHER_USER_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+      };
+    }
+
+    it('rechaza un jugador inexistente con 404 USER_NOT_FOUND antes de resolver la franja', async () => {
+      const { service, prisma } = buildService();
+      prisma.space.findFirst.mockResolvedValue({
+        id: SPACE_ID,
+        establishmentId: ESTABLISHMENT_ID,
+      });
+      prisma.user.findUnique.mockResolvedValue(null);
+
+      await expectAppError(
+        service.createForTenant(USER_ID, ESTABLISHMENT_ID, tenantRequest()),
+        404,
+        'USER_NOT_FOUND',
+      );
+
+      // Only the tenant space lookup ran; the slot resolver never did.
+      expect(prisma.space.findFirst).toHaveBeenCalledTimes(1);
+    });
+
+    it('rechaza un jugador suspendido con 404 USER_NOT_FOUND', async () => {
+      const { service, prisma } = buildService();
+      prisma.space.findFirst.mockResolvedValue({
+        id: SPACE_ID,
+        establishmentId: ESTABLISHMENT_ID,
+      });
+      prisma.user.findUnique.mockResolvedValue({ status: UserStatus.suspended });
+
+      await expectAppError(
+        service.createForTenant(USER_ID, ESTABLISHMENT_ID, tenantRequest()),
+        404,
+        'USER_NOT_FOUND',
+      );
+
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { id: OTHER_USER_ID },
+        select: { status: true },
+      });
+    });
+
+    it('acepta un jugador activo y continúa con la resolución de la franja', async () => {
+      const { service, prisma } = buildService();
+      prisma.space.findFirst
+        .mockResolvedValueOnce({
+          id: SPACE_ID,
+          establishmentId: ESTABLISHMENT_ID,
+        })
+        .mockResolvedValueOnce(null);
+      prisma.user.findUnique.mockResolvedValue({ status: UserStatus.active });
+
+      // It gets past the player check and dies on the slot lookup instead.
+      await expectAppError(
+        service.createForTenant(USER_ID, ESTABLISHMENT_ID, tenantRequest()),
+        404,
+        'SPACE_NOT_FOUND',
+      );
+
+      expect(prisma.space.findFirst).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  interface PrivateBookingMethods {
+    loadOccupiedRanges(
+      spaceId: string,
+      localDate: string,
+      timezone: string,
+    ): Promise<Array<{ startsAt: Date; endsAt: Date }>>;
+    loadAlternatives(resolved: unknown): Promise<
+      Array<{
+        startsAt: string;
+        endsAt: string;
+        priceMinor: string;
+        currency: string;
+      }>
+    >;
+  }
+
+  function privateMethods(service: BookingsService): PrivateBookingMethods {
+    return service as unknown as PrivateBookingMethods;
+  }
+
+  describe('loadOccupiedRanges', () => {
+    type FindManyArgs = {
+      where: {
+        spaceId: string;
+        startsAt: { lt: Date };
+        endsAt: { gt: Date };
+        OR: Array<Record<string, unknown>>;
+      };
+      select: { startsAt: true; endsAt: true };
+    };
+
+    it('consulta el día local completo y solo los estados que bloquean la franja', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findMany.mockResolvedValue([]);
+      const before = Date.now();
+
+      await privateMethods(service).loadOccupiedRanges(
+        SPACE_ID,
+        '2030-01-15',
+        TIMEZONE,
+      );
+
+      const after = Date.now();
+      const call = prisma.booking.findMany.mock.calls[0][0] as FindManyArgs;
+
+      expect(call.where).toEqual({
+        spaceId: SPACE_ID,
+        startsAt: { lt: wallClockToUtc('2030-01-15', 1440, TIMEZONE).instant },
+        endsAt: { gt: wallClockToUtc('2030-01-15', 0, TIMEZONE).instant },
+        OR: [
+          {
+            status: {
+              in: [BookingStatus.confirmed, BookingStatus.checked_in],
+            },
+          },
+          {
+            status: BookingStatus.pending_payment,
+            expiresAt: { gt: expect.any(Date) },
+          },
+        ],
+      });
+      expect(call.select).toEqual({ startsAt: true, endsAt: true });
+
+      // A hold only blocks while its expiry is still in the future.
+      const holdExpiry = (call.where.OR[1] as { expiresAt: { gt: Date } })
+        .expiresAt.gt;
+      expect(holdExpiry.getTime()).toBeGreaterThanOrEqual(before);
+      expect(holdExpiry.getTime()).toBeLessThanOrEqual(after);
+    });
+
+    it('devuelve los rangos ocupados que entrega la base', async () => {
+      const { service, prisma } = buildService();
+      const occupied = [
+        {
+          startsAt: wallClockToUtc('2030-01-15', 9 * 60, TIMEZONE).instant,
+          endsAt: wallClockToUtc('2030-01-15', 10 * 60, TIMEZONE).instant,
+        },
+        {
+          startsAt: wallClockToUtc('2030-01-15', 12 * 60, TIMEZONE).instant,
+          endsAt: wallClockToUtc('2030-01-15', 13 * 60, TIMEZONE).instant,
+        },
+      ];
+      prisma.booking.findMany.mockResolvedValue(occupied);
+
+      const ranges = await privateMethods(service).loadOccupiedRanges(
+        SPACE_ID,
+        '2030-01-15',
+        TIMEZONE,
+      );
+
+      expect(ranges).toEqual(occupied);
+    });
+
+    it('respeta el día de 23 horas cuando la zona cambia de horario', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findMany.mockResolvedValue([]);
+
+      // 2030-03-10 in America/New_York is a DST start day.
+      await privateMethods(service).loadOccupiedRanges(
+        SPACE_ID,
+        '2030-03-10',
+        'America/New_York',
+      );
+
+      const call = prisma.booking.findMany.mock.calls[0][0] as FindManyArgs;
+      expect(call.where.startsAt.lt.getTime() - call.where.endsAt.gt.getTime()).toBe(
+        23 * 60 * 60_000,
+      );
+    });
+  });
+
+  describe('loadAlternatives', () => {
+    function slot(minutes: number) {
+      const startsAt = wallClockToUtc('2030-01-15', minutes, TIMEZONE).instant;
+      return {
+        startsAt: startsAt.toISOString(),
+        endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+        priceMinor: '25000',
+        currency: 'COP',
+        available: true as const,
+      };
+    }
+
+    it('excluye la franja pedida y las ocupadas, ordena por cercanía y limita a tres', async () => {
+      const { service, prisma } = buildService();
+      const requested = slot(10 * 60);
+      const occupiedStart = wallClockToUtc(
+        '2030-01-15',
+        11 * 60,
+        TIMEZONE,
+      ).instant;
+      prisma.booking.findMany.mockResolvedValue([
+        {
+          startsAt: occupiedStart,
+          endsAt: new Date(occupiedStart.getTime() + 60 * 60_000),
+        },
+      ]);
+
+      const alternatives = await privateMethods(service).loadAlternatives({
+        spaceId: SPACE_ID,
+        localDate: '2030-01-15',
+        timezone: TIMEZONE,
+        startsAtIso: requested.startsAt,
+        allSlots: [
+          slot(14 * 60),
+          requested,
+          slot(11 * 60),
+          slot(9 * 60),
+          slot(8 * 60),
+          slot(12 * 60),
+        ],
+      });
+
+      // 11:00 is occupied, 10:00 is the slot the caller asked for.
+      expect(alternatives.map((alternative) => alternative.startsAt)).toEqual([
+        slot(9 * 60).startsAt,
+        slot(8 * 60).startsAt,
+        slot(12 * 60).startsAt,
+      ]);
+      expect(alternatives[0]).toEqual({
+        startsAt: slot(9 * 60).startsAt,
+        endsAt: slot(9 * 60).endsAt,
+        priceMinor: '25000',
+        currency: 'COP',
+      });
+    });
+
+    it('devuelve una lista vacía cuando todas las franjas están ocupadas o es la pedida', async () => {
+      const { service, prisma } = buildService();
+      const requested = slot(10 * 60);
+      prisma.booking.findMany.mockResolvedValue([
+        {
+          startsAt: new Date(requested.startsAt),
+          endsAt: new Date(requested.endsAt),
+        },
+      ]);
+
+      const alternatives = await privateMethods(service).loadAlternatives({
+        spaceId: SPACE_ID,
+        localDate: '2030-01-15',
+        timezone: TIMEZONE,
+        startsAtIso: requested.startsAt,
+        allSlots: [requested],
+      });
+
+      expect(alternatives).toEqual([]);
+    });
   });
 });
