@@ -1,6 +1,5 @@
-# Dependencias (CI usa `npm install` sin lockfile versionado)
+# Dependencias (el lockfile se versiona; CI instala con `npm ci`)
 node_modules/
-package-lock.json
 npm-shrinkwrap.json
 
 # Build y compilación
