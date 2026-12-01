@@ -1,219 +1,32 @@
-import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { GroupScope, UserStatus } from '@prisma/client';
+import { UserStatus } from '@prisma/client';
 import request from 'supertest';
-import { AppModule } from '../src/app.module';
-import { configureApp } from '../src/app.setup';
-import { AppConfigService } from '../src/config/app-config.service';
+import { E2E_MISSING_USER_ID, E2E_ORIGIN, E2E_TEST_PASSWORD } from './e2e-fixtures';
 import {
-  AUTHORIZATION_SERVICE,
-  PLAN_KIND,
-  type AuthorizationService,
-} from '../src/common/authz/authorization.types';
-import { PrismaService } from '../src/prisma/prisma.service';
+  addE2eStaff,
+  assignE2ePlatformAdmin,
+  changeE2eMemberStatus,
+  changeE2ePlatformStatus,
+  closeUsersE2eApp,
+  countE2eActiveRefreshTokens,
+  countE2eActiveSessions,
+  createE2eEstablishment,
+  e2eNextIp,
+  e2ePrisma,
+  e2eServer,
+  initUsersE2eApp,
+  loginE2eUser,
+  registerE2eUser,
+  withE2eBearer,
+  type EstablishmentBody,
+  type MembershipBody,
+  type TestUser,
+} from './e2e-users-harness';
 
 jest.setTimeout(60_000);
 
-const ORIGIN = 'http://localhost:5173';
-const PASSWORD = 'frase-segura-2026';
-const MISSING_USER = '99999999-9999-4999-8999-999999999999';
-
-/**
- * El PDP real es el sujeto de la prueba cuando E2E_REAL_CERBOS=1. El doble
- * solo evalúa el mapa de permisos resuelto y se usa para poder correr la
- * suite sin el proceso Cerbos; no sustituye tenancy, Prisma ni auth.
- */
-const fakePdp: AuthorizationService = {
-  async can(principal, resourceKind, action): Promise<boolean> {
-    return principal.permissions[`${resourceKind}:${action}`] !== undefined;
-  },
-  async plan() {
-    return { kind: PLAN_KIND.ALWAYS_DENIED };
-  },
-};
-
-interface TestUser {
-  userId: string;
-  email: string;
-  token: string;
-}
-
-interface EstablishmentBody {
-  id: string;
-  owner?: { membershipId: string; userId: string };
-}
-
-interface MembershipBody {
-  id: string;
-  userId: string;
-  status: string;
-  groups: Array<{ slug: string }>;
-}
-
-let app: INestApplication;
-let prisma: PrismaService;
-let ipCounter = 500;
-
-function server() {
-  return app.getHttpServer();
-}
-
-function nextIp(): string {
-  ipCounter += 1;
-  return `10.55.${Math.floor(ipCounter / 250)}.${(ipCounter % 250) + 1}`;
-}
-
-async function registerUser(label: string): Promise<TestUser> {
-  const ip = nextIp();
-  const email = `e2e-status-${label}-${Date.now()}-${ipCounter}@example.com`;
-
-  const registered = await request(server())
-    .post('/api/v1/auth/register')
-    .set('Origin', ORIGIN)
-    .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
-    .expect(201);
-
-  const verificationToken = registered.body?.dev?.verificationToken as
-    | string
-    | undefined;
-  expect(typeof verificationToken).toBe('string');
-
-  await request(server())
-    .post('/api/v1/auth/verify-email')
-    .set('Origin', ORIGIN)
-    .set('X-Forwarded-For', ip)
-    .send({ token: verificationToken })
-    .expect(200);
-
-  const login = await request(server())
-    .post('/api/v1/auth/login')
-    .set('Origin', ORIGIN)
-    .set('X-Forwarded-For', nextIp())
-    .send({ email, password: PASSWORD })
-    .expect(200);
-
-  return {
-    userId: login.body.user.id as string,
-    email,
-    token: login.body.accessToken as string,
-  };
-}
-
-async function login(
-  email: string,
-  client: 'web' | 'mobile' = 'web',
-): Promise<{ token: string; userId: string; refreshToken?: string }> {
-  const response = await request(server())
-    .post('/api/v1/auth/login')
-    .set('Origin', ORIGIN)
-    .set('X-Forwarded-For', nextIp())
-    .send({ email, password: PASSWORD, client })
-    .expect(200);
-
-  return {
-    token: response.body.accessToken as string,
-    userId: response.body.user.id as string,
-    refreshToken: response.body.refreshToken as string | undefined,
-  };
-}
-
-async function assignPlatformAdmin(userId: string): Promise<void> {
-  const group = await prisma.securityGroup.findFirst({
-    where: { establishmentId: null, slug: 'platform-admin' },
-    select: { id: true },
-  });
-
-  if (!group) {
-    throw new Error('Falta el grupo global platform-admin; ejecuta el seed.');
-  }
-
-  await prisma.userGlobalGroup.create({
-    data: { userId, groupId: group.id, groupScope: GroupScope.global },
-  });
-}
-
-function bearer(requestBuilder: request.Test, token: string): request.Test {
-  return requestBuilder
-    .set('Authorization', `Bearer ${token}`)
-    .set('Origin', ORIGIN);
-}
-
-async function createEstablishment(
-  adminToken: string,
-  label: string,
-  ownerUserId: string,
-): Promise<EstablishmentBody> {
-  const response = await bearer(
-    request(server())
-      .post('/api/v1/admin/establishments')
-      .send({
-        name: `E2E Status ${label}`,
-        slug: `e2e-status-${label}-${Date.now()}`,
-        timezone: 'America/Bogota',
-        currency: 'COP',
-        transferKey: 'E2E-Status-Transfer-Key',
-        ownerUserId,
-      }),
-    adminToken,
-  ).expect(201);
-
-  return response.body as EstablishmentBody;
-}
-
-async function addStaff(
-  ownerToken: string,
-  establishmentId: string,
-  userId: string,
-): Promise<MembershipBody> {
-  const response = await bearer(
-    request(server())
-      .post(`/api/v1/establishments/${establishmentId}/memberships`)
-      .send({ userId, groupSlug: 'staff' }),
-    ownerToken,
-  ).expect(201);
-
-  return response.body as MembershipBody;
-}
-
-function changePlatformStatus(
-  token: string,
-  userId: string,
-  status: string,
-): request.Test {
-  return bearer(
-    request(server())
-      .patch(`/api/v1/admin/users/${userId}/status`)
-      .send({ status }),
-    token,
-  );
-}
-
-function changeMemberStatus(
-  token: string,
-  establishmentId: string,
-  membershipId: string,
-  status: string,
-): request.Test {
-  return bearer(
-    request(server())
-      .patch(
-        `/api/v1/establishments/${establishmentId}/memberships/${membershipId}/user-status`,
-      )
-      .send({ status }),
-    token,
-  );
-}
-
-async function activeSessions(userId: string): Promise<number> {
-  return prisma.session.count({ where: { userId, revokedAt: null } });
-}
-
-async function activeRefreshTokens(userId: string): Promise<number> {
-  return prisma.refreshToken.count({
-    where: { revokedAt: null, session: { userId } },
-  });
-}
+const ORIGIN = E2E_ORIGIN;
+const PASSWORD = E2E_TEST_PASSWORD;
+const MISSING_USER = E2E_MISSING_USER_ID;
 
 describe('Bloqueo y reactivación de usuarios (e2e)', () => {
   let admin: TestUser;
@@ -229,57 +42,40 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
   let owner1MembershipId: string;
 
   beforeAll(async () => {
-    const builder = Test.createTestingModule({ imports: [AppModule] });
+    await initUsersE2eApp({ truncateUsers: true });
 
-    if (process.env.E2E_REAL_CERBOS !== '1') {
-      builder
-        .overrideProvider(AUTHORIZATION_SERVICE)
-        .useValue(fakePdp);
-    }
+    admin = await registerE2eUser('admin');
+    await assignE2ePlatformAdmin(admin.userId);
+    admin = { ...admin, ...(await loginE2eUser(admin.email)) };
 
-    const moduleRef = await builder.compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app, app.get(AppConfigService), { swagger: false });
-    await app.init();
-    prisma = app.get(PrismaService);
+    owner1 = await registerE2eUser('owner1');
+    owner2 = await registerE2eUser('owner2');
+    owner3 = await registerE2eUser('owner3');
+    staff1 = await registerE2eUser('staff1');
+    staff2 = await registerE2eUser('staff2');
+    player = await registerE2eUser('player');
 
-    await prisma.establishment.deleteMany();
-    await prisma.$executeRawUnsafe(
-      'TRUNCATE TABLE "auth_events", "oauth_states", "refresh_tokens", "sessions", "verification_tokens", "oauth_accounts", "profiles", "users" RESTART IDENTITY CASCADE',
-    );
+    e1 = await createE2eEstablishment(admin.token, 'e1', owner1.userId);
+    e2 = await createE2eEstablishment(admin.token, 'e2', owner2.userId);
+    await createE2eEstablishment(admin.token, 'e3', owner3.userId);
 
-    admin = await registerUser('admin');
-    await assignPlatformAdmin(admin.userId);
-    admin = { ...admin, ...(await login(admin.email)) };
-
-    owner1 = await registerUser('owner1');
-    owner2 = await registerUser('owner2');
-    owner3 = await registerUser('owner3');
-    staff1 = await registerUser('staff1');
-    staff2 = await registerUser('staff2');
-    player = await registerUser('player');
-
-    e1 = await createEstablishment(admin.token, 'e1', owner1.userId);
-    e2 = await createEstablishment(admin.token, 'e2', owner2.userId);
-    await createEstablishment(admin.token, 'e3', owner3.userId);
-
-    staff1Membership = await addStaff(owner1.token, e1.id, staff1.userId);
-    await addStaff(owner2.token, e2.id, staff2.userId);
+    staff1Membership = await addE2eStaff(owner1.token, e1.id, staff1.userId);
+    await addE2eStaff(owner2.token, e2.id, staff2.userId);
     owner1MembershipId = e1.owner?.membershipId as string;
     expect(owner1MembershipId).toEqual(expect.any(String));
   });
 
   afterAll(async () => {
-    await app.close();
+    await closeUsersE2eApp();
   });
 
   describe('plataforma', () => {
     it('suspende al usuario, revoca sesiones y bloquea el login', async () => {
-      const mobile = await login(staff1.email, 'mobile');
+      const mobile = await loginE2eUser(staff1.email, 'mobile');
       expect(mobile.refreshToken).toEqual(expect.any(String));
-      expect(await activeSessions(staff1.userId)).toBeGreaterThan(0);
+      expect(await countE2eActiveSessions(staff1.userId)).toBeGreaterThan(0);
 
-      const suspended = await changePlatformStatus(
+      const suspended = await changeE2ePlatformStatus(
         admin.token,
         staff1.userId,
         'suspended',
@@ -291,28 +87,28 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
         status: UserStatus.suspended,
       });
 
-      expect(await activeSessions(staff1.userId)).toBe(0);
-      expect(await activeRefreshTokens(staff1.userId)).toBe(0);
+      expect(await countE2eActiveSessions(staff1.userId)).toBe(0);
+      expect(await countE2eActiveRefreshTokens(staff1.userId)).toBe(0);
 
-      const refused = await request(server())
+      const refused = await request(e2eServer())
         .post('/api/v1/auth/refresh')
         .set('Origin', ORIGIN)
-        .set('X-Forwarded-For', nextIp())
+        .set('X-Forwarded-For', e2eNextIp())
         .send({ refreshToken: mobile.refreshToken, client: 'mobile' })
         .expect(401);
       expect(refused.body.code).toBe('SESSION_EXPIRED');
 
-      const blockedLogin = await request(server())
+      const blockedLogin = await request(e2eServer())
         .post('/api/v1/auth/login')
         .set('Origin', ORIGIN)
-        .set('X-Forwarded-For', nextIp())
+        .set('X-Forwarded-For', e2eNextIp())
         .send({ email: staff1.email, password: PASSWORD })
         .expect(403);
       expect(blockedLogin.body.code).toBe('ACCOUNT_SUSPENDED');
     });
 
     it('repetir la suspensión es idempotente y no falla', async () => {
-      const again = await changePlatformStatus(
+      const again = await changeE2ePlatformStatus(
         admin.token,
         staff1.userId,
         'suspended',
@@ -321,14 +117,14 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('reactiva la cuenta y permite iniciar sesión de nuevo', async () => {
-      const reactivated = await changePlatformStatus(
+      const reactivated = await changeE2ePlatformStatus(
         admin.token,
         staff1.userId,
         'active',
       ).expect(200);
       expect(reactivated.body.status).toBe(UserStatus.active);
 
-      const session = await login(staff1.email);
+      const session = await loginE2eUser(staff1.email);
       staff1 = { ...staff1, token: session.token };
       expect(session.userId).toBe(staff1.userId);
     });
@@ -336,10 +132,10 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
 
   describe('dueño de establecimiento', () => {
     it('bloquea a un staff activo de su sede y revoca sus sesiones', async () => {
-      const before = await activeSessions(staff1.userId);
+      const before = await countE2eActiveSessions(staff1.userId);
       expect(before).toBeGreaterThan(0);
 
-      const blocked = await changeMemberStatus(
+      const blocked = await changeE2eMemberStatus(
         owner1.token,
         e1.id,
         staff1Membership.id,
@@ -351,19 +147,19 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
         userId: staff1.userId,
         status: UserStatus.suspended,
       });
-      expect(await activeSessions(staff1.userId)).toBe(0);
+      expect(await countE2eActiveSessions(staff1.userId)).toBe(0);
 
-      const blockedLogin = await request(server())
+      const blockedLogin = await request(e2eServer())
         .post('/api/v1/auth/login')
         .set('Origin', ORIGIN)
-        .set('X-Forwarded-For', nextIp())
+        .set('X-Forwarded-For', e2eNextIp())
         .send({ email: staff1.email, password: PASSWORD })
         .expect(403);
       expect(blockedLogin.body.code).toBe('ACCOUNT_SUSPENDED');
     });
 
     it('reactiva al staff de su sede', async () => {
-      const reactivated = await changeMemberStatus(
+      const reactivated = await changeE2eMemberStatus(
         owner1.token,
         e1.id,
         staff1Membership.id,
@@ -371,12 +167,12 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       ).expect(200);
       expect(reactivated.body.status).toBe(UserStatus.active);
 
-      const session = await login(staff1.email);
+      const session = await loginE2eUser(staff1.email);
       staff1 = { ...staff1, token: session.token };
     });
 
     it('no puede bloquear a un owner de su sede', async () => {
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         owner1.token,
         e1.id,
         owner1MembershipId,
@@ -384,7 +180,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       ).expect(403);
       expect(denied.body.code).toBe('PERMISSION_DENIED');
 
-      const status = await prisma.user.findUnique({
+      const status = await e2ePrisma().user.findUnique({
         where: { id: owner1.userId },
         select: { status: true },
       });
@@ -392,8 +188,8 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('no puede tocar una membresía de otra sede', async () => {
-      const memberships = await bearer(
-        request(server()).get(`/api/v1/establishments/${e2.id}/memberships`),
+      const memberships = await withE2eBearer(
+        request(e2eServer()).get(`/api/v1/establishments/${e2.id}/memberships`),
         owner2.token,
       ).expect(200);
       const staff2Membership = (memberships.body as MembershipBody[]).find(
@@ -401,7 +197,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       );
       expect(staff2Membership).toBeDefined();
 
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         owner1.token,
         e1.id,
         staff2Membership?.id as string,
@@ -411,7 +207,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('no puede entrar a la ruta de membresías de otra sede', async () => {
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         owner1.token,
         e2.id,
         staff1Membership.id,
@@ -421,10 +217,10 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('no puede bloquear a un usuario que es owner en otra sede', async () => {
-      await addStaff(owner1.token, e1.id, owner3.userId);
+      await addE2eStaff(owner1.token, e1.id, owner3.userId);
 
-      const memberships = await bearer(
-        request(server()).get(`/api/v1/establishments/${e1.id}/memberships`),
+      const memberships = await withE2eBearer(
+        request(e2eServer()).get(`/api/v1/establishments/${e1.id}/memberships`),
         owner1.token,
       ).expect(200);
       const owner3Membership = (memberships.body as MembershipBody[]).find(
@@ -432,7 +228,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       );
       expect(owner3Membership).toBeDefined();
 
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         owner1.token,
         e1.id,
         owner3Membership?.id as string,
@@ -440,7 +236,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
       ).expect(403);
       expect(denied.body.code).toBe('PERMISSION_DENIED');
 
-      const status = await prisma.user.findUnique({
+      const status = await e2ePrisma().user.findUnique({
         where: { id: owner3.userId },
         select: { status: true },
       });
@@ -451,7 +247,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
   describe('autorización', () => {
     it('staff y jugador no pueden usar la ruta de plataforma', async () => {
       for (const user of [staff1, player, owner1]) {
-        const denied = await changePlatformStatus(
+        const denied = await changeE2ePlatformStatus(
           user.token,
           owner2.userId,
           'suspended',
@@ -461,7 +257,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('un jugador sin membresía recibe 403 del tenant guard', async () => {
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         player.token,
         e1.id,
         staff1Membership.id,
@@ -471,7 +267,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('un staff no puede bloquear usuarios de su sede', async () => {
-      const denied = await changeMemberStatus(
+      const denied = await changeE2eMemberStatus(
         staff1.token,
         e1.id,
         owner1MembershipId,
@@ -483,7 +279,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
 
   describe('validación', () => {
     it('rechaza un estado fuera de active/suspended', async () => {
-      const invalid = await changePlatformStatus(
+      const invalid = await changeE2ePlatformStatus(
         admin.token,
         staff1.userId,
         'deleted',
@@ -492,7 +288,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('devuelve 404 si el usuario no existe', async () => {
-      const missing = await changePlatformStatus(
+      const missing = await changeE2ePlatformStatus(
         admin.token,
         MISSING_USER,
         'suspended',
@@ -501,7 +297,7 @@ describe('Bloqueo y reactivación de usuarios (e2e)', () => {
     });
 
     it('no permite que un administrador cambie el estado de su propia cuenta', async () => {
-      const denied = await changePlatformStatus(
+      const denied = await changeE2ePlatformStatus(
         admin.token,
         admin.userId,
         'suspended',

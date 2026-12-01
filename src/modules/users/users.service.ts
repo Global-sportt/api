@@ -221,6 +221,15 @@ export class UsersService {
     await this.prisma.$transaction([oauthUpdate, userUpdate]);
   }
 
+  async listDirectory(): Promise<PublicUser[]> {
+    const users = await this.prisma.user.findMany({
+      where: { status: { not: UserStatus.deleted } },
+      include: userWithProfile,
+      orderBy: { email: 'asc' },
+    });
+    return users.map((user) => this.toPublicUser(user));
+  }
+
   toPublicUser(user: UserWithProfile): PublicUser {
     return {
       id: user.id,

@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 118 solicitudes en 8 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 120 solicitudes en 8 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,11 +71,10 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos**. La última corrida registró 257 aserciones; las
-solicitudes de usuarios, avisos, transferencias y aprobación/denegación agregan
-las suyas, así que el total aumenta y no se fija aquí. Newman puede reportar 119
-solicitudes aunque la colección tenga 118: el pre-request de disponibilidad usa
-`pm.sendRequest` y Newman lo contabiliza aparte.
+Resultado esperado: **0 fallos**. El total de aserciones depende de la corrida y
+no se fija aquí. Newman puede reportar 121 solicitudes aunque la colección tenga
+120: el pre-request de disponibilidad usa `pm.sendRequest` y Newman lo
+contabiliza aparte.
 
 Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 (10/minuto) puede devolver `429`. Esperar ~60 s entre corridas.
@@ -109,17 +108,16 @@ Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 | Auth | 25 | registro, verificación, login web/móvil, CSRF, refresh, logout, logout-all, password change/forgot/reset, providers, OAuth start/callback inválido |
 | Establishments & Memberships | 20 | admin create/list, `/me`, getById, memberships list/add/patch/delete, escalamiento, último owner y transfer-key |
 | Customers | 6 | clientes fieles por sede: dueño/staff, jugador, cross-tenant, sede inexistente, tope de `limit` |
-| Users (status) | 6 | bloqueo/reactivación por plataforma y por dueño, alcance de sede, owner protegido y 403 de jugador |
+| Users (status) | 8 | listado admin, reset de contraseña, bloqueo/reactivación por plataforma y por dueño, alcance de sede, owner protegido y 403 de jugador |
 | Spaces & Availability | 13 | espacios, disponibilidad tenant/pública, fechas inválidas, cancha de otro tenant |
 | Bookings | 33 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, aprobación/denegación, IDOR, exclusión de disponibilidad, transferencia y avisos |
 | Error Scenarios | 13 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant y 403 de aprobar/denegar |
 
-Cobertura: **41 operaciones del inventario** (14 auth + 10 establishments +
-2 users/status + 1 customers + 3 spaces/availability + 11 bookings), todas
-ejercitadas en la corrida local. El callback OAuth se prueba solo con `state`
-inválido; el intercambio real con Google no se
-ejecuta. `GET /admin/dashboard` no forma parte de la corrida local (solo
-plataforma).
+Cobertura: **43 operaciones del inventario** (14 auth + 10 establishments +
+4 users/status + 1 customers + 3 spaces/availability + 11 bookings) más las 2 de
+health, todas ejercitadas en la corrida local. El callback OAuth se prueba solo
+con `state` inválido; el intercambio real con Google no se ejecuta.
+`GET /admin/dashboard` no forma parte de la corrida local (solo plataforma).
 
 ## Mantenimiento
 

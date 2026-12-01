@@ -1,0 +1,96 @@
+# Análisis estático con SonarQube Cloud (plan Free en repos públicos de GitHub).
+# Requiere: proyecto creado en https://sonarcloud.io y secreto SONAR_TOKEN en el repo.
+# Guía: docs/sonarcloud-setup.md
+
+name: SonarCloud
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sonarcloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+  # No ejecutar el job (ni fallar el workflow) hasta configurar el token.
+    if: ${{ github.repository == 'Global-sportt/api' && vars.SONAR_ENABLED == 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias (lock efímero + npm ci)
+        run: |
+          npm install --package-lock-only --no-audit --no-fund --ignore-scripts
+          npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Generar cliente Prisma
+        run: npx prisma generate
+
+      - name: Pruebas unitarias y cobertura (lcov)
+        run: >-
+          npm test --
+          --runInBand
+          --coverage
+          --coverageReporters=lcov
+          --coverageReporters=text
+
+      - name: Comprobar informe LCOV para Sonar
+        run: |
+          set -euo pipefail
+          if [ ! -s coverage/lcov.info ]; then
+            echo "::error::coverage/lcov.info missing or empty"
+            ls -la coverage 2>/dev/null || echo "no coverage directory"
+            exit 1
+          fi
+          count="$(grep -c '^SF:' coverage/lcov.info || true)"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::lcov has no SF records"
+            head -20 coverage/lcov.info
+            exit 1
+          fi
+          if grep -qE '^SF:/' coverage/lcov.info; then
+            echo "::error::lcov contains absolute SF paths; Sonar cannot match them"
+            grep '^SF:' coverage/lcov.info | head -20
+            exit 1
+          fi
+          if grep '^SF:' coverage/lcov.info | grep -qv '^SF:src/'; then
+            echo "::warning::SF paths missing src/ prefix; normalizing for Sonar"
+            sed -i -E '/^SF:src\//! s|^SF:|SF:src/|' coverage/lcov.info
+          fi
+          prefixed="$(grep -c '^SF:src/' coverage/lcov.info || true)"
+          if [ "$prefixed" -ne "$count" ]; then
+            echo "::error::lcov has $count SF records but only $prefixed start with src/"
+            grep '^SF:' coverage/lcov.info | head -20
+            exit 1
+          fi
+          grep -m1 '^SF:' coverage/lcov.info
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
+        with:
+          # El job falla si el Quality Gate no pasa (antes salía verde igual).
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

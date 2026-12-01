@@ -272,6 +272,7 @@ export class SessionService {
   async revokeAllForUser(
     userId: string,
     exceptSessionId?: string,
+    revokedReason: string = 'logout_all',
   ): Promise<number> {
     const sessions = await this.prisma.session.findMany({
       where: {
@@ -288,7 +289,7 @@ export class SessionService {
     await this.prisma.$transaction([
       this.prisma.session.updateMany({
         where: { id: { in: sessionIds } },
-        data: { revokedAt: now, revokedReason: 'logout_all' },
+        data: { revokedAt: now, revokedReason },
       }),
       this.prisma.refreshToken.updateMany({
         where: { sessionId: { in: sessionIds }, revokedAt: null },
