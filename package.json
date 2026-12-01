@@ -26,6 +26,7 @@
     "quality-gate:apply": "ts-node scripts/sonar-quality-gate.ts",
     "quality-gate:check": "ts-node scripts/sonar-quality-gate.ts --check",
     "quality-gate:audit": "ts-node scripts/sonar-quality-gate.ts --audit-pr",
+    "quality:mutation-new": "ts-node scripts/mutation-new-code.ts --base origin/develop",
     "postman:fixtures": "ts-node scripts/postman-fixtures.ts",
     "lint": "eslint \"{src,test,prisma}/**/*.ts\"",
     "postinstall": "prisma generate"

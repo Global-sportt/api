@@ -247,3 +247,41 @@ fundamenta en las medidas actuales, no en el valor histórico.
       65,0 % y dos servicios de `bookings` 37,7 %; sin check bloqueante.
 - [ ] Mutación del resto de `modules/bookings` (20 archivos) y umbral por
       módulo antes de plantear Stryker en CI.
+
+## Cobertura de mutantes en código nuevo (modo reporte)
+
+La cobertura de líneas dice qué se ejecutó; la de mutantes dice si un test
+fallaría cuando la condición cambia. El workflow `Mutación (código nuevo)` corre
+solo sobre los archivos de `src/` que toca el PR y cuenta los mutantes cuya
+línea cae dentro de un rango **añadido** por el diff, así que no exige limpiar
+el histórico.
+
+- **Umbral de referencia:** 60 % *cubierto* (eliminados / eliminados +
+  supervivientes + timeout) sobre las líneas nuevas. Es el mismo punto de
+  partida que la política de mutación del módulo de reservas.
+- **Modo:** reporte. El job publica la tabla en el step summary, deja
+  `reports/mutation/new-code.json` como artefacto y **no bloquea** el PR.
+- **Para bloquear:** poner `MUTATION_GATE_ENFORCE: 'true'` en el workflow.
+  Antes de hacerlo, dos sprints sin excepciones: un gate rojo el primer día se
+  desactiva solo.
+- **Línea base por archivo:** la tabla de referencia del histórico vive en este
+  documento (ver «Línea base de reservas»); ningún archivo puede bajar de su
+  nivel, y esa comprobación se hace en revisión hasta que exista el ratchet en
+  CI.
+
+```bash
+# local, sobre el diff de la rama actual contra develop
+npm run quality:mutation-new
+
+# acotado a un archivo, útil para una corrida manual
+npx ts-node scripts/mutation-new-code.ts --files src/modules/bookings/bookings.service.ts
+
+# exigir el umbral en local
+npx ts-node scripts/mutation-new-code.ts --enforce --threshold 60
+```
+
+El tope por defecto es de 10 archivos (`--max-files`); si un PR toca más, el
+informe lo dice y omite el resto, para que la corrida no crezca sin límite.
+Stryker corre con `concurrency: 1` y `maxWorkers: 1` a propósito: en la máquina
+de desarrollo 16 GB no alcanzan para más y en el runner comparte CPU con el
+resto del job.
