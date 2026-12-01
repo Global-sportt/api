@@ -499,12 +499,13 @@ export class CardPaymentsService {
       }
 
       if (settlement.status === SettlementStatus.paid) {
+        const { _count, ...summary } = settlement;
         return {
-          ...settlement,
-          amountMinor: settlement.amountMinor.toString(),
-          paidAt: settlement.paidAt ? settlement.paidAt.toISOString() : null,
-          createdAt: settlement.createdAt.toISOString(),
-          paymentCount: settlement._count.payments,
+          ...summary,
+          amountMinor: summary.amountMinor.toString(),
+          paidAt: summary.paidAt ? summary.paidAt.toISOString() : null,
+          createdAt: summary.createdAt.toISOString(),
+          paymentCount: _count.payments,
         };
       }
 
@@ -539,12 +540,14 @@ export class CardPaymentsService {
         'settlement_paid',
       );
 
+      const { _count: updatedCount, ...updatedSummary } = updated;
+
       return {
-        ...updated,
-        amountMinor: updated.amountMinor.toString(),
-        paidAt: updated.paidAt ? updated.paidAt.toISOString() : null,
-        createdAt: updated.createdAt.toISOString(),
-        paymentCount: updated._count.payments,
+        ...updatedSummary,
+        amountMinor: updatedSummary.amountMinor.toString(),
+        paidAt: updatedSummary.paidAt ? updatedSummary.paidAt.toISOString() : null,
+        createdAt: updatedSummary.createdAt.toISOString(),
+        paymentCount: updatedCount.payments,
       };
     });
   }
@@ -566,12 +569,12 @@ export class CardPaymentsService {
       take: 200,
     });
 
-    return rows.map((row) => ({
+    return rows.map(({ _count, ...row }) => ({
       ...row,
       amountMinor: row.amountMinor.toString(),
       paidAt: row.paidAt ? row.paidAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
-      paymentCount: row._count.payments,
+      paymentCount: _count.payments,
     }));
   }
 

@@ -173,9 +173,7 @@ export class AppConfigService {
 
   /** Public base used to build the response and confirmation URLs. */
   get apiPublicUrl(): string {
-    return `${this.env.API_PUBLIC_URL}/${this.env.API_PREFIX}`.replace(
-      /\/$/,
-      '',
-    );
+    const base = this.env.API_PUBLIC_URL.replace(/\/$/, '');
+    return `${base}/${this.env.API_PREFIX}`.replace(/\/$/, '');
   }
 }
