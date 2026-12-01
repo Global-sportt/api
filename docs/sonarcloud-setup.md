@@ -28,15 +28,17 @@ Workflow `.github/workflows/sonarcloud.yml`:
 
 - `fetch-depth: 0` (blame / new code).
 - `npm test` con cobertura **lcov** (`coverage/lcov.info`).
-- `SonarSource/sonarqube-scan-action@v8` con `sonar-project.properties`.
+- `SonarSource/sonarqube-scan-action@59db25f…` con `sonar-project.properties`, esperando el Quality Gate (`-Dsonar.qualitygate.wait=true`).
+- `actions/checkout` y `actions/setup-node` fijadas por SHA (sin ignores de S7631).
 
 No sustituye el job **Calidad** (`ci.yml`); corre en paralelo en PR/push a `develop`/`main`.
 
-## 4. Quality Gate en PR (opcional)
+## 4. Quality Gate en PR (obligatorio en `develop`)
 
-Con la app de SonarCloud instalada en GitHub, los PR muestran resumen y decoración. Para **exigir** el análisis en merge:
+El ruleset **develop-protection** exige los checks **Calidad** y **SonarCloud**. Como el scan espera el gate, un gate rojo pone el job en rojo y bloquea el merge.
 
-- **Settings → Branches → Branch protection** → required check `SonarCloud`.
+- No hace falta marcar `SonarCloud Code Analysis` (check de la app): el job del workflow ya refleja el gate.
+- `SONAR_ENABLED=false` sigue siendo el interruptor de emergencia: el job se omite y GitHub trata un check omitido como no bloqueante. Solo un admin del repo puede cambiarlo.
 
 ## 5. Cliente (front)
 
@@ -71,7 +73,7 @@ En el PR suelen aparecer **tres** líneas relacionadas con calidad; no son el mi
 | Check en GitHub | Qué es |
 |-----------------|--------|
 | **CI / Calidad** | Workflow `ci.yml` (tests, Cerbos, e2e, etc.). |
-| **SonarCloud / SonarCloud** | Job del workflow `sonarcloud.yml`. Puede salir **verde** aunque el quality gate falle, porque el scanner no espera el gate por defecto. |
+| **SonarCloud / SonarCloud** | Job del workflow `sonarcloud.yml`. Espera el Quality Gate (`sonar.qualitygate.wait=true`): si el gate falla, el job también. |
 | **SonarCloud Code Analysis** | Check de la **app** de Sonar en GitHub (decoración del PR). Refleja si el **Quality Gate** pasó o no en el último análisis del PR. |
 
 Si desactivaste Automatic Analysis y **SonarCloud / SonarCloud** ya está verde pero **SonarCloud Code Analysis** sigue en rojo con *Quality Gate failed*, **no es** el conflicto CI vs automático: es que alguna condición del gate sigue incumplida (duplicación en código nuevo, cobertura, issues, etc.). Abre el check o el enlace a Sonar en el PR y mira la tarjeta *Quality Gate*.
@@ -84,9 +86,9 @@ Si desactivaste Automatic Analysis y **SonarCloud / SonarCloud** ya está verde 
 
 Tras cambiar Analysis Method, haz un **commit vacío o re-run** del workflow en el **último** SHA del PR para no quedar con un check colgado de un análisis antiguo.
 
-**Opcional (alinear workflow con el gate):** en `sonarcloud.yml`, en el step de scan, `with: args: -Dsonar.qualitygate.wait=true` — el job **SonarCloud** pasará a rojo cuando el gate falle (igual que *SonarCloud Code Analysis*).
+**Quality gate en el job:** ya está configurado en `sonarcloud.yml` (`with: args: -Dsonar.qualitygate.wait=true`); el job **SonarCloud** se pone rojo cuando el gate falla, igual que *SonarCloud Code Analysis*.
 
-**Branch protection:** si en GitHub el merge exige *SonarCloud Code Analysis*, no basta con quitar el check; hay que hacer pasar el quality gate o cambiar la regla para exigir **SonarCloud / SonarCloud** (Settings → Branches / Rulesets).
+**Ruleset:** el check requerido en `develop` es **SonarCloud / SonarCloud** (ruleset `develop-protection`). No se exige el check de la app para no depender de su latencia; el workflow ya refleja el gate.
 
 ## 8. *0.0% Coverage on New Code* con Jest en CI
 
