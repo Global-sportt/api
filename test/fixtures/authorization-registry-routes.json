@@ -1,15 +1,35 @@
 [
-  { "key": "GET /me/establishments", "policy": "authenticated-only" },
-  { "key": "GET /auth/me", "policy": "authenticated-only" },
-  { "key": "POST /auth/logout-all", "policy": "authenticated-only" },
-  { "key": "POST /auth/password/change", "policy": "authenticated-only" },
-  { "key": "GET /admin/users", "policy": "authorize", "permission": "user:read" },
+  {
+    "key": "GET /me/establishments",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "GET /auth/me",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "POST /auth/logout-all",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "POST /auth/password/change",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "GET /admin/users",
+    "policy": "authorize",
+    "permission": "user:read"
+  },
   {
     "key": "POST /admin/users/:userId/password",
     "policy": "authorize",
     "permission": "user:reset-password"
   },
-  { "key": "POST /bookings", "policy": "authorize", "permission": "booking:create" },
+  {
+    "key": "POST /bookings",
+    "policy": "authorize",
+    "permission": "booking:create"
+  },
   {
     "key": "POST /establishments/:establishmentId/bookings/:bookingId/approve",
     "policy": "authorize",
@@ -94,6 +114,22 @@
     "policy": "authorize",
     "permission": "establishment:transfer-key"
   },
-  { "key": "GET /public/establishments/:slug", "policy": "public" },
-  { "key": "GET /health/ready", "policy": "public" }
+  {
+    "key": "GET /public/establishments/:slug",
+    "policy": "public"
+  },
+  {
+    "key": "GET /health/ready",
+    "policy": "public"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/payments",
+    "policy": "authorize",
+    "permission": "report:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/payments/summary",
+    "policy": "authorize",
+    "permission": "report:read"
+  }
 ]
