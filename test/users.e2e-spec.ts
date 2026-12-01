@@ -11,12 +11,19 @@ import {
   type AuthorizationService,
 } from '../src/common/authz/authorization.types';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  E2E_ALT_PASSWORD,
+  E2E_MISSING_USER_ID,
+  E2E_ORIGIN,
+  E2E_TEST_PASSWORD,
+  E2E_WEAK_PASSWORD_SAMPLE,
+} from './e2e-fixtures';
 
 jest.setTimeout(60_000);
 
-const ORIGIN = 'http://localhost:5173';
-const PASSWORD = 'frase-segura-2026';
-const MISSING_USER = '99999999-9999-4999-8999-999999999999';
+const ORIGIN = E2E_ORIGIN;
+const PASSWORD = E2E_TEST_PASSWORD;
+const MISSING_USER = E2E_MISSING_USER_ID;
 
 /**
  * El PDP real es el sujeto de la prueba cuando E2E_REAL_CERBOS=1. El doble
@@ -531,7 +538,7 @@ describe('Admin: directorio y contraseñas (e2e)', () => {
   let admin: TestUser;
   let owner1: TestUser;
   let player: TestUser;
-  const NEW_PASSWORD = 'otra-frase-segura-2026';
+  const NEW_PASSWORD = E2E_ALT_PASSWORD;
 
   beforeAll(async () => {
     admin = await registerUser('admin-pass');
@@ -599,7 +606,7 @@ describe('Admin: directorio y contraseñas (e2e)', () => {
     const weak = await resetUserPassword(
       admin.token,
       player.userId,
-      'password1234',
+      E2E_WEAK_PASSWORD_SAMPLE,
     ).expect(422);
     expect(weak.body.code).toBe('WEAK_PASSWORD');
   });
