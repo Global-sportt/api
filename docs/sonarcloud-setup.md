@@ -63,3 +63,37 @@ El proyecto en SonarCloud tiene **Automatic Analysis** activo y al mismo tiempo 
 **Permisos:** la opción solo la ve un **administrador del proyecto** en SonarCloud. Ser admin de la organización no basta si no tienes permisos sobre ese proyecto; pide a quien creó el proyecto o añádete como *Project Administrator*.
 
 **Alternativa (no usar aquí):** quitar el step de Sonar del workflow y dejar solo Automatic Analysis — perderías cobertura de Jest (`lcov`) y el quality gate ligado a CI.
+
+## 7. Dos checks distintos en el PR de GitHub
+
+En el PR suelen aparecer **tres** líneas relacionadas con calidad; no son el mismo fallo:
+
+| Check en GitHub | Qué es |
+|-----------------|--------|
+| **CI / Calidad** | Workflow `ci.yml` (tests, Cerbos, e2e, etc.). |
+| **SonarCloud / SonarCloud** | Job del workflow `sonarcloud.yml`. Puede salir **verde** aunque el quality gate falle, porque el scanner no espera el gate por defecto. |
+| **SonarCloud Code Analysis** | Check de la **app** de Sonar en GitHub (decoración del PR). Refleja si el **Quality Gate** pasó o no en el último análisis del PR. |
+
+Si desactivaste Automatic Analysis y **SonarCloud / SonarCloud** ya está verde pero **SonarCloud Code Analysis** sigue en rojo con *Quality Gate failed*, **no es** el conflicto CI vs automático: es que alguna condición del gate sigue incumplida (duplicación en código nuevo, cobertura, issues, etc.). Abre el check o el enlace a Sonar en el PR y mira la tarjeta *Quality Gate*.
+
+**Comprobar que el automático quedó apagado:**
+
+1. Proyecto en SonarCloud → **Project Information** → *Last analysis method* debe indicar análisis **CI**, no *Analyzed by SonarQube Cloud*.
+2. **Administration → Analysis Method**: Automatic Analysis **OFF**.
+3. En la org **global-sportt**, pestaña **Projects**: no debe haber **dos** proyectos del mismo repo `api` (p. ej. claves distintas); el `projectKey` del proyecto enlazado al repo debe coincidir con `sonar-project.properties` (`Global-sportt_api`).
+
+Tras cambiar Analysis Method, haz un **commit vacío o re-run** del workflow en el **último** SHA del PR para no quedar con un check colgado de un análisis antiguo.
+
+**Opcional (alinear workflow con el gate):** en `sonarcloud.yml`, en el step de scan, `with: args: -Dsonar.qualitygate.wait=true` — el job **SonarCloud** pasará a rojo cuando el gate falle (igual que *SonarCloud Code Analysis*).
+
+**Branch protection:** si en GitHub el merge exige *SonarCloud Code Analysis*, no basta con quitar el check; hay que hacer pasar el quality gate o cambiar la regla para exigir **SonarCloud / SonarCloud** (Settings → Branches / Rulesets).
+
+## 8. *0.0% Coverage on New Code* con Jest en CI
+
+Sonar **no ejecuta** los tests: solo importa `coverage/lcov.info` generado **antes** del scanner (`sonar.javascript.lcov.reportPaths` en `sonar-project.properties`).
+
+El quality gate *Coverage on New Code ≥ 80%* mide **líneas nuevas en `src/`** cubiertas por esos tests unitarios (los e2e no alimentan el LCOV del workflow Sonar).
+
+Si el PR introduce código sin specs (p. ej. un controlador nuevo), Sonar puede marcar **0%** aunque el workflow esté verde. Añade specs de delegación (ver `bookings.controller.spec.ts`, `users.controller.spec.ts`) o excluye patrones en `sonar.coverage.exclusions` si es política del equipo.
+
+En el dashboard del proyecto, si **cobertura global** también es 0%, el LCOV no se está enlazando (revisa el step *Comprobar informe LCOV* en `sonarcloud.yml` y que las rutas `SF:` empiecen por `src/`).
