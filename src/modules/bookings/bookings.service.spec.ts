@@ -26,6 +26,7 @@ import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
+import type { BookingNoticesService } from './booking-notices.service';
 import { computeBookingRequestHash } from './booking-idempotency';
 import {
   BOOKING_START_TOLERANCE_MS,
@@ -81,6 +82,7 @@ interface ServiceMocks {
   permissions: { resolve: jest.Mock };
   authorization: { can: jest.Mock; plan: jest.Mock };
   notifications: { notifyCreated: jest.Mock; notifyCancelled: jest.Mock };
+  notices: { createForBooking: jest.Mock };
 }
 
 function buildService(): ServiceMocks {
@@ -106,6 +108,7 @@ function buildService(): ServiceMocks {
     notifyCreated: jest.fn().mockResolvedValue(undefined),
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
   };
+  const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
 
   return {
     service: new BookingsService(
@@ -115,12 +118,14 @@ function buildService(): ServiceMocks {
       authorization as unknown as AuthorizationService,
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
+      notices as unknown as BookingNoticesService,
     ),
     prisma,
     slots,
     permissions,
     authorization,
     notifications,
+    notices,
   };
 }
 
@@ -431,6 +436,140 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
       expect(authorization.can).not.toHaveBeenCalled();
     });
   });
+
+  describe('getTransferInstructions (llave congelada por reserva)', () => {
+    function transferRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: BOOKING_ID,
+        publicCode: 'BK0123456789ABCDEF0123',
+        establishmentId: ESTABLISHMENT_ID,
+        playerId: USER_ID,
+        startsAt: new Date(Date.now() + 3_600_000),
+        endsAt: new Date(Date.now() + 7_200_000),
+        status: BookingStatus.pending_payment,
+        paymentMethod: PaymentMethod.transfer,
+        totalMinor: 25_000n,
+        currency: 'COP',
+        expiresAt: new Date(Date.now() + 900_000),
+        transferKeySnapshot: 'llave-congelada',
+        ...overrides,
+      };
+    }
+
+    it('devuelve la llave de la reserva con el total como string', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      const row = transferRow();
+      prisma.booking.findUnique.mockResolvedValue(row);
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expect(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+      ).resolves.toEqual({
+        bookingId: BOOKING_ID,
+        publicCode: 'BK0123456789ABCDEF0123',
+        paymentMethod: PaymentMethod.transfer,
+        status: BookingStatus.pending_payment,
+        totalMinor: '25000',
+        currency: 'COP',
+        expiresAt: row.expiresAt.toISOString(),
+        transferKey: 'llave-congelada',
+      });
+      expect(authorization.can).toHaveBeenCalledWith(
+        playerPrincipal,
+        'booking',
+        'read',
+        expect.objectContaining({ id: BOOKING_ID, playerId: USER_ID }),
+      );
+    });
+
+    it('responde 404 cuando la reserva no existe', async () => {
+      const { service, prisma, permissions } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(null);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+      expect(permissions.resolve).not.toHaveBeenCalled();
+    });
+
+    it('oculta la reserva de otro jugador con 404', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        transferRow({ playerId: OTHER_USER_ID }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+    });
+
+    it('rechaza una reserva que no se paga por transferencia', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        transferRow({ paymentMethod: PaymentMethod.cash }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        409,
+        'PAYMENT_METHOD_NOT_TRANSFER',
+      );
+    });
+
+    it('rechaza una reserva que ya no está pendiente de pago', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        transferRow({ status: BookingStatus.confirmed }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        409,
+        'BOOKING_NOT_PENDING_PAYMENT',
+      );
+    });
+
+    it('rechaza un hold vencido', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        transferRow({ expiresAt: new Date(Date.now() - 1_000) }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        409,
+        'BOOKING_EXPIRED',
+      );
+    });
+
+    it('rechaza una reserva sin llave congelada', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        transferRow({ transferKeySnapshot: null }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.getTransferInstructions(USER_ID, BOOKING_ID),
+        409,
+        'TRANSFER_KEY_NOT_AVAILABLE',
+      );
+    });
+  });
 });
 
 describe('CU-17tj301jmm6 — valid own booking creation', () => {
@@ -478,9 +617,18 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
   function installInsertTransaction(
     prisma: PrismaMock,
     row: Record<string, unknown>,
-  ): { $executeRaw: jest.Mock; booking: { findUniqueOrThrow: jest.Mock } } {
+  ): {
+    $executeRaw: jest.Mock;
+    $queryRaw: jest.Mock;
+    booking: { findUniqueOrThrow: jest.Mock };
+  } {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
+      // `lockTransferKeyForBooking` reads the key with FOR SHARE when the
+      // booking is paid by transfer; cash/card never reach this query.
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValue([{ transfer_key: 'llave-transferencia-unitaria' }]),
       booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
     };
     prisma.$transaction.mockImplementation(

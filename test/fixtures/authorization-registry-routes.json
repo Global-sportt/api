@@ -21,6 +21,11 @@
     "permission": "booking:cancel"
   },
   {
+    "key": "GET /establishments/:establishmentId/booking-notices",
+    "policy": "authorize",
+    "permission": "booking:read"
+  },
+  {
     "key": "PATCH /admin/establishments/:id/status",
     "policy": "authorize",
     "permission": "establishment:suspend"
@@ -83,6 +88,11 @@
     "key": "PATCH /establishments/:id",
     "policy": "authorize",
     "permission": "establishment:update"
+  },
+  {
+    "key": "PUT /establishments/:id/transfer-key",
+    "policy": "authorize",
+    "permission": "establishment:transfer-key"
   },
   { "key": "GET /public/establishments/:slug", "policy": "public" },
   { "key": "GET /health/ready", "policy": "public" }

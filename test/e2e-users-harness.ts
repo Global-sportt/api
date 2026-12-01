@@ -174,6 +174,7 @@ export async function createE2eEstablishment(
         slug: `e2e-status-${label}-${Date.now()}`,
         timezone: 'America/Bogota',
         currency: 'COP',
+        transferKey: 'E2E-Status-Transfer-Key',
         ownerUserId,
       }),
     adminToken,

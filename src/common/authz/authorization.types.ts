@@ -41,6 +41,8 @@ export interface AuthorizationDecision {
   action: string;
   permission: string;
   decision: 'allow' | 'deny';
+  /** Whether the catalogue marks the permission as sensitive. */
+  sensitive: boolean;
   /** Cerbos decision log correlation id, when the PDP returned it. */
   cerbosCallId?: string;
   /** Cerbos request id (the API request id is sent as `requestId`). */

@@ -10,7 +10,10 @@ import {
   type AuthorizeMetadata,
 } from '../../common/authz/authorize.decorator';
 import type { AuthenticatedPrincipal } from '../../common/types/express';
-import { EstablishmentBookingsController } from './bookings.controller';
+import {
+  EstablishmentBookingsController,
+  MyBookingsController,
+} from './bookings.controller';
 import type { BookingsService } from './bookings.service';
 
 const SUBJECT = EstablishmentBookingsController.prototype as unknown as Record<
@@ -97,5 +100,52 @@ describe('EstablishmentBookingsController approve', () => {
       action: 'manage',
       permission: 'booking:manage',
     });
+  });
+});
+
+describe('MyBookingsController transfer instructions', () => {
+  const MY_SUBJECT = MyBookingsController.prototype as unknown as Record<
+    string,
+    (...args: unknown[]) => unknown
+  >;
+
+  it('declara GET :id/transfer-instructions con booking:read', () => {
+    expect(
+      Reflect.getMetadata(PATH_METADATA, MY_SUBJECT.getTransferInstructions),
+    ).toBe(':id/transfer-instructions');
+    expect(
+      Reflect.getMetadata(METHOD_METADATA, MY_SUBJECT.getTransferInstructions),
+    ).toBe(RequestMethod.GET);
+    expect(
+      Reflect.getMetadata(
+        AUTHORIZE_METADATA_KEY,
+        MY_SUBJECT.getTransferInstructions,
+      ),
+    ).toEqual({
+      resourceKind: 'booking',
+      action: 'read',
+      permission: 'booking:read',
+    });
+  });
+
+  it('delega en BookingsService.getTransferInstructions con actor y reserva del path', async () => {
+    const getTransferInstructions = jest
+      .fn()
+      .mockResolvedValue({ bookingId: 'booking-1', transferKey: 'llave' });
+    const controller = new MyBookingsController({
+      getTransferInstructions,
+    } as unknown as BookingsService);
+    const user: AuthenticatedPrincipal = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+    };
+
+    await expect(
+      controller.getTransferInstructions(user, 'booking-1'),
+    ).resolves.toEqual({ bookingId: 'booking-1', transferKey: 'llave' });
+    expect(getTransferInstructions).toHaveBeenCalledWith(
+      'user-1',
+      'booking-1',
+    );
   });
 });

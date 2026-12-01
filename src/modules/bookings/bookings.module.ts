@@ -7,6 +7,8 @@ import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { SpacesModule } from '@/modules/spaces/spaces.module';
 import { BookingNotificationsService } from './booking-notifications.service';
+import { EstablishmentBookingNoticesController } from './booking-notices.controller';
+import { BookingNoticesService } from './booking-notices.service';
 import { BookingsExpiryService } from './bookings-expiry.service';
 import {
   BookingsController,
@@ -25,11 +27,13 @@ import { DayCloseService } from './day-close.service';
     MyBookingsController,
     EstablishmentBookingsController,
     EstablishmentAgendaController,
+    EstablishmentBookingNoticesController,
     DayCloseController,
   ],
   providers: [
     BookingsService,
     BookingNotificationsService,
+    BookingNoticesService,
     BookingsExpiryService,
     DayCloseService,
     TenantGuard,
