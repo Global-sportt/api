@@ -109,43 +109,102 @@ La medición corre dentro de un cgroup con tope, de modo que un pico de memoria
 mate el scope de Stryker y no la sesión del agente:
 
 ```bash
-systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \
   npx stryker run --incremental                                   # authz
-systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
+systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \
   npx stryker run stryker.bookings.conf.json --incremental        # bookings
 ```
 
-Resultados medidos el 2026-12-01 (informes en `reports/mutation/*.json`,
-ignorados por git). «Score total» cuenta los mutantes sin cobertura como no
-matados; «score cubierto» los excluye:
+Resultados medidos el 2026-12-01 sobre `develop` (`7cc4f47`), informes en
+`reports/mutation/*.json` (ignorados por git). Los dos servicios principales
+salen de `stryker.bookings.conf.json` (844 mutantes, 4 min 04 s); los otros 20
+archivos del módulo, de una sola corrida con `stryker.baseline.json` (609
+mutantes, 3 min 17 s); el guard de autorización, de `stryker.conf.json` (1 min
+36 s). «Score total» cuenta los mutantes sin cobertura como no matados; «score
+cubierto» los excluye. Un timeout cuenta como detectado, que es el criterio de
+Stryker (aquí hay uno solo).
 
-| Objetivo | Mutantes | Matados | Sobreviven | Sin cobertura | Score total | Score cubierto | Tiempo |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `common/authz/authorization.guard.ts` | 183 | 119 | 49 | 15 | 65,0 % | 70,8 % | 1 min 15 s |
-| `bookings/bookings.service.ts` | 671 | 242 | 194 | 235 | 36,1 % | 55,5 % | — |
-| `bookings/booking-notices.service.ts` | 173 | 76 | 90 | 7 | 43,9 % | 45,8 % | — |
-| **bookings (2 archivos)** | **844** | **318** | **284** | **242** | **37,7 %** | **52,8 %** | **2 min 41 s** |
+### Línea base de `modules/bookings` (22 archivos)
+
+| Archivo | Mutantes | Matados | Sobreviven | Sin cobertura | Score total | Score cubierto |
+|---|---:|---:|---:|---:|---:|---:|
+| `bookings/bookings.service.ts` | 671 | 525 | 121 | 24 | 78,4 % | 81,3 % |
+| `bookings/booking-notices.service.ts` | 173 | 163 | 9 | 1 | 94,2 % | 94,8 % |
+| `bookings/day-close.service.ts` | 234 | 138 | 93 | 3 | 59,0 % | 59,7 % |
+| `bookings/booking-notifications.service.ts` | 45 | 43 | 1 | 1 | 95,6 % | 97,7 % |
+| `bookings/bookings-expiry.service.ts` | 32 | 23 | 0 | 9 | 71,9 % | 100,0 % |
+| `bookings/booking-errors.ts` | 100 | 72 | 28 | 0 | 72,0 % | 72,0 % |
+| `bookings/booking-idempotency.ts` | 36 | 22 | 12 | 2 | 61,1 % | 64,7 % |
+| `bookings/booking-state.ts` | 54 | 47 | 7 | 0 | 87,0 % | 87,0 % |
+| `bookings/booking-slot.ts` | 44 | 43 | 1 | 0 | 97,7 % | 97,7 % |
+| `bookings/booking.constants.ts` | 14 | 11 | 3 | 0 | 78,6 % | 78,6 % |
+| `bookings/bookings.controller.ts` | 20 | 3 | 0 | 17 | 15,0 % | 100,0 % |
+| `bookings/booking-notices.controller.ts` | 1 | 1 | 0 | 0 | 100,0 % | 100,0 % |
+| `bookings/day-close.controller.ts` | 5 | 0 | 0 | 5 | 0,0 % | 0,0 % |
+| `bookings/dto/agenda-query.dto.ts` | 8 | 0 | 8 | 0 | 0,0 % | 0,0 % |
+| `bookings/dto/day-close.dto.ts` | 8 | 0 | 0 | 8 | 0,0 % | 0,0 % |
+| `bookings/dto/list-bookings-query.dto.ts` | 8 | 0 | 8 | 0 | 0,0 % | 0,0 % |
+| `bookings/dto/create-booking.dto.ts` | 0 | — | — | — | n/a | n/a |
+| `bookings/dto/create-tenant-booking.dto.ts` | 0 | — | — | — | n/a | n/a |
+| `bookings/dto/list-booking-notices-query.dto.ts` | 0 | — | — | — | n/a | n/a |
+| `bookings/dto/transfer-instructions-response.dto.ts` | 0 | — | — | — | n/a | n/a |
+| `bookings/dto/update-booking-status.dto.ts` | 0 | — | — | — | n/a | n/a |
+| `bookings/bookings.module.ts` | 0 | — | — | — | n/a | n/a |
+| **Módulo `bookings` (22 archivos)** | **1.453** | **1.091** | **291** | **70** | **75,2 %** | **79,0 %** |
+
+Los seis archivos con 0 mutantes (`bookings.module.ts` y cinco DTOs) solo
+declaran decoradores y tipos; Stryker no genera mutantes ahí, así que su número
+es 0 y no suman al total. En `agenda-query`, `day-close` y `list-bookings-query`
+los 8 mutantes son las variantes de la regex `DATE_ONLY_PATTERN`, evaluada al
+importar el módulo: sin un spec que la afirme sobreviven, o quedan sin cobertura
+cuando ningún spec importa el archivo (`day-close`).
 
 Lectura:
 
-- `authz` supera el umbral bajo (60) pero queda lejos del alto (80): sobreviven
-  49 mutantes, sobre todo en el parseo de atributos y en las ramas de decisión
-  del guard.
-- `bookings` queda por debajo del umbral bajo: sobreviven 284 mutantes y 242
-  caen en código que ningún test ejecuta. Los tests actuales mockean Prisma y
-  comprueban el flujo, no las condiciones.
-- Por eso Stryker **no entra todavía como check bloqueante** en CI: primero hay
-  que subir `bookings` y acordar un umbral por módulo. El `break` queda en
-  `null` a propósito.
+- `bookings.service.ts` (78,4 %) y `booking-notices.service.ts` (94,2 %) vienen
+  del endurecimiento de aserciones; el resto del módulo baja el agregado a
+  75,2 %.
+- `day-close.service.ts` es la brecha grande: 234 mutantes y 59,0 %. Sobreviven
+  la foto diaria (estados incluidos, `no_show`, orden de `spaceTotals`) y la
+  reapertura. El e2e los recorre, pero Stryker no ejecuta e2e.
+- `bookings-expiry.service.ts` mata todo lo que un test ejecuta (100 % de lo
+  cubierto), pero 9 mutantes del temporizador no los ejecuta ningún test.
+- Los controladores viven del e2e: `bookings.controller.ts` deja 17 mutantes sin
+  cobertura unitaria y `day-close.controller.ts` los 5. Un spec de controlador
+  los cubriría sin tocar producción.
+- Los tres DTOs con mutantes no tienen spec: 24 mutantes de la misma regex de
+  fecha que ningún test afirma. Es la brecha más barata de cerrar
+  (`plainToInstance` + `validate` sobre una fecha inválida), como ya se hizo en
+  otros módulos.
+- El módulo queda entre el umbral bajo (60) y el alto (80): por encima del bajo
+  gracias a los servicios y la lógica pura, lejos del alto por `day-close` y los
+  controladores.
 
-Alcance pendiente: de los 22 archivos (3.920 LOC) de `src/modules/bookings` solo
-se midieron los dos servicios principales. Quedan sin medir `bookings-expiry`,
-`day-close`, `booking-idempotency`, `booking-errors`, `booking-state`, los
-controladores y los DTOs. Para retomar sin repetir trabajo:
+Fuera del módulo, el guard de autorización queda en **95,6 %** (183 mutantes,
+175 matados, 8 supervivientes, 0 sin cobertura): `authz` ya soporta un umbral
+alto y no es lo que bloquea la conversación sobre `bookings`.
+
+### Alcance
+
+Los 22 archivos de `src/modules/bookings` tienen número. Queda:
+
+- el ratchet por archivo en CI: hoy la tabla se revisa a mano;
+- decidir si el e2e entra en la medición (Stryker corre solo specs unitarios,
+  por eso controladores y DTOs aparecen tan bajos);
+- acordar el umbral por módulo antes de plantear `break`.
+
+Para repetir la medición completa:
 
 ```bash
-npx stryker run stryker.bookings.conf.json --incremental
+systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \
+  npx stryker run stryker.bookings.conf.json --incremental   # 2 servicios
+systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \
+  npx stryker run stryker.baseline.json --incremental        # 20 archivos
 ```
+
+`stryker.baseline.json` lista los 20 archivos restantes y comparte el runner de
+Jest con `stryker.bookings.conf.json`; la lista se mantiene a mano si el módulo
+gana archivos.
 
 ## Plan y límite
 
@@ -243,10 +302,11 @@ fundamenta en las medidas actuales, no en el valor histórico.
       sigue siendo la gate efectiva.
 - [ ] Paso de auditoría en CI: entra con este PR; se activa en los PRs
       posteriores al merge.
-- [x] Spike de mutación medido (Stryker 10.1.1): `authz/authorization.guard.ts`
-      65,0 % y dos servicios de `bookings` 37,7 %; sin check bloqueante.
-- [ ] Mutación del resto de `modules/bookings` (20 archivos) y umbral por
-      módulo antes de plantear Stryker en CI.
+- [x] Línea base de mutación completa (Stryker 10.1.1): los 22 archivos de
+      `modules/bookings` en 75,2 % total / 79,0 % cubierto y el guard de
+      autorización en 95,6 %; sin check bloqueante.
+- [ ] Ratchet por archivo en CI y umbral por módulo antes de plantear Stryker
+      como check bloqueante.
 
 ## Cobertura de mutantes en código nuevo (modo reporte)
 
@@ -265,7 +325,7 @@ el histórico.
   Antes de hacerlo, dos sprints sin excepciones: un gate rojo el primer día se
   desactiva solo.
 - **Línea base por archivo:** la tabla de referencia del histórico vive en este
-  documento (ver «Línea base de reservas»); ningún archivo puede bajar de su
+  documento (ver «Línea base de `modules/bookings`»); ningún archivo puede bajar de su
   nivel, y esa comprobación se hace en revisión hasta que exista el ratchet en
   CI.
 
@@ -285,68 +345,3 @@ informe lo dice y omite el resto, para que la corrida no crezca sin límite.
 Stryker corre con `concurrency: 1` y `maxWorkers: 1` a propósito: en la máquina
 de desarrollo 16 GB no alcanzan para más y en el runner comparte CPU con el
 resto del job.
-
-## Línea base de mutación de reservas
-
-Medición del **2026-12-01** sobre `develop` (`7cc4f47`), Stryker 10.1.1 con
-`concurrency: 1` y `maxWorkers: 1`, `--incremental`, dentro de un cgroup de 3 GB.
-Los configs viven en el repo: `stryker.bookings.conf.json` (reservas) y
-`stryker.conf.json` (guard de autorización).
-
-```bash
-systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
-  npx stryker run stryker.bookings.conf.json --incremental
-systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=1G -- \
-  npx stryker run stryker.conf.json --incremental
-```
-
-### Archivos grandes
-
-| Archivo | Mutantes | Eliminados | Supervivientes | Sin cubrir | Cubierto | Total |
-|---|---:|---:|---:|---:|---:|---:|
-| `bookings.service.ts` | 671 | 525 | 121 | 24 | 81,3 % | 78,4 % |
-| `booking-notices.service.ts` | 173 | 163 | 9 | 1 | 94,8 % | 94,2 % |
-| `authorization.guard.ts` | 183 | 175 | 8 | 0 | 95,6 % | 95,6 % |
-
-### Los 20 archivos restantes de `bookings`
-
-| Archivo | Mutantes | Eliminados | Supervivientes | Sin cubrir | Cubierto | Total |
-|---|---:|---:|---:|---:|---:|---:|
-| `booking-errors.ts` | 100 | 72 | 28 | 0 | 72 % | 72 % |
-| `booking-idempotency.ts` | 36 | 22 | 12 | 2 | 65 % | 61 % |
-| `booking-notices.controller.ts` | 1 | 1 | 0 | 0 | 100 % | 100 % |
-| `booking-notifications.service.ts` | 45 | 43 | 1 | 1 | 98 % | 96 % |
-| `booking-slot.ts` | 44 | 43 | 1 | 0 | 98 % | 98 % |
-| `booking-state.ts` | 54 | 47 | 7 | 0 | 87 % | 87 % |
-| `booking.constants.ts` | 14 | 11 | 3 | 0 | 79 % | 79 % |
-| `bookings-expiry.service.ts` | 32 | 23 | 0 | 9 | 100 % | 72 % |
-| `bookings.controller.ts` | 20 | 3 | 0 | 17 | 100 % | 15 % |
-| `bookings.module.ts` | 0 | 0 | 0 | 0 | — | — |
-| `day-close.controller.ts` | 5 | 0 | 0 | 5 | — | 0 % |
-| `day-close.service.ts` | 234 | 138 | 93 | 3 | 60 % | 59 % |
-| `dto/agenda-query.dto.ts` | 8 | 0 | 8 | 0 | 0 % | 0 % |
-| `dto/create-booking.dto.ts` | 0 | 0 | 0 | 0 | — | — |
-| `dto/create-tenant-booking.dto.ts` | 0 | 0 | 0 | 0 | — | — |
-| `dto/day-close.dto.ts` | 8 | 0 | 0 | 8 | — | 0 % |
-| `dto/list-booking-notices-query.dto.ts` | 0 | 0 | 0 | 0 | — | — |
-| `dto/list-bookings-query.dto.ts` | 8 | 0 | 8 | 0 | 0 % | 0 % |
-| `dto/transfer-instructions-response.dto.ts` | 0 | 0 | 0 | 0 | — | — |
-| `dto/update-booking-status.dto.ts` | 0 | 0 | 0 | 0 | — | — |
-| **Total** | 609 | 403 | 161 | 45 | **71,5 %** | **66,2 %** |
-
-### Lectura
-
-- **`day-close.service.ts` es el hueco grande**: 234 mutantes y 59,7 % total.
-  Es el archivo con más mutantes sin cubrir de todo el módulo (93) y el que
-  más se beneficia del siguiente ciclo de tests.
-- **Controladores sin cobertura de sus guards**: `bookings.controller.ts` tiene
-  17 de 20 mutantes sin ejecutar y `day-close.controller.ts` los 5. Los tests
-  actuales cubren el servicio, no la ruta.
-- **DTOs con supervivientes**: los tres con `IsEnum`/`IsUUID`/`IsISO8601`
-  (8 mutantes cada uno) quedan al 0 % porque class-validator no se ejecuta en
-  los tests unitarios; son candidatos a un test de validación con
-  `validate()`.
-- **Fallo cerrado por archivo (ratchet)**: ningún archivo puede bajar de su
-  nivel actual. La comprobación se hace en revisión con esta tabla y, cuando
-  el check de código nuevo lleve dos sprints estable, se convierte en un paso
-  de CI que compara el informe de mutación con estos números.

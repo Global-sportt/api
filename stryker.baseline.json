@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "npm",
+  "testRunner": "jest",
+  "jest": {
+    "projectType": "custom",
+    "configFile": "package.json",
+    "enableFindRelatedTests": true,
+    "config": { "maxWorkers": 1 }
+  },
+  "coverageAnalysis": "perTest",
+  "mutate": [
+    "src/modules/bookings/booking-errors.ts",
+    "src/modules/bookings/booking-idempotency.ts",
+    "src/modules/bookings/booking-notices.controller.ts",
+    "src/modules/bookings/booking-notifications.service.ts",
+    "src/modules/bookings/booking-slot.ts",
+    "src/modules/bookings/booking-state.ts",
+    "src/modules/bookings/booking.constants.ts",
+    "src/modules/bookings/bookings-expiry.service.ts",
+    "src/modules/bookings/bookings.controller.ts",
+    "src/modules/bookings/bookings.module.ts",
+    "src/modules/bookings/day-close.controller.ts",
+    "src/modules/bookings/day-close.service.ts",
+    "src/modules/bookings/dto/agenda-query.dto.ts",
+    "src/modules/bookings/dto/create-booking.dto.ts",
+    "src/modules/bookings/dto/create-tenant-booking.dto.ts",
+    "src/modules/bookings/dto/day-close.dto.ts",
+    "src/modules/bookings/dto/list-booking-notices-query.dto.ts",
+    "src/modules/bookings/dto/list-bookings-query.dto.ts",
+    "src/modules/bookings/dto/transfer-instructions-response.dto.ts",
+    "src/modules/bookings/dto/update-booking-status.dto.ts"
+  ],
+  "reporters": ["clear-text", "json"],
+  "jsonReporter": { "fileName": "reports/mutation/baseline.json" },
+  "incrementalFile": "reports/mutation/baseline.incremental.json",
+  "concurrency": 1,
+  "timeoutMS": 20000,
+  "thresholds": { "high": 80, "low": 60, "break": null }
+}
