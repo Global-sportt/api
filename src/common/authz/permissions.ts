@@ -168,6 +168,20 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    code: 'user:read',
+    resource: 'user',
+    action: 'read',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'user:reset-password',
+    resource: 'user',
+    action: 'reset-password',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'user:block',
     resource: 'user',
     action: 'block',

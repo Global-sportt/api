@@ -4,6 +4,24 @@ resourcePolicy:
   version: "default"
   resource: "user"
   rules:
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "user:read" in request.principal.attr.permissions &&
+            request.principal.attr.permissions["user:read"] == "platform"
+    - actions: ["reset-password"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "user:reset-password" in request.principal.attr.permissions &&
+            request.principal.attr.permissions["user:reset-password"] == "platform"
     - actions: ["block"]
       effect: EFFECT_ALLOW
       roles: ["authenticated"]

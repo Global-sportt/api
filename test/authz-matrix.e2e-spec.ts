@@ -52,6 +52,8 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': null,
   'report:read': null,
   'day:close': null,
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': null,
 };
 
@@ -80,6 +82,8 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': 'establishment',
 };
 
@@ -104,6 +108,8 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:manage': 'establishment',
   'report:read': 'establishment',
   'day:close': 'establishment',
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': null,
 };
 

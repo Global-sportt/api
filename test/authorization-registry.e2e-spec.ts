@@ -45,11 +45,12 @@ describe('Authorization route registry (e2e)', () => {
       'POST /auth/password/change',
       'authenticated-only',
     );
-    expectRoute(byRoute, 'GET /admin/users', 'authenticated-only');
+    expectRoute(byRoute, 'GET /admin/users', 'authorize', 'user:read');
     expectRoute(
       byRoute,
       'POST /admin/users/:userId/password',
-      'authenticated-only',
+      'authorize',
+      'user:reset-password',
     );
     expectRoute(byRoute, 'POST /bookings', 'authorize', 'booking:create');
     expectRoute(

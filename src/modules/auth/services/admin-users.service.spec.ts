@@ -3,7 +3,6 @@ import { AppError } from '@/common/errors/app-error';
 import { AdminUsersService } from './admin-users.service';
 
 describe('AdminUsersService', () => {
-  const permissions = { resolve: jest.fn() };
   const users = {
     listDirectory: jest.fn(),
     findById: jest.fn(),
@@ -13,7 +12,6 @@ describe('AdminUsersService', () => {
   const sessions = { revokeAllForUser: jest.fn() };
   const events = { record: jest.fn() };
   const service = new AdminUsersService(
-    permissions as never,
     users as never,
     passwords as never,
     sessions as never,
@@ -24,18 +22,15 @@ describe('AdminUsersService', () => {
     jest.resetAllMocks();
   });
 
-  it('rechaza el listado si la cuenta no es maestro', async () => {
-    permissions.resolve.mockResolvedValue({ isPlatformAdmin: false });
+  it('lista el directorio sin revisar el actor', async () => {
+    users.listDirectory.mockResolvedValue([]);
 
-    await expect(service.list('user-1')).rejects.toBeInstanceOf(AppError);
-    await expect(service.list('user-1')).rejects.toMatchObject({
-      code: 'PLATFORM_ADMIN_REQUIRED',
-    });
-    expect(users.listDirectory).not.toHaveBeenCalled();
+    await service.list();
+
+    expect(users.listDirectory).toHaveBeenCalled();
   });
 
-  it('cambia la contraseña y cierra las sesiones solo si es maestro', async () => {
-    permissions.resolve.mockResolvedValue({ isPlatformAdmin: true });
+  it('cambia la contraseña, revoca sesiones y registra el evento', async () => {
     users.findById.mockResolvedValue({
       id: 'target',
       email: 'ana@example.com',
@@ -57,7 +52,11 @@ describe('AdminUsersService', () => {
       displayName: 'Ana',
     });
     expect(users.setPassword).toHaveBeenCalledWith('target', 'hash');
-    expect(sessions.revokeAllForUser).toHaveBeenCalledWith('target');
+    expect(sessions.revokeAllForUser).toHaveBeenCalledWith(
+      'target',
+      undefined,
+      'admin_password_reset',
+    );
     expect(events.record).toHaveBeenCalledWith(
       expect.objectContaining({
         type: AuthEventType.password_changed,
@@ -70,5 +69,21 @@ describe('AdminUsersService', () => {
       }),
     );
     expect(result.message).toContain('Contraseña actualizada');
+  });
+
+  it('rechaza usuarios eliminados o ausentes', async () => {
+    users.findById.mockResolvedValue(null);
+
+    await expect(
+      service.setPassword('master', 'target', 'frase-segura-2026', {
+        requestId: 'req-1',
+      }),
+    ).rejects.toBeInstanceOf(AppError);
+
+    await expect(
+      service.setPassword('master', 'target', 'frase-segura-2026', {
+        requestId: 'req-1',
+      }),
+    ).rejects.toMatchObject({ code: 'USER_NOT_FOUND' });
   });
 });
