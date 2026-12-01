@@ -433,6 +433,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           bookingsCount: 1,
           lastBookingAt: at('2026-09-15', 18).toISOString(),
         },
+        // Los ids son UUIDs aleatorios: la expectativa se ordena igual que
+        // `byId` para no asumir que playerIds.a < playerIds.b.
       ].sort((left, right) => left.id.localeCompare(right.id)),
     );
 

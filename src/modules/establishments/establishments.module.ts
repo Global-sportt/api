@@ -11,6 +11,7 @@ import {
   MyEstablishmentsController,
   PublicEstablishmentsController,
 } from './establishments.controller';
+import { UsersModule } from '../users/users.module';
 import { EstablishmentsService } from './establishments.service';
 
 /**
@@ -23,7 +24,7 @@ import { EstablishmentsService } from './establishments.service';
  * is aliased locally so both guards share the same `PermissionResolver`.
  */
 @Module({
-  imports: [AuthzModule],
+  imports: [AuthzModule, UsersModule],
   controllers: [
     AdminEstablishmentsController,
     MyEstablishmentsController,

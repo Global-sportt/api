@@ -1,0 +1,38 @@
+name: Auto-merge
+
+# Arma el auto-merge nativo de GitHub en los PRs que apuntan a develop. El
+# merge no ocurre aquí: lo dispara GitHub cuando el PR cumple el ruleset de
+# develop, es decir 1 aprobación + el check "Calidad" en verde. main queda
+# fuera a propósito: sus releases se mergean a mano.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  armar:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Armar auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # Si el PR todavía no es mergeable (conflictos, p. ej. PRs apilados)
+          # GitHub rechaza armar el auto-merge. No es un fallo del PR: la
+          # próxima ejecución (nuevo push o review) lo reintenta.
+          gh pr merge --auto --merge "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"

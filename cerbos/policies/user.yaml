@@ -1,0 +1,28 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "user"
+  rules:
+    - actions: ["block"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "user:block" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["user:block"] == "platform" ||
+              (
+                request.principal.attr.permissions["user:block"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                request.principal.attr.establishmentId != null &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId &&
+                has(request.resource.attr.targetIsStaff) &&
+                request.resource.attr.targetIsStaff == true &&
+                has(request.resource.attr.targetIsOwner) &&
+                request.resource.attr.targetIsOwner == false
+              )
+            )
