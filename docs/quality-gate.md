@@ -1,0 +1,193 @@
+# Quality Gate de SonarCloud
+
+Política de calidad del repo, valores, evidencia que los sustenta y cómo
+aplicarla/verificarla. La fuente de verdad ejecutable es
+`scripts/sonar-quality-gate.ts`; este documento explica el porqué y el estado.
+
+- **Proyecto:** `Global-sportt_api` (organización `global-sportt`)
+- **Gate objetivo:** `Reservas way` (copia de `Sonar way` + cobertura de ramas)
+- **Gate efectiva hoy:** `Sonar way` — el plan actual no permite asignar gates
+  personalizadas (ver [Plan y límite](#plan-y-límite))
+- **Base teórica:** Clean as You Code — se bloquea el código *nuevo* sucio, no
+  se exige limpiar de golpe el histórico.
+
+## Qué se mide hoy (base)
+
+`lcov` unitario de `develop` (`c7341f0`), corrida limpia del 2026-12-01:
+**44 suites, 376 pruebas en verde, 2 skipped**.
+
+```bash
+env -u DATABASE_URL npx jest --runInBand --coverage --coverageReporters=lcov
+```
+
+| Módulo | Líneas | Ramas |
+|---|---:|---:|
+| `src/modules/auth` | 28,6 % (226/789) | 16,3 % (55/337) |
+| `src/modules/spaces` | 52,9 % (274/518) | 53,9 % (151/280) |
+| `src/modules/bookings` | 78,3 % (585/747) | 66,5 % (234/352) |
+| `src/common/authz` | 81,0 % (350/432) | 77,5 % (234/302) |
+| `src/common/middleware` | 0 % (0/73) | 0 % (0/44) |
+| `src/common/filters` | 0 % (0/59) | 0 % (0/60) |
+| `src/modules/users` | 72,6 % (138/190) | 55,7 % (44/79) |
+| `src/modules/establishments` | 88,2 % (335/380) | 90,1 % (155/172) |
+| `src/config` | 61,7 % (58/94) | 63,8 % (60/94) |
+| `src/modules/customers` | 35,2 % (19/54) | 100 % (10/10) |
+| `src/modules/dashboard` | 77,7 % (87/112) | 66,0 % (33/50) |
+| **Total** | **61,2 % (2.254/3.681)** | **55,9 % (1.060/1.896)** |
+
+## Condiciones de la gate
+
+Siete condiciones, todas sobre **código nuevo**. En un análisis de PR Sonar
+solo evalúa las condiciones de código nuevo, así que la política completa
+aplica sin tocar el histórico.
+
+| # | Métrica | Operador | Umbral | Por qué | Medido PR #45 | Medido PR #18 |
+|---|---|---|---:|---|---:|---:|
+| 1 | `new_coverage` | LT | 80 | Default de Sonar y recomendación pública para código nuevo: 80 % es el punto de partida para que lo nuevo esté suficientemente cubierto. | 92,9 % | 92,0 % |
+| 2 | `new_branch_coverage` | LT | 70 | Sonar no trae umbral de ramas. El repo está en 55,9 % global; 70 exige probar decisiones en lo nuevo sin pedir un salto imposible. | 82,9 % | 82,1 % |
+| 3 | `new_duplicated_lines_density` | GT | 3 | Default de Sonar. | 1,38 % | 0 % |
+| 4 | `new_security_hotspots_reviewed` | LT | 100 | Default; obliga a revisar cada hotspot nuevo. | 100 % | 100 % |
+| 5 | `new_security_rating` | GT | 1 | Rating A (sin vulnerabilidades nuevas). | A | A |
+| 6 | `new_reliability_rating` | GT | 1 | Rating A (sin bugs nuevos). | A | A |
+| 7 | `new_maintainability_rating` | GT | 1 | Rating A (sin code smells nuevos). | A | A |
+
+### Sobre el 80 % de `new_coverage`
+
+No es un número elegido por el equipo: es la condición del gate integrado
+`Sonar way` y la recomendación de Sonar para Clean as You Code. En sus propias
+palabras, 80 % es «un buen punto de partida para asegurar que el código nuevo
+está suficientemente cubierto»; personalizarlo a 100 % se desaconseja como
+default porque encarece cambios pequeños y empuja a tests de relleno.
+
+### Sobre `new_branch_coverage`
+
+`branch_coverage` mide, en cada línea con expresiones booleanas, si cada
+condición se evaluó alguna vez a `true` y a `false`:
+`(CT + CF) / (2 × B)`. `new_branch_coverage` aplica la misma definición solo al
+código nuevo. Es una condición válida de quality gate en SonarCloud y se apoya
+en los datos de ramas que ya trae el `lcov` de Jest.
+
+### Por qué no hay condición global de `coverage`
+
+La cobertura global es 61,2 %. Una condición sobre `coverage` solo se evalúa en
+el análisis de la rama principal, no en los PRs, así que no protege el flujo
+diario. Además, la última análisis de la rama principal en Sonar no tiene
+medidas de cobertura (fue un análisis sin `lcov`), por lo que un umbral global
+hoy ni siquiera tendría dato. Se deja **sin condición bloqueante** y se vigila
+con los objetivos blandos de abajo.
+
+### Objetivos blandos por módulo (no bloqueantes)
+
+Sonar no permite condiciones por módulo: se documentan como hoja de ruta y se
+revisan a mano en los PRs que tocan cada dominio.
+
+| Módulo | Objetivo | Hoy | Brecha |
+|---|---:|---:|---|
+| `auth` | 90 % | 28,6 % | 61,4 pp |
+| `common/authz` | 90 % | 81,0 % | 9,0 pp |
+| `bookings` | 90 % | 78,3 % | 11,7 pp |
+| `establishments` | 80 % | 88,2 % | cumplido |
+| `users` | 75 % | 72,6 % | 2,4 pp |
+| `spaces` | 75 % | 52,9 % | 22,1 pp |
+| `customers` | 75 % | 35,2 % | 39,8 pp |
+| `dashboard` | 75 % | 77,7 % | cumplido |
+| `config` | 75 % | 61,7 % | 13,3 pp |
+
+`auth` a 90 % es hoy el objetivo más caro: 563 líneas sin cubrir de 789.
+
+## Plan y límite
+
+El workflow `.github/workflows/sonarcloud.yml` declara el plan **Free** en su
+cabecera, y `docs/sonarcloud-setup.md` lo repite. La documentación de Sonar
+limita las **custom quality gates** a los planes **Team y Enterprise**; al bajar
+de plan, la organización vuelve a `Sonar way` y las gates propias dejan de
+poder usarse.
+
+La API de SonarCloud permite **crear** la gate y sus condiciones, pero rechaza
+**asignarla** al proyecto en este plan. Evidencia medida el 2026-12-01:
+
+```text
+POST /api/qualitygates/copy       -> 200 {"id":168008,"name":"Reservas way"}
+POST /api/qualitygates/create_condition (new_branch_coverage LT 70) -> 200
+GET  /api/qualitygates/show?id=168008 -> 7 condiciones
+POST /api/qualitygates/select     -> 403
+  {"errors":[{"msg":"Organization 'ba0794ea-…' is not allowed to modify Quality gates"}]}
+POST /api/qualitygates/set_as_default -> 403 (mismo error)
+GET  /api/qualitygates/get_by_project -> {"id":9,"name":"Sonar way","default":true}
+```
+
+Conclusión: `Reservas way` queda **definida** (id `168008`, 7 condiciones) pero
+**no asignada**; el proyecto sigue evaluando `Sonar way` (6 condiciones, sin
+ramas). No es un problema del token ni de permisos del usuario: el mensaje
+señala a la organización y coincide con el límite de plan documentado.
+
+### Alternativa ejecutable mientras siga en Free
+
+La única condición que `Sonar way` no cubre es `new_branch_coverage`. El
+workflow `sonarcloud.yml` añade un paso que evalúa la política completa contra
+las medidas del PR por API:
+
+```bash
+SONAR_TOKEN=... npx ts-node scripts/sonar-quality-gate.ts --audit-pr <número>
+```
+
+El paso corre después del scan (que ya espera `sonar.qualitygate.wait=true`), de
+modo que las medidas están listas. Así se aplican hoy las siete condiciones,
+incluida la de ramas, sin depender del plan. Si el día de mañana la organización
+pasa a Team, `--apply` asigna `Reservas way` y el paso de auditoría sigue
+funcionando como defensa en profundidad.
+
+## Cómo aplicar y verificar
+
+```bash
+# 1) Ver la política sin tocar la red
+npx ts-node scripts/sonar-quality-gate.ts --plan
+
+# 2) Aplicar (requiere token con «Administer Quality Gates»)
+SONAR_TOKEN=... npx ts-node scripts/sonar-quality-gate.ts
+
+# 3) Verificar que el proyecto la tiene asignada y que las condiciones cuadran
+SONAR_TOKEN=... npx ts-node scripts/sonar-quality-gate.ts --check
+
+# 4) Evaluar un PR con las medidas reales de Sonar
+SONAR_TOKEN=... npx ts-node scripts/sonar-quality-gate.ts --audit-pr 45
+```
+
+El script es idempotente: copia `Sonar way` la primera vez, luego crea,
+actualiza o borra solo las condiciones que difieren, y al final lee
+`api/qualitygates/get_by_project` y `api/qualitygates/show` para confirmar.
+En el plan actual el paso 2 termina con el `403` explicado y deja la gate
+definida; el paso 3 falla a propósito porque el proyecto sigue en `Sonar way`.
+Variables: `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY`, `SONAR_GATE_NAME`,
+`SONAR_HOST_URL`.
+
+El token se genera en SonarCloud → *My Account* → *Security*. Un token de
+análisis de proyecto no sirve: hace falta el permiso de administrar gates.
+
+## Cómo se evalúa en cada PR
+
+1. El workflow `SonarCloud` corre unitarios con cobertura y sube el análisis
+   con `-Dsonar.qualitygate.wait=true`.
+2. Sonar compara el PR con `develop` y evalúa las condiciones de código nuevo
+   de `Sonar way` (cobertura de líneas, duplicación, hotspots y ratings).
+3. El paso **Política de calidad (Reservas way)** ejecuta `--audit-pr` y añade
+   la condición de ramas y el resto de la política. Si algo falla, el job queda
+   rojo y el PR no se mergea.
+4. El check requerido en `develop` es **SonarCloud / SonarCloud**.
+
+## Nota sobre el dato de partida del PR #18
+
+El `70,3 %` (50 de 179 líneas sin cubrir) que motivó esta tarea corresponde a un
+análisis intermedio del PR #18. La medición **actual** de Sonar para ese PR es
+**92,0 %** de cobertura (6/179 sin cubrir) y **82,1 %** de ramas. La política se
+fundamenta en las medidas actuales, no en el valor histórico.
+
+## Estado
+
+- [x] Política definida y medida (7 condiciones, base y PRs #18/#45).
+- [x] Script idempotente de definición, asignación y auditoría por PR.
+- [x] Gate `Reservas way` creada con sus 7 condiciones (id `168008`).
+- [ ] Gate asignada al proyecto: bloqueada por el plan (403); `Sonar way`
+      sigue siendo la gate efectiva.
+- [ ] Paso de auditoría en CI: entra con este PR; se activa en los PRs
+      posteriores al merge.
