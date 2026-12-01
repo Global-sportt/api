@@ -22,6 +22,10 @@
     "db:verify-constraints": "ts-node scripts/verify-db-constraints.ts",
     "authz:reconcile": "ts-node scripts/authz-reconcile.ts",
     "authz:check": "ts-node scripts/authz-reconcile.ts --check",
+    "quality-gate:plan": "ts-node scripts/sonar-quality-gate.ts --plan",
+    "quality-gate:apply": "ts-node scripts/sonar-quality-gate.ts",
+    "quality-gate:check": "ts-node scripts/sonar-quality-gate.ts --check",
+    "quality-gate:audit": "ts-node scripts/sonar-quality-gate.ts --audit-pr",
     "postman:fixtures": "ts-node scripts/postman-fixtures.ts",
     "lint": "eslint \"{src,test,prisma}/**/*.ts\"",
     "postinstall": "prisma generate"
