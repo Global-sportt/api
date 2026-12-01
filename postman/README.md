@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 107 solicitudes en 8 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Error Scenarios. |
+| `api.postman_collection.json` | 113 solicitudes en 8 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |
@@ -71,10 +71,10 @@ npx --yes newman run postman/api.postman_collection.json \
 ```
 
 Para ver el detalle de cada aserción, quitar `--reporter-cli-no-assertions`.
-Resultado esperado: **0 fallos, ~270 aserciones** (revalidar tras cambios en la
-colección). Newman puede reportar 108 solicitudes aunque la colección tenga 107:
-el pre-request de disponibilidad usa `pm.sendRequest` y Newman lo contabiliza
-aparte.
+Resultado esperado: **0 fallos**. El total de aserciones depende de la corrida y
+no se fija aquí. Newman puede reportar 114 solicitudes aunque la colección tenga
+113: el pre-request de disponibilidad usa `pm.sendRequest` y Newman lo
+contabiliza aparte.
 
 Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 (10/minuto) puede devolver `429`. Esperar ~60 s entre corridas.
@@ -113,8 +113,8 @@ Si se ejecuta dos veces seguidas en menos de un minuto, el rate limit de login
 | Bookings | 29 | creación propia/tenant, replay idempotente, conflicto de franja, estados, cancelación, confirmación, denegación, IDOR, exclusión de disponibilidad |
 | Error Scenarios | 12 | 401 sin/invalid token, 403 de Origin, 404, 400, aislamiento cross-tenant y 403 de denegar |
 
-Cobertura: **39/40 operaciones del inventario** (14 auth + 8 establishments +
-1 customers + 3 users/admin + 3 spaces/availability + 9 bookings + 2 health).
+Cobertura: **41/42 operaciones del inventario** (14 auth + 8 establishments +
+1 customers + 4 users/admin + 3 spaces/availability + 9 bookings + 2 health).
 El callback OAuth se prueba solo con `state` inválido; el intercambio real con
 Google no se ejecuta. `GET /admin/dashboard` no forma parte de la corrida local
 (solo plataforma).
