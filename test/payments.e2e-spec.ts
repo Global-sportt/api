@@ -225,6 +225,7 @@ async function createEstablishment(
         slug,
         timezone: TIMEZONE,
         currency: 'COP',
+        transferKey: 'llave-transferencia-payments-e2e',
         ownerUserId,
       }),
     adminToken,
