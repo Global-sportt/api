@@ -1,6 +1,7 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AppConfigService } from '@/config/app-config.service';
+import { AuthzModule } from '@/common/authz/authz.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './services/auth.service';
@@ -9,13 +10,15 @@ import { AuthCookiesService } from './services/auth-cookies.service';
 import { MailerService } from './services/mailer.service';
 import { OAuthService } from './services/oauth.service';
 import { PasswordService } from './services/password.service';
+import { AdminUsersService } from './services/admin-users.service';
 import { SessionService } from './services/session.service';
 import { TokenService } from './services/token.service';
 import { VerificationTokenService } from './services/verification-token.service';
 
 @Module({
   imports: [
-    UsersModule,
+    forwardRef(() => UsersModule),
+    AuthzModule,
     JwtModule.registerAsync({
       inject: [AppConfigService],
       useFactory: (config: AppConfigService) => ({
@@ -36,6 +39,7 @@ import { VerificationTokenService } from './services/verification-token.service'
   controllers: [AuthController],
   providers: [
     AuthService,
+    AdminUsersService,
     AuthEventsService,
     AuthCookiesService,
     MailerService,
@@ -45,6 +49,12 @@ import { VerificationTokenService } from './services/verification-token.service'
     TokenService,
     VerificationTokenService,
   ],
-  exports: [TokenService, SessionService, AuthService, MailerService],
+  exports: [
+    TokenService,
+    SessionService,
+    AuthService,
+    MailerService,
+    AdminUsersService,
+  ],
 })
 export class AuthModule {}

@@ -52,6 +52,8 @@ Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último o
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
+| GET | `/admin/users` | Bearer; `user:read` platform | — | 200; 403 P |
+| POST | `/admin/users/:userId/password` | Bearer; `user:reset-password` platform | `password` | 200; 403 P; 404; 422 |
 | PATCH | `/admin/users/:userId/status` | Bearer; `user:block` platform | `status` (`active`/`suspended`) | 200; 400; 403 P; 404; 409 |
 | PATCH | `/establishments/:establishmentId/memberships/:membershipId/user-status` | Bearer + Tenant; `user:block` con decisión de objeto en el servicio (objetivo staff, nunca owner) | `status` (`active`/`suspended`) | 200; 400; 403 P/T; 404; 409 |
 

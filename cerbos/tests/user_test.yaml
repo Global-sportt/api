@@ -7,6 +7,8 @@ principals:
     roles: ["authenticated"]
     attr:
       permissions:
+        user:read: "platform"
+        user:reset-password: "platform"
         user:block: "platform"
       establishmentId: null
       isPlatformAdmin: true
@@ -221,3 +223,25 @@ tests:
         resource: "user_e1_staff"
         actions:
           block: EFFECT_DENY
+  - name: "platform admin can read and reset-password"
+    input:
+      principals: ["platform_admin"]
+      resources: ["user_global"]
+      actions: ["read", "reset-password"]
+    expected:
+      - principal: "platform_admin"
+        resource: "user_global"
+        actions:
+          read: EFFECT_ALLOW
+          reset-password: EFFECT_ALLOW
+  - name: "owner cannot read or reset-password"
+    input:
+      principals: ["owner_e1"]
+      resources: ["user_global"]
+      actions: ["read", "reset-password"]
+    expected:
+      - principal: "owner_e1"
+        resource: "user_global"
+        actions:
+          read: EFFECT_DENY
+          reset-password: EFFECT_DENY

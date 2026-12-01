@@ -5,8 +5,13 @@ import {
   RoutePolicyRegistry,
   type RegisteredRoute,
 } from '@/common/authz/route-policy.registry';
+import registryExpectations from './fixtures/authorization-registry-routes.json';
 
 jest.setTimeout(60_000);
+
+type RouteExpectation = (typeof registryExpectations)[number] & {
+  policy: RegisteredRoute['policy'];
+};
 
 describe('Authorization route registry (e2e)', () => {
   let app: INestApplication;
@@ -17,8 +22,6 @@ describe('Authorization route registry (e2e)', () => {
     }).compile();
 
     app = moduleRef.createNestApplication();
-    // `init()` runs the registry's OnApplicationBootstrap validation. Any
-    // unannotated private controller would make this suite fail here.
     await app.init();
   });
 
@@ -37,110 +40,15 @@ describe('Authorization route registry (e2e)', () => {
     );
 
     expect(routes.length).toBeGreaterThan(10);
-    expectRoute(byRoute, 'GET /me/establishments', 'authenticated-only');
-    expectRoute(byRoute, 'GET /auth/me', 'authenticated-only');
-    expectRoute(byRoute, 'POST /auth/logout-all', 'authenticated-only');
-    expectRoute(
-      byRoute,
-      'POST /auth/password/change',
-      'authenticated-only',
-    );
-    expectRoute(byRoute, 'POST /bookings', 'authorize', 'booking:create');
-    expectRoute(
-      byRoute,
-      'POST /establishments/:establishmentId/bookings/:bookingId/approve',
-      'authorize',
-      'booking:confirm',
-    );
-    expectRoute(
-      byRoute,
-      'POST /establishments/:establishmentId/bookings/:bookingId/deny',
-      'authorize',
-      'booking:cancel',
-    );
-    expectRoute(
-      byRoute,
-      'PATCH /admin/establishments/:id/status',
-      'authorize',
-      'establishment:suspend',
-    );
-    expectRoute(
-      byRoute,
-      'PATCH /admin/users/:userId/status',
-      'authorize',
-      'user:block',
-    );
-    expectRoute(
-      byRoute,
-      'PATCH /establishments/:establishmentId/memberships/:membershipId/user-status',
-      'authenticated-only',
-    );
-    expectRoute(
-      byRoute,
-      'GET /establishments/:id/spaces',
-      'authorize',
-      'space:read',
-    );
-    expectRoute(
-      byRoute,
-      'GET /establishments/:establishmentId/customers',
-      'authorize',
-      'report:read',
-    );
-    expectRoute(
-      byRoute,
-      'POST /establishments/:id/spaces',
-      'authorize',
-      'space:create',
-    );
-    expectRoute(
-      byRoute,
-      'PATCH /establishments/:id/spaces/:spaceId',
-      'authorize',
-      'space:update',
-    );
-    expectRoute(
-      byRoute,
-      'GET /establishments/:establishmentId/spaces/:spaceId/operating-hours',
-      'authorize',
-      'schedule:read',
-    );
-    expectRoute(
-      byRoute,
-      'PUT /establishments/:establishmentId/spaces/:spaceId/operating-hours',
-      'authorize',
-      'schedule:manage',
-    );
-    expectRoute(
-      byRoute,
-      'GET /establishments/:establishmentId/spaces/:spaceId/schedule-exceptions',
-      'authorize',
-      'schedule:read',
-    );
-    expectRoute(
-      byRoute,
-      'PUT /establishments/:establishmentId/spaces/:spaceId/schedule-exceptions/:date',
-      'authorize',
-      'schedule:manage',
-    );
-    expectRoute(
-      byRoute,
-      'DELETE /establishments/:establishmentId/spaces/:spaceId/schedule-exceptions/:date',
-      'authorize',
-      'schedule:manage',
-    );
-    expectRoute(
-      byRoute,
-      'PATCH /establishments/:id',
-      'authorize',
-      'establishment:update',
-    );
-    expectRoute(
-      byRoute,
-      'GET /public/establishments/:slug',
-      'public',
-    );
-    expectRoute(byRoute, 'GET /health/ready', 'public');
+
+    for (const expectation of registryExpectations as RouteExpectation[]) {
+      expectRoute(
+        byRoute,
+        expectation.key,
+        expectation.policy,
+        expectation.permission,
+      );
+    }
   });
 });
 

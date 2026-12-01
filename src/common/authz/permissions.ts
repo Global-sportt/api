@@ -8,6 +8,20 @@ export interface PermissionDefinition {
   isSensitive: boolean;
 }
 
+function platformUserPermission(
+  action: string,
+  code: string,
+  isSensitive: boolean,
+): PermissionDefinition {
+  return {
+    code,
+    resource: 'user',
+    action,
+    allowedScopes: [PermissionScope.platform],
+    isSensitive,
+  };
+}
+
 /**
  * Catálogo congelado de permisos (Gate 0, Q2).
  *
@@ -179,6 +193,8 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  platformUserPermission('read', 'user:read', false),
+  platformUserPermission('reset-password', 'user:reset-password', true),
   {
     code: 'user:block',
     resource: 'user',
