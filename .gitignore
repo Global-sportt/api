@@ -1,0 +1,36 @@
+# Dependencias (CI usa `npm install` sin lockfile versionado)
+node_modules/
+package-lock.json
+npm-shrinkwrap.json
+
+# Build y compilación
+dist/
+build/
+*.tsbuildinfo
+
+# Secretos locales. El ejemplo sí se versiona.
+.env
+.env.*
+!.env.example
+
+# Pruebas y cobertura
+coverage/
+.nyc_output/
+
+# Registros y cachés
+*.log
+npm-debug.log*
+.eslintcache
+
+# Cerbos / herramientas (artefactos locales de corrida)
+*.pid
+
+# Sistema
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDEs (config local del editor)
+.idea/
+*.swp
+*~

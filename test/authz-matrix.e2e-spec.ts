@@ -196,7 +196,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (92 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (96 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -367,15 +367,15 @@ describe('Matriz de autorización M-* (92 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 92 IDs M-* únicos (23 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(92);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(92);
+  it('genera exactamente 96 IDs M-* únicos (24 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(96);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(96);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(36); // 36 celdas DENY del contrato
+    ).toHaveLength(38); // 38 celdas DENY del contrato
   });
 
   it.each(CELLS)(
