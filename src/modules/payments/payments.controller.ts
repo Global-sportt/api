@@ -6,9 +6,9 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { Authorize } from '../../common/authz/authorize.decorator';
-import { AuthorizationGuard } from '../../common/authz/authorization.guard';
-import { TenantGuard } from '../../common/guards/tenant.guard';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { TenantGuard } from '@/common/guards/tenant.guard';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 import { PaymentsPeriodQueryDto } from './dto/payments-period-query.dto';
 import { PaymentsService } from './payments.service';
@@ -20,7 +20,7 @@ import type {
 const PERIOD_DESCRIPTION =
   '`from` y `to` son días locales del establecimiento (YYYY-MM-DD) e inclusivos; el filtro se aplica sobre `startsAt`. Por defecto, `to` es el día local actual y `from` el día 1 de ese mes. Máximo 366 días.';
 
-@ApiTags('payments')
+@ApiTags('payments', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/payments')
 @UseGuards(TenantGuard, AuthorizationGuard)

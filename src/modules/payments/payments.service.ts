@@ -4,13 +4,13 @@ import {
   PaymentMethod,
   Prisma,
 } from '@prisma/client';
-import { AppError } from '../../common/errors/app-error';
+import { AppError } from '@/common/errors/app-error';
 import {
   getZonedDateTimeParts,
   parseDateOnly,
   wallClockToUtc,
-} from '../../common/time/zoned-time';
-import { PrismaService } from '../../prisma/prisma.service';
+} from '@/common/time/zoned-time';
+import { PrismaService } from '@/prisma/prisma.service';
 import type { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 import type { PaymentsPeriodQueryDto } from './dto/payments-period-query.dto';
 import type {
