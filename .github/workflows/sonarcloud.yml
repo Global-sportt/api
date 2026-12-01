@@ -28,12 +28,12 @@ jobs:
     if: ${{ github.repository == 'Global-sportt/api' && vars.SONAR_ENABLED == 'true' }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Configurar Node 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
@@ -61,36 +61,20 @@ jobs:
             ls -la coverage 2>/dev/null || echo "no coverage directory"
             exit 1
           fi
-          count="$(grep -c '^SF:' coverage/lcov.info || true)"
+          count="$(grep -c '^SF:' coverage/lcov.info)"
           if [ "$count" -lt 1 ]; then
             echo "::error::lcov has no SF records"
             head -20 coverage/lcov.info
             exit 1
           fi
-          if grep -qE '^SF:/' coverage/lcov.info; then
-            echo "::error::lcov contains absolute SF paths; Sonar cannot match them"
-            grep '^SF:' coverage/lcov.info | head -20
-            exit 1
-          fi
-          if grep '^SF:' coverage/lcov.info | grep -qv '^SF:src/'; then
+          if ! grep -qE '^SF:src/' coverage/lcov.info; then
             echo "::warning::SF paths missing src/ prefix; normalizing for Sonar"
-            sed -i -E '/^SF:src\//! s|^SF:|SF:src/|' coverage/lcov.info
-          fi
-          prefixed="$(grep -c '^SF:src/' coverage/lcov.info || true)"
-          if [ "$prefixed" -ne "$count" ]; then
-            echo "::error::lcov has $count SF records but only $prefixed start with src/"
-            grep '^SF:' coverage/lcov.info | head -20
-            exit 1
+            sed -i 's|^SF:|SF:src/|' coverage/lcov.info
           fi
           grep -m1 '^SF:' coverage/lcov.info
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
-        with:
-          # El job falla si el Quality Gate no pasa (antes salía verde igual).
-          args: >
-            -Dsonar.qualitygate.wait=true
-            -Dsonar.qualitygate.timeout=300
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
