@@ -1420,3 +1420,857 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     });
   });
 });
+
+describe('BookingsService — creación, cancelación y resolución de franjas', () => {
+  const TZ = 'America/Bogota';
+
+  function activeSpace(overrides: Record<string, unknown> = {}) {
+    return {
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+      slotMinutes: 60,
+      bufferMinutes: 0,
+      basePriceMinor: 20_000n,
+      status: SpaceStatus.active,
+      establishment: {
+        timezone: TZ,
+        currency: 'COP',
+        status: EstablishmentStatus.active,
+      },
+      operatingHours: [],
+      priceRules: [],
+      ...overrides,
+    };
+  }
+
+  function slotAt(startsAt: Date, priceMinor = '30000') {
+    return {
+      startsAt: startsAt.toISOString(),
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+      priceMinor,
+      currency: 'COP',
+      available: true as const,
+    };
+  }
+
+  type Slot = ReturnType<typeof slotAt>;
+
+  function requestFor(
+    slot: Slot,
+    paymentMethod: PaymentMethod = PaymentMethod.cash,
+  ) {
+    return {
+      spaceId: SPACE_ID,
+      paymentMethod,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+    };
+  }
+
+  interface TxMock {
+    $executeRaw: jest.Mock;
+    $queryRaw: jest.Mock;
+    booking: { findUniqueOrThrow: jest.Mock };
+  }
+
+  /** Runs the `$transaction(callback)` of `insertBooking` against a fake tx. */
+  function installTx(
+    prisma: PrismaMock,
+    row: Record<string, unknown>,
+    transferRows: Array<{ transfer_key: string | null }> = [
+      { transfer_key: 'llave-transferencia' },
+    ],
+  ): TxMock {
+    const tx: TxMock = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue(transferRows),
+      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  /** Own route: space lookup, active space, slot grid and open day. */
+  function openOwnAgenda(
+    prisma: PrismaMock,
+    slots: { generate: jest.Mock },
+    generated: Slot[],
+  ): void {
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.space.findFirst.mockResolvedValue(activeSpace());
+    prisma.scheduleException.findFirst.mockResolvedValue(null);
+    prisma.dayClose.findUnique.mockResolvedValue(null);
+    prisma.booking.findMany.mockResolvedValue([]);
+    slots.generate.mockReturnValue(generated);
+  }
+
+  function insertValues(tx: TxMock, callIndex = 0): unknown[] {
+    const [, ...values] = tx.$executeRaw.mock.calls[callIndex] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    return values;
+  }
+
+  const CREATED_ROW = () =>
+    bookingRow({
+      startsAt: new Date(Date.now() + 2 * 60 * 60_000),
+      endsAt: new Date(Date.now() + 3 * 60 * 60_000),
+      totalMinor: 30_000n,
+    });
+
+  describe('resolveBookableSlot', () => {
+    it('consulta la cancha con todo el contexto de precio y sin tenant en /me', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = wallClockToUtc('2027-01-15', 10 * 60, TZ).instant;
+      const slot = slotAt(startsAt);
+      openOwnAgenda(prisma, slots, [slot]);
+      installTx(prisma, CREATED_ROW());
+
+      await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(prisma.space.findUnique).toHaveBeenCalledWith({
+        where: { id: SPACE_ID },
+        select: { id: true, establishmentId: true },
+      });
+      expect(prisma.space.findFirst).toHaveBeenCalledWith({
+        where: { id: SPACE_ID },
+        select: {
+          id: true,
+          establishmentId: true,
+          slotMinutes: true,
+          bufferMinutes: true,
+          basePriceMinor: true,
+          status: true,
+          establishment: {
+            select: { timezone: true, currency: true, status: true },
+          },
+          operatingHours: {
+            select: {
+              dayOfWeek: true,
+              opensAtMinutes: true,
+              closesAtMinutes: true,
+            },
+          },
+          priceRules: {
+            select: {
+              id: true,
+              dayOfWeek: true,
+              startsAtMinutes: true,
+              endsAtMinutes: true,
+              amountMinor: true,
+              currency: true,
+              priority: true,
+            },
+          },
+        },
+      });
+      expect(slots.generate).toHaveBeenCalledWith({
+        space: {
+          id: SPACE_ID,
+          slotMinutes: 60,
+          bufferMinutes: 0,
+          basePriceMinor: 20_000n,
+        },
+        timezone: TZ,
+        date: '2027-01-15',
+        currency: 'COP',
+        operatingHours: [],
+        exception: null,
+        priceRules: [],
+      });
+    });
+
+    it('resuelve la fecha local de la sede, no la fecha UTC', async () => {
+      const { service, prisma, slots } = buildService();
+      // 2027-01-15T03:00Z is still 2027-01-14 in America/Bogota.
+      const startsAt = new Date('2027-01-15T03:00:00.000Z');
+      const slot = slotAt(startsAt);
+      openOwnAgenda(prisma, slots, [slot]);
+      installTx(prisma, CREATED_ROW());
+
+      await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(slots.generate).toHaveBeenCalledWith(
+        expect.objectContaining({ date: '2027-01-14' }),
+      );
+      expect(prisma.scheduleException.findFirst).toHaveBeenCalledWith({
+        where: { spaceId: SPACE_ID, date: new Date('2027-01-14T00:00:00.000Z') },
+        select: {
+          isClosed: true,
+          opensAtMinutes: true,
+          closesAtMinutes: true,
+          reason: true,
+        },
+      });
+    });
+
+    it('pasa la excepción del día al generador de franjas', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = wallClockToUtc('2027-01-15', 10 * 60, TZ).instant;
+      const slot = slotAt(startsAt);
+      openOwnAgenda(prisma, slots, [slot]);
+      prisma.scheduleException.findFirst.mockResolvedValue({
+        isClosed: true,
+        opensAtMinutes: 600,
+        closesAtMinutes: 720,
+        reason: 'Mantenimiento',
+      });
+      installTx(prisma, CREATED_ROW());
+
+      await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(slots.generate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          date: '2027-01-15',
+          exception: {
+            date: '2027-01-15',
+            isClosed: true,
+            opensAtMinutes: 600,
+            closesAtMinutes: 720,
+            reason: 'Mantenimiento',
+          },
+        }),
+      );
+    });
+
+    it('rechaza una franja que el horario no genera con 400 VALIDATION_ERROR', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, []);
+      const tx = installTx(prisma, CREATED_ROW());
+
+      const error = await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(error.message).toBe(
+        'startsAt/endsAt no corresponden a una franja disponible del horario.',
+      );
+      expect(error.details).toEqual([
+        { field: 'startsAt', constraints: ['isGeneratedSlot'] },
+      ]);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 cuando la cancha no está activa', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      prisma.space.findFirst.mockResolvedValue(
+        activeSpace({ status: SpaceStatus.maintenance }),
+      );
+
+      await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        404,
+        'SPACE_NOT_FOUND',
+      );
+
+      expect(slots.generate).not.toHaveBeenCalled();
+    });
+
+    it('cobra el precio y la moneda de la franja, no el precio base de la cancha', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000), '31000');
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(
+        prisma,
+        bookingRow({
+          startsAt: new Date(slot.startsAt),
+          endsAt: new Date(slot.endsAt),
+          totalMinor: 31_000n,
+        }),
+      );
+
+      const result = await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(result.booking.totalMinor).toBe('31000');
+      expect(insertValues(tx)).toContain(31_000n);
+      expect(insertValues(tx)).not.toContain(20_000n);
+    });
+  });
+
+  describe('insertBooking', () => {
+    it('traduce una violación de llave foránea en 404 SPACE_NOT_FOUND', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw.mockRejectedValueOnce({ code: '23503' });
+
+      await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        404,
+        'SPACE_NOT_FOUND',
+      );
+
+      expect(prisma.booking.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('traduce una violación de exclusión en 409 SLOT_TAKEN con alternativas', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const slot = slotAt(startsAt);
+      const alternative = slotAt(new Date(startsAt.getTime() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot, alternative]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw.mockRejectedValueOnce({ code: '23P01' });
+
+      const error = await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        409,
+        'SLOT_TAKEN',
+      );
+
+      expect(error.details).toEqual({
+        spaceId: SPACE_ID,
+        alternatives: [
+          {
+            startsAt: alternative.startsAt,
+            endsAt: alternative.endsAt,
+            priceMinor: '30000',
+            currency: 'COP',
+          },
+        ],
+      });
+    });
+
+    it('da prioridad a la idempotencia sobre la violación de exclusión', async () => {
+      const { service, prisma, slots } = buildService();
+      const key = 'booking-retry-exclusion';
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const slot = slotAt(startsAt);
+      const hash = computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+      });
+      openOwnAgenda(prisma, slots, [slot]);
+      prisma.booking.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          bookingRow({ idempotencyKey: key, requestHash: hash }),
+        );
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw.mockRejectedValueOnce({ code: '23P01' });
+
+      const result = await service.createForPlayer(
+        USER_ID,
+        requestFor(slot),
+        key,
+      );
+
+      expect(result.replay).toBe(true);
+      expect(result.booking.id).toBe(BOOKING_ID);
+    });
+
+    it('da prioridad a la idempotencia sobre el choque de código público', async () => {
+      const { service, prisma, slots } = buildService();
+      const key = 'booking-retry-unique';
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const slot = slotAt(startsAt);
+      const hash = computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+      });
+      openOwnAgenda(prisma, slots, [slot]);
+      prisma.booking.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          bookingRow({ idempotencyKey: key, requestHash: hash }),
+        );
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw.mockRejectedValueOnce({ code: '23505' });
+
+      const result = await service.createForPlayer(
+        USER_ID,
+        requestFor(slot),
+        key,
+      );
+
+      expect(result.replay).toBe(true);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('regenera el código público cuando choca y reintenta el INSERT', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw
+        .mockRejectedValueOnce({ code: '23505' })
+        .mockResolvedValueOnce(1);
+
+      const result = await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(result.replay).toBe(false);
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+      const firstCode = insertValues(tx, 0)[1];
+      const secondCode = insertValues(tx, 1)[1];
+      expect(String(firstCode)).toMatch(/^BK[0-9A-F]{20}$/);
+      expect(secondCode).not.toBe(firstCode);
+    });
+
+    it('reintenta como máximo tres veces y propaga el error de la base', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.$executeRaw.mockRejectedValue({ code: '23505' });
+
+      await expect(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+      ).rejects.toMatchObject({ code: '23505' });
+
+      // MAX_IDEMPOTENCY_INSERT_ATTEMPTS: three tries, no infinite loop.
+      expect(tx.$executeRaw).toHaveBeenCalledTimes(3);
+    });
+
+    it('congela la llave de transferencia al crear una reserva por transferencia', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW(), [
+        { transfer_key: 'llave-congelada' },
+      ]);
+
+      await service.createForPlayer(
+        USER_ID,
+        requestFor(slot, PaymentMethod.transfer),
+      );
+
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(insertValues(tx)).toContain('llave-congelada');
+    });
+
+    it('rechaza una reserva por transferencia si la sede no tiene llave', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      installTx(prisma, CREATED_ROW(), [{ transfer_key: null }]);
+
+      await expectAppError(
+        service.createForPlayer(
+          USER_ID,
+          requestFor(slot, PaymentMethod.transfer),
+        ),
+        422,
+        'TRANSFER_KEY_REQUIRED',
+      );
+    });
+
+    it('responde 404 si la sede desapareció al congelar la llave', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      installTx(prisma, CREATED_ROW(), []);
+
+      await expectAppError(
+        service.createForPlayer(
+          USER_ID,
+          requestFor(slot, PaymentMethod.transfer),
+        ),
+        404,
+        'ESTABLISHMENT_NOT_FOUND',
+      );
+    });
+
+    it('no bloquea la llave en pagos que no son transferencia y audita la creación', async () => {
+      const { service, prisma, slots, logger } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+
+      await service.createForPlayer(USER_ID, requestFor(slot));
+
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: expect.any(String) },
+        select: expect.objectContaining({ id: true, playerId: true }),
+      });
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'booking.created',
+          actorId: USER_ID,
+          bookingId: BOOKING_ID,
+          playerId: USER_ID,
+          status: BookingStatus.confirmed,
+        }),
+        'booking.created',
+      );
+    });
+  });
+
+  describe('cancelMine', () => {
+    function cancellationHarness(row: Record<string, unknown>, count = 1) {
+      const built = buildService();
+      built.prisma.booking.findUnique.mockResolvedValue(row);
+      built.prisma.establishment.findUnique.mockResolvedValue({ timezone: TZ });
+      built.prisma.dayClose.findUnique.mockResolvedValue(null);
+      built.permissions.resolve.mockResolvedValue(playerPrincipal);
+      built.authorization.can.mockResolvedValue(true);
+      const tx = {
+        booking: {
+          updateMany: jest.fn().mockResolvedValue({ count }),
+          findUniqueOrThrow: jest
+            .fn()
+            .mockResolvedValue({ ...row, status: BookingStatus.cancelled }),
+        },
+      };
+      built.prisma.$transaction.mockImplementation(
+        async (callback: (client: typeof tx) => Promise<unknown>) =>
+          callback(tx),
+      );
+      return { ...built, tx };
+    }
+
+    it('cancela una reserva confirmada futura y audita booking.cancelled', async () => {
+      const row = bookingRow({ status: BookingStatus.confirmed });
+      const { service, prisma, tx, logger, notifications } =
+        cancellationHarness(row);
+
+      const result = await service.cancelMine(USER_ID, BOOKING_ID);
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+      expect(prisma.booking.findUnique).toHaveBeenCalledWith({
+        where: { id: BOOKING_ID },
+        select: expect.objectContaining({
+          id: true,
+          playerId: true,
+          status: true,
+          startsAt: true,
+        }),
+      });
+      expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: BOOKING_ID },
+        select: expect.objectContaining({ id: true, status: true }),
+      });
+      expect(tx.booking.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: BOOKING_ID,
+          playerId: USER_ID,
+          status: {
+            in: [BookingStatus.pending_payment, BookingStatus.confirmed],
+          },
+        },
+        data: { status: BookingStatus.cancelled },
+      });
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'booking.cancelled',
+          actorId: USER_ID,
+          bookingId: BOOKING_ID,
+          status: BookingStatus.cancelled,
+        }),
+        'booking.cancelled',
+      );
+      expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
+    });
+
+    it('cancela un hold que todavía no venció', async () => {
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() + 5 * 60_000),
+      });
+      const { service } = cancellationHarness(row);
+
+      const result = await service.cancelMine(USER_ID, BOOKING_ID);
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+    });
+
+    it('rechaza cancelar un hold vencido con 409 BOOKING_EXPIRED', async () => {
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() - 1_000),
+      });
+      const { service, prisma } = cancellationHarness(row);
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        409,
+        'BOOKING_EXPIRED',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it.each([BookingStatus.checked_in, BookingStatus.completed])(
+      'rechaza cancelar una reserva en %s con 409 INVALID_STATE',
+      async (status) => {
+        const { service, prisma } = cancellationHarness(
+          bookingRow({ status }),
+        );
+
+        await expectAppError(
+          service.cancelMine(USER_ID, BOOKING_ID),
+          409,
+          'INVALID_STATE',
+        );
+
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rechaza cancelar una reserva que ya comenzó con 409 CANCELLATION_WINDOW_CLOSED', async () => {
+      const row = bookingRow({
+        status: BookingStatus.confirmed,
+        startsAt: new Date(Date.now() - 60_000),
+      });
+      const { service, prisma } = cancellationHarness(row);
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        409,
+        'CANCELLATION_WINDOW_CLOSED',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('bloquea la cancelación cuando el día local está cerrado', async () => {
+      const row = bookingRow();
+      const { service, prisma } = cancellationHarness(row);
+      prisma.dayClose.findUnique.mockResolvedValue({ reopenedAt: null });
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        409,
+        'DAY_CLOSED',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('responde 409 INVALID_STATE si la reserva cambió antes del update', async () => {
+      const row = bookingRow();
+      const { service, logger, notifications } = cancellationHarness(row, 0);
+
+      const error = await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        409,
+        'INVALID_STATE',
+      );
+
+      expect(error.message).toContain('cambió de estado');
+      expect(logger.raw.info).not.toHaveBeenCalled();
+      expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+    });
+
+    it('oculta con 404 una reserva de otro jugador sin consultar el cierre', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        bookingRow({ playerId: OTHER_USER_ID }),
+      );
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+
+      expect(prisma.dayClose.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('oculta con 404 cuando Cerbos niega la cancelación', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(bookingRow());
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(false);
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+
+      expect(prisma.dayClose.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('responde 404 cuando la reserva no existe', async () => {
+      const { service, prisma, permissions } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(null);
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        404,
+        'BOOKING_NOT_FOUND',
+      );
+
+      expect(permissions.resolve).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createForTenant', () => {
+    function tenantDto(slot: Slot) {
+      return {
+        spaceId: SPACE_ID,
+        playerId: OTHER_USER_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+      };
+    }
+
+    function openTenantAgenda(slot: Slot) {
+      const built = buildService();
+      built.prisma.space.findFirst
+        .mockResolvedValueOnce({
+          id: SPACE_ID,
+          establishmentId: ESTABLISHMENT_ID,
+        })
+        .mockResolvedValueOnce(activeSpace());
+      built.prisma.user.findUnique.mockResolvedValue({
+        status: UserStatus.active,
+      });
+      built.prisma.scheduleException.findFirst.mockResolvedValue(null);
+      built.prisma.dayClose.findUnique.mockResolvedValue(null);
+      built.prisma.booking.findMany.mockResolvedValue([]);
+      built.slots.generate.mockReturnValue([slot]);
+      return built;
+    }
+
+    it('crea la reserva a nombre del jugador indicado y avisa al establecimiento', async () => {
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      const tx = installTx(
+        built.prisma,
+        bookingRow({
+          playerId: OTHER_USER_ID,
+          createdByUserId: USER_ID,
+          startsAt: new Date(slot.startsAt),
+          endsAt: new Date(slot.endsAt),
+        }),
+      );
+
+      const result = await built.service.createForTenant(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        tenantDto(slot),
+      );
+
+      expect(result.replay).toBe(false);
+      expect(result.booking.playerId).toBe(OTHER_USER_ID);
+      expect(result.booking.createdByUserId).toBe(USER_ID);
+      const values = insertValues(tx);
+      expect(values).toContain(OTHER_USER_ID);
+      expect(values).toContain(USER_ID);
+      expect(built.notifications.notifyCreated).toHaveBeenCalledWith(
+        BOOKING_ID,
+      );
+      expect(built.notices.createForBooking).toHaveBeenCalledWith(BOOKING_ID);
+      expect(built.prisma.space.findFirst).toHaveBeenNthCalledWith(1, {
+        where: { id: SPACE_ID, establishmentId: ESTABLISHMENT_ID },
+        select: { id: true, establishmentId: true },
+      });
+      // The slot resolver keeps the tenant scope of the path.
+      expect(built.prisma.space.findFirst).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { id: SPACE_ID, establishmentId: ESTABLISHMENT_ID },
+        }),
+      );
+      // Without an idempotency key there is no replay lookup.
+      expect(built.prisma.booking.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('no deja que el staff reserve en una cancha de otro tenant', async () => {
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      built.prisma.space.findFirst.mockReset();
+      built.prisma.space.findFirst.mockResolvedValue(null);
+
+      await expectAppError(
+        built.service.createForTenant(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          tenantDto(slot),
+        ),
+        404,
+        'SPACE_NOT_FOUND',
+      );
+
+      expect(built.prisma.user.findUnique).not.toHaveBeenCalled();
+      expect(built.slots.generate).not.toHaveBeenCalled();
+    });
+
+    it('repite el alta por staff con la misma clave e idempotencia', async () => {
+      const key = 'tenant-create-0001';
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      const hash = computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: OTHER_USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+      });
+      built.prisma.booking.findFirst.mockResolvedValue(
+        bookingRow({
+          idempotencyKey: key,
+          requestHash: hash,
+          playerId: OTHER_USER_ID,
+          createdByUserId: USER_ID,
+        }),
+      );
+      const tx = installTx(built.prisma, CREATED_ROW());
+
+      const result = await built.service.createForTenant(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        tenantDto(slot),
+        key,
+      );
+
+      expect(result.replay).toBe(true);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(built.notifications.notifyCreated).not.toHaveBeenCalled();
+      expect(built.notices.createForBooking).not.toHaveBeenCalled();
+    });
+
+    it('rechaza reutilizar la clave con otra solicitud', async () => {
+      const key = 'tenant-create-0002';
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      built.prisma.booking.findFirst.mockResolvedValue(
+        bookingRow({
+          idempotencyKey: key,
+          requestHash: 'hash-de-otra-solicitud',
+          playerId: OTHER_USER_ID,
+          createdByUserId: USER_ID,
+        }),
+      );
+
+      await expectAppError(
+        built.service.createForTenant(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          tenantDto(slot),
+          key,
+        ),
+        409,
+        'IDEMPOTENCY_KEY_REUSED',
+      );
+
+      expect(built.prisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+});
