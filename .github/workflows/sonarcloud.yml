@@ -1,0 +1,53 @@
+# Análisis estático con SonarQube Cloud (plan Free en repos públicos de GitHub).
+# Requiere: proyecto creado en https://sonarcloud.io y secreto SONAR_TOKEN en el repo.
+# Guía: docs/sonarcloud-setup.md
+
+name: SonarCloud
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sonarcloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+  # No ejecutar el job (ni fallar el workflow) hasta configurar el token.
+    if: ${{ github.repository == 'Global-sportt/api' && vars.SONAR_ENABLED == 'true' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund
+
+      - name: Generar cliente Prisma
+        run: npx prisma generate
+
+      - name: Pruebas unitarias y cobertura (lcov)
+        run: npm test -- --runInBand --coverage --coverageReporters=lcov,text
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
