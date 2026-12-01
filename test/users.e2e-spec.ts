@@ -599,7 +599,7 @@ describe('Admin: directorio y contraseñas (e2e)', () => {
     const weak = await resetUserPassword(
       admin.token,
       player.userId,
-      'corta',
+      'password1234',
     ).expect(422);
     expect(weak.body.code).toBe('WEAK_PASSWORD');
   });
