@@ -174,6 +174,40 @@ export class EstablishmentBookingsController {
     sendBookingResult(response, result);
   }
 
+  @Post(':bookingId/approve')
+  @Authorize('booking', 'confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Aprobar una reserva desde el aviso (tenant)',
+    description:
+      'Confirma una reserva pendiente con el grafo de estados existente. Exige booking:confirm; PATCH .../status sigue exigiendo booking:manage.',
+  })
+  @ApiOkResponse({ description: 'Reserva confirmada' })
+  approve(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
+  ) {
+    return this.bookings.approve(user.userId, establishmentId, bookingId);
+  }
+
+  @Post(':bookingId/deny')
+  @Authorize('booking', 'cancel')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Denegar una reserva desde el aviso (tenant)',
+    description:
+      'Cancela una reserva pendiente o confirmada con el grafo de estados existente. Exige booking:cancel; PATCH .../status sigue exigiendo booking:manage.',
+  })
+  @ApiOkResponse({ description: 'Reserva cancelada' })
+  deny(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
+  ) {
+    return this.bookings.deny(user.userId, establishmentId, bookingId);
+  }
+
   @Patch(':bookingId/status')
   @Authorize('booking', 'manage')
   @HttpCode(200)

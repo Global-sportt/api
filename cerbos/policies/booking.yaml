@@ -70,6 +70,23 @@ resourcePolicy:
                 request.principal.id == request.resource.attr.playerId
               )
             )
+    - actions: ["confirm"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "booking:confirm" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["booking:confirm"] == "platform" ||
+              (
+                request.principal.attr.permissions["booking:confirm"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
     - actions: ["manage"]
       effect: EFFECT_ALLOW
       roles: ["authenticated"]

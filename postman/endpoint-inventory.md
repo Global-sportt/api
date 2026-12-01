@@ -68,6 +68,8 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 | POST | `/me/bookings/:id/cancel` | Bearer; `booking:cancel` own | — | 200; 404; 409 `INVALID_STATE`/`CANCELLATION_WINDOW_CLOSED`/`BOOKING_EXPIRED` |
 | GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?` | 200; 403 T/P |
 | POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409 |
+| POST | `/establishments/:establishmentId/bookings/:bookingId/approve` | Bearer + Tenant; `booking:confirm` | — | 200; 403 T/P; 404; 409 `INVALID_STATE`/`BOOKING_EXPIRED` |
+| POST | `/establishments/:establishmentId/bookings/:bookingId/deny` | Bearer + Tenant; `booking:cancel` | — | 200; 403 T/P; 404; 409 `INVALID_STATE` |
 | PATCH | `/establishments/:establishmentId/bookings/:bookingId/status` | Bearer + Tenant; `booking:manage` | `status` | 200; 403 T/P; 404; 409 |
 
 Estados: `pending_payment`, `confirmed`, `checked_in`, `completed`, `cancelled`, `expired`, `no_show`.
