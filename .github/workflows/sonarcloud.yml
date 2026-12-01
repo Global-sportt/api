@@ -37,8 +37,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Instalar dependencias
-        run: npm install --no-audit --no-fund --ignore-scripts
+      - name: Instalar dependencias (lock efímero + npm ci)
+        run: |
+          npm install --package-lock-only --no-audit --no-fund --ignore-scripts
+          npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generar cliente Prisma
         run: npx prisma generate

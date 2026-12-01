@@ -18,6 +18,7 @@ import {
   E2E_TEST_PASSWORD,
   E2E_WEAK_PASSWORD_SAMPLE,
 } from './e2e-fixtures';
+import { loginWithPassword } from './e2e-request';
 
 jest.setTimeout(60_000);
 
@@ -591,13 +592,13 @@ describe('Admin: directorio y contraseñas (e2e)', () => {
       .send({ email: player.email, password: PASSWORD })
       .expect(401);
 
-    const loginAgain = await request(server())
-      .post('/api/v1/auth/login')
-      .set('Origin', ORIGIN)
-      .set('X-Forwarded-For', nextIp())
-      .send({ email: player.email, password: NEW_PASSWORD })
-      .expect(200);
-    expect(loginAgain.body.accessToken).toBeTruthy();
+    const accessToken = await loginWithPassword(
+      server(),
+      player.email,
+      NEW_PASSWORD,
+      nextIp,
+    );
+    expect(accessToken).toBeTruthy();
   });
 
   it('404 si el usuario no existe y 422 si la contraseña es débil', async () => {
