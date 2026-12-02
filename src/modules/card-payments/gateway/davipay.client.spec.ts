@@ -16,7 +16,7 @@ const CONFIG: DavipayConfig = {
 
 const INPUT = {
   reference: 'cp_1',
-  amountMinor: 10_682_700n,
+  amountMinor: 106_827n,
   currency: 'COP',
   description: 'Reserva BK1',
   responseUrl: 'https://web.test/reservas/1',
@@ -72,7 +72,7 @@ describe('DavipayClient', () => {
       sessionId: 'sess-1',
       checkoutScriptUrl: CONFIG.checkoutScriptUrl,
       testMode: true,
-      amountMinor: 10_682_700n,
+      amountMinor: 106_827n,
     });
     const login = fetchMock.mock.calls[0];
     expect(login[0]).toBe('https://gateway.test/login');

@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { DavipayConfig } from '@/config/app-config.service';
 import { AppError } from '@/common/errors/app-error';
+import { fromGatewayAmount } from '@/common/payments/card-totals';
 
 /**
  * DaviPay (ePayco) wire protocol, kept pure so both the HTTP client and the
@@ -78,12 +79,12 @@ export function verifyDavipaySignature(
   return timingSafeEqual(Buffer.from(expected), Buffer.from(received));
 }
 
-/** Parses an amount in major units (`106827.18`) into minor units. */
-function parseAmountMinor(raw: string | null): bigint | null {
+/** Parses the gateway's major-unit amount into the platform's money unit. */
+function parseAmountMinor(raw: string | null, currency: string | null): bigint | null {
   if (!raw) return null;
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return BigInt(Math.round(parsed * 100));
+  return fromGatewayAmount(parsed, currency ?? 'COP');
 }
 
 /**
@@ -129,7 +130,10 @@ export function parseDavipayConfirmation(
     providerTransactionId: transactionId,
     status,
     rawStatus,
-    amountMinor: parseAmountMinor(readString(payload, 'x_amount')),
+    amountMinor: parseAmountMinor(
+      readString(payload, 'x_amount'),
+      readString(payload, 'x_currency_code'),
+    ),
     currency: readString(payload, 'x_currency_code'),
     test: readString(payload, 'x_test_request') === 'true',
   };

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AppError } from '@/common/errors/app-error';
+import { toGatewayAmount } from '@/common/payments/card-totals';
 import type { DavipayConfig } from '@/config/app-config.service';
 import {
   parseDavipayConfirmation,
@@ -43,7 +44,7 @@ export class DavipayClient implements PaymentGateway {
     input: CreateCheckoutSessionInput,
   ): Promise<CheckoutSession> {
     const token = await this.getToken();
-    const amount = Number(input.amountMinor) / 100;
+    const amount = toGatewayAmount(input.amountMinor, input.currency);
 
     const response = await this.request('/payment/session/create', {
       method: 'POST',

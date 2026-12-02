@@ -401,8 +401,8 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     );
     await addStaff(owner1.token, e1.id, staff1.userId);
 
-    s100 = await createSpace(e1.id, `s100-${Date.now()}`, 'Cancha 100', 10_000_000n);
-    sCash = await createSpace(e1.id, `scash-${Date.now()}`, 'Cancha 25', 2_500_000n);
+    s100 = await createSpace(e1.id, `s100-${Date.now()}`, 'Cancha 100', 100_000n);
+    sCash = await createSpace(e1.id, `scash-${Date.now()}`, 'Cancha 25', 25_000n);
   });
 
   afterAll(async () => {
@@ -436,13 +436,13 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     expect(started.body).toMatchObject({
       status: 'pending',
       currency: 'COP',
-      bookingAmountMinor: '10000000',
-      platformFeeMinor: '265000',
-      totalMinor: '10682700',
+      bookingAmountMinor: '100000',
+      platformFeeMinor: '2650',
+      totalMinor: '106827',
       internationalCardsAllowed: true,
     });
     // 2,64 % del total + 690, con IVA del 19 %: 4.177,18.
-    expect(started.body.gatewayFeeEstimatedMinor).toBe('417718');
+    expect(started.body.gatewayFeeEstimatedMinor).toBe('4177');
     expect(started.body.checkout.sessionId).toBe(
       `mock-${started.body.reference as string}`,
     );
@@ -550,9 +550,9 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     expect(payment.status).toBe('paid');
     expect(payment.providerTransactionId).toBe(`tx-${reference}`);
     expect(payment.approvedAt).not.toBeNull();
-    expect(payment.totalMinor).toBe(10_682_700n);
-    expect(payment.platformFeeMinor).toBe(265_000n);
-    expect(payment.bookingAmountMinor).toBe(10_000_000n);
+    expect(payment.totalMinor).toBe(106_827n);
+    expect(payment.platformFeeMinor).toBe(2_650n);
+    expect(payment.bookingAmountMinor).toBe(100_000n);
   });
 
   it('una confirmación repetida no se procesa dos veces', async () => {
@@ -639,10 +639,10 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     expect(entries.length).toBeGreaterThan(0);
 
     for (const entry of entries) {
-      expect(entry.totalMinor).toBe('10682700');
-      expect(entry.platformFeeMinor).toBe('265000');
-      expect(entry.bookingAmountMinor).toBe('10000000');
-      expect(entry.gatewayFeeEstimatedMinor).toBe('417718');
+      expect(entry.totalMinor).toBe('106827');
+      expect(entry.platformFeeMinor).toBe('2650');
+      expect(entry.bookingAmountMinor).toBe('100000');
+      expect(entry.gatewayFeeEstimatedMinor).toBe('4177');
 
       const keys = Object.keys(entry).join(',');
       expect(keys).not.toMatch(/pan|card|cvc|cvv|expiry|expiration|security/i);
@@ -655,7 +655,7 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
       owner1.token,
     ).expect(200);
     expect((unmatched.body.entries as CardPaymentEntry[]).length).toBe(2);
-    expect(unmatched.body.totals.unmatchedMinor).toBe('20000000');
+    expect(unmatched.body.totals.unmatchedMinor).toBe('200000');
 
     // Nada de lo almacenado puede parecerse a un número de tarjeta: la tabla ni
     // siquiera tiene columnas para eso.
@@ -748,7 +748,7 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
       bookingId,
       `/api/v1/establishments/${e1.id}/bookings`,
     ).expect(201);
-    expect(started.body.totalMinor).toBe('10682700');
+    expect(started.body.totalMinor).toBe('106827');
 
     const foreign = await bearer(
       request(server())

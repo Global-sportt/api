@@ -11,7 +11,6 @@ import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   computeCardTotals,
-  roundingStepForCurrency,
   type CardTotals,
 } from '@/common/payments/card-totals';
 import { AppConfigService } from '@/config/app-config.service';
@@ -762,9 +761,7 @@ export class CardPaymentsService {
   }
 
   private totalsFor(booking: LoadedBooking): CardTotals {
-    return computeCardTotals(booking.totalMinor, this.config.cardFeeRates, {
-      roundingStepMinor: roundingStepForCurrency(booking.currency),
-    });
+    return computeCardTotals(booking.totalMinor, this.config.cardFeeRates);
   }
 
   private async loadBooking(bookingId: string): Promise<LoadedBooking> {

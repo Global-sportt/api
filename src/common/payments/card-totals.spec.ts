@@ -1,59 +1,58 @@
 import {
   computeCardTotals,
-  roundingStepForCurrency,
+  currencyExponent,
+  fromGatewayAmount,
+  toGatewayAmount,
   type CardFeeRates,
 } from './card-totals';
 
 const CONTRACT_RATES: CardFeeRates = {
   platformFeeRate: 0.0265,
   gatewayFeeRate: 0.0264,
-  gatewayFixedFeeMinor: 69_000n, // 690 COP
+  gatewayFixedFeeMinor: 690n, // 690 COP
   ivaRate: 0.19,
 };
 
-/** COP is charged in whole pesos. */
-const COP_STEP = { roundingStepMinor: 100n };
-
 describe('computeCardTotals', () => {
   it('resuelve el ejemplo del contrato: 100.000 -> total 106.827', () => {
-    const totals = computeCardTotals(10_000_000n, CONTRACT_RATES, COP_STEP);
+    const totals = computeCardTotals(100_000n, CONTRACT_RATES);
 
-    expect(totals.totalMinor).toBe(10_682_700n);
-    expect(totals.platformFeeMinor).toBe(265_000n);
-    expect(totals.bookingAmountMinor).toBe(10_000_000n);
+    expect(totals.totalMinor).toBe(106_827n);
+    expect(totals.platformFeeMinor).toBe(2_650n);
+    expect(totals.bookingAmountMinor).toBe(100_000n);
   });
 
   it('deja a la pasarela solo la diferencia entre total, reserva y plataforma', () => {
-    const totals = computeCardTotals(10_000_000n, CONTRACT_RATES, COP_STEP);
+    const totals = computeCardTotals(100_000n, CONTRACT_RATES);
 
     const gatewayKeeps =
       totals.totalMinor - totals.bookingAmountMinor - totals.platformFeeMinor;
 
-    expect(gatewayKeeps).toBe(417_700n);
+    expect(gatewayKeeps).toBe(4_177n);
     // 2,64 % de 106.827 + 690, con IVA del 19 % sobre esa comisión.
-    expect(totals.gatewayFeeEstimatedMinor).toBe(417_718n);
-    // La estimación y el residuo real difieren solo por el redondeo al peso.
-    expect(
-      totals.gatewayFeeEstimatedMinor - gatewayKeeps,
-    ).toBeLessThanOrEqual(100n);
+    expect(totals.gatewayFeeEstimatedMinor).toBe(4_177n);
   });
 
   it('el local recibe el valor de la reserva y la plataforma su fee completo', () => {
-    const totals = computeCardTotals(10_000_000n, CONTRACT_RATES, COP_STEP);
+    const totals = computeCardTotals(100_000n, CONTRACT_RATES);
 
     // Nada de esto se descuenta de la sede ni del 2,65 %: sale del total.
     expect(totals.totalMinor).toBeGreaterThan(
       totals.bookingAmountMinor + totals.platformFeeMinor,
     );
-    expect(totals.platformFeeMinor).toBe(265_000n);
+    expect(totals.platformFeeMinor).toBe(2_650n);
   });
 
-  it('sin paso de redondeo conserva los centavos', () => {
-    const exact = computeCardTotals(10_000_000n, CONTRACT_RATES);
-    const rounded = computeCardTotals(10_000_000n, CONTRACT_RATES, COP_STEP);
+  it('trabaja en la unidad de cada moneda: pesos enteros y centavos', () => {
+    const cop = computeCardTotals(50_000n, CONTRACT_RATES);
+    const usd = computeCardTotals(10_000n, CONTRACT_RATES);
 
-    expect(exact.totalMinor).toBe(10_682_718n);
-    expect(rounded.totalMinor).toBe(10_682_700n);
+    // COP no tiene centavos en circulación: el total es un peso entero.
+    expect(cop.totalMinor).toBe(53_837n);
+    expect(cop.platformFeeMinor).toBe(1_325n);
+    // USD conserva los centavos: 100,00 -> 114,46.
+    expect(usd.totalMinor).toBe(11_446n);
+    expect(usd.platformFeeMinor).toBe(265n);
   });
 
   it('toma las tarifas de la configuración, no de constantes', () => {
@@ -70,12 +69,11 @@ describe('computeCardTotals', () => {
   });
 
   it('respeta un IVA distinto sobre la comisión', () => {
-    const withoutIva = computeCardTotals(
-      10_000_000n,
-      { ...CONTRACT_RATES, ivaRate: 0 },
-      COP_STEP,
-    );
-    const withIva = computeCardTotals(10_000_000n, CONTRACT_RATES, COP_STEP);
+    const withoutIva = computeCardTotals(100_000n, {
+      ...CONTRACT_RATES,
+      ivaRate: 0,
+    });
+    const withIva = computeCardTotals(100_000n, CONTRACT_RATES);
 
     expect(withIva.totalMinor).toBeGreaterThan(withoutIva.totalMinor);
     expect(withIva.gatewayFeeEstimatedMinor).toBeGreaterThan(
@@ -94,10 +92,21 @@ describe('computeCardTotals', () => {
   });
 });
 
-describe('roundingStepForCurrency', () => {
-  it('redondea COP al peso y deja el resto con centavos', () => {
-    expect(roundingStepForCurrency('COP')).toBe(100n);
-    expect(roundingStepForCurrency('cop')).toBe(100n);
-    expect(roundingStepForCurrency('USD')).toBe(1n);
+describe('conversión entre la moneda de la plataforma y la pasarela', () => {
+  it('COP no tiene decimales y el resto usa centavos', () => {
+    expect(currencyExponent('COP')).toBe(0);
+    expect(currencyExponent('cop')).toBe(0);
+    expect(currencyExponent('USD')).toBe(2);
+  });
+
+  it('envía el monto en unidades mayores', () => {
+    expect(toGatewayAmount(106_827n, 'COP')).toBe(106_827);
+    expect(toGatewayAmount(10_000n, 'USD')).toBe(100);
+  });
+
+  it('interpreta el monto confirmado en la unidad de la plataforma', () => {
+    expect(fromGatewayAmount(106_827, 'COP')).toBe(106_827n);
+    expect(fromGatewayAmount(106_827.18, 'COP')).toBe(106_827n);
+    expect(fromGatewayAmount(100.5, 'USD')).toBe(10_050n);
   });
 });
