@@ -117,8 +117,32 @@ async function seedAdmin(input: {
   console.log(`Admin listo: ${user.email} (${user.id})`);
 }
 
+/**
+ * Catálogo global de deportes. `code` es el identificador estable que usa la
+ * tabla de posiciones (`futbol` → puntos/GF/GC/tarjetas; `padel`/`tenis` →
+ * partidos/sets/games). El seed es idempotente por `code`.
+ */
+async function seedSports(): Promise<void> {
+  const sports = [
+    { code: 'futbol', name: 'Fútbol' },
+    { code: 'padel', name: 'Pádel' },
+    { code: 'tenis', name: 'Tenis' },
+  ];
+
+  for (const sport of sports) {
+    await prisma.sport.upsert({
+      where: { code: sport.code },
+      create: sport,
+      update: { name: sport.name },
+    });
+  }
+
+  console.log(`Deportes listos: ${sports.map((sport) => sport.code).join(', ')}.`);
+}
+
 async function main(): Promise<void> {
   const groups = await seedAuthorization();
+  await seedSports();
   await seedAdmin(groups);
 }
 

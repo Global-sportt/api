@@ -50,6 +50,10 @@ const CONTRACT_CODES = [
   'user:read',
   'user:reset-password',
   'user:block',
+  'eventos:read',
+  'eventos:register',
+  'eventos:create',
+  'eventos:manage',
 ] as const satisfies readonly PermissionCode[];
 
 const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
@@ -113,6 +117,24 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
   'user:read': [PermissionScope.platform],
   'user:reset-password': [PermissionScope.platform],
   'user:block': [PermissionScope.establishment, PermissionScope.platform],
+  'eventos:read': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:register': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:create': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:manage': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
 };
 
 const CATALOG_BY_CODE = new Map<string, PermissionDefinition>(
@@ -132,25 +154,25 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLAYER_GROUP_SLUG,
     codes: PLAYER_GRANT_CODES,
     seedScope: PermissionScope.own,
-    expectedGrants: 3,
+    expectedGrants: 5,
   },
   {
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 27,
+    expectedGrants: 31,
   },
   {
     slug: OWNER_GROUP_SLUG,
     codes: OWNER_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 22,
+    expectedGrants: 25,
   },
   {
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 12,
+    expectedGrants: 14,
   },
 ];
 
@@ -164,13 +186,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 27 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(27);
-    expect(PERMISSION_CODES).toHaveLength(27);
+  it('contiene exactamente 31 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(31);
+    expect(PERMISSION_CODES).toHaveLength(31);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      27,
+      31,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(27);
+    expect(new Set(PERMISSION_CODES).size).toBe(31);
   });
 
   it('coincide con los códigos del contrato congelado', () => {

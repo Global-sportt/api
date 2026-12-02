@@ -1,0 +1,84 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "eventos"
+  rules:
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "eventos:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["eventos:read"] == "platform" ||
+              (
+                request.principal.attr.permissions["eventos:read"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              ) ||
+              (
+                request.principal.attr.permissions["eventos:read"] == "own" &&
+                has(request.resource.attr.userId) &&
+                request.principal.id == request.resource.attr.userId
+              )
+            )
+    - actions: ["register"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "eventos:register" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["eventos:register"] == "platform" ||
+              (
+                request.principal.attr.permissions["eventos:register"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              ) ||
+              (
+                request.principal.attr.permissions["eventos:register"] == "own" &&
+                has(request.resource.attr.userId) &&
+                request.principal.id == request.resource.attr.userId
+              )
+            )
+    - actions: ["create"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "eventos:create" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["eventos:create"] == "platform" ||
+              (
+                request.principal.attr.permissions["eventos:create"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    - actions: ["manage"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "eventos:manage" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["eventos:manage"] == "platform" ||
+              (
+                request.principal.attr.permissions["eventos:manage"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )

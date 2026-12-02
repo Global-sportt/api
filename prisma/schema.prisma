@@ -145,6 +145,11 @@ model User {
   dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
   bookingNoticeDeliveries BookingNoticeDelivery[]
   settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
+  teamsLed                Team[]                  @relation("TeamLeader")
+  teamMemberships         TeamMember[]
+  teamJoinRequests        TeamJoinRequest[]
+  eventRegistrations      Registration[]
+  matchResultsRegistered  MatchResult[]           @relation("MatchResultRegisteredBy")
 
   @@index([status])
   @@map("users")
@@ -357,6 +362,7 @@ model Establishment {
   dayCloses      DayClose[]
   cardPayments   BookingPayment[]
   settlements    Settlement[]
+  competitions   Competition[]
 
   @@map("establishments")
 }
@@ -521,7 +527,7 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
-  notice BookingNotice?
+  notice       BookingNotice?
   cardPayments BookingPayment[]
 
   @@unique([createdByUserId, idempotencyKey])
@@ -601,8 +607,8 @@ model Settlement {
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  createdBy     User              @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  establishment Establishment    @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User             @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
   payments      BookingPayment[]
 
   @@index([establishmentId, status])
@@ -716,4 +722,297 @@ model BookingNoticeDelivery {
   @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
   @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
   @@map("booking_notice_deliveries")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Eventos deportivos
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Catálogo global de deportes. `code` es el identificador estable que usa la
+/// lógica de tablas de posiciones (`futbol`, `padel`, `tenis`).
+enum CompetitionModality {
+  teams
+  individual
+}
+
+/// Ciclo de vida de una competencia. `draft` no acepta inscripciones todavía;
+/// `published` es la etapa de inscripción; `in_progress` es juego; `finished`
+/// cierra la tabla y `cancelled` la anula sin borrar el historial.
+enum CompetitionStatus {
+  draft
+  published
+  in_progress
+  finished
+  cancelled
+}
+
+/// Un equipo público acepta integrantes sin aprobación; uno privado exige una
+/// solicitud que el líder resuelve.
+enum TeamVisibility {
+  public
+  private
+}
+
+enum TeamMemberRole {
+  leader
+  member
+}
+
+enum JoinRequestStatus {
+  pending
+  approved
+  rejected
+}
+
+/// Estado de una inscripción. Con costo mayor que cero nace en
+/// `pending_payment` y solo pasa a `confirmed` cuando el pago se registra; una
+/// competencia gratuita nace `confirmed`. `rejected` y `cancelled` conservan la
+/// fila para auditoría.
+enum RegistrationStatus {
+  pending_payment
+  confirmed
+  rejected
+  cancelled
+}
+
+enum MatchStatus {
+  scheduled
+  played
+  cancelled
+}
+
+enum RegistrationPaymentStatus {
+  pending
+  paid
+  declined
+  failed
+}
+
+model Sport {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competitions Competition[]
+
+  @@map("sports")
+}
+
+model Competition {
+  id                   String              @id @default(uuid()) @db.Uuid
+  establishmentId      String              @map("establishment_id") @db.Uuid
+  sportId              String              @map("sport_id") @db.Uuid
+  name                 String
+  modality             CompetitionModality
+  status               CompetitionStatus   @default(draft)
+  /// Costo de inscripción en la unidad mínima cobrable de `currency`. COP se
+  /// guarda en pesos enteros, igual que `bookings.total_minor`.
+  registrationFeeMinor BigInt              @default(0) @map("registration_fee_minor")
+  currency             String              @default("COP")
+  /// Criterios de desempate en el orden en que deben aplicarse.
+  tiebreakCriteria     String[]            @default([]) @map("tiebreak_criteria")
+  matchDurationMinutes Int?                @map("match_duration_minutes")
+  /// Fases declaradas del torneo (`grupos`, `semifinal`, `final`, …).
+  phases               String[]            @default([])
+  prize                String?
+  rules                String?
+  registrationClosesAt DateTime?           @map("registration_closes_at") @db.Timestamptz(6)
+  startsAt             DateTime?           @map("starts_at") @db.Timestamptz(6)
+  endsAt               DateTime?           @map("ends_at") @db.Timestamptz(6)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment      @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  sport         Sport              @relation(fields: [sportId], references: [id])
+  groups        CompetitionGroup[]
+  teams         Team[]
+  registrations Registration[]
+  matches       Match[]
+
+  @@unique([establishmentId, name])
+  @@index([establishmentId, status])
+  @@index([sportId])
+  @@map("competitions")
+}
+
+/// Grupo de una fase. El deporte se hereda de la competencia; `phase` permite
+/// separar grupos de la fase regular de los de una liguilla final.
+model CompetitionGroup {
+  id            String   @id @default(uuid()) @db.Uuid
+  competitionId String   @map("competition_id") @db.Uuid
+  name          String
+  phase         String   @default("grupos")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition   Competition    @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  teams         Team[]
+  registrations Registration[]
+  matches       Match[]
+
+  @@unique([competitionId, phase, name])
+  @@index([competitionId])
+  @@map("competition_groups")
+}
+
+model Team {
+  id            String         @id @default(uuid()) @db.Uuid
+  competitionId String         @map("competition_id") @db.Uuid
+  name          String
+  leaderId      String         @map("leader_id") @db.Uuid
+  visibility    TeamVisibility @default(public)
+  groupId       String?        @map("group_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition   Competition       @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  leader        User              @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Cascade)
+  group         CompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  members       TeamMember[]
+  joinRequests  TeamJoinRequest[]
+  registrations Registration[]
+
+  @@unique([competitionId, name])
+  @@index([competitionId])
+  @@index([leaderId])
+  @@index([groupId])
+  @@map("teams")
+}
+
+model TeamMember {
+  teamId   String         @map("team_id") @db.Uuid
+  userId   String         @map("user_id") @db.Uuid
+  role     TeamMemberRole @default(member)
+  joinedAt DateTime       @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model TeamJoinRequest {
+  id               String            @id @default(uuid()) @db.Uuid
+  teamId           String            @map("team_id") @db.Uuid
+  userId           String            @map("user_id") @db.Uuid
+  status           JoinRequestStatus @default(pending)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt       DateTime?         @map("resolved_at") @db.Timestamptz(6)
+  resolvedByUserId String?           @map("resolved_by_user_id") @db.Uuid
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([userId, status])
+  @@map("team_join_requests")
+}
+
+/// Inscripción de un equipo o de un jugador individual. Un equipo se inscribe
+/// una vez; en deportes individuales (pádel/tenis) cada jugador tiene la suya.
+/// El pago es obligatorio: si `registrationFeeMinor` > 0 la fila nace en
+/// `pending_payment` y no puede pasar a `confirmed` sin `paidAt`.
+model Registration {
+  id            String             @id @default(uuid()) @db.Uuid
+  competitionId String             @map("competition_id") @db.Uuid
+  teamId        String?            @map("team_id") @db.Uuid
+  userId        String?            @map("user_id") @db.Uuid
+  status        RegistrationStatus @default(pending_payment)
+  paymentMethod PaymentMethod?     @map("payment_method")
+  amountMinor   BigInt             @default(0) @map("amount_minor")
+  currency      String             @default("COP")
+  paidAt        DateTime?          @map("paid_at") @db.Timestamptz(6)
+  groupId       String?            @map("group_id") @db.Uuid
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition Competition           @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  team        Team?                 @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user        User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group       CompetitionGroup?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  payments    RegistrationPayment[]
+  homeMatches Match[]               @relation("HomeRegistration")
+  awayMatches Match[]               @relation("AwayRegistration")
+
+  @@unique([competitionId, teamId])
+  @@unique([competitionId, userId])
+  @@index([competitionId, status])
+  @@index([teamId])
+  @@index([userId])
+  @@index([groupId])
+  @@map("registrations")
+}
+
+model Match {
+  id                 String      @id @default(uuid()) @db.Uuid
+  competitionId      String      @map("competition_id") @db.Uuid
+  groupId            String?     @map("group_id") @db.Uuid
+  homeRegistrationId String      @map("home_registration_id") @db.Uuid
+  awayRegistrationId String      @map("away_registration_id") @db.Uuid
+  status             MatchStatus @default(scheduled)
+  scheduledAt        DateTime?   @map("scheduled_at") @db.Timestamptz(6)
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition      Competition       @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  group            CompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  homeRegistration Registration      @relation("HomeRegistration", fields: [homeRegistrationId], references: [id], onDelete: Restrict)
+  awayRegistration Registration      @relation("AwayRegistration", fields: [awayRegistrationId], references: [id], onDelete: Restrict)
+  result           MatchResult?
+
+  @@index([competitionId, scheduledAt])
+  @@index([groupId])
+  @@map("matches")
+}
+
+/// Marcador de un partido. Fútbol usa `homeScore`/`awayScore` (goles) y las
+/// tarjetas; pádel/tenis usan `sets` y `games` para la tabla. Un partido tiene
+/// a lo sumo un resultado y volver a registrarlo lo actualiza.
+model MatchResult {
+  id                 String   @id @default(uuid()) @db.Uuid
+  matchId            String   @unique @map("match_id") @db.Uuid
+  homeScore          Int      @map("home_score")
+  awayScore          Int      @map("away_score")
+  homeSets           Int?     @map("home_sets")
+  awaySets           Int?     @map("away_sets")
+  homeGames          Int?     @map("home_games")
+  awayGames          Int?     @map("away_games")
+  homeYellowCards    Int      @default(0) @map("home_yellow_cards")
+  homeRedCards       Int      @default(0) @map("home_red_cards")
+  awayYellowCards    Int      @default(0) @map("away_yellow_cards")
+  awayRedCards       Int      @default(0) @map("away_red_cards")
+  registeredByUserId String   @map("registered_by_user_id") @db.Uuid
+  registeredAt       DateTime @default(now()) @map("registered_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  match        Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  registeredBy User  @relation("MatchResultRegisteredBy", fields: [registeredByUserId], references: [id], onDelete: Cascade)
+
+  @@map("match_results")
+}
+
+/// Intento de pago con tarjeta de una inscripción. Replica el contrato de
+/// `booking_payments` sin tocar el módulo de card-payments: la referencia es la
+/// factura idempotente y los ids del proveedor llegan con la confirmación.
+model RegistrationPayment {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  registrationId        String                    @map("registration_id") @db.Uuid
+  reference             String                    @unique
+  providerSessionId     String?                   @map("provider_session_id")
+  providerRef           String?                   @unique @map("provider_ref")
+  providerTransactionId String?                   @unique @map("provider_transaction_id")
+  status                RegistrationPaymentStatus @default(pending)
+  amountMinor           BigInt                    @map("amount_minor")
+  currency              String
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+
+  @@index([registrationId])
+  @@map("registration_payments")
 }

@@ -316,6 +316,17 @@ function buildResource(
     attrs.playerId = userId;
   }
 
+  // Eventos self-service (`/me/eventos/...`, `/eventos/...`) carry no tenant.
+  // The `own` scope of `eventos:*` resolves against the actor's user id, and
+  // the service still checks the object's ownership/visibility.
+  if (
+    resourceKind === 'eventos' &&
+    establishmentId === undefined &&
+    !Object.prototype.hasOwnProperty.call(explicit ?? {}, 'userId')
+  ) {
+    attrs.userId = userId;
+  }
+
   if (explicit) {
     // Explicit attributes win over path/tenant defaults and the self-booking
     // playerId fallback above.

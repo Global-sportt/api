@@ -238,6 +238,59 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  {
+    /**
+     * Lectura de eventos deportivos. `own` cubre las rutas del jugador
+     * (`/me/eventos/...` y el alta de su equipo); `establishment` cubre la
+     * administración de la sede y `platform` la supervisión.
+     */
+    code: 'eventos:read',
+    resource: 'eventos',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Inscripción self-service: crear equipo, unirse a uno público, solicitar
+     * ingreso a uno privado e inscribirse en una competencia individual. El
+     * alcance `own` se valida contra el `userId` del actor y el servicio
+     * comprueba además la visibilidad del equipo.
+     */
+    code: 'eventos:register',
+    resource: 'eventos',
+    action: 'register',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /** Crear y configurar competencias de la sede. */
+    code: 'eventos:create',
+    resource: 'eventos',
+    action: 'create',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Operar el torneo: grupos, asignaciones, partidos, resultados, estados de
+     * inscripción y registro manual de pagos. Es sensible porque altera la
+     * competencia y el dinero.
+     */
+    code: 'eventos:manage',
+    resource: 'eventos',
+    action: 'manage',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];
@@ -266,6 +319,8 @@ export const PLAYER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'eventos:read',
+  'eventos:register',
 ];
 
 export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES];
@@ -293,6 +348,9 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'payment:read',
   'day:close',
   'user:block',
+  'eventos:read',
+  'eventos:create',
+  'eventos:manage',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -308,4 +366,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'eventos:read',
+  'eventos:manage',
 ];
