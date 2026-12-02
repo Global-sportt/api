@@ -144,6 +144,38 @@ Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountM
 
 Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
+## Eventos deportivos
+
+| Método | Ruta | Auth | Cuerpo / query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/eventos/deportes` | Bearer + Tenant; `eventos:read` | — | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:create` | `name`, `sportId`, `modality` + configuración | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:read` | `status?`, `sportCode?` | 200; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:read` | — | 200 con conteos; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:manage` | campos de configuración | 200; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:read` | `phase?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:manage` | `name`, `phase?` | 201; 400; 403 T/P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones` | Bearer + Tenant; `eventos:manage` | `teamIds?` / `registrationIds?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones` | Bearer + Tenant; `eventos:read` | `status?`, `limit?` | 200; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado` | Bearer + Tenant; `eventos:manage` | `status` | 200; 403 T/P; 404; 409 `PAYMENT_REQUIRED`/`REGISTRATION_CLOSED` |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/pago` | Bearer + Tenant; `eventos:manage` | `method` (`cash`/`transfer`) | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:read` | `groupId?`, `status?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:manage` | `homeRegistrationId`, `awayRegistrationId`, `groupId?`, `scheduledAt?` | 201; 400; 403 T/P; 404; 409 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado` | Bearer + Tenant; `eventos:manage` | `homeScore`, `awayScore`, `homeGames?`, `awayGames?`, tarjetas | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/tabla` | Bearer + Tenant; `eventos:read` | `groupId?` o `phase?` | 200; 400; 403 T/P; 404 |
+| GET | `/eventos/competencias` | Bearer; `eventos:read` own | `establishmentId`, `sportCode?` | 200; 400; 403 |
+| GET | `/eventos/competencias/:competitionId` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+| POST | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:register` own | `name`, `visibility?` | 201; 400; 403; 404; 409 |
+| POST | `/eventos/competencias/:competitionId/inscripciones` | Bearer; `eventos:register` own | — (jugador del token) | 201; 403; 404; 409 |
+| POST | `/eventos/equipos/:teamId/ingreso` | Bearer; `eventos:register` own | — | 201 `joined`/`requested`; 403; 404; 409 |
+| GET | `/eventos/equipos/:teamId/solicitudes` | Bearer; `eventos:register` own | `status?` | 200; 403; 404 |
+| PATCH | `/eventos/equipos/:teamId/solicitudes/:requestId` | Bearer; `eventos:register` own | `status` (`approved`/`rejected`) | 200; 400; 403; 404; 409 |
+| POST | `/eventos/inscripciones/:registrationId/pago-davipay` | Bearer; `eventos:register` own | — | 201 con `checkout`; 403; 404; 409; 503 |
+| GET | `/me/eventos/inscripciones` | Bearer; `eventos:read` own | `status?`, `limit?` | 200; 403 |
+
+Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. La tabla se calcula en vivo: fútbol por puntos/GF/GC/tarjetas y pádel/tenis por ganados/sets/games. El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments; la confirmación por webhook de una inscripción queda pendiente (ADR-007).
+
 ## Health
 
 | Método | Ruta | Auth | Respuesta |
