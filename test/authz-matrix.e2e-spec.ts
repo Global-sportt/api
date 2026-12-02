@@ -59,6 +59,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:manage': null,
 };
 
 const PLATFORM_ADMIN_MATRIX: Record<string, ExpectedScope> = Object.fromEntries(
@@ -93,6 +94,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': 'establishment',
+  'plan:manage': null,
 };
 
 const STAFF_MATRIX: Record<string, ExpectedScope> = {
@@ -123,6 +125,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:manage': null,
 };
 
 const MATRICES: Record<GroupName, Record<string, ExpectedScope>> = {
@@ -205,7 +208,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (112 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -376,15 +379,15 @@ describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 108 IDs M-* únicos (27 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(108);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(108);
+  it('genera exactamente 112 IDs M-* únicos (28 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(112);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(112);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(44); // 44 celdas DENY del contrato
+    ).toHaveLength(47); // 47 celdas DENY del contrato
   });
 
   it.each(CELLS)(
