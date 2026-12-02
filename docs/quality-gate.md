@@ -328,6 +328,12 @@ el histórico.
   documento (ver «Línea base de `modules/bookings`»); ningún archivo puede bajar de su
   nivel, y esa comprobación se hace en revisión hasta que exista el ratchet en
   CI.
+- **Mutantes estáticos:** el config que genera el script lleva `ignoreStatic`.
+  Son mutaciones de ámbito de módulo (constantes, regex, decoradores) que no se
+  pueden atribuir a un test: cada una re-ejecuta la suite entera, y en un PR
+  grande estiman ~90 % del tiempo (en el PR #56, 204 de 1.619 mutantes, 92 %).
+  El informe dice cuántos se ignoraron; la línea base del módulo sí los mide.
+  Sin `ignoreStatic` ese PR no terminaba dentro del `timeout-minutes: 30`.
 
 ```bash
 # local, sobre el diff de la rama actual contra develop
