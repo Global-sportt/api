@@ -80,11 +80,13 @@ export const envSchema = z
     // and the international surcharge the gateway publishes.
     PLATFORM_FEE_RATE: z.coerce.number().min(0).max(1).default(0.0265),
     DAVIPAY_FEE_RATE: z.coerce.number().min(0).max(1).default(0.0264),
+    // Fixed gateway fee in the smallest unit of the account currency: 690 COP
+    // is 690, not 69,000, because COP has no decimals in circulation.
     DAVIPAY_FIXED_FEE_MINOR: z.coerce
       .number()
       .int()
       .min(0)
-      .default(69000),
+      .default(690),
     DAVIPAY_IVA_RATE: z.coerce.number().min(0).max(1).default(0.19),
     // International cards add this on top. It is not part of the total because
     // the amount is fixed when the session is created, before the customer

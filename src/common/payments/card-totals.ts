@@ -9,9 +9,10 @@
  *     total = (booking × (1 + platformRate) + fixed × (1 + iva))
  *             / (1 - gatewayRate × (1 + iva))
  *
- * Rates come from configuration; nothing here is hardcoded. All amounts are
- * minor units (cents) and the result is rounded half-up, the convention the
- * ledger already uses for money.
+ * Rates come from configuration; nothing here is hardcoded. Amounts are in the
+ * platform's smallest chargeable unit (whole pesos for COP, cents otherwise)
+ * and the result is rounded half-up, the convention the ledger already uses for
+ * money.
  */
 
 export interface CardFeeRates {
@@ -38,9 +39,9 @@ export interface CardTotals {
 
 export interface CardTotalsOptions {
   /**
-   * Rounds the solved total to a multiple of this step. COP is charged in whole
-   * pesos, so the platform passes 100 minor units; other currencies keep the
-   * exact amount.
+   * Kept for callers that need to round the total to a coarser step. The
+   * default is the currency's smallest unit: the platform already stores COP
+   * in whole pesos, so no extra rounding is applied.
    */
   roundingStepMinor?: bigint;
 }
@@ -61,12 +62,21 @@ function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
 }
 
 /**
- * Currencies charged without decimals round the total to the whole unit, which
- * is what the customer actually pays. COP is the only zero-decimal currency in
- * the platform today; anything else keeps the exact amount.
+ * Gateway amounts travel in major units (`106827.18`), while the platform
+ * stores the smallest chargeable unit of each currency: whole pesos for COP
+ * (no decimals in circulation) and cents for the rest. These helpers are the
+ * only place that conversion lives.
  */
-export function roundingStepForCurrency(currency: string): bigint {
-  return currency.toUpperCase() === 'COP' ? 100n : 1n;
+export function currencyExponent(currency: string): number {
+  return currency.toUpperCase() === 'COP' ? 0 : 2;
+}
+
+export function toGatewayAmount(amountMinor: bigint, currency: string): number {
+  return Number(amountMinor) / 10 ** currencyExponent(currency);
+}
+
+export function fromGatewayAmount(amount: number, currency: string): bigint {
+  return BigInt(Math.round(amount * 10 ** currencyExponent(currency)));
 }
 
 /**

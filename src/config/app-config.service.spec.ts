@@ -58,7 +58,7 @@ describe('AppConfigService — pagos con tarjeta', () => {
     expect(config.cardFeeRates).toEqual({
       platformFeeRate: 0.0265,
       gatewayFeeRate: 0.0264,
-      gatewayFixedFeeMinor: 69_000n,
+      gatewayFixedFeeMinor: 690n,
       ivaRate: 0.19,
     });
     expect(config.cardPaymentsEnabled).toBe(false);

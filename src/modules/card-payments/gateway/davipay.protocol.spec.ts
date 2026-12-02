@@ -102,7 +102,7 @@ describe('parseDavipayConfirmation', () => {
       providerTransactionId: 'tx-1',
       status: 'approved',
       rawStatus: 'Aceptada',
-      amountMinor: 10_682_718n,
+      amountMinor: 106_827n,
       currency: 'COP',
       test: true,
     });

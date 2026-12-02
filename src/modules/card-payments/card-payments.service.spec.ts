@@ -95,7 +95,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
     cardFeeRates: {
       platformFeeRate: 0.0265,
       gatewayFeeRate: 0.0264,
-      gatewayFixedFeeMinor: 69_000n,
+      gatewayFixedFeeMinor: 690n,
       ivaRate: 0.19,
     },
     davipayConfig: {
@@ -133,7 +133,7 @@ function booking(overrides: Record<string, unknown> = {}) {
     playerId: PLAYER_ID,
     status: BookingStatus.pending_payment,
     paymentMethod: PaymentMethod.card,
-    totalMinor: 10_000_000n,
+    totalMinor: 100_000n,
     currency: 'COP',
     expiresAt: new Date(NOW.getTime() + 10 * 60_000),
     ...overrides,
@@ -146,7 +146,7 @@ function paymentRow(overrides: Record<string, unknown> = {}) {
     booking_id: BOOKING_ID,
     status: CardPaymentStatus.pending,
     provider_transaction_id: null,
-    total_minor: 10_682_700n,
+    total_minor: 106_827n,
     currency: 'COP',
     ...overrides,
   };
@@ -159,7 +159,7 @@ function confirmation(overrides: Record<string, unknown> = {}) {
     providerTransactionId: 'tx-1',
     status: 'approved',
     rawStatus: 'Aceptada',
-    amountMinor: 10_682_700n,
+    amountMinor: 106_827n,
     currency: 'COP',
     test: false,
     ...overrides,
@@ -276,10 +276,10 @@ describe('CardPaymentsService — inicio del pago', () => {
     expect(started).toMatchObject({
       paymentId: PAYMENT_ID,
       reference: 'cp_existing',
-      bookingAmountMinor: '10000000',
-      platformFeeMinor: '265000',
-      gatewayFeeEstimatedMinor: '417718',
-      totalMinor: '10682700',
+      bookingAmountMinor: '100000',
+      platformFeeMinor: '2650',
+      gatewayFeeEstimatedMinor: '4177',
+      totalMinor: '106827',
       internationalCardsAllowed: false,
       checkout: { sessionId: 'session-1', testMode: true },
     });
@@ -298,7 +298,7 @@ describe('CardPaymentsService — inicio del pago', () => {
 
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        amountMinor: 10_682_700n,
+        amountMinor: 106_827n,
         currency: 'COP',
         confirmationUrl: 'http://localhost:3000/api/v1/webhooks/davipay',
         responseUrl: `http://localhost:5173/reservas/${BOOKING_ID}`,
@@ -309,15 +309,15 @@ describe('CardPaymentsService — inicio del pago', () => {
         bookingId: BOOKING_ID,
         establishmentId: ESTABLISHMENT_ID,
         currency: 'COP',
-        bookingAmountMinor: 10_000_000n,
-        platformFeeMinor: 265_000n,
-        gatewayFeeEstimatedMinor: 417_718n,
-        totalMinor: 10_682_700n,
+        bookingAmountMinor: 100_000n,
+        platformFeeMinor: 2_650n,
+        gatewayFeeEstimatedMinor: 4_177n,
+        totalMinor: 106_827n,
         checkoutSessionId: 'session-2',
       }),
       select: { id: true, reference: true },
     });
-    expect(started.totalMinor).toBe('10682700');
+    expect(started.totalMinor).toBe('106827');
   });
 });
 
@@ -398,7 +398,7 @@ describe('CardPaymentsService — confirmación del gateway', () => {
   it('marca paid_unmatched cuando el monto no reconcilia', async () => {
     const { service, gateway, tx, logger } = buildMocks();
     gateway.parseConfirmation.mockReturnValue(
-      confirmation({ amountMinor: 9_000_000n }),
+      confirmation({ amountMinor: 90_000n }),
     );
     tx.$queryRaw.mockResolvedValue([paymentRow()]);
 
@@ -513,11 +513,11 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         status: CardPaymentStatus.paid,
         providerStatus: 'Aceptada',
         currency: 'COP',
-        bookingAmountMinor: 10_000_000n,
-        platformFeeMinor: 265_000n,
-        gatewayFeeEstimatedMinor: 417_718n,
+        bookingAmountMinor: 100_000n,
+        platformFeeMinor: 2_650n,
+        gatewayFeeEstimatedMinor: 4_177n,
         gatewayFeeReportedMinor: 410_000n,
-        totalMinor: 10_682_700n,
+        totalMinor: 106_827n,
         approvedAt: NOW,
         createdAt: NOW,
         booking: {
@@ -553,7 +553,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       }),
     );
     expect(ledger.entries[0]).toMatchObject({
-      totalMinor: '10682700',
+      totalMinor: '106827',
       gatewayFeeReportedMinor: '410000',
       booking: { spaceName: 'Cancha 1', playerName: 'Ana' },
     });
@@ -612,14 +612,14 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
   it('agrupa los pagos por el valor de las reservas y los marca liquidados', async () => {
     const { service, tx } = buildMocks();
     tx.bookingPayment.findMany.mockResolvedValue([
-      { id: 'p1', bookingAmountMinor: 10_000_000n, currency: 'COP' },
-      { id: 'p2', bookingAmountMinor: 5_000_000n, currency: 'COP' },
+      { id: 'p1', bookingAmountMinor: 100_000n, currency: 'COP' },
+      { id: 'p2', bookingAmountMinor: 50_000n, currency: 'COP' },
     ]);
     tx.settlement.create.mockResolvedValue({
       id: SETTLEMENT_ID,
       status: SettlementStatus.pending,
       reference: null,
-      amountMinor: 15_000_000n,
+      amountMinor: 150_000n,
       currency: 'COP',
       paidAt: null,
       createdAt: NOW,
@@ -632,7 +632,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
     );
 
     expect(tx.settlement.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ amountMinor: 15_000_000n }),
+      data: expect.objectContaining({ amountMinor: 150_000n }),
       select: expect.any(Object),
     });
     expect(tx.bookingPayment.updateMany).toHaveBeenCalledWith({
@@ -640,7 +640,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       data: { settlementId: SETTLEMENT_ID },
     });
     expect(settlement).toMatchObject({
-      amountMinor: '15000000',
+      amountMinor: '150000',
       paymentCount: 2,
     });
   });
@@ -664,7 +664,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       id: SETTLEMENT_ID,
       status: SettlementStatus.paid,
       reference: 'TRF-1',
-      amountMinor: 15_000_000n,
+      amountMinor: 150_000n,
       currency: 'COP',
       paidAt: NOW,
       createdAt: NOW,
@@ -689,7 +689,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       id: SETTLEMENT_ID,
       status: SettlementStatus.pending,
       reference: null,
-      amountMinor: 15_000_000n,
+      amountMinor: 150_000n,
       currency: 'COP',
       paidAt: null,
       createdAt: NOW,
@@ -699,7 +699,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       id: SETTLEMENT_ID,
       status: SettlementStatus.paid,
       reference: 'TRF-1',
-      amountMinor: 15_000_000n,
+      amountMinor: 150_000n,
       currency: 'COP',
       paidAt: NOW,
       createdAt: NOW,
@@ -734,7 +734,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         id: SETTLEMENT_ID,
         status: SettlementStatus.pending,
         reference: null,
-        amountMinor: 15_000_000n,
+        amountMinor: 150_000n,
         currency: 'COP',
         paidAt: null,
         createdAt: NOW,
@@ -749,7 +749,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         id: SETTLEMENT_ID,
         status: SettlementStatus.pending,
         reference: null,
-        amountMinor: '15000000',
+        amountMinor: '150000',
         currency: 'COP',
         paidAt: null,
         createdAt: NOW.toISOString(),
