@@ -5,13 +5,18 @@ on:
     branches: [develop, main]
   push:
     branches: [main, develop]
+  # La merge queue de develop construye una rama temporal con develop + los PRs
+  # encolados y corre allí los checks requeridos. Sin este evento, el commit de
+  # la cola no reporta "Calidad" y el PR se cae de la cola por timeout.
+  merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # Un push nuevo a la misma rama/PR cancela la ejecución anterior. En push
-# directo a main/develop se dejan terminar todas las ejecuciones.
+# directo a main/develop y en la merge queue se dejan terminar todas: cada
+# entrada de la cola corre sobre una rama temporal propia.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

@@ -9,6 +9,9 @@ on:
     branches: [develop, main]
   push:
     branches: [main, develop]
+  # La merge queue de develop necesita que este check se reporte en el commit
+  # de la cola, aunque el análisis se hace en el PR (ver el primer step).
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -27,23 +30,37 @@ jobs:
   # No ejecutar el job (ni fallar el workflow) hasta configurar el token.
     if: ${{ github.repository == 'Global-sportt/api' && vars.SONAR_ENABLED == 'true' }}
     steps:
+      # En la cola solo hace falta reportar el check: el PR ya se escaneó y
+      # pasó la gate en su evento pull_request. Analizar el commit de la cola
+      # obligaría a inventar un PR al que colgar el resultado (Sonar lo vería
+      # como una rama `gh-readonly-queue/...`) y el plan Free no deja leer
+      # gates fuera de la rama principal.
+      - name: Merge queue (el PR ya fue analizado)
+        if: github.event_name == 'merge_group'
+        run: echo "Commit de merge queue; el análisis corre en pull_request."
+
       - name: Checkout
+        if: github.event_name != 'merge_group'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Configurar Node 22
+        if: github.event_name != 'merge_group'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
 
       - name: Instalar dependencias (npm ci)
+        if: github.event_name != 'merge_group'
         run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Generar cliente Prisma
+        if: github.event_name != 'merge_group'
         run: npx prisma generate
 
       - name: Pruebas unitarias y cobertura (lcov)
+        if: github.event_name != 'merge_group'
         run: >-
           npm test --
           --runInBand
@@ -52,6 +69,7 @@ jobs:
           --coverageReporters=text
 
       - name: Comprobar informe LCOV para Sonar
+        if: github.event_name != 'merge_group'
         run: |
           set -euo pipefail
           if [ ! -s coverage/lcov.info ]; then
@@ -83,6 +101,7 @@ jobs:
           grep -m1 '^SF:' coverage/lcov.info
 
       - name: SonarCloud Scan
+        if: github.event_name != 'merge_group'
         uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
         with:
           # La gate se espera en PR y en `main`. En `develop` el plan Free no
