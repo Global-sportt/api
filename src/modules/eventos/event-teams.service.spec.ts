@@ -1,13 +1,16 @@
 import {
   JoinRequestStatus,
+  RegistrationStatus,
   TeamMemberRole,
   TeamVisibility,
 } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
+import type { EventNotificationsService } from './event-notifications.service';
 import { EventRegistrationsService } from './event-registrations.service';
 import { EventTeamsService } from './event-teams.service';
 
 const COMPETITION_ID = '11111111-1111-4111-8111-111111111111';
+const ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
 const TEAM_ID = '22222222-2222-4222-8222-222222222222';
 const LEADER_ID = '33333333-3333-4333-8333-333333333333';
 const ACTOR_ID = '44444444-4444-4444-8444-444444444444';
@@ -42,6 +45,7 @@ interface TeamsPrismaMock {
   teamJoinRequest: {
     upsert: jest.Mock;
     findMany: jest.Mock;
+    findUnique: jest.Mock;
     findFirst: jest.Mock;
     update: jest.Mock;
   };
@@ -62,6 +66,7 @@ function buildService() {
     teamJoinRequest: {
       upsert: jest.fn(),
       findMany: jest.fn(),
+      findUnique: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn(),
     },
@@ -78,14 +83,19 @@ function buildService() {
     assertRegistrationOpen: jest.fn(),
     createForTeam: jest.fn(),
   };
+  const notifications = {
+    createTeamJoinRequest: jest.fn(),
+  };
 
   return {
     service: new EventTeamsService(
       prisma as unknown as PrismaService,
       registrations as unknown as EventRegistrationsService,
+      notifications as unknown as EventNotificationsService,
     ),
     prisma,
     registrations,
+    notifications,
   };
 }
 
@@ -172,13 +182,33 @@ describe('EventTeamsService', () => {
   });
 
   describe('join', () => {
-    it('agrega directamente a un equipo público', async () => {
-      const { service, prisma, registrations } = buildService();
-      prisma.team.findUnique.mockResolvedValue({
+    function joinableTeam(overrides: Record<string, unknown> = {}) {
+      return {
         id: TEAM_ID,
+        name: 'Los Cóndores',
+        leaderId: LEADER_ID,
+        competitionId: COMPETITION_ID,
         visibility: TeamVisibility.public,
-        competition: { status: 'published', registrationClosesAt: null },
-      });
+        competition: {
+          status: 'published',
+          registrationClosesAt: null,
+          establishmentId: ESTABLISHMENT_ID,
+        },
+        registrations: [
+          {
+            id: 'registration-1',
+            status: RegistrationStatus.confirmed,
+            amountMinor: 50000n,
+            paidAt: NOW,
+          },
+        ],
+        ...overrides,
+      };
+    }
+
+    it('agrega directamente a un equipo público con inscripción pagada', async () => {
+      const { service, prisma, registrations } = buildService();
+      prisma.team.findUnique.mockResolvedValue(joinableTeam());
       prisma.teamMember.findUnique.mockResolvedValue(null);
       prisma.teamMember.create.mockResolvedValue({});
 
@@ -195,15 +225,71 @@ describe('EventTeamsService', () => {
       expect(result).toEqual({ teamId: TEAM_ID, status: 'joined', requestId: null });
     });
 
-    it('crea una solicitud pendiente para un equipo privado', async () => {
+    it('rechaza el ingreso si el equipo no tiene inscripción', async () => {
       const { service, prisma } = buildService();
-      prisma.team.findUnique.mockResolvedValue({
-        id: TEAM_ID,
-        visibility: TeamVisibility.private,
-        competition: { status: 'published', registrationClosesAt: null },
+      prisma.team.findUnique.mockResolvedValue(
+        joinableTeam({ registrations: [] }),
+      );
+
+      await expect(service.join(ACTOR_ID, TEAM_ID)).rejects.toMatchObject({
+        code: 'TEAM_NOT_REGISTERED',
+        status: 409,
       });
+      expect(prisma.teamMember.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza el ingreso mientras la inscripción del equipo no esté pagada', async () => {
+      const { service, prisma } = buildService();
+      prisma.team.findUnique.mockResolvedValue(
+        joinableTeam({
+          registrations: [
+            {
+              id: 'registration-1',
+              status: RegistrationStatus.pending_payment,
+              amountMinor: 50000n,
+              paidAt: null,
+            },
+          ],
+        }),
+      );
+
+      await expect(service.join(ACTOR_ID, TEAM_ID)).rejects.toMatchObject({
+        code: 'TEAM_REGISTRATION_UNPAID',
+        status: 402,
+      });
+    });
+
+    it('acepta un equipo gratuito confirmado sin paidAt', async () => {
+      const { service, prisma } = buildService();
+      prisma.team.findUnique.mockResolvedValue(
+        joinableTeam({
+          registrations: [
+            {
+              id: 'registration-1',
+              status: RegistrationStatus.confirmed,
+              amountMinor: 0n,
+              paidAt: null,
+            },
+          ],
+        }),
+      );
       prisma.teamMember.findUnique.mockResolvedValue(null);
+      prisma.teamMember.create.mockResolvedValue({});
+
+      await expect(
+        service.join(ACTOR_ID, TEAM_ID),
+      ).resolves.toMatchObject({ status: 'joined' });
+    });
+
+    it('crea una solicitud pendiente y avisa al líder en un equipo privado', async () => {
+      const { service, prisma, notifications } = buildService();
+      prisma.team.findUnique.mockResolvedValue(
+        joinableTeam({ visibility: TeamVisibility.private }),
+      );
+      prisma.teamMember.findUnique.mockResolvedValue(null);
+      prisma.teamJoinRequest.findUnique.mockResolvedValue(null);
       prisma.teamJoinRequest.upsert.mockResolvedValue({ id: REQUEST_ID });
+      notifications.createTeamJoinRequest.mockResolvedValue(undefined);
 
       const result = await service.join(ACTOR_ID, TEAM_ID);
 
@@ -220,6 +306,16 @@ describe('EventTeamsService', () => {
           resolvedByUserId: null,
         },
       });
+      expect(notifications.createTeamJoinRequest).toHaveBeenCalledWith(
+        prisma,
+        {
+          leaderId: LEADER_ID,
+          establishmentId: ESTABLISHMENT_ID,
+          competitionId: COMPETITION_ID,
+          teamId: TEAM_ID,
+          teamName: 'Los Cóndores',
+        },
+      );
       expect(result).toEqual({
         teamId: TEAM_ID,
         status: 'requested',
@@ -227,13 +323,27 @@ describe('EventTeamsService', () => {
       });
     });
 
+    it('no duplica la solicitud ni el aviso si ya está pendiente', async () => {
+      const { service, prisma, notifications } = buildService();
+      prisma.team.findUnique.mockResolvedValue(
+        joinableTeam({ visibility: TeamVisibility.private }),
+      );
+      prisma.teamMember.findUnique.mockResolvedValue(null);
+      prisma.teamJoinRequest.findUnique.mockResolvedValue({
+        id: 'existing-request',
+        status: JoinRequestStatus.pending,
+      });
+
+      const result = await service.join(ACTOR_ID, TEAM_ID);
+
+      expect(prisma.teamJoinRequest.upsert).not.toHaveBeenCalled();
+      expect(notifications.createTeamJoinRequest).not.toHaveBeenCalled();
+      expect(result.requestId).toBe('existing-request');
+    });
+
     it('rechaza a quien ya es integrante', async () => {
       const { service, prisma } = buildService();
-      prisma.team.findUnique.mockResolvedValue({
-        id: TEAM_ID,
-        visibility: TeamVisibility.public,
-        competition: { status: 'published', registrationClosesAt: null },
-      });
+      prisma.team.findUnique.mockResolvedValue(joinableTeam());
       prisma.teamMember.findUnique.mockResolvedValue({ userId: ACTOR_ID });
 
       await expect(service.join(ACTOR_ID, TEAM_ID)).rejects.toMatchObject({

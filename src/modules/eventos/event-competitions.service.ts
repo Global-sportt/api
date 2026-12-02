@@ -7,6 +7,7 @@ import {
   CompetitionGroupDto,
   CompetitionSummaryDto,
   CreateCompetitionDto,
+  GroupParticipantDto,
   ListCompetitionsQueryDto,
   PlayerCompetitionsQueryDto,
   UpdateCompetitionDto,
@@ -14,11 +15,26 @@ import {
 import {
   AssignGroupDto,
   CreateCompetitionGroupDto,
+  UpdateCompetitionGroupDto,
 } from './dto/competition-group.dto';
 
 const COMPETITION_INCLUDE = { sport: true } satisfies Prisma.CompetitionInclude;
 const GROUP_INCLUDE = {
-  _count: { select: { teams: true, registrations: true } },
+  teams: { select: { id: true, name: true } },
+  registrations: {
+    select: {
+      id: true,
+      teamId: true,
+      team: { select: { name: true } },
+      user: {
+        select: {
+          email: true,
+          profile: { select: { displayName: true } },
+        },
+      },
+    },
+  },
+  matches: { select: { status: true } },
 } satisfies Prisma.CompetitionGroupInclude;
 
 type CompetitionRecord = Prisma.CompetitionGetPayload<{
@@ -119,10 +135,12 @@ export class EventCompetitionsService {
 
   /**
    * Competencias visibles para un jugador: publicadas, en juego o terminadas.
-   * Un borrador no se expone por la ruta pública.
+   * Un borrador no se expone por la ruta pública. Rellena el estado de la
+   * inscripción del actor (individual o de su equipo) cuando existe.
    */
   async listPublished(
     query: PlayerCompetitionsQueryDto,
+    userId?: string,
   ): Promise<CompetitionDto[]> {
     const competitions = await this.prisma.competition.findMany({
       where: {
@@ -137,10 +155,20 @@ export class EventCompetitionsService {
       ],
     });
 
-    return competitions.map((competition) => this.toCompetition(competition));
+    const registrations = await this.registrationsForActor(
+      competitions.map((competition) => competition.id),
+      userId,
+    );
+
+    return competitions.map((competition) =>
+      this.toCompetition(competition, registrations.get(competition.id)),
+    );
   }
 
-  async getPublished(competitionId: string): Promise<CompetitionDto> {
+  async getPublished(
+    competitionId: string,
+    userId?: string,
+  ): Promise<CompetitionDto> {
     const competition = await this.prisma.competition.findFirst({
       where: {
         id: competitionId,
@@ -157,7 +185,46 @@ export class EventCompetitionsService {
       );
     }
 
-    return this.toCompetition(competition);
+    const registrations = await this.registrationsForActor(
+      [competition.id],
+      userId,
+    );
+
+    return this.toCompetition(competition, registrations.get(competition.id));
+  }
+
+  private async registrationsForActor(
+    competitionIds: string[],
+    userId?: string,
+  ): Promise<Map<string, { status: string; teamId: string | null }>> {
+    if (!userId || competitionIds.length === 0) return new Map();
+
+    const registrations = await this.prisma.registration.findMany({
+      where: {
+        competitionId: { in: competitionIds },
+        OR: [
+          { userId },
+          { team: { members: { some: { userId } } } },
+        ],
+      },
+      select: { competitionId: true, status: true, teamId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const byCompetition = new Map<
+      string,
+      { status: string; teamId: string | null }
+    >();
+    for (const registration of registrations) {
+      if (!byCompetition.has(registration.competitionId)) {
+        byCompetition.set(registration.competitionId, {
+          status: registration.status,
+          teamId: registration.teamId,
+        });
+      }
+    }
+
+    return byCompetition;
   }
 
   async update(
@@ -264,6 +331,80 @@ export class EventCompetitionsService {
     return groups.map((group) => this.toGroup(group));
   }
 
+  async updateGroup(
+    establishmentId: string,
+    competitionId: string,
+    groupId: string,
+    dto: UpdateCompetitionGroupDto,
+  ): Promise<CompetitionGroupDto> {
+    await this.requireCompetition(establishmentId, competitionId);
+
+    const group = await this.prisma.competitionGroup.findFirst({
+      where: { id: groupId, competitionId },
+      select: { id: true },
+    });
+    if (!group) throw groupNotFound();
+
+    if (dto.name === undefined && dto.phase === undefined) {
+      throw new AppError(
+        400,
+        'EMPTY_GROUP_UPDATE',
+        'Envía al menos el nombre o la fase del grupo.',
+      );
+    }
+
+    try {
+      const updated = await this.prisma.competitionGroup.update({
+        where: { id: groupId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.phase !== undefined ? { phase: dto.phase } : {}),
+        },
+        include: GROUP_INCLUDE,
+      });
+
+      return this.toGroup(updated);
+    } catch (error) {
+      throw translateUnique(error, {
+        code: 'GROUP_ALREADY_EXISTS',
+        message: 'Ya existe un grupo con ese nombre en la fase.',
+      });
+    }
+  }
+
+  async deleteGroup(
+    establishmentId: string,
+    competitionId: string,
+    groupId: string,
+  ): Promise<void> {
+    await this.requireCompetition(establishmentId, competitionId);
+
+    const group = await this.prisma.competitionGroup.findFirst({
+      where: { id: groupId, competitionId },
+      select: {
+        id: true,
+        _count: {
+          select: { teams: true, registrations: true, matches: true },
+        },
+      },
+    });
+    if (!group) throw groupNotFound();
+
+    if (
+      group._count.teams > 0 ||
+      group._count.registrations > 0 ||
+      group._count.matches > 0
+    ) {
+      throw new AppError(
+        409,
+        'GROUP_NOT_EMPTY',
+        'El grupo tiene equipos, inscripciones o partidos; reasígnalos antes de borrarlo.',
+      );
+    }
+
+    await this.prisma.competitionGroup.delete({ where: { id: groupId } });
+  }
+
   async assignGroup(
     establishmentId: string,
     competitionId: string,
@@ -274,14 +415,10 @@ export class EventCompetitionsService {
 
     const group = await this.prisma.competitionGroup.findFirst({
       where: { id: groupId, competitionId },
-      select: { id: true },
+      select: { id: true, phase: true },
     });
     if (!group) {
-      throw new AppError(
-        404,
-        'GROUP_NOT_FOUND',
-        'El grupo no existe en la competencia.',
-      );
+      throw groupNotFound();
     }
 
     const teamIds = uniqueIds(dto.teamIds);
@@ -294,16 +431,37 @@ export class EventCompetitionsService {
       );
     }
 
+    const siblingGroups = await this.prisma.competitionGroup.findMany({
+      where: {
+        competitionId,
+        phase: group.phase,
+        id: { not: groupId },
+      },
+      select: { id: true },
+    });
+    const siblingIds = new Set(siblingGroups.map((sibling) => sibling.id));
+
     if (teamIds.length > 0) {
       const teams = await this.prisma.team.findMany({
         where: { id: { in: teamIds }, competitionId },
-        select: { id: true },
+        select: { id: true, groupId: true, name: true },
       });
       if (teams.length !== teamIds.length) {
         throw new AppError(
           404,
           'TEAM_NOT_FOUND',
           'Uno o más equipos no existen en la competencia.',
+        );
+      }
+
+      const alreadyInPhase = teams.find(
+        (team) => team.groupId !== null && siblingIds.has(team.groupId),
+      );
+      if (alreadyInPhase) {
+        throw new AppError(
+          409,
+          'TEAM_ALREADY_IN_PHASE',
+          `El equipo ${alreadyInPhase.name} ya está en otro grupo de la fase ${group.phase}.`,
         );
       }
 
@@ -322,13 +480,26 @@ export class EventCompetitionsService {
     if (registrationIds.length > 0) {
       const registrations = await this.prisma.registration.findMany({
         where: { id: { in: registrationIds }, competitionId },
-        select: { id: true },
+        select: { id: true, groupId: true },
       });
       if (registrations.length !== registrationIds.length) {
         throw new AppError(
           404,
           'REGISTRATION_NOT_FOUND',
           'Una o más inscripciones no existen en la competencia.',
+        );
+      }
+
+      const alreadyInPhase = registrations.find(
+        (registration) =>
+          registration.groupId !== null &&
+          siblingIds.has(registration.groupId),
+      );
+      if (alreadyInPhase) {
+        throw new AppError(
+          409,
+          'REGISTRATION_ALREADY_IN_PHASE',
+          `La inscripción ya está en otro grupo de la fase ${group.phase}.`,
         );
       }
 
@@ -397,7 +568,10 @@ export class EventCompetitionsService {
     }
   }
 
-  private toCompetition(competition: CompetitionRecord): CompetitionDto {
+  private toCompetition(
+    competition: CompetitionRecord,
+    myRegistration?: { status: string; teamId: string | null },
+  ): CompetitionDto {
     return {
       id: competition.id,
       establishmentId: competition.establishmentId,
@@ -421,17 +595,59 @@ export class EventCompetitionsService {
       endsAt: competition.endsAt?.toISOString() ?? null,
       createdAt: competition.createdAt.toISOString(),
       updatedAt: competition.updatedAt.toISOString(),
+      myRegistrationStatus:
+        (myRegistration?.status as CompetitionDto['myRegistrationStatus']) ??
+        null,
+      myTeamId: myRegistration?.teamId ?? null,
     };
   }
 
   private toGroup(group: GroupRecord): CompetitionGroupDto {
+    const playedMatchesCount = group.matches.filter(
+      (match) => match.status === 'played',
+    ).length;
+    const settledMatchesCount = group.matches.filter(
+      (match) => match.status === 'played' || match.status === 'cancelled',
+    ).length;
+
+    const phaseStatus: CompetitionGroupDto['phaseStatus'] =
+      group.matches.length === 0
+        ? 'pending'
+        : settledMatchesCount === group.matches.length
+          ? 'completed'
+          : playedMatchesCount > 0
+            ? 'in_progress'
+            : 'pending';
+
+    const participants: GroupParticipantDto[] = [
+      ...group.teams.map((team) => ({
+        type: 'team' as const,
+        id: team.id,
+        name: team.name,
+      })),
+      ...group.registrations
+        .filter((registration) => registration.teamId === null)
+        .map((registration) => ({
+          type: 'player' as const,
+          id: registration.id,
+          name:
+            registration.user?.profile?.displayName ??
+            registration.user?.email ??
+            'Jugador',
+        })),
+    ].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
     return {
       id: group.id,
       competitionId: group.competitionId,
       name: group.name,
       phase: group.phase,
-      teamsCount: group._count.teams,
-      registrationsCount: group._count.registrations,
+      teamsCount: group.teams.length,
+      registrationsCount: group.registrations.length,
+      matchesCount: group.matches.length,
+      playedMatchesCount,
+      phaseStatus,
+      participants,
       createdAt: group.createdAt.toISOString(),
     };
   }
@@ -451,6 +667,14 @@ function competitionNotFound(): AppError {
     404,
     'COMPETITION_NOT_FOUND',
     'La competencia no existe en la sede.',
+  );
+}
+
+function groupNotFound(): AppError {
+  return new AppError(
+    404,
+    'GROUP_NOT_FOUND',
+    'El grupo no existe en la competencia.',
   );
 }
 

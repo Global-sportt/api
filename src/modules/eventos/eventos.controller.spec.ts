@@ -9,12 +9,12 @@ import {
 } from './eventos-player.controller';
 import type { EventCompetitionsService } from './event-competitions.service';
 import type { EventMatchesService } from './event-matches.service';
+import type { EventNotificationsService } from './event-notifications.service';
 import type { EventRegistrationPaymentsService } from './event-registration-payments.service';
 import type { EventRegistrationsService } from './event-registrations.service';
 import type { EventSportsService } from './event-sports.service';
 import type { EventStandingsService } from './event-standings.service';
 import type { EventTeamsService } from './event-teams.service';
-
 const USER = { userId: 'user-1', sessionId: 'session-1' } as AuthenticatedPrincipal;
 
 interface TenantPolicyCase {
@@ -32,6 +32,8 @@ const TENANT_POLICIES: TenantPolicyCase[] = [
   { method: 'updateCompetition', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId' },
   { method: 'listGroups', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/grupos' },
   { method: 'createGroup', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/grupos' },
+  { method: 'updateGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId' },
+  { method: 'deleteGroup', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/grupos/:groupId' },
   { method: 'assignGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId/asignaciones' },
   { method: 'listRegistrations', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/inscripciones' },
   { method: 'updateRegistrationStatus', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/inscripciones/:registrationId/estado' },
@@ -173,6 +175,7 @@ interface PlayerPolicyCase {
 const PLAYER_POLICIES: PlayerPolicyCase[] = [
   { method: 'listCompetitions', action: 'read', verb: RequestMethod.GET, path: 'competencias' },
   { method: 'getCompetition', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId' },
+  { method: 'getStandings', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/tabla' },
   { method: 'listTeams', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/equipos' },
   { method: 'createTeam', action: 'register', verb: RequestMethod.POST, path: 'competencias/:competitionId/equipos' },
   { method: 'registerIndividual', action: 'register', verb: RequestMethod.POST, path: 'competencias/:competitionId/inscripciones' },
@@ -193,6 +196,7 @@ function buildPlayerController() {
   };
   const registrations = { createIndividual: jest.fn() };
   const payments = { startCard: jest.fn() };
+  const standings = { getPublic: jest.fn() };
 
   return {
     controller: new EventosPlayerController(
@@ -200,11 +204,13 @@ function buildPlayerController() {
       teams as unknown as EventTeamsService,
       registrations as unknown as EventRegistrationsService,
       payments as unknown as EventRegistrationPaymentsService,
+      standings as unknown as EventStandingsService,
     ),
     competitions,
     teams,
     registrations,
     payments,
+    standings,
   };
 }
 
@@ -303,10 +309,50 @@ describe('MyEventosController', () => {
     const registrations = { listMine: jest.fn().mockResolvedValue([]) };
     const controller = new MyEventosController(
       registrations as unknown as EventRegistrationsService,
+      { listMine: jest.fn() } as unknown as EventNotificationsService,
     );
 
     await controller.listMine({}, USER);
 
     expect(registrations.listMine).toHaveBeenCalledWith('user-1', {});
+  });
+
+  it('expone y marca leídas las notificaciones del actor', async () => {
+    const notifications = {
+      listMine: jest.fn().mockResolvedValue([]),
+      markRead: jest.fn().mockResolvedValue({ id: 'n1' }),
+    };
+    const controller = new MyEventosController(
+      { listMine: jest.fn() } as unknown as EventRegistrationsService,
+      notifications as unknown as EventNotificationsService,
+    );
+
+    await controller.listNotifications({ unreadOnly: true }, USER);
+    await controller.markNotificationRead('n1', USER);
+
+    expect(notifications.listMine).toHaveBeenCalledWith('user-1', {
+      unreadOnly: true,
+    });
+    expect(notifications.markRead).toHaveBeenCalledWith('user-1', 'n1');
+    expect(
+      Reflect.getMetadata(
+        AUTHORIZE_METADATA_KEY,
+        MyEventosController.prototype.listNotifications,
+      ),
+    ).toEqual({
+      resourceKind: 'eventos',
+      action: 'read',
+      permission: 'eventos:read',
+    });
+    expect(
+      Reflect.getMetadata(
+        AUTHORIZE_METADATA_KEY,
+        MyEventosController.prototype.markNotificationRead,
+      ),
+    ).toEqual({
+      resourceKind: 'eventos',
+      action: 'read',
+      permission: 'eventos:read',
+    });
   });
 });

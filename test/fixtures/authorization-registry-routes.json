@@ -294,5 +294,30 @@
     "key": "GET /me/eventos/inscripciones",
     "policy": "authorize",
     "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId/tabla",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /me/eventos/notificaciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /me/eventos/notificaciones/:notificationId/leida",
+    "policy": "authorize",
+    "permission": "eventos:read"
   }
 ]

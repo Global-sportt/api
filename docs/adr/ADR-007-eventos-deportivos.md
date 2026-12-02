@@ -35,15 +35,36 @@
   tabla se calcula en vivo desde los resultados, sin tabla materializada.
 - `RegistrationPayment` registra los intentos de pago con tarjeta de una
   inscripción (referencia idempotente, ids del proveedor, estado y monto).
+- `EventNotification` es el aviso in-app del módulo: destinatario, competencia,
+  equipo, tipo, título, cuerpo y `readAt`. Alcance mínimo actual: avisar al
+  líder cuando un jugador solicita entrar a un equipo privado.
+
+### Pago: por equipo, no por jugador
+
+El costo de inscripción se cobra **una vez por equipo**. El líder crea el
+equipo, su inscripción nace `pending_payment` si el costo es mayor que cero y
+la paga por efectivo, transferencia o DaviPay. **Ningún jugador puede unirse a
+un equipo público ni solicitar ingreso a uno privado mientras la inscripción
+del equipo no esté pagada** (`TEAM_REGISTRATION_UNPAID`, 409); el equipo
+tampoco puede programar partidos hasta estar `confirmed`.
+
+En competencias individuales (pádel/tenis) cada jugador tiene su propia
+inscripción y paga su propio costo.
 
 ### Estados de inscripción
 
 | Estado | Significado | Transiciones |
 | --- | --- | --- |
 | `pending_payment` | Inscripción creada con costo > 0, sin pago registrado. | → `confirmed`, `rejected`, `cancelled` |
-| `confirmed` | Pago registrado (o competencia gratuita) y habilita programar partidos. | → `cancelled` |
+| `confirmed` | Pago registrado (o competencia gratuita); equivale a la inscripción «pagada/activa». | → `cancelled` |
 | `rejected` | La sede rechazó la inscripción; se conserva para auditoría. | — |
 | `cancelled` | Baja solicitada; se conserva para auditoría. | — |
+
+La solicitud «pendiente de aprobación» de un equipo privado no es un estado de
+`Registration`: vive en `TeamJoinRequest.status` (`pending` → `approved` |
+`rejected`). Se consolidaron los seis estados propuestos en cuatro estados de
+inscripción más el estado de la solicitud, para no duplicar la misma verdad en
+dos tablas.
 
 La regla se aplica en el servicio: un equipo/jugador solo puede entrar a un
 partido si su inscripción está `confirmed`, y `confirmed` con costo > 0 exige
@@ -53,10 +74,17 @@ partido si su inscripción está `confirmed`, y `confirmed` con costo > 0 exige
 
 | Código | Alcances | Uso |
 | --- | --- | --- |
-| `eventos:read` | own, establishment, platform | Listar competencias, partidos, tabla y propias inscripciones. |
+| `eventos:read` | own, establishment, platform | Listar competencias, partidos, tabla, notificaciones y propias inscripciones. |
 | `eventos:register` | own, establishment, platform | Crear equipo, unirse/solicitar ingreso, inscribirse individualmente. |
-| `eventos:create` | establishment, platform | Crear y configurar competencias. |
+| `eventos:create` | establishment, platform | Crear y configurar competencias (dueño **y** administrador de sede). |
 | `eventos:manage` | establishment, platform | Grupos, asignaciones, partidos, resultados, estados y pagos manuales. |
+
+Las ocho claves propuestas en el padre (`eventos.ver/crear/editar/reglas`,
+`equipos.crear/gestionar`, `eventos.inscribir/resultados`) se consolidaron en
+cuatro códigos `eventos:*` para no fragmentar la política: `read` cubre ver,
+`create` cubre crear/editar/reglas, `register` cubre inscribir y gestionar el
+propio equipo, y `manage` cubre resultados y operación. El mapeo queda así
+documentado; ninguna ruta compara nombres de rol.
 
 `own` se resuelve contra el `userId` del actor que inyecta el guard; el servicio
 sigue comprobando propiedad y visibilidad del equipo. La política
@@ -66,6 +94,14 @@ El middleware de eventos (`EventsAccessMiddleware`) sólo valida que el actor
 tenga algún permiso del grupo `eventos:*`; la comprobación de **capacidad del
 plan** queda como `TODO` explícito, porque las capacidades pertenecen al bloque
 de Planes y no existen todavía.
+
+### Notificaciones in-app
+
+`EventNotification` + `EventNotificationsService` + rutas
+`GET /me/eventos/notificaciones` y `PATCH /me/eventos/notificaciones/:id/leida`.
+La creación ocurre en la misma transacción que la solicitud de ingreso, así que
+no se pierde el aviso si falla la escritura. Una solicitud ya pendiente es
+idempotente y no vuelve a notificar. No hay correo, push ni cola externa.
 
 ### Pago de inscripción
 
@@ -84,14 +120,34 @@ de Planes y no existen todavía.
 
 ### Tablas de posiciones
 
-- Fútbol: puntos (3/1/0), partidos jugados, GF, GC, diferencia, tarjetas
-  amarillas y rojas. Orden: puntos ↓, diferencia ↓, GF ↓, amarillas ↑,
-  rojas ↑, nombre ↑.
-- Pádel/tenis: partidos jugados, ganados, perdidos, sets a favor/en contra,
-  games a favor/en contra. Orden: ganados ↓, diferencia de sets ↓, diferencia
-  de games ↓, nombre ↑.
-- La respuesta incluye `position`, el deporte, la modalidad y las filas; se
-  puede filtrar por `groupId` o `phase`.
+Orden mínimo, idéntico para fútbol y pádel/tenis:
+
+1. puntos ↓ (3/1/0)
+2. goles/tantos a favor ↓
+3. goles/tantos en contra ↑ (menos es mejor)
+4. total de tarjetas ↑ (amarillas + rojas, peso 1 por defecto)
+5. nombre ↑ (determinismo)
+
+En fútbol GF/GC son goles y las tarjetas salen de `MatchResult`. En pádel/tenis
+los puntos se calculan igual (3/1/0 por partido) y GF/GC son los **sets**
+ganados/perdidos; games queda como detalle. No se usa la diferencia de goles
+como criterio previo: el reglamento exige GF antes que GC.
+
+La respuesta incluye `position`, el deporte, la modalidad y las filas; se puede
+filtrar por `groupId` o `phase`.
+
+### Rutas públicas y grupos
+
+- `GET /eventos/competencias` y `GET /eventos/competencias/:id` incluyen
+  `myRegistrationStatus` y `myTeamId` del usuario en sesión (inscripción
+  individual o de su equipo), además de reglas y costo.
+- `GET /eventos/competencias/:id/tabla` expone la misma tabla que la ruta de la
+  sede sin exigir membresía.
+- Grupos: `GET`, `POST`, `PATCH` y `DELETE`. La respuesta incluye participantes
+  (equipos y jugadores individuales), conteo de partidos, partidos jugados y
+  `phaseStatus` (`pending` | `in_progress` | `completed`). Un equipo o jugador
+  no puede estar en dos grupos de la misma fase; un grupo con participantes o
+  partidos no se borra.
 
 ## Consecuencias
 

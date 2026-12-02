@@ -150,6 +150,7 @@ model User {
   teamJoinRequests        TeamJoinRequest[]
   eventRegistrations      Registration[]
   matchResultsRegistered  MatchResult[]           @relation("MatchResultRegisteredBy")
+  eventNotifications      EventNotification[]
 
   @@index([status])
   @@map("users")
@@ -354,15 +355,16 @@ model Establishment {
   /// (the establishment administrator) is always notified.
   notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
 
-  securityGroups SecurityGroup[]
-  memberships    Membership[]
-  spaces         Space[]
-  bookings       Booking[]
-  bookingNotices BookingNotice[]
-  dayCloses      DayClose[]
-  cardPayments   BookingPayment[]
-  settlements    Settlement[]
-  competitions   Competition[]
+  securityGroups     SecurityGroup[]
+  memberships        Membership[]
+  spaces             Space[]
+  bookings           Booking[]
+  bookingNotices     BookingNotice[]
+  dayCloses          DayClose[]
+  cardPayments       BookingPayment[]
+  settlements        Settlement[]
+  competitions       Competition[]
+  eventNotifications EventNotification[]
 
   @@map("establishments")
 }
@@ -788,6 +790,12 @@ enum RegistrationPaymentStatus {
   failed
 }
 
+/// Tipo de aviso in-app del módulo de eventos. El alcance es deliberadamente
+/// mínimo: hoy solo existe la solicitud de ingreso a un equipo privado.
+enum EventNotificationType {
+  team_join_request
+}
+
 model Sport {
   id        String   @id @default(uuid()) @db.Uuid
   code      String   @unique
@@ -824,12 +832,13 @@ model Competition {
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment      @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  sport         Sport              @relation(fields: [sportId], references: [id])
+  establishment Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  sport         Sport               @relation(fields: [sportId], references: [id])
   groups        CompetitionGroup[]
   teams         Team[]
   registrations Registration[]
   matches       Match[]
+  notifications EventNotification[]
 
   @@unique([establishmentId, name])
   @@index([establishmentId, status])
@@ -867,12 +876,13 @@ model Team {
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  competition   Competition       @relation(fields: [competitionId], references: [id], onDelete: Cascade)
-  leader        User              @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Cascade)
-  group         CompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  competition   Competition         @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  leader        User                @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Cascade)
+  group         CompetitionGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
   members       TeamMember[]
   joinRequests  TeamJoinRequest[]
   registrations Registration[]
+  notifications EventNotification[]
 
   @@unique([competitionId, name])
   @@index([competitionId])
@@ -1015,4 +1025,29 @@ model RegistrationPayment {
 
   @@index([registrationId])
   @@map("registration_payments")
+}
+
+/// Aviso in-app para un usuario del módulo de eventos. No hay correo ni cola
+/// externa: el líder lo consulta desde `GET /me/eventos/notificaciones` y lo
+/// marca leído con `PATCH .../:id/leida`. El alcance mínimo está en ADR-007.
+model EventNotification {
+  id              String                @id @default(uuid()) @db.Uuid
+  userId          String                @map("user_id") @db.Uuid
+  establishmentId String                @map("establishment_id") @db.Uuid
+  competitionId   String                @map("competition_id") @db.Uuid
+  teamId          String?               @map("team_id") @db.Uuid
+  type            EventNotificationType
+  title           String
+  body            String
+  readAt          DateTime?             @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  team          Team?         @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([userId, readAt, createdAt])
+  @@index([competitionId])
+  @@map("event_notifications")
 }

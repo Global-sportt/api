@@ -53,11 +53,45 @@ interface CompetitionsPrismaMock {
     findMany: jest.Mock;
     findFirst: jest.Mock;
     findUniqueOrThrow: jest.Mock;
+    update: jest.Mock;
+    delete: jest.Mock;
   };
   team: { findMany: jest.Mock; updateMany: jest.Mock };
   registration: { findMany: jest.Mock; updateMany: jest.Mock };
   $transaction: jest.Mock;
 }
+
+function groupRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: GROUP_ID,
+    competitionId: COMPETITION_ID,
+    name: 'Grupo A',
+    phase: 'grupos',
+    createdAt: NOW,
+    teams: [],
+    registrations: [],
+    matches: [],
+    ...overrides,
+  };
+}
+
+const GROUP_INCLUDE_EXPECTED = {
+  teams: { select: { id: true, name: true } },
+  registrations: {
+    select: {
+      id: true,
+      teamId: true,
+      team: { select: { name: true } },
+      user: {
+        select: {
+          email: true,
+          profile: { select: { displayName: true } },
+        },
+      },
+    },
+  },
+  matches: { select: { status: true } },
+};
 
 function buildService() {
   const prisma: CompetitionsPrismaMock = {
@@ -73,6 +107,8 @@ function buildService() {
       findMany: jest.fn(),
       findFirst: jest.fn(),
       findUniqueOrThrow: jest.fn(),
+      update: jest.fn(),
+      delete: jest.fn(),
     },
     team: { findMany: jest.fn(), updateMany: jest.fn() },
     registration: { findMany: jest.fn(), updateMany: jest.fn() },
@@ -297,14 +333,7 @@ describe('EventCompetitionsService', () => {
     it('crea un grupo con fase por defecto y conteos', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
-      prisma.competitionGroup.create.mockResolvedValue({
-        id: GROUP_ID,
-        competitionId: COMPETITION_ID,
-        name: 'Grupo A',
-        phase: 'grupos',
-        createdAt: NOW,
-        _count: { teams: 0, registrations: 0 },
-      });
+      prisma.competitionGroup.create.mockResolvedValue(groupRow());
 
       const result = await service.createGroup(
         ESTABLISHMENT_ID,
@@ -314,9 +343,10 @@ describe('EventCompetitionsService', () => {
 
       expect(prisma.competitionGroup.create).toHaveBeenCalledWith({
         data: { competitionId: COMPETITION_ID, name: 'Grupo A', phase: 'grupos' },
-        include: { _count: { select: { teams: true, registrations: true } } },
+        include: GROUP_INCLUDE_EXPECTED,
       });
       expect(result.phase).toBe('grupos');
+      expect(result.phaseStatus).toBe('pending');
     });
 
     it('traduce el grupo repetido a 409', async () => {
@@ -338,9 +368,123 @@ describe('EventCompetitionsService', () => {
 
       expect(prisma.competitionGroup.findMany).toHaveBeenCalledWith({
         where: { competitionId: COMPETITION_ID, phase: 'final' },
-        include: { _count: { select: { teams: true, registrations: true } } },
+        include: GROUP_INCLUDE_EXPECTED,
         orderBy: [{ phase: 'asc' }, { name: 'asc' }],
       });
+    });
+
+    it('expone participantes y el estado de la fase', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findMany.mockResolvedValue([
+        groupRow({
+          teams: [{ id: TEAM_ID, name: 'Los Cóndores' }],
+          registrations: [
+            {
+              id: REGISTRATION_ID,
+              teamId: null,
+              team: null,
+              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+            },
+          ],
+          matches: [{ status: 'played' }, { status: 'scheduled' }],
+        }),
+      ]);
+
+      const [group] = await service.listGroups(
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+      );
+
+      expect(group.phaseStatus).toBe('in_progress');
+      expect(group.matchesCount).toBe(2);
+      expect(group.playedMatchesCount).toBe(1);
+      expect(group.teamsCount).toBe(1);
+      expect(group.registrationsCount).toBe(1);
+      expect(group.participants).toEqual([
+        { type: 'player', id: REGISTRATION_ID, name: 'Ana' },
+        { type: 'team', id: TEAM_ID, name: 'Los Cóndores' },
+      ]);
+    });
+
+    it('marca completed cuando todos los partidos están jugados o cancelados', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findMany.mockResolvedValue([
+        groupRow({
+          matches: [{ status: 'played' }, { status: 'cancelled' }],
+        }),
+      ]);
+
+      const [group] = await service.listGroups(
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+      );
+
+      expect(group.phaseStatus).toBe('completed');
+    });
+
+    it('edita nombre y fase del grupo', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+      prisma.competitionGroup.update.mockResolvedValue(
+        groupRow({ name: 'Grupo B', phase: 'semifinal' }),
+      );
+
+      const result = await service.updateGroup(
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        GROUP_ID,
+        { name: 'Grupo B', phase: 'semifinal' },
+      );
+
+      expect(prisma.competitionGroup.update).toHaveBeenCalledWith({
+        where: { id: GROUP_ID },
+        data: { name: 'Grupo B', phase: 'semifinal' },
+        include: GROUP_INCLUDE_EXPECTED,
+      });
+      expect(result.name).toBe('Grupo B');
+    });
+
+    it('rechaza una edición sin campos', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+
+      await expect(
+        service.updateGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
+      ).rejects.toMatchObject({ code: 'EMPTY_GROUP_UPDATE', status: 400 });
+    });
+
+    it('borra un grupo vacío', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        _count: { teams: 0, registrations: 0, matches: 0 },
+      });
+      prisma.competitionGroup.delete.mockResolvedValue({});
+
+      await service.deleteGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID);
+
+      expect(prisma.competitionGroup.delete).toHaveBeenCalledWith({
+        where: { id: GROUP_ID },
+      });
+    });
+
+    it('rechaza borrar un grupo con participantes o partidos', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        _count: { teams: 1, registrations: 1, matches: 0 },
+      });
+
+      await expect(
+        service.deleteGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID),
+      ).rejects.toMatchObject({ code: 'GROUP_NOT_EMPTY', status: 409 });
+      expect(prisma.competitionGroup.delete).not.toHaveBeenCalled();
     });
   });
 
@@ -348,7 +492,10 @@ describe('EventCompetitionsService', () => {
     it('rechaza una asignación vacía', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
-      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
 
       await expect(
         service.assignGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
@@ -358,17 +505,30 @@ describe('EventCompetitionsService', () => {
     it('mueve equipos, su inscripción y las inscripciones individuales', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
-      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
-      prisma.team.findMany.mockResolvedValue([{ id: TEAM_ID }]);
-      prisma.registration.findMany.mockResolvedValue([{ id: REGISTRATION_ID }]);
-      prisma.competitionGroup.findUniqueOrThrow.mockResolvedValue({
+      prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
-        competitionId: COMPETITION_ID,
-        name: 'Grupo A',
         phase: 'grupos',
-        createdAt: NOW,
-        _count: { teams: 1, registrations: 1 },
       });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
+      prisma.team.findMany.mockResolvedValue([
+        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+      ]);
+      prisma.registration.findMany.mockResolvedValue([
+        { id: REGISTRATION_ID, groupId: null },
+      ]);
+      prisma.competitionGroup.findUniqueOrThrow.mockResolvedValue(
+        groupRow({
+          teams: [{ id: TEAM_ID, name: 'Los Cóndores' }],
+          registrations: [
+            {
+              id: REGISTRATION_ID,
+              teamId: null,
+              team: null,
+              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+            },
+          ],
+        }),
+      );
 
       await service.assignGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
         teamIds: [TEAM_ID],
@@ -393,7 +553,11 @@ describe('EventCompetitionsService', () => {
     it('falla si un equipo no pertenece a la competencia', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
-      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
       prisma.team.findMany.mockResolvedValue([]);
 
       await expect(
@@ -407,7 +571,11 @@ describe('EventCompetitionsService', () => {
     it('falla si una inscripción no pertenece a la competencia', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
-      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
       prisma.registration.findMany.mockResolvedValue([]);
 
       await expect(
@@ -415,6 +583,55 @@ describe('EventCompetitionsService', () => {
           registrationIds: [REGISTRATION_ID],
         }),
       ).rejects.toMatchObject({ code: 'REGISTRATION_NOT_FOUND', status: 404 });
+    });
+    it('rechaza mover un equipo a un segundo grupo de la misma fase', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([
+        { id: 'other-group' },
+      ]);
+      prisma.team.findMany.mockResolvedValue([
+        { id: TEAM_ID, groupId: 'other-group', name: 'Los Cóndores' },
+      ]);
+
+      await expect(
+        service.assignGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          teamIds: [TEAM_ID],
+        }),
+      ).rejects.toMatchObject({
+        code: 'TEAM_ALREADY_IN_PHASE',
+        status: 409,
+      });
+      expect(prisma.team.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rechaza mover una inscripción a un segundo grupo de la misma fase', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([
+        { id: 'other-group' },
+      ]);
+      prisma.registration.findMany.mockResolvedValue([
+        { id: REGISTRATION_ID, groupId: 'other-group' },
+      ]);
+
+      await expect(
+        service.assignGroup(ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          registrationIds: [REGISTRATION_ID],
+        }),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_ALREADY_IN_PHASE',
+        status: 409,
+      });
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
     });
   });
 
@@ -440,6 +657,54 @@ describe('EventCompetitionsService', () => {
           { createdAt: 'asc' },
         ],
       });
+    });
+
+    it('incluye el estado de inscripción del usuario en sesión', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findMany.mockResolvedValue([competition()]);
+      prisma.registration.findMany.mockResolvedValue([
+        {
+          competitionId: COMPETITION_ID,
+          status: 'confirmed',
+          teamId: TEAM_ID,
+        },
+      ]);
+
+      const [result] = await service.listPublished(
+        { establishmentId: ESTABLISHMENT_ID },
+        'user-1',
+      );
+
+      expect(prisma.registration.findMany).toHaveBeenCalledWith({
+        where: {
+          competitionId: { in: [COMPETITION_ID] },
+          OR: [
+            { userId: 'user-1' },
+            { team: { members: { some: { userId: 'user-1' } } } },
+          ],
+        },
+        select: { competitionId: true, status: true, teamId: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(result.myRegistrationStatus).toBe('confirmed');
+      expect(result.myTeamId).toBe(TEAM_ID);
+    });
+
+    it('el detalle público también devuelve el estado del actor', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue(competition());
+      prisma.registration.findMany.mockResolvedValue([
+        {
+          competitionId: COMPETITION_ID,
+          status: 'pending_payment',
+          teamId: null,
+        },
+      ]);
+
+      const result = await service.getPublished(COMPETITION_ID, 'user-1');
+
+      expect(result.myRegistrationStatus).toBe('pending_payment');
+      expect(result.myTeamId).toBeNull();
     });
 
     it('oculta una competencia en borrador con 404', async () => {

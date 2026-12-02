@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {
   CompetitionModality,
   CompetitionStatus,
+  RegistrationStatus,
 } from '@prisma/client';
 import {
   ArrayMaxSize,
@@ -186,6 +187,21 @@ export class CompetitionDto {
 
   @ApiProperty({ format: 'date-time' })
   updatedAt!: string;
+
+  @ApiPropertyOptional({
+    enum: RegistrationStatus,
+    nullable: true,
+    description:
+      'Estado de la inscripción del usuario en sesión (individual o de su equipo). Solo se rellena en las rutas públicas; en la administración de la sede es null.',
+  })
+  myRegistrationStatus!: RegistrationStatus | null;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    nullable: true,
+    description: 'Equipo del usuario en sesión cuando la inscripción es de equipo.',
+  })
+  myTeamId!: string | null;
 }
 
 export class CompetitionSummaryDto extends CompetitionDto {
@@ -218,8 +234,38 @@ export class CompetitionGroupDto {
   @ApiProperty({ example: 4 })
   registrationsCount!: number;
 
+  @ApiProperty({ example: 6 })
+  matchesCount!: number;
+
+  @ApiProperty({ example: 3 })
+  playedMatchesCount!: number;
+
+  @ApiProperty({
+    enum: ['pending', 'in_progress', 'completed'],
+    description:
+      'Estado de la fase en este grupo, derivado de sus partidos: sin partidos, con algún resultado o todos jugados.',
+  })
+  phaseStatus!: 'pending' | 'in_progress' | 'completed';
+
+  @ApiProperty({
+    type: () => [GroupParticipantDto],
+    description: 'Equipos y jugadores individuales asignados al grupo.',
+  })
+  participants!: GroupParticipantDto[];
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
+}
+
+export class GroupParticipantDto {
+  @ApiProperty({ enum: ['team', 'player'] })
+  type!: 'team' | 'player';
+
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Los Cóndores' })
+  name!: string;
 }
 
 export class ListCompetitionsQueryDto {

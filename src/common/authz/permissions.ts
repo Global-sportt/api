@@ -367,5 +367,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'payment:read',
   'day:close',
   'eventos:read',
+  'eventos:create',
   'eventos:manage',
 ];

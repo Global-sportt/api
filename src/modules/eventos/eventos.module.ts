@@ -18,6 +18,7 @@ import {
 } from './eventos-player.controller';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
+import { EventNotificationsService } from './event-notifications.service';
 import { EventRegistrationPaymentsService } from './event-registration-payments.service';
 import { EventRegistrationsService } from './event-registrations.service';
 import { EventSportsService } from './event-sports.service';
@@ -62,6 +63,7 @@ class DisabledGateway implements PaymentGateway {
     EventMatchesService,
     EventStandingsService,
     EventRegistrationPaymentsService,
+    EventNotificationsService,
     TenantGuard,
     AuthorizationGuard,
     {

@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -12,6 +14,7 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
@@ -34,6 +37,7 @@ import {
   AssignGroupDto,
   CreateCompetitionGroupDto,
   ListGroupsQueryDto,
+  UpdateCompetitionGroupDto,
 } from './dto/competition-group.dto';
 import {
   CreateMatchDto,
@@ -180,6 +184,53 @@ export class EstablishmentEventosController {
     @Body() dto: CreateCompetitionGroupDto,
   ): Promise<CompetitionGroupDto> {
     return this.competitions.createGroup(establishmentId, competitionId, dto);
+  }
+
+  @Patch('competencias/:competitionId/grupos/:groupId')
+  @Authorize('eventos', 'manage')
+  @ApiOperation({
+    summary: 'Editar un grupo de competencia',
+    description: 'Cambia el nombre o la fase del grupo; ambos son opcionales.',
+  })
+  @ApiOkResponse({ type: CompetitionGroupDto })
+  @ApiResponse({ status: 400, description: 'Sin campos para actualizar.' })
+  @ApiResponse({ status: 404, description: 'Grupo no encontrado.' })
+  @ApiResponse({ status: 409, description: 'Nombre repetido en la fase.' })
+  updateGroup(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+    @Body() dto: UpdateCompetitionGroupDto,
+  ): Promise<CompetitionGroupDto> {
+    return this.competitions.updateGroup(
+      establishmentId,
+      competitionId,
+      groupId,
+      dto,
+    );
+  }
+
+  @Delete('competencias/:competitionId/grupos/:groupId')
+  @Authorize('eventos', 'manage')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Borrar un grupo vacío',
+    description:
+      'Solo se borra si no tiene equipos, inscripciones ni partidos; si no, responde 409.',
+  })
+  @ApiNoContentResponse({ description: 'Grupo borrado.' })
+  @ApiResponse({ status: 404, description: 'Grupo no encontrado.' })
+  @ApiResponse({ status: 409, description: 'El grupo no está vacío.' })
+  async deleteGroup(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+  ): Promise<void> {
+    await this.competitions.deleteGroup(
+      establishmentId,
+      competitionId,
+      groupId,
+    );
   }
 
   @Patch('competencias/:competitionId/grupos/:groupId/asignaciones')

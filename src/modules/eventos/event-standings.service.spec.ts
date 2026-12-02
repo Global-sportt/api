@@ -142,6 +142,78 @@ describe('EventStandingsService', () => {
     expect(table.rows[1].yellowCards).toBe(4);
   });
 
+  it('prioriza goles a favor sobre la diferencia de goles', async () => {
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue({
+      id: COMPETITION_ID,
+      modality: 'teams',
+      sport: { code: 'futbol', name: 'Fútbol' },
+    });
+    prisma.registration.findMany.mockResolvedValue([
+      registration(A, 'Alfa'),
+      registration(B, 'Beta'),
+      registration(C, 'Gamma'),
+    ]);
+    prisma.match.findMany.mockResolvedValue([
+      match(A, C, result(5, 4)),
+      match(B, C, result(3, 0)),
+    ]);
+
+    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+
+    // Alfa: 3 pts, GF 5, GC 4 (dif +1). Beta: 3 pts, GF 3, GC 0 (dif +3).
+    // La cadena exige GF antes que diferencia, así que Alfa va primero.
+    expect(table.rows.map((row) => row.competitorName)).toEqual([
+      'Alfa',
+      'Beta',
+      'Gamma',
+    ]);
+    expect(table.rows[0]).toMatchObject({
+      points: 3,
+      goalsFor: 5,
+      goalsAgainst: 4,
+      goalDifference: 1,
+    });
+    expect(table.rows[1]).toMatchObject({
+      points: 3,
+      goalsFor: 3,
+      goalsAgainst: 0,
+      goalDifference: 3,
+    });
+  });
+
+  it('desempata por el total de tarjetas, no por amarillas y rojas por separado', async () => {
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue({
+      id: COMPETITION_ID,
+      modality: 'teams',
+      sport: { code: 'futbol', name: 'Fútbol' },
+    });
+    prisma.registration.findMany.mockResolvedValue([
+      registration(A, 'Alfa'),
+      registration(B, 'Beta'),
+    ]);
+    prisma.match.findMany.mockResolvedValue([
+      match(A, B, result(0, 0, {
+        homeYellowCards: 2,
+        homeRedCards: 0,
+        awayYellowCards: 0,
+        awayRedCards: 3,
+      })),
+    ]);
+
+    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+
+    // Alfa total 2; Beta total 3. El orden viejo (amarillas primero) ponía a
+    // Beta arriba; la cadena nueva usa el total.
+    expect(table.rows.map((row) => row.competitorName)).toEqual([
+      'Alfa',
+      'Beta',
+    ]);
+    expect(table.rows[0]).toMatchObject({ yellowCards: 2, redCards: 0 });
+    expect(table.rows[1]).toMatchObject({ yellowCards: 0, redCards: 3 });
+  });
+
   it('construye la tabla de pádel/tenis por ganados, sets y games', async () => {
     const { service, prisma } = buildService();
     prisma.competition.findFirst.mockResolvedValue({
@@ -171,17 +243,30 @@ describe('EventStandingsService', () => {
       position: 1,
       won: 2,
       lost: 0,
+      points: 6,
+      goalsFor: 4,
+      goalsAgainst: 1,
+      goalDifference: 3,
       setsFor: 4,
       setsAgainst: 1,
       setDifference: 3,
       gamesFor: 22,
       gamesAgainst: 12,
-      points: null,
-      goalsFor: null,
-      yellowCards: null,
+      yellowCards: 0,
+      redCards: 0,
     });
-    expect(table.rows[1]).toMatchObject({ won: 1, lost: 1, setDifference: -1 });
-    expect(table.rows[2]).toMatchObject({ won: 0, lost: 2, setDifference: -2 });
+    expect(table.rows[1]).toMatchObject({
+      won: 1,
+      lost: 1,
+      points: 3,
+      setDifference: -1,
+    });
+    expect(table.rows[2]).toMatchObject({
+      won: 0,
+      lost: 2,
+      points: 0,
+      setDifference: -2,
+    });
   });
 
   it('filtra inscripciones y partidos por grupo', async () => {
@@ -248,7 +333,12 @@ describe('EventStandingsService', () => {
   });
 
   it('rechaza groupId y phase a la vez', async () => {
-    const { service } = buildService();
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue({
+      id: COMPETITION_ID,
+      modality: 'teams',
+      sport: { code: 'futbol', name: 'Fútbol' },
+    });
 
     await expect(
       service.get(ESTABLISHMENT_ID, COMPETITION_ID, {
@@ -277,6 +367,41 @@ describe('EventStandingsService', () => {
 
     expect(table.rows[0].played).toBe(0);
     expect(table.rows[0].goalsFor).toBe(0);
+  });
+
+  it('publica la tabla solo para competencias visibles', async () => {
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue({
+      id: COMPETITION_ID,
+      modality: 'teams',
+      sport: { code: 'futbol', name: 'Fútbol' },
+    });
+    prisma.registration.findMany.mockResolvedValue([]);
+    prisma.match.findMany.mockResolvedValue([]);
+
+    const table = await service.getPublic(COMPETITION_ID, {});
+
+    expect(prisma.competition.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: COMPETITION_ID,
+        status: { in: ['published', 'in_progress', 'finished'] },
+      },
+      select: {
+        id: true,
+        modality: true,
+        sport: { select: { code: true, name: true } },
+      },
+    });
+    expect(table.rows).toEqual([]);
+  });
+
+  it('oculta un borrador en la tabla pública', async () => {
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.getPublic(COMPETITION_ID, {}),
+    ).rejects.toMatchObject({ code: 'COMPETITION_NOT_FOUND', status: 404 });
   });
 
   it('responde 404 si la competencia no es de la sede', async () => {

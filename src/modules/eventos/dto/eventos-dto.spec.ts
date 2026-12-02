@@ -6,7 +6,8 @@ import {
   PlayerCompetitionsQueryDto,
   UpdateCompetitionDto,
 } from './competition.dto';
-import { AssignGroupDto, CreateCompetitionGroupDto } from './competition-group.dto';
+import { AssignGroupDto, CreateCompetitionGroupDto, UpdateCompetitionGroupDto } from './competition-group.dto';
+import { ListEventNotificationsQueryDto } from './notification.dto';
 import { CreateMatchDto, RegisterMatchResultDto } from './match.dto';
 import { CreateTeamDto, ResolveJoinRequestDto } from './team.dto';
 import { CreateIndividualRegistrationDto, UpdateRegistrationStatusDto } from './registration.dto';
@@ -83,9 +84,31 @@ describe('DTOs de eventos', () => {
     expect(await errorsFor(CreateCompetitionGroupDto, { name: '' })).toEqual([
       'name',
     ]);
+    expect(await errorsFor(UpdateCompetitionGroupDto, {})).toEqual([]);
+    expect(
+      await errorsFor(UpdateCompetitionGroupDto, { name: 'Grupo B' }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(UpdateCompetitionGroupDto, { phase: '' }),
+    ).toEqual(['phase']);
     expect(
       await errorsFor(AssignGroupDto, { teamIds: ['no-uuid'] }),
     ).toEqual(['teamIds']);
+  });
+
+  it('valida la query de notificaciones', async () => {
+    expect(
+      await errorsFor(ListEventNotificationsQueryDto, {
+        unreadOnly: 'true',
+        limit: 10,
+      }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(ListEventNotificationsQueryDto, { unreadOnly: 'quizas' }),
+    ).toEqual(['unreadOnly']);
+    expect(
+      await errorsFor(ListEventNotificationsQueryDto, { limit: 0 }),
+    ).toEqual(['limit']);
   });
 
   it('valida el equipo y la resolución de solicitud', async () => {

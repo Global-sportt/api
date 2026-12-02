@@ -172,7 +172,7 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 14,
+    expectedGrants: 15,
   },
 ];
 

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   JoinRequestStatus,
   Prisma,
+  RegistrationStatus,
   TeamMemberRole,
   TeamVisibility,
 } from '@prisma/client';
@@ -15,6 +16,7 @@ import {
   TeamDto,
 } from './dto/team.dto';
 import { RegistrationDto } from './dto/registration.dto';
+import { EventNotificationsService } from './event-notifications.service';
 import { EventRegistrationsService } from './event-registrations.service';
 
 const TEAM_INCLUDE = {
@@ -42,6 +44,7 @@ export class EventTeamsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registrations: EventRegistrationsService,
+    private readonly notifications: EventNotificationsService,
   ) {}
 
   async create(
@@ -119,15 +122,32 @@ export class EventTeamsService {
       where: { id: teamId },
       select: {
         id: true,
+        name: true,
+        leaderId: true,
+        competitionId: true,
         visibility: true,
         competition: {
-          select: { status: true, registrationClosesAt: true },
+          select: {
+            status: true,
+            registrationClosesAt: true,
+            establishmentId: true,
+          },
+        },
+        registrations: {
+          select: {
+            id: true,
+            status: true,
+            amountMinor: true,
+            paidAt: true,
+          },
+          take: 1,
         },
       },
     });
 
     if (!team) throw teamNotFound();
     this.registrations.assertRegistrationOpen(team.competition);
+    this.assertTeamRegistrationPaid(team.registrations[0]);
 
     const member = await this.prisma.teamMember.findUnique({
       where: { teamId_userId: { teamId, userId: actorId } },
@@ -149,19 +169,76 @@ export class EventTeamsService {
       return { teamId, status: 'joined', requestId: null };
     }
 
-    // Reintentar una solicitud rechazada la vuelve a dejar pendiente; una
-    // solicitud ya pendiente devuelve la misma fila (idempotente).
-    const request = await this.prisma.teamJoinRequest.upsert({
+    const existing = await this.prisma.teamJoinRequest.findUnique({
       where: { teamId_userId: { teamId, userId: actorId } },
-      create: { teamId, userId: actorId, status: JoinRequestStatus.pending },
-      update: {
-        status: JoinRequestStatus.pending,
-        resolvedAt: null,
-        resolvedByUserId: null,
-      },
+      select: { id: true, status: true },
+    });
+
+    // Una solicitud ya pendiente es idempotente y no vuelve a avisar al líder.
+    if (existing?.status === JoinRequestStatus.pending) {
+      return { teamId, status: 'requested', requestId: existing.id };
+    }
+
+    // Reintentar una solicitud rechazada la vuelve a dejar pendiente y genera
+    // un aviso nuevo para el líder.
+    const request = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.teamJoinRequest.upsert({
+        where: { teamId_userId: { teamId, userId: actorId } },
+        create: { teamId, userId: actorId, status: JoinRequestStatus.pending },
+        update: {
+          status: JoinRequestStatus.pending,
+          resolvedAt: null,
+          resolvedByUserId: null,
+        },
+      });
+
+      await this.notifications.createTeamJoinRequest(tx, {
+        leaderId: team.leaderId,
+        establishmentId: team.competition.establishmentId,
+        competitionId: team.competitionId,
+        teamId: team.id,
+        teamName: team.name,
+      });
+
+      return created;
     });
 
     return { teamId, status: 'requested', requestId: request.id };
+  }
+
+  /**
+   * El pago de inscripción es por equipo: el líder paga la inscripción y,
+   * hasta que esté confirmada, el equipo no puede sumar integrantes. No hay
+   * pago por jugador.
+   */
+  private assertTeamRegistrationPaid(
+    registration:
+      | {
+          status: RegistrationStatus;
+          amountMinor: bigint;
+          paidAt: Date | null;
+        }
+      | undefined,
+  ): void {
+    if (!registration) {
+      throw new AppError(
+        409,
+        'TEAM_NOT_REGISTERED',
+        'El equipo aún no tiene una inscripción en la competencia.',
+      );
+    }
+
+    const paid =
+      registration.status === RegistrationStatus.confirmed &&
+      (registration.amountMinor === 0n || registration.paidAt !== null);
+
+    if (!paid) {
+      throw new AppError(
+        402,
+        'TEAM_REGISTRATION_UNPAID',
+        'La inscripción del equipo no está pagada; el líder debe pagarla antes de sumar integrantes.',
+      );
+    }
   }
 
   async listJoinRequests(

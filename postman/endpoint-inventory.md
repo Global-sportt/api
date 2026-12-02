@@ -155,6 +155,8 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 | PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:manage` | campos de configuración | 200; 400; 403 T/P; 404; 409 |
 | GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:read` | `phase?` | 200; 403 T/P; 404 |
 | POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:manage` | `name`, `phase?` | 201; 400; 403 T/P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | `name?`, `phase?` | 200; 400; 403 T/P; 404; 409 |
+| DELETE | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | — | 204; 403 T/P; 404; 409 `GROUP_NOT_EMPTY` |
 | PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones` | Bearer + Tenant; `eventos:manage` | `teamIds?` / `registrationIds?` | 200; 400; 403 T/P; 404 |
 | GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones` | Bearer + Tenant; `eventos:read` | `status?`, `limit?` | 200; 403 T/P; 404 |
 | PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado` | Bearer + Tenant; `eventos:manage` | `status` | 200; 403 T/P; 404; 409 `PAYMENT_REQUIRED`/`REGISTRATION_CLOSED` |
@@ -164,7 +166,8 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 | POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado` | Bearer + Tenant; `eventos:manage` | `homeScore`, `awayScore`, `homeGames?`, `awayGames?`, tarjetas | 201; 400; 403 T/P; 404; 409 |
 | GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/tabla` | Bearer + Tenant; `eventos:read` | `groupId?` o `phase?` | 200; 400; 403 T/P; 404 |
 | GET | `/eventos/competencias` | Bearer; `eventos:read` own | `establishmentId`, `sportCode?` | 200; 400; 403 |
-| GET | `/eventos/competencias/:competitionId` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+| GET | `/eventos/competencias/:competitionId` | Bearer; `eventos:read` own | — | 200 con `myRegistrationStatus`; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/tabla` | Bearer; `eventos:read` own | `groupId?` o `phase?` | 200; 400; 403; 404 |
 | GET | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:read` own | — | 200; 403; 404 |
 | POST | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:register` own | `name`, `visibility?` | 201; 400; 403; 404; 409 |
 | POST | `/eventos/competencias/:competitionId/inscripciones` | Bearer; `eventos:register` own | — (jugador del token) | 201; 403; 404; 409 |
@@ -173,8 +176,10 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 | PATCH | `/eventos/equipos/:teamId/solicitudes/:requestId` | Bearer; `eventos:register` own | `status` (`approved`/`rejected`) | 200; 400; 403; 404; 409 |
 | POST | `/eventos/inscripciones/:registrationId/pago-davipay` | Bearer; `eventos:register` own | — | 201 con `checkout`; 403; 404; 409; 503 |
 | GET | `/me/eventos/inscripciones` | Bearer; `eventos:read` own | `status?`, `limit?` | 200; 403 |
+| GET | `/me/eventos/notificaciones` | Bearer; `eventos:read` own | `unreadOnly?`, `limit?` | 200; 400; 403 |
+| PATCH | `/me/eventos/notificaciones/:notificationId/leida` | Bearer; `eventos:read` own | — | 200; 403; 404 |
 
-Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. La tabla se calcula en vivo: fútbol por puntos/GF/GC/tarjetas y pádel/tenis por ganados/sets/games. El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments; la confirmación por webhook de una inscripción queda pendiente (ADR-007).
+Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. El pago es **por equipo**: el líder paga y solo entonces el equipo puede sumar integrantes. La tabla se calcula en vivo con el orden puntos → GF → menor GC → total de tarjetas, también en pádel/tenis. El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments; la confirmación por webhook de una inscripción queda pendiente (ADR-007).
 
 ## Health
 

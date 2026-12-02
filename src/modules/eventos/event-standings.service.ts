@@ -8,6 +8,7 @@ import {
 } from './dto/standings.dto';
 
 const FOOTBALL_CODE = 'futbol';
+const VISIBLE_STATUSES = ['published', 'in_progress', 'finished'] as const;
 
 interface StandingAccumulator {
   registrationId: string;
@@ -29,13 +30,21 @@ interface StandingAccumulator {
   gamesAgainst: number;
 }
 
+interface StandingCompetition {
+  id: string;
+  modality: 'teams' | 'individual';
+  sport: { code: string; name: string };
+}
+
 /**
  * Tabla de posiciones calculada en vivo desde los resultados.
  *
- * No hay tabla materializada: cada consulta agrega los partidos `played` con
- * resultado. Fútbol ordena por puntos, diferencia y goles; pádel/tenis por
- * partidos ganados, diferencia de sets y de games. El desempate final es el
- * nombre para que la respuesta sea determinista.
+ * Orden mínimo (el mismo para fútbol y para pádel/tenis):
+ * puntos ↓ → goles/tantos a favor ↓ → goles/tantos en contra ↑ →
+ * total de tarjetas ↑ (amarillas + rojas, peso 1 por defecto) → nombre.
+ * En pádel/tenis los "goles" son los sets ganados; games queda como detalle.
+ * La competencia puede publicar criterios adicionales, pero esta cadena es la
+ * base que exige el reglamento.
  */
 @Injectable()
 export class EventStandingsService {
@@ -46,14 +55,6 @@ export class EventStandingsService {
     competitionId: string,
     query: StandingsQueryDto,
   ): Promise<StandingsDto> {
-    if (query.groupId && query.phase) {
-      throw new AppError(
-        400,
-        'AMBIGUOUS_STANDINGS_FILTER',
-        'Filtra por groupId o por phase, no por ambos.',
-      );
-    }
-
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, establishmentId },
       select: {
@@ -70,6 +71,51 @@ export class EventStandingsService {
       );
     }
 
+    return this.build(competition, query);
+  }
+
+  /**
+   * Tabla visible para jugadores: solo competencias publicadas, en juego o
+   * terminadas. Un borrador o una competencia cancelada responde 404.
+   */
+  async getPublic(
+    competitionId: string,
+    query: StandingsQueryDto,
+  ): Promise<StandingsDto> {
+    const competition = await this.prisma.competition.findFirst({
+      where: {
+        id: competitionId,
+        status: { in: [...VISIBLE_STATUSES] },
+      },
+      select: {
+        id: true,
+        modality: true,
+        sport: { select: { code: true, name: true } },
+      },
+    });
+    if (!competition) {
+      throw new AppError(
+        404,
+        'COMPETITION_NOT_FOUND',
+        'La competencia no está disponible.',
+      );
+    }
+
+    return this.build(competition, query);
+  }
+
+  private async build(
+    competition: StandingCompetition,
+    query: StandingsQueryDto,
+  ): Promise<StandingsDto> {
+    if (query.groupId && query.phase) {
+      throw new AppError(
+        400,
+        'AMBIGUOUS_STANDINGS_FILTER',
+        'Filtra por groupId o por phase, no por ambos.',
+      );
+    }
+
     const isFootball = competition.sport.code === FOOTBALL_CODE;
 
     const groupFilter = query.groupId
@@ -80,7 +126,7 @@ export class EventStandingsService {
 
     const registrations = await this.prisma.registration.findMany({
       where: {
-        competitionId,
+        competitionId: competition.id,
         status: 'confirmed',
         ...groupFilter,
       },
@@ -127,7 +173,7 @@ export class EventStandingsService {
 
     const matches = await this.prisma.match.findMany({
       where: {
-        competitionId,
+        competitionId: competition.id,
         status: 'played',
         ...groupFilter,
       },
@@ -164,9 +210,7 @@ export class EventStandingsService {
       }
     }
 
-    const sorted = [...rows.values()].sort(
-      isFootball ? footballComparator : racketComparator,
-    );
+    const sorted = [...rows.values()].sort(standingsComparator);
 
     return {
       competitionId: competition.id,
@@ -176,11 +220,7 @@ export class EventStandingsService {
       groupId: query.groupId ?? null,
       phase: query.groupId ? null : (query.phase ?? null),
       generatedAt: new Date().toISOString(),
-      rows: sorted.map((row, index) =>
-        isFootball
-          ? toFootballRow(row, index + 1)
-          : toRacketRow(row, index + 1),
-      ),
+      rows: sorted.map((row, index) => toRow(row, index + 1, isFootball)),
     };
   }
 }
@@ -251,50 +291,52 @@ function applyRacket(
   away.gamesFor += awayGames;
   away.gamesAgainst += homeGames;
 
+  // Para la tabla, "goles" son los sets: es el marcador del partido.
+  home.goalsFor += homeSets;
+  home.goalsAgainst += awaySets;
+  away.goalsFor += awaySets;
+  away.goalsAgainst += homeSets;
+
   if (homeSets > awaySets || (homeSets === awaySets && homeGames > awayGames)) {
     home.won += 1;
+    home.points += 3;
     away.lost += 1;
   } else if (
     awaySets > homeSets ||
     (homeSets === awaySets && awayGames > homeGames)
   ) {
     away.won += 1;
+    away.points += 3;
     home.lost += 1;
   } else {
     home.drawn += 1;
     away.drawn += 1;
+    home.points += 1;
+    away.points += 1;
   }
 }
 
-function footballComparator(
+function totalCards(row: StandingAccumulator): number {
+  return row.yellowCards + row.redCards;
+}
+
+function standingsComparator(
   a: StandingAccumulator,
   b: StandingAccumulator,
 ): number {
   return (
     b.points - a.points ||
-    b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
     b.goalsFor - a.goalsFor ||
-    a.yellowCards - b.yellowCards ||
-    a.redCards - b.redCards ||
+    a.goalsAgainst - b.goalsAgainst ||
+    totalCards(a) - totalCards(b) ||
     a.competitorName.localeCompare(b.competitorName, 'es')
   );
 }
 
-function racketComparator(
-  a: StandingAccumulator,
-  b: StandingAccumulator,
-): number {
-  return (
-    b.won - a.won ||
-    b.setsFor - b.setsAgainst - (a.setsFor - a.setsAgainst) ||
-    b.gamesFor - b.gamesAgainst - (a.gamesFor - a.gamesAgainst) ||
-    a.competitorName.localeCompare(b.competitorName, 'es')
-  );
-}
-
-function toFootballRow(
+function toRow(
   row: StandingAccumulator,
   position: number,
+  isFootball: boolean,
 ): StandingRowDto {
   return {
     position,
@@ -310,42 +352,13 @@ function toFootballRow(
     goalsFor: row.goalsFor,
     goalsAgainst: row.goalsAgainst,
     goalDifference: row.goalsFor - row.goalsAgainst,
-    yellowCards: row.yellowCards,
-    redCards: row.redCards,
-    setsFor: null,
-    setsAgainst: null,
-    setDifference: null,
-    gamesFor: null,
-    gamesAgainst: null,
-    gameDifference: null,
-  };
-}
-
-function toRacketRow(
-  row: StandingAccumulator,
-  position: number,
-): StandingRowDto {
-  return {
-    position,
-    registrationId: row.registrationId,
-    teamId: row.teamId,
-    userId: row.userId,
-    competitorName: row.competitorName,
-    played: row.played,
-    won: row.won,
-    drawn: row.drawn,
-    lost: row.lost,
-    points: null,
-    goalsFor: null,
-    goalsAgainst: null,
-    goalDifference: null,
-    yellowCards: null,
-    redCards: null,
-    setsFor: row.setsFor,
-    setsAgainst: row.setsAgainst,
-    setDifference: row.setsFor - row.setsAgainst,
-    gamesFor: row.gamesFor,
-    gamesAgainst: row.gamesAgainst,
-    gameDifference: row.gamesFor - row.gamesAgainst,
+    yellowCards: isFootball ? row.yellowCards : 0,
+    redCards: isFootball ? row.redCards : 0,
+    setsFor: isFootball ? null : row.setsFor,
+    setsAgainst: isFootball ? null : row.setsAgainst,
+    setDifference: isFootball ? null : row.setsFor - row.setsAgainst,
+    gamesFor: isFootball ? null : row.gamesFor,
+    gamesAgainst: isFootball ? null : row.gamesAgainst,
+    gameDifference: isFootball ? null : row.gamesFor - row.gamesAgainst,
   };
 }

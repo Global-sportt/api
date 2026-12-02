@@ -26,6 +26,20 @@ export class CreateCompetitionGroupDto {
   phase?: string;
 }
 
+export class UpdateCompetitionGroupDto {
+  @ApiPropertyOptional({ example: 'Grupo B', minLength: 1, maxLength: 60 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 60)
+  name?: string;
+
+  @ApiPropertyOptional({ example: 'semifinal', minLength: 1, maxLength: 40 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 40)
+  phase?: string;
+}
+
 export class AssignGroupDto {
   @ApiPropertyOptional({
     type: [String],
