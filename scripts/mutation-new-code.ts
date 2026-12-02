@@ -67,6 +67,7 @@ interface Totals {
 interface FileResult {
   file: string;
   addedLines: number;
+  ignored: number;
   totals: Totals;
   coveredScore: number | null;
   totalScore: number | null;
@@ -233,6 +234,11 @@ function writeStrykerConfig(files: string[]): void {
       config: { maxWorkers: 1 },
     },
     coverageAnalysis: 'perTest',
+    // Los mutantes estáticos (constantes, regex y decoradores de módulo) no se
+    // pueden atribuir a un test: cada uno re-ejecuta la suite entera y en un PR
+    // grande son ~90 % del tiempo. Se ignoran en el gate de código nuevo; la
+    // línea base del módulo (docs/quality-gate.md) sí los mide.
+    ignoreStatic: true,
     mutate: files,
     reporters: ['clear-text', 'json'],
     jsonReporter: { fileName: RAW_REPORT },
@@ -262,11 +268,15 @@ function collectResults(
     const ranges = addedRanges(baseRef, file);
     const totals = emptyTotals();
     const mutants = report.files[file]?.mutants ?? [];
+    let ignored = 0;
 
     for (const mutant of mutants) {
-      if (inRanges(mutant.location.start.line, ranges)) {
-        countMutant(totals, mutant.status);
+      if (!inRanges(mutant.location.start.line, ranges)) continue;
+      if (mutant.status === 'Ignored') {
+        ignored += 1;
+        continue;
       }
+      countMutant(totals, mutant.status);
     }
 
     results.push({
@@ -275,6 +285,7 @@ function collectResults(
         (sum, [start, end]) => sum + (end - start + 1),
         0,
       ),
+      ignored,
       totals,
       coveredScore: coveredScore(totals),
       totalScore: totalScore(totals),
@@ -302,6 +313,14 @@ function renderSummary(
   if (skipped.length > 0) {
     lines.push(
       `> Se omitieron ${skipped.length} archivo(s) por el tope de ${options.maxFiles}: ${skipped.join(', ')}`,
+    );
+    lines.push('');
+  }
+
+  const ignoredTotal = results.reduce((sum, result) => sum + result.ignored, 0);
+  if (ignoredTotal > 0) {
+    lines.push(
+      `> ${ignoredTotal} mutante(s) estático(s) ignorado(s) (\`ignoreStatic\`): no se ejecutan por PR; su línea base está en \`docs/quality-gate.md\`.`,
     );
     lines.push('');
   }
@@ -380,6 +399,7 @@ function main(): void {
           (sum, [start, end]) => sum + (end - start + 1),
           0,
         ),
+        ignored: 0,
         totals: emptyTotals(),
         coveredScore: null,
         totalScore: null,
