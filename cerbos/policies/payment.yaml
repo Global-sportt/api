@@ -1,0 +1,35 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "payment"
+  rules:
+    # Ledger read: same audience as the money report (owner, staff, platform).
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "payment:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["payment:read"] == "platform" ||
+              (
+                request.principal.attr.permissions["payment:read"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    # Payouts are recorded by the platform that holds the money, never by the
+    # venue: the permission only exists with platform scope.
+    - actions: ["settle"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "payment:settle" in request.principal.attr.permissions &&
+            request.principal.attr.permissions["payment:settle"] == "platform"

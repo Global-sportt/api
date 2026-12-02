@@ -19,7 +19,7 @@ import type { PrismaService } from '@/prisma/prisma.service';
 jest.setTimeout(120_000);
 
 /**
- * F-05 — the 80 cells of docs/authorization-acceptance-matrix.md §2.
+ * F-05 — the cells of docs/authorization-acceptance-matrix.md §2.
  *
  * The expected matrix is written literally below (not derived from the grant
  * constants) so a drift in the seed/catalogue is detected. Every cell is
@@ -53,6 +53,8 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': null,
   'booking:manage': null,
   'report:read': null,
+  'payment:read': null,
+  'payment:settle': null,
   'day:close': null,
   'user:read': null,
   'user:reset-password': null,
@@ -85,6 +87,8 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
+  'payment:read': 'establishment',
+  'payment:settle': null,
   'day:close': 'establishment',
   'user:read': null,
   'user:reset-password': null,
@@ -113,6 +117,8 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
+  'payment:read': 'establishment',
+  'payment:settle': null,
   'day:close': 'establishment',
   'user:read': null,
   'user:reset-password': null,
@@ -199,7 +205,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (100 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -370,15 +376,15 @@ describe('Matriz de autorización M-* (100 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 100 IDs M-* únicos (25 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(100);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(100);
+  it('genera exactamente 108 IDs M-* únicos (27 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(108);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(108);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(40); // 40 celdas DENY del contrato
+    ).toHaveLength(44); // 44 celdas DENY del contrato
   });
 
   it.each(CELLS)(

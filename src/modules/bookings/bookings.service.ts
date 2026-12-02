@@ -23,6 +23,7 @@ import {
   wallClockToUtc,
 } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
+import { AppConfigService } from '@/config/app-config.service';
 import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
 import { SlotsService } from '@/modules/spaces/slots.service';
 import {
@@ -256,6 +257,7 @@ export class BookingsService {
     private readonly logger: AppLogger,
     private readonly notifications: BookingNotificationsService,
     private readonly bookingNotices: BookingNoticesService,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
@@ -1080,6 +1082,18 @@ export class BookingsService {
       const id = randomUUID();
       const publicCode = generatePublicCode();
 
+      // A card booking is a hold: the slot stays blocked while the customer
+      // pays inside the gateway checkout, and only a verified confirmation
+      // turns it into `confirmed`. Cash and transfer keep being confirmed on
+      // creation, exactly as before.
+      const isCardHold = input.paymentMethod === PaymentMethod.card;
+      const status = isCardHold
+        ? BookingStatus.pending_payment
+        : BookingStatus.confirmed;
+      const expiresAt = isCardHold
+        ? new Date(Date.now() + this.config.cardHoldTtlMs)
+        : null;
+
       try {
         const row = await this.prisma.$transaction(async (tx) => {
           // The snapshot and the insert share the transaction. `FOR SHARE`
@@ -1120,14 +1134,14 @@ export class BookingsService {
               ${input.actorId}::uuid,
               CAST(${input.startsAt} AS timestamptz),
               CAST(${input.endsAt} AS timestamptz),
-              CAST(${BookingStatus.confirmed} AS "BookingStatus"),
+              CAST(${status} AS "BookingStatus"),
               CAST(${input.paymentMethod} AS "PaymentMethod"),
               CAST(${transferKeySnapshot} AS text),
               ${input.totalMinor},
               ${input.currency},
               CAST(${input.idempotencyKey} AS text),
               CAST(${input.requestHash} AS text),
-              CAST(${null} AS timestamptz),
+              CAST(${expiresAt} AS timestamptz),
               NOW(),
               NOW()
             )

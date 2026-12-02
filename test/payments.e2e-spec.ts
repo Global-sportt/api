@@ -445,6 +445,13 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     bCard = createdCard.body.id as string;
     cardPublicCode = createdCard.body.publicCode as string;
 
+    // Card bookings are holds until the gateway confirms them. This suite is
+    // about the ledger, so the fixture lands the paid outcome directly.
+    await prisma.booking.update({
+      where: { id: bCard },
+      data: { status: BookingStatus.confirmed, expiresAt: null },
+    });
+
     const createdCancelled = await createOwnBooking(
       playerA.token,
       s1,

@@ -53,6 +53,25 @@ enum PaymentMethod {
   card
 }
 
+/// State of one card payment attempt. `pending` covers both "session created"
+/// and "the gateway says Pendiente"; `paid_unmatched` means the gateway
+/// approved money for a booking that was already expired or cancelled, so the
+/// cash is real but the booking must never be revived. Those rows are kept for
+/// refund and must stay visible in the settlement ledger.
+enum CardPaymentStatus {
+  pending
+  paid
+  declined
+  failed
+  paid_unmatched
+}
+
+/// Whether a settlement batch has already been paid out to the establishment.
+enum SettlementStatus {
+  pending
+  paid
+}
+
 /// Internal establishment inbox notice. `delivered` means the recipients can
 /// already read it in their inbox; `failed` means no recipient could be
 /// resolved and the row is kept for a retry.
@@ -125,6 +144,7 @@ model User {
   dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
   dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
   bookingNoticeDeliveries BookingNoticeDelivery[]
+  settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -335,6 +355,8 @@ model Establishment {
   bookings       Booking[]
   bookingNotices BookingNotice[]
   dayCloses      DayClose[]
+  cardPayments   BookingPayment[]
+  settlements    Settlement[]
 
   @@map("establishments")
 }
@@ -500,6 +522,7 @@ model Booking {
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
   notice BookingNotice?
+  cardPayments BookingPayment[]
 
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
@@ -507,6 +530,83 @@ model Booking {
   @@index([establishmentId, startsAt])
   @@index([status, expiresAt])
   @@map("bookings")
+}
+
+/// One card payment attempt against a booking. The platform charges the
+/// customer once, on its own DaviPay account: the venue receives the booking
+/// value, the platform registers its fee and the gateway keeps its commission,
+/// so every attempt stores the full breakdown instead of only the total.
+///
+/// No card data lives here. The card form is DaviPay's checkout (an iframe), so
+/// the API never sees the PAN, the expiry or the CVC and has no column for
+/// them. `reference` is our idempotency handle and travels as the gateway
+/// invoice; `provider_transaction_id` is unique so a repeated confirmation is
+/// acknowledged without processing it twice.
+model BookingPayment {
+  id                       String            @id @default(uuid()) @db.Uuid
+  bookingId                String            @map("booking_id") @db.Uuid
+  establishmentId          String            @map("establishment_id") @db.Uuid
+  reference                String            @unique
+  /// Gateway reference (`x_ref_payco`). Null until the session is paid.
+  providerRef              String?           @unique @map("provider_ref")
+  /// Gateway transaction id (`x_transaction_id`). Null until confirmed.
+  providerTransactionId    String?           @unique @map("provider_transaction_id")
+  status                   CardPaymentStatus @default(pending)
+  /// Raw `x_response` / `x_transaction_state` from the gateway, for support.
+  providerStatus           String?           @map("provider_status")
+  currency                 String
+  /// Value of the booking. This is what the establishment must receive.
+  bookingAmountMinor       BigInt            @map("booking_amount_minor")
+  /// Platform fee (2,65 % by default), registered here and settled in cash.
+  platformFeeMinor         BigInt            @map("platform_fee_minor")
+  /// Gateway commission implied by the total, computed with the configured
+  /// rates. This is an estimate by construction: the gateway reports the real
+  /// number in its own settlement file.
+  gatewayFeeEstimatedMinor BigInt            @map("gateway_fee_estimated_minor")
+  /// Real commission reported by the gateway, when that file is imported.
+  /// Keeping both lets the platform measure the deviation instead of assuming.
+  gatewayFeeReportedMinor  BigInt?           @map("gateway_fee_reported_minor")
+  /// Total charged to the customer, gateway commission included.
+  totalMinor               BigInt            @map("total_minor")
+  checkoutSessionId        String?           @map("checkout_session_id")
+  settlementId             String?           @map("settlement_id") @db.Uuid
+  approvedAt               DateTime?         @map("approved_at") @db.Timestamptz(6)
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  settlement    Settlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+
+  @@index([establishmentId, status])
+  @@index([bookingId])
+  @@index([settlementId])
+  @@map("booking_payments")
+}
+
+/// Payout batch from the platform to one establishment. Pending payments have
+/// no settlement; once the transfer is made, the batch carries the date and the
+/// bank reference so the out-of-band payout stops living in a spreadsheet.
+model Settlement {
+  id              String           @id @default(uuid()) @db.Uuid
+  establishmentId String           @map("establishment_id") @db.Uuid
+  status          SettlementStatus @default(pending)
+  /// Bank/transfer reference. Required once the batch is paid.
+  reference       String?          @unique
+  /// Sum of `bookingAmountMinor` for the included payments: what the venue gets.
+  amountMinor     BigInt           @map("amount_minor")
+  currency        String
+  createdByUserId String           @map("created_by_user_id") @db.Uuid
+  paidAt          DateTime?        @map("paid_at") @db.Timestamptz(6)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User              @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  payments      BookingPayment[]
+
+  @@index([establishmentId, status])
+  @@map("settlements")
 }
 
 /// Foto congelada del cierre diario de una sede. La unicidad

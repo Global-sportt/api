@@ -2,7 +2,7 @@
 
 **Fuente:** OpenAPI real en `http://127.0.0.1:3000/api/v1/docs-json` + controllers/DTOs del repo.
 **Prefijo:** `/api/v1`. **Health:** fuera del prefijo (`/health/live`, `/health/ready`).
-**Fecha:** 2026-11-29.
+**Fecha:** 2026-12-01.
 
 ## Convenciones
 
@@ -117,6 +117,32 @@ Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes:
 | GET | `/establishments/:establishmentId/payments/summary` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?` | 200; 400; 403 T/P; 404 |
 
 `from`/`to` son días locales del establecimiento e inclusivos, aplicados sobre `startsAt`; por defecto, `to` es el día local actual y `from` el día 1 de ese mes (máximo 366 días). El listado incluye canceladas y cada fila trae `bookingId`, `publicCode`, `espacio {id,name}`, `jugador {id,displayName}`, `startsAt`, `endsAt`, `status`, `paymentMethod`, `totalMinor` (string), `currency` y `cancelledAt` (derivado de `updatedAt` en canceladas; `null` en el resto). El resumen trae `totalBookings`, `collected` por `cash`/`transfer`/`card` (`confirmed`, `checked_in`, `completed`, `no_show`) con `count`/`totalMinor` y su `total`, `cancelled` por método, `pendingPayment` y `expired`; todos los montos son string. `owner`/`staff` solo su sede; `platform-admin` cualquiera; jugador 403.
+
+## Pagos con tarjeta (DaviPay) y liquidación
+
+El cobro con tarjeta es el único que sale de la plataforma: el formulario de la tarjeta lo presenta DaviPay, de modo que la API nunca ve el número, el vencimiento ni el código de seguridad. La reserva con tarjeta nace en `pending_payment` con un `expires_at` holgado (`CARD_HOLD_TTL_MINUTES`, 20 min por defecto) y solo una confirmación verificada del gateway la pasa a `confirmed`.
+
+Quién paga qué: el establecimiento recibe el valor completo de la reserva; la plataforma registra el 2,65 % del valor de la reserva; DaviPay descuenta su comisión del total cobrado. Por eso el total es un gross-up, no una suma:
+
+```text
+total = (reserva × (1 + 0,0265) + 690 × (1 + 0,19)) / (1 − 0,0264 × (1 + 0,19))
+```
+
+Con una reserva de 100.000 el total es 106.827: 2.650 de plataforma, ≈4.177 de pasarela y 100.000 para la sede. Todas las tasas (plataforma, pasarela, fija, IVA y recargo internacional del 0,8 %) son configuración (`PLATFORM_FEE_RATE`, `DAVIPAY_*`). El recargo internacional queda fuera de la fórmula porque el importe se fija al crear la sesión, antes de que el cliente elija la tarjeta; `DAVIPAY_REJECT_INTERNATIONAL=true` rechaza esas tarjetas mientras no se cobre.
+
+| Método | Ruta | Auth / permiso | Cuerpo / query | Respuestas |
+|---|---|---|---|---|
+| POST | `/me/bookings/:id/card-payment` | Bearer; `booking:read` own | `cardOrigin?` (`national`/`international`) | 201; 409; 422; 503 |
+| POST | `/establishments/:establishmentId/bookings/:bookingId/card-payment` | Bearer + Tenant; `booking:manage` | `cardOrigin?` | 201; 404; 409; 422; 503 |
+| GET | `/establishments/:establishmentId/card-payments` | Bearer + Tenant; `payment:read` | `status?`, `settlement?` (`pending`/`paid`) | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/settlements` | Bearer + Tenant; `payment:read` | — | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/settlements` | Bearer + Tenant; `payment:settle` platform | `paymentIds?` | 201; 400; 403 P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/settlements/:settlementId` | Bearer + Tenant; `payment:settle` platform | `reference`, `paidAt?` | 200; 400; 403 P; 404 |
+| GET/POST | `/webhooks/davipay` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 503 |
+
+Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountMinor`, `platformFeeMinor`, `gatewayFeeEstimatedMinor`, `totalMinor`, todos string), `internationalCardsAllowed` y `checkout {sessionId, checkoutScriptUrl, testMode}`. Repetir la llamada sobre la misma reserva devuelve la sesión viva, no crea otro cobro. Confirmación: es servidor a servidor, valida `sha256(customerId ^ pKey ^ x_ref_payco ^ x_transaction_id ^ x_amount ^ x_currency_code)` antes de tocar la base, es idempotente por `x_transaction_id` y responde 200 también al reintento. Un pago aprobado para una reserva ya vencida o cancelada **no la revive**: queda como `paid_unmatched` para devolución.
+
+Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
 ## Health
 
