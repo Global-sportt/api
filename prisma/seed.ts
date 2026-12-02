@@ -1,8 +1,67 @@
 import { GroupScope, PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { reconcileAuthz } from '@/common/authz/authz-provisioning';
+import {
+  CAPABILITY_CATALOG,
+  PLAN_SEED,
+} from '@/common/plans/capabilities';
 
 const prisma = new PrismaClient();
+
+/**
+ * Siembra el catálogo de capacidades y los planes iniciales.
+ *
+ * Es idempotente y aditivo: crea o actualiza el nombre/texto de lo que falta,
+ * nunca borra un beneficio que Negocio haya quitado con el endpoint del
+ * Maestro. `prisma db seed` sobre una base existente deja la capa gratuita y
+ * las capacidades listas sin tocar las sedes (el default de la columna ya las
+ * backfillea en la migración).
+ */
+async function seedPlans(): Promise<void> {
+  for (const capability of CAPABILITY_CATALOG) {
+    await prisma.capability.upsert({
+      where: { code: capability.code },
+      create: {
+        code: capability.code,
+        name: capability.name,
+        description: capability.description,
+      },
+      update: {
+        name: capability.name,
+        description: capability.description,
+      },
+    });
+  }
+
+  for (const plan of PLAN_SEED) {
+    await prisma.plan.upsert({
+      where: { id: plan.id },
+      create: { id: plan.id, name: plan.name },
+      update: { name: plan.name },
+    });
+
+    for (const benefit of plan.benefits) {
+      await prisma.planBenefit.upsert({
+        where: {
+          planId_capabilityCode: {
+            planId: plan.id,
+            capabilityCode: benefit.capability,
+          },
+        },
+        create: {
+          planId: plan.id,
+          capabilityCode: benefit.capability,
+          label: benefit.label,
+        },
+        update: { label: benefit.label },
+      });
+    }
+  }
+
+  console.log(
+    `Planes listos: ${PLAN_SEED.length} planes; ${CAPABILITY_CATALOG.length} capacidades.`,
+  );
+}
 
 /**
  * Seeds the catalogue and reconciles the system groups.
@@ -118,6 +177,7 @@ async function seedAdmin(input: {
 }
 
 async function main(): Promise<void> {
+  await seedPlans();
   const groups = await seedAuthorization();
   await seedAdmin(groups);
 }

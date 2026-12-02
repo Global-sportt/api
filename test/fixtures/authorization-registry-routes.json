@@ -163,6 +163,21 @@
     "permission": "payment:settle"
   },
   {
+    "key": "GET /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "POST /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/capabilities",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
     "key": "POST /webhooks/davipay",
     "policy": "public"
   },

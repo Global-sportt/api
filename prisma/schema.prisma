@@ -349,6 +349,11 @@ model Establishment {
   /// (the establishment administrator) is always notified.
   notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
 
+  /// Plan contratado. `free` es la capa gratuita: la migración la crea y la
+  /// usa como default para los establecimientos existentes.
+  planId String @default("free") @map("plan_id")
+  plan   Plan   @relation(fields: [planId], references: [id], onDelete: Restrict)
+
   securityGroups SecurityGroup[]
   memberships    Membership[]
   spaces         Space[]
@@ -358,6 +363,7 @@ model Establishment {
   cardPayments   BookingPayment[]
   settlements    Settlement[]
 
+  @@index([planId])
   @@map("establishments")
 }
 
@@ -409,6 +415,52 @@ model AuthorizationVersion {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("authorization_versions")
+}
+
+/// Capacidad de la aplicación que un plan puede incluir. La clave (por ejemplo
+/// `eventos.gestionar`) es estable y es la que declaran las rutas; el nombre y
+/// la descripción son texto de catálogo para clientes y para el Maestro.
+model Capability {
+  code        String        @id
+  name        String
+  description String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  benefits    PlanBenefit[]
+
+  @@map("capabilities")
+}
+
+/// Plan comercial de un establecimiento. `id` es el slug estable que se guarda
+/// en `establishments.plan_id` (`free`, `basic`, `premium`); `name` es el texto
+/// visible y no participa en ninguna comparación de código.
+model Plan {
+  id        String   @id
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  benefits       PlanBenefit[]
+  establishments Establishment[]
+
+  @@map("plans")
+}
+
+/// Beneficio de un plan: el texto que se muestra y la capacidad que enciende.
+/// La única `(plan_id, capability_code)` evita dos beneficios para la misma
+/// capacidad dentro del mismo plan.
+model PlanBenefit {
+  id             String   @id @default(uuid()) @db.Uuid
+  planId         String   @map("plan_id")
+  capabilityCode String   @map("capability_code")
+  label          String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plan       Plan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  capability Capability @relation(fields: [capabilityCode], references: [code], onDelete: Restrict)
+
+  @@unique([planId, capabilityCode])
+  @@index([capabilityCode])
+  @@map("plan_benefits")
 }
 
 model Space {

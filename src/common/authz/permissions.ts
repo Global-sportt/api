@@ -238,6 +238,17 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  /**
+   * Administrar el catálogo de planes y sus beneficios. Es de plataforma
+   * (Maestro): un plan no pertenece a una sede, se le asigna a muchas.
+   */
+  {
+    code: 'plan:manage',
+    resource: 'plan',
+    action: 'manage',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: false,
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];

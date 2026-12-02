@@ -1,0 +1,17 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "plan"
+  rules:
+    # El catálogo de planes es global: solo el Maestro lo administra. Un plan
+    # no pertenece a una sede, así que no hay rama "establishment".
+    - actions: ["manage"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "plan:manage" in request.principal.attr.permissions &&
+            request.principal.attr.permissions["plan:manage"] == "platform"

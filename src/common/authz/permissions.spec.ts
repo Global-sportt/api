@@ -50,6 +50,7 @@ const CONTRACT_CODES = [
   'user:read',
   'user:reset-password',
   'user:block',
+  'plan:manage',
 ] as const satisfies readonly PermissionCode[];
 
 const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
@@ -113,6 +114,7 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
   'user:read': [PermissionScope.platform],
   'user:reset-password': [PermissionScope.platform],
   'user:block': [PermissionScope.establishment, PermissionScope.platform],
+  'plan:manage': [PermissionScope.platform],
 };
 
 const CATALOG_BY_CODE = new Map<string, PermissionDefinition>(
@@ -138,7 +140,7 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 27,
+    expectedGrants: 28,
   },
   {
     slug: OWNER_GROUP_SLUG,
@@ -164,13 +166,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 27 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(27);
-    expect(PERMISSION_CODES).toHaveLength(27);
+  it('contiene exactamente 28 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(28);
+    expect(PERMISSION_CODES).toHaveLength(28);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      27,
+      28,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(27);
+    expect(new Set(PERMISSION_CODES).size).toBe(28);
   });
 
   it('coincide con los códigos del contrato congelado', () => {
