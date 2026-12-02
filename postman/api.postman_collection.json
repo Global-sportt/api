@@ -7983,7 +7983,7 @@
           "response": []
         },
         {
-          "name": "Establishment capabilities (owner)",
+          "name": "Establishment permission context (owner)",
           "event": [
             {
               "listen": "test",
@@ -7994,12 +7994,14 @@
                   "  pm.response.to.have.status(200);",
                   "});",
                   "const body = pm.response.json();",
-                  "pm.test(\"publishes plan and capabilities as separate lists\", function () {",
+                  "pm.test(\"publishes permissions and capabilities as separate lists\", function () {",
                   "  pm.expect(body.establishmentId).to.eql(pm.environment.get(\"establishmentId\"));",
                   "  pm.expect(body.plan.id).to.be.a(\"string\").and.not.empty;",
-                  "  pm.expect(body.plan.name).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(body.permissions).to.be.an(\"object\");",
+                  "  pm.expect(body.permissions[\"establishment:read\"]).to.eql(\"establishment\");",
                   "  pm.expect(body.capabilities).to.be.an(\"array\");",
-                  "  pm.expect(body).to.not.have.property(\"permissions\");",
+                  "  pm.expect(body.capabilities).to.not.include(\"establishment:read\");",
+                  "  pm.expect(Object.keys(body.permissions)).to.not.include(\"eventos.gestionar\");",
                   "});"
                 ]
               }

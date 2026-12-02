@@ -29,12 +29,12 @@ describe('EstablishmentCapabilitiesController', () => {
   });
 
   it('declara GET / con establishment:read', () => {
-    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.capabilities)).toBe('/');
-    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.capabilities)).toBe(
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.context)).toBe('/');
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.context)).toBe(
       RequestMethod.GET,
     );
     expect(
-      Reflect.getMetadata(AUTHORIZE_METADATA_KEY, SUBJECT.capabilities),
+      Reflect.getMetadata(AUTHORIZE_METADATA_KEY, SUBJECT.context),
     ).toEqual<AuthorizeMetadata>({
       resourceKind: 'establishment',
       action: 'read',
@@ -48,20 +48,24 @@ describe('EstablishmentCapabilitiesController', () => {
     ).toEqual([TenantGuard, AuthorizationGuard]);
   });
 
-  it('delega en PlansService.capabilitiesFor con la sede', async () => {
+  it('delega en PlansService.contextFor con la sede y el usuario', async () => {
     const payload = {
       establishmentId: ESTABLISHMENT_ID,
       plan: { id: 'basic', name: 'Básico' },
+      permissions: { 'establishment:read': 'establishment' },
       capabilities: ['eventos.gestionar'],
     };
-    const capabilitiesFor = jest.fn().mockResolvedValue(payload);
+    const contextFor = jest.fn().mockResolvedValue(payload);
     const controller = new EstablishmentCapabilitiesController({
-      capabilitiesFor,
+      contextFor,
     } as unknown as PlansService);
 
-    await expect(controller.capabilities(ESTABLISHMENT_ID)).resolves.toEqual(
-      payload,
-    );
-    expect(capabilitiesFor).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+    await expect(
+      controller.context(ESTABLISHMENT_ID, {
+        userId: 'user-1',
+        sessionId: 'session-1',
+      }),
+    ).resolves.toEqual(payload);
+    expect(contextFor).toHaveBeenCalledWith(ESTABLISHMENT_ID, 'user-1');
   });
 });

@@ -150,9 +150,9 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 |---|---|---|---|---|
 | GET | `/admin/plans` | Bearer; `plan:manage` platform | — | 200 `PlanResponse[]`; 401; 403 |
 | POST | `/admin/plans` | Bearer; `plan:manage` platform | `name` (3–80), `benefits[]` (mín. 1; `label` 3–160, `capability` del catálogo) | 201 `PlanResponse`; 400; 403; 409 |
-| GET | `/establishments/:establishmentId/capabilities` | Bearer; `establishment:read` (+ `TenantGuard`) | — | 200 `{establishmentId, plan{id,name}, capabilities[]}`; 403; 404 |
+| GET | `/establishments/:establishmentId/capabilities` | Bearer; `establishment:read` (+ `TenantGuard`) | — | 200 `{establishmentId, plan{id,name}, permissions{}, capabilities[]}`; 403; 404 |
 
-`PlanResponse`: `id` (slug estable derivado del nombre), `name` y `benefits[]` con `capability` y `label`. Catálogo inicial: `eventos.gestionar`, `noticias.crear`, `convocatorias.lanzar`; planes `free` (sin beneficios), `basic` y `premium` (eventos.gestionar). La lista `capabilities` va **aparte** de los permisos del usuario: los permisos dicen quién puede y la lista dice qué tiene contratado la sede; el controlador nunca compara nombres de plan. Un plan sin beneficios devuelve `[]`. El Maestro no tiene bypass sobre la capacidad de una sede: las rutas de plataforma no declaran capacidad.
+`PlanResponse`: `id` (slug estable derivado del nombre), `name` y `benefits[]` con `capability` y `label`. Catálogo inicial: `eventos.gestionar`, `noticias.crear`, `convocatorias.lanzar`; planes `free` (sin beneficios), `basic` y `premium` (eventos.gestionar). `permissions` (claves del grupo con su alcance) y `capabilities` (claves del plan) van en listas **distintas**: los permisos dicen quién puede y las capacidades qué tiene contratado la sede; el controlador nunca compara nombres de plan. Un plan sin beneficios devuelve `[]`. El Maestro no tiene bypass sobre la capacidad de una sede: las rutas de plataforma no declaran capacidad.
 
 ## Health
 

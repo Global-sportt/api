@@ -96,10 +96,21 @@ a que expire un access token.
 
 La proyección es `GET /establishments/:establishmentId/capabilities`
 (`@Authorize('establishment', 'read')`, `TenantGuard` delante) y devuelve el
-plan activo y la lista de capacidades. Es una lista **aparte** de los permisos
-del usuario: el cliente evalúa `permissions` y `capabilities` por separado y no
-las suma. Sin sede en el contexto no hay plan, así que la respuesta global sería
-`capabilities: []`; no se expone un endpoint global porque no aporta nada.
+plan activo, **las claves del grupo** y **la lista de capacidades**:
+
+```json
+{
+  "establishmentId": "…",
+  "plan": { "id": "basic", "name": "Básico" },
+  "permissions": { "establishment:read": "establishment", "booking:create": "own" },
+  "capabilities": ["eventos.gestionar", "noticias.crear"]
+}
+```
+
+`permissions` y `capabilities` son listas distintas: el cliente las evalúa por
+separado y no las suma. Sin sede en el contexto no hay plan, así que la
+respuesta global sería `capabilities: []`; no se expone un endpoint global
+porque no aporta nada.
 
 El endpoint es una puerta de UX: la API sigue aplicando el guard en cada ruta.
 Un cliente con caché vieja recibe `403 CAPABILITY_DENIED` y recarga el contexto.

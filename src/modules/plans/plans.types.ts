@@ -1,3 +1,5 @@
+import type { PermissionMap } from '@/common/authz/authorization.types';
+
 /** Respuesta de un beneficio: la capacidad y el texto que ve el usuario. */
 export interface PlanBenefitResponse {
   capability: string;
@@ -12,12 +14,13 @@ export interface PlanResponse {
 }
 
 /**
- * Capacidades del plan activo de un establecimiento.
+ * Contexto de autorización de una sede: lo que puede el usuario y lo que tiene
+ * contratado el establecimiento.
  *
- * Es una lista aparte de los permisos del usuario: los permisos responden
- * *quién* puede hacer algo y esta lista responde *qué* tiene contratado la
- * sede. El cliente las consume por separado y nunca las suma al mapa de
- * permisos.
+ * `permissions` son las claves del grupo con su alcance (own/establishment/
+ * platform); `capabilities` son las claves del plan. Van en listas distintas a
+ * propósito: el cliente las evalúa por separado y nunca suma una capacidad al
+ * mapa de permisos.
  */
 export interface EstablishmentCapabilitiesResponse {
   establishmentId: string;
@@ -25,5 +28,6 @@ export interface EstablishmentCapabilitiesResponse {
     id: string;
     name: string;
   };
+  permissions: PermissionMap;
   capabilities: string[];
 }

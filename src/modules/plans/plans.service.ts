@@ -1,5 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  AUTHZ_PERMISSION_RESOLVER,
+  type PermissionResolver,
+} from '@/common/authz/authorization.types';
 import { isCapabilityCode } from '@/common/plans/capabilities';
 import { CapabilityResolver } from '@/common/plans/capability-resolver.service';
 import { AppError } from '@/common/errors/app-error';
@@ -26,6 +30,8 @@ export class PlansService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly capabilities: CapabilityResolver,
+    @Inject(AUTHZ_PERMISSION_RESOLVER)
+    private readonly permissions: PermissionResolver,
   ) {}
 
   async list(): Promise<PlanResponse[]> {
@@ -137,18 +143,24 @@ export class PlansService {
   }
 
   /**
-   * Capacidades del plan activo de la sede. `TenantGuard` ya validó que existe
-   * y que el solicitante tiene membresía activa (o es el Maestro).
+   * Contexto de autorización de la sede: claves del grupo y capacidades del
+   * plan activo, cada una en su lista. `TenantGuard` ya validó que la sede
+   * existe y que el solicitante tiene membresía activa (o es el Maestro).
    */
-  async capabilitiesFor(
+  async contextFor(
     establishmentId: string,
+    userId: string,
   ): Promise<EstablishmentCapabilitiesResponse> {
-    const resolved = await this.capabilities.resolve(establishmentId);
+    const [plan, principal] = await Promise.all([
+      this.capabilities.resolve(establishmentId),
+      this.permissions.resolve(userId, establishmentId),
+    ]);
 
     return {
-      establishmentId: resolved.establishmentId,
-      plan: resolved.plan,
-      capabilities: [...resolved.capabilities],
+      establishmentId: plan.establishmentId,
+      plan: plan.plan,
+      permissions: { ...principal.permissions },
+      capabilities: [...plan.capabilities],
     };
   }
 }

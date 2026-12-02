@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import type { PermissionResolver } from '@/common/authz/authorization.types';
 import type { CapabilityResolver } from '@/common/plans/capability-resolver.service';
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
@@ -33,13 +34,19 @@ function buildPrisma(): PrismaMock {
   };
 }
 
-function buildService(prisma: PrismaMock, capabilities = { resolve: jest.fn() }) {
+function buildService(
+  prisma: PrismaMock,
+  capabilities = { resolve: jest.fn() },
+  permissions = { resolve: jest.fn() },
+) {
   return {
     service: new PlansService(
       prisma as unknown as PrismaService,
       capabilities as unknown as CapabilityResolver,
+      permissions as unknown as PermissionResolver,
     ),
     capabilities,
+    permissions,
   };
 }
 
@@ -244,22 +251,46 @@ describe('PlansService.create', () => {
   });
 });
 
-describe('PlansService.capabilitiesFor', () => {
-  it('publica el plan y las capacidades sin mezclarlas con permisos', async () => {
+describe('PlansService.contextFor', () => {
+  it('publica permisos y capacidades en listas distintas', async () => {
     const prisma = buildPrisma();
-    const resolve = jest.fn().mockResolvedValue({
+    const resolveCapabilities = jest.fn().mockResolvedValue({
       establishmentId: ESTABLISHMENT_ID,
       plan: { id: 'premium', name: 'Premium' },
       capabilities: ['eventos.gestionar', 'noticias.crear'],
     });
-    const { service } = buildService(prisma, { resolve });
+    const resolvePermissions = jest.fn().mockResolvedValue({
+      userId: 'user-1',
+      permissions: {
+        'establishment:read': 'establishment',
+        'booking:create': 'own',
+      },
+      establishmentId: ESTABLISHMENT_ID,
+      membershipStatus: 'active',
+      isPlatformAdmin: false,
+    });
+    const { service } = buildService(
+      prisma,
+      { resolve: resolveCapabilities },
+      { resolve: resolvePermissions },
+    );
 
-    await expect(service.capabilitiesFor(ESTABLISHMENT_ID)).resolves.toEqual({
+    const result = await service.contextFor(ESTABLISHMENT_ID, 'user-1');
+
+    expect(result).toEqual({
       establishmentId: ESTABLISHMENT_ID,
       plan: { id: 'premium', name: 'Premium' },
+      permissions: {
+        'establishment:read': 'establishment',
+        'booking:create': 'own',
+      },
       capabilities: ['eventos.gestionar', 'noticias.crear'],
     });
-    expect(resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+    // Las claves del grupo no se cuelan en la lista de capacidades.
+    expect(result.capabilities).not.toContain('establishment:read');
+    expect(Object.keys(result.permissions)).not.toContain('eventos.gestionar');
+    expect(resolveCapabilities).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+    expect(resolvePermissions).toHaveBeenCalledWith('user-1', ESTABLISHMENT_ID);
   });
 });
 

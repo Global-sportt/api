@@ -312,6 +312,9 @@ describe('Planes y capacidades (e2e)', () => {
     expect(free.body).toEqual({
       establishmentId,
       plan: { id: 'free', name: 'Gratuito' },
+      permissions: expect.objectContaining({
+        'establishment:read': 'establishment',
+      }),
       capabilities: [],
     });
 
@@ -328,8 +331,15 @@ describe('Planes y capacidades (e2e)', () => {
     expect(basic.body).toEqual({
       establishmentId,
       plan: { id: 'basic', name: 'Básico' },
+      permissions: expect.objectContaining({
+        'establishment:read': 'establishment',
+      }),
       capabilities: ['eventos.gestionar', 'noticias.crear'],
     });
+    expect(basic.body.capabilities).not.toContain('establishment:read');
+    expect(Object.keys(basic.body.permissions)).not.toContain(
+      'eventos.gestionar',
+    );
   });
 
   it('deja al Maestro leer las capacidades de una sede', async () => {
@@ -339,6 +349,9 @@ describe('Planes y capacidades (e2e)', () => {
     ).expect(200);
 
     expect(response.body.plan.id).toBe('basic');
+    expect(response.body.permissions).toEqual(
+      expect.objectContaining({ 'plan:manage': 'platform' }),
+    );
   });
 
   it('rechaza a quien no tiene membresía activa en la sede', async () => {
