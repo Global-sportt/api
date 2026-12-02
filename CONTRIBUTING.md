@@ -61,6 +61,16 @@ hotfix/*           →  push  →  PR a main     →  revisión técnica  →  a
 - Sin force-push, sin borrado y sin bypass administrativo.
 - `main` con historial lineal.
 
+## CI después del merge
+
+El auto-merge lo ejecuta `github-actions[bot]` con el `GITHUB_TOKEN`, y GitHub
+no arranca workflows para los eventos creados con ese token (anti-recursión):
+el push del merge a `develop` no dispara `CI` ni `SonarCloud`. El workflow
+`Auto-merge` cubre ese hueco con un job que espera el merge y lanza ambos
+workflows sobre `develop` con `workflow_dispatch`, que sí está permitido. Si
+algún día el merge pasa a un token propio (PAT o GitHub App), ese job se puede
+retirar: el push volvería a dispararlos solo.
+
 ## Pruebas mínimas antes de pedir revisión
 
 ```bash

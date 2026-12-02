@@ -4,6 +4,12 @@ name: Auto-merge
 # merge no ocurre aquí: lo dispara GitHub cuando el PR cumple el ruleset de
 # develop, es decir 1 aprobación + el check "Calidad" en verde. main queda
 # fuera a propósito: sus releases se mergean a mano.
+#
+# `disparar-ci` existe por una limitación de GitHub: el merge lo ejecuta
+# `github-actions[bot]` con el `GITHUB_TOKEN`, y los eventos que dispara ese
+# token no crean runs (anti-recursión). Sin este job, el push del merge a
+# develop no arranca CI ni SonarCloud. `workflow_dispatch` sí está permitido,
+# así que el job espera el merge y lanza ambos workflows a mano.
 
 on:
   pull_request:
@@ -14,6 +20,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 
 concurrency:
   group: auto-merge-${{ github.event.pull_request.number }}
@@ -36,3 +43,46 @@ jobs:
           # GitHub rechaza armar el auto-merge. No es un fallo del PR: la
           # próxima ejecución (nuevo push o review) lo reintenta.
           gh pr merge --auto --merge "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"
+
+  disparar-ci:
+    needs: armar
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == 'develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Esperar el merge y disparar CI y SonarCloud en develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # 80 × 30 s = 40 min. Si el PR sigue abierto al vencer, el siguiente
+          # evento (review o push) vuelve a lanzar el job con una espera nueva.
+          for intento in $(seq 1 80); do
+            estado="$(gh pr view "$PR" --json state --jq .state)"
+            case "$estado" in
+              MERGED)
+                sha="$(gh api "repos/$GH_REPO/commits/develop" --jq .sha)"
+                # Un push humano o un dispatch anterior ya puede haber creado
+                # el run de CI para ese SHA: no duplicar.
+                existentes="$(gh run list --workflow=ci.yml --commit "$sha" --json databaseId --jq 'length')"
+                if [ "$existentes" -gt 0 ]; then
+                  echo "develop ($sha) ya tiene $existentes run(s) de CI; no se duplica."
+                  exit 0
+                fi
+                gh workflow run ci.yml --ref develop
+                gh workflow run sonarcloud.yml --ref develop
+                echo "Disparados CI y SonarCloud sobre develop ($sha)."
+                exit 0
+                ;;
+              CLOSED)
+                echo "El PR se cerró sin merge; no hay nada que disparar."
+                exit 0
+                ;;
+            esac
+            sleep 30
+          done
+          echo "::warning::El PR no se mergeó en 40 minutos; esta corrida no dispara CI."
