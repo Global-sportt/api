@@ -169,5 +169,130 @@
   {
     "key": "GET /webhooks/davipay",
     "policy": "public"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/deportes",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:create"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/grupos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/grupos",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/pago",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/partidos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/partidos",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/tabla",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId/equipos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /eventos/competencias/:competitionId/equipos",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/competencias/:competitionId/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/equipos/:teamId/ingreso",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "GET /eventos/equipos/:teamId/solicitudes",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "PATCH /eventos/equipos/:teamId/solicitudes/:requestId",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/inscripciones/:registrationId/pago-davipay",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "GET /me/eventos/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
   }
 ]

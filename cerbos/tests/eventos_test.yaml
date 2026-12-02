@@ -1,0 +1,190 @@
+---
+name: "EventosSuite"
+description: "eventos read/register/create/manage — permission map + scope"
+principals:
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        eventos:read: "own"
+        eventos:register: "own"
+  staff_e1:
+    id: "user_staff_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        eventos:read: "establishment"
+        eventos:create: "establishment"
+        eventos:manage: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  staff_e1_no_permissions:
+    id: "user_staff_e1_no_permissions"
+    roles: ["authenticated"]
+    attr:
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        eventos:read: "platform"
+        eventos:register: "platform"
+        eventos:create: "platform"
+        eventos:manage: "platform"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: true
+  anonymous:
+    id: "anonymous"
+    roles: ["anonymous"]
+    attr: {}
+resources:
+  eventos_e1:
+    id: "eventos_e1"
+    kind: "eventos"
+    attr:
+      establishmentId: "E1"
+  eventos_e2:
+    id: "eventos_e2"
+    kind: "eventos"
+    attr:
+      establishmentId: "E2"
+  eventos_own_a:
+    id: "eventos_own_a"
+    kind: "eventos"
+    attr:
+      userId: "user_a"
+  eventos_own_b:
+    id: "eventos_own_b"
+    kind: "eventos"
+    attr:
+      userId: "user_b"
+tests:
+  - name: "player A reads own registration/team context"
+    input:
+      principals: ["player_a"]
+      resources: ["eventos_own_a"]
+      actions: ["read"]
+    expected:
+      - principal: "player_a"
+        resource: "eventos_own_a"
+        actions:
+          read: EFFECT_ALLOW
+  - name: "player A cannot read another player's context"
+    input:
+      principals: ["player_a"]
+      resources: ["eventos_own_b"]
+      actions: ["read"]
+    expected:
+      - principal: "player_a"
+        resource: "eventos_own_b"
+        actions:
+          read: EFFECT_DENY
+  - name: "player A can register in own scope"
+    input:
+      principals: ["player_a"]
+      resources: ["eventos_own_a"]
+      actions: ["register"]
+    expected:
+      - principal: "player_a"
+        resource: "eventos_own_a"
+        actions:
+          register: EFFECT_ALLOW
+  - name: "player A cannot create a competition"
+    input:
+      principals: ["player_a"]
+      resources: ["eventos_e1"]
+      actions: ["create"]
+    expected:
+      - principal: "player_a"
+        resource: "eventos_e1"
+        actions:
+          create: EFFECT_DENY
+  - name: "player A cannot use establishment scope"
+    input:
+      principals: ["player_a"]
+      resources: ["eventos_e1"]
+      actions: ["read"]
+    expected:
+      - principal: "player_a"
+        resource: "eventos_e1"
+        actions:
+          read: EFFECT_DENY
+  - name: "staff E1 reads, creates and manages in E1"
+    input:
+      principals: ["staff_e1"]
+      resources: ["eventos_e1"]
+      actions: ["read", "create", "manage"]
+    expected:
+      - principal: "staff_e1"
+        resource: "eventos_e1"
+        actions:
+          read: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          manage: EFFECT_ALLOW
+  - name: "staff E1 cannot manage E2"
+    input:
+      principals: ["staff_e1"]
+      resources: ["eventos_e2"]
+      actions: ["read", "manage"]
+    expected:
+      - principal: "staff_e1"
+        resource: "eventos_e2"
+        actions:
+          read: EFFECT_DENY
+          manage: EFFECT_DENY
+  - name: "staff without permission is denied"
+    input:
+      principals: ["staff_e1_no_permissions"]
+      resources: ["eventos_e1"]
+      actions: ["read", "create", "manage"]
+    expected:
+      - principal: "staff_e1_no_permissions"
+        resource: "eventos_e1"
+        actions:
+          read: EFFECT_DENY
+          create: EFFECT_DENY
+          manage: EFFECT_DENY
+  - name: "platform admin acts on every scope"
+    input:
+      principals: ["platform_admin"]
+      resources: ["eventos_e1", "eventos_e2", "eventos_own_a"]
+      actions: ["read", "register", "create", "manage"]
+    expected:
+      - principal: "platform_admin"
+        resource: "eventos_e1"
+        actions:
+          read: EFFECT_ALLOW
+          register: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          manage: EFFECT_ALLOW
+      - principal: "platform_admin"
+        resource: "eventos_e2"
+        actions:
+          read: EFFECT_ALLOW
+          register: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          manage: EFFECT_ALLOW
+      - principal: "platform_admin"
+        resource: "eventos_own_a"
+        actions:
+          read: EFFECT_ALLOW
+          register: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          manage: EFFECT_ALLOW
+  - name: "anonymous is denied"
+    input:
+      principals: ["anonymous"]
+      resources: ["eventos_own_a"]
+      actions: ["read", "register"]
+    expected:
+      - principal: "anonymous"
+        resource: "eventos_own_a"
+        actions:
+          read: EFFECT_DENY
+          register: EFFECT_DENY

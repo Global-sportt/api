@@ -239,6 +239,8 @@ describe('PermissionResolver', () => {
         'booking:read': PermissionScope.own,
         'booking:create': PermissionScope.own,
         'booking:cancel': PermissionScope.own,
+        'eventos:read': PermissionScope.own,
+        'eventos:register': PermissionScope.own,
       },
       isPlatformAdmin: false,
     });

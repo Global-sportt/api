@@ -1,0 +1,164 @@
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+import { CompetitionModality, TeamVisibility } from '@prisma/client';
+import {
+  CreateCompetitionDto,
+  PlayerCompetitionsQueryDto,
+  UpdateCompetitionDto,
+} from './competition.dto';
+import { AssignGroupDto, CreateCompetitionGroupDto } from './competition-group.dto';
+import { CreateMatchDto, RegisterMatchResultDto } from './match.dto';
+import { CreateTeamDto, ResolveJoinRequestDto } from './team.dto';
+import { CreateIndividualRegistrationDto, UpdateRegistrationStatusDto } from './registration.dto';
+import { StandingsQueryDto } from './standings.dto';
+
+const SPORT_ID = '11111111-1111-4111-8111-111111111111';
+const UUID = '22222222-2222-4222-8222-222222222222';
+
+async function errorsFor<T extends object>(
+  type: new () => T,
+  payload: Record<string, unknown>,
+): Promise<string[]> {
+  const instance = plainToInstance(type, payload);
+  const errors = await validate(instance, {
+    whitelist: true,
+    forbidNonWhitelisted: false,
+  });
+
+  return errors.map((error) => error.property);
+}
+
+describe('DTOs de eventos', () => {
+  it('acepta una competencia mínima válida', async () => {
+    expect(
+      await errorsFor(CreateCompetitionDto, {
+        name: 'Copa 2027',
+        sportId: SPORT_ID,
+        modality: CompetitionModality.teams,
+      }),
+    ).toEqual([]);
+  });
+
+  it('rechaza UUID inválido, costo negativo, moneda y date mal formados', async () => {
+    const errors = await errorsFor(CreateCompetitionDto, {
+      name: 'Copa 2027',
+      sportId: 'no-uuid',
+      modality: CompetitionModality.teams,
+      registrationFeeMinor: -1,
+      currency: 'peso',
+      startsAt: 'mañana',
+    });
+
+    expect(errors).toEqual(
+      expect.arrayContaining(['sportId', 'registrationFeeMinor', 'currency', 'startsAt']),
+    );
+  });
+
+  it('rechaza más de 5 criterios de desempate y más de 10 fases', async () => {
+    const errors = await errorsFor(CreateCompetitionDto, {
+      name: 'Copa 2027',
+      sportId: SPORT_ID,
+      modality: CompetitionModality.teams,
+      tiebreakCriteria: ['a', 'b', 'c', 'd', 'e', 'f'],
+      phases: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+    });
+
+    expect(errors).toEqual(
+      expect.arrayContaining(['tiebreakCriteria', 'phases']),
+    );
+  });
+
+  it('acepta un update vacío y campos parciales válidos', async () => {
+    expect(await errorsFor(UpdateCompetitionDto, {})).toEqual([]);
+    expect(
+      await errorsFor(UpdateCompetitionDto, {
+        status: 'published',
+        matchDurationMinutes: 60,
+      }),
+    ).toEqual([]);
+  });
+
+  it('valida el grupo y la asignación', async () => {
+    expect(await errorsFor(CreateCompetitionGroupDto, { name: 'A' })).toEqual([]);
+    expect(await errorsFor(CreateCompetitionGroupDto, { name: '' })).toEqual([
+      'name',
+    ]);
+    expect(
+      await errorsFor(AssignGroupDto, { teamIds: ['no-uuid'] }),
+    ).toEqual(['teamIds']);
+  });
+
+  it('valida el equipo y la resolución de solicitud', async () => {
+    expect(
+      await errorsFor(CreateTeamDto, { name: 'Los Cóndores' }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(CreateTeamDto, {
+        name: 'A',
+        visibility: TeamVisibility.public,
+      }),
+    ).toEqual(['name']);
+    expect(
+      await errorsFor(ResolveJoinRequestDto, { status: 'pending' }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(ResolveJoinRequestDto, { status: 'quizas' }),
+    ).toEqual(['status']);
+  });
+
+  it('valida el partido y el marcador', async () => {
+    expect(
+      await errorsFor(CreateMatchDto, {
+        homeRegistrationId: UUID,
+        awayRegistrationId: UUID,
+      }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(CreateMatchDto, {
+        homeRegistrationId: 'x',
+        awayRegistrationId: UUID,
+      }),
+    ).toEqual(['homeRegistrationId']);
+    expect(
+      await errorsFor(RegisterMatchResultDto, {
+        homeScore: -1,
+        awayScore: 100,
+      }),
+    ).toEqual(expect.arrayContaining(['homeScore', 'awayScore']));
+    expect(
+      await errorsFor(RegisterMatchResultDto, {
+        homeScore: 2,
+        awayScore: 1,
+        homeGames: 6,
+      }),
+    ).toEqual([]);
+  });
+
+  it('valida la inscripción individual y el estado', async () => {
+    expect(await errorsFor(CreateIndividualRegistrationDto, {})).toEqual([]);
+    expect(
+      await errorsFor(CreateIndividualRegistrationDto, { userId: 'x' }),
+    ).toEqual(['userId']);
+    expect(
+      await errorsFor(UpdateRegistrationStatusDto, { status: 'confirmed' }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(UpdateRegistrationStatusDto, { status: 'pending' }),
+    ).toEqual(['status']);
+  });
+
+  it('valida las queries de competencias y tabla', async () => {
+    expect(
+      await errorsFor(PlayerCompetitionsQueryDto, {
+        establishmentId: SPORT_ID,
+      }),
+    ).toEqual([]);
+    expect(
+      await errorsFor(PlayerCompetitionsQueryDto, { establishmentId: 'x' }),
+    ).toEqual(['establishmentId']);
+    expect(
+      await errorsFor(StandingsQueryDto, { groupId: 'x', phase: 'final' }),
+    ).toEqual(['groupId']);
+    expect(await errorsFor(StandingsQueryDto, { phase: 'final' })).toEqual([]);
+  });
+});
