@@ -7854,6 +7854,193 @@
       ]
     },
     {
+      "name": "Plans & Capabilities",
+      "item": [
+        {
+          "name": "List plans (platform admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const plans = pm.response.json();",
+                  "pm.test(\"returns the seeded catalog\", function () {",
+                  "  pm.expect(plans).to.be.an(\"array\");",
+                  "  const ids = plans.map(function (plan) { return plan.id; });",
+                  "  pm.expect(ids).to.include.members([\"free\", \"basic\", \"premium\"]);",
+                  "  plans.forEach(function (plan) {",
+                  "    pm.expect(plan.name).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(plan.benefits).to.be.an(\"array\");",
+                  "  });",
+                  "});",
+                  "pm.test(\"basic includes eventos.gestionar\", function () {",
+                  "  const basic = plans.find(function (plan) { return plan.id === \"basic\"; });",
+                  "  const codes = basic.benefits.map(function (b) { return b.capability; });",
+                  "  pm.expect(codes).to.include(\"eventos.gestionar\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "plans"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create plan (platform admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 201\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "const plan = pm.response.json();",
+                  "pm.test(\"returns the plan with its benefits\", function () {",
+                  "  pm.expect(plan.id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(plan.name).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(plan.benefits).to.have.lengthOf(1);",
+                  "  pm.expect(plan.benefits[0].capability).to.eql(\"eventos.gestionar\");",
+                  "});",
+                  "pm.environment.set(\"createdPlanId\", plan.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/admin/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "admin",
+                "plans"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{platformAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Plan Postman {{$timestamp}}\",\n  \"benefits\": [\n    {\n      \"capability\": \"eventos.gestionar\",\n      \"label\": \"Crear competencias, inscripciones y tablas de posiciones\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Establishment capabilities (owner)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 200\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "pm.test(\"publishes plan and capabilities as separate lists\", function () {",
+                  "  pm.expect(body.establishmentId).to.eql(pm.environment.get(\"establishmentId\"));",
+                  "  pm.expect(body.plan.id).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(body.plan.name).to.be.a(\"string\").and.not.empty;",
+                  "  pm.expect(body.capabilities).to.be.an(\"array\");",
+                  "  pm.expect(body).to.not.have.property(\"permissions\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/establishments/{{establishmentId}}/capabilities",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "establishments",
+                "{{establishmentId}}",
+                "capabilities"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{ownerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Error Scenarios",
       "item": [
         {

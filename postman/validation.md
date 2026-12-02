@@ -53,8 +53,9 @@ npx --yes newman run postman/api.postman_collection.json \
 
 La corrida histórica tenía **92 ítems**. Newman reporta **93 solicitudes HTTP** porque el
 pre-request de disponibilidad ejecuta un `pm.sendRequest` auxiliar. La colección
-actual tiene 133 ítems; las solicitudes de pago con tarjeta se agregaron después de la
-última corrida de Newman, así que su total de aserciones no está medido.
+actual tiene 136 ítems; las solicitudes de pago con tarjeta y las de planes/capacidades
+se agregaron después de la última corrida de Newman, así que su total de aserciones no
+está medido.
 
 ## Corrida inicial (fallida)
 

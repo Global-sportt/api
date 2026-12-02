@@ -8,7 +8,7 @@ reales de Google.
 
 | Archivo | Uso |
 |---|---|
-| `api.postman_collection.json` | 126 solicitudes en 9 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Payments, Error Scenarios. |
+| `api.postman_collection.json` | 136 solicitudes en 10 carpetas: Health, Auth, Establishments & Memberships, Customers, Users (status), Spaces & Availability, Bookings, Payments, Plans & Capabilities, Error Scenarios. |
 | `api.local.postman_environment.json` | `baseUrl`, `healthUrl`, `origin`, credenciales de fixture, tokens/IDs vacíos y variables mutables. |
 | `endpoint-inventory.md` | Inventario real de endpoints (OpenAPI + controllers/DTOs). |
 | `validation.md` | Comandos, resultados Newman y evidencia de la última corrida. |

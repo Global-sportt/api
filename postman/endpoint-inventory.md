@@ -144,6 +144,16 @@ Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountM
 
 Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
+## Planes y capacidades
+
+| Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| GET | `/admin/plans` | Bearer; `plan:manage` platform | — | 200 `PlanResponse[]`; 401; 403 |
+| POST | `/admin/plans` | Bearer; `plan:manage` platform | `name` (3–80), `benefits[]` (mín. 1; `label` 3–160, `capability` del catálogo) | 201 `PlanResponse`; 400; 403; 409 |
+| GET | `/establishments/:establishmentId/capabilities` | Bearer; `establishment:read` (+ `TenantGuard`) | — | 200 `{establishmentId, plan{id,name}, capabilities[]}`; 403; 404 |
+
+`PlanResponse`: `id` (slug estable derivado del nombre), `name` y `benefits[]` con `capability` y `label`. Catálogo inicial: `eventos.gestionar`, `noticias.crear`, `convocatorias.lanzar`; planes `free` (sin beneficios), `basic` y `premium` (eventos.gestionar). La lista `capabilities` va **aparte** de los permisos del usuario: los permisos dicen quién puede y la lista dice qué tiene contratado la sede; el controlador nunca compara nombres de plan. Un plan sin beneficios devuelve `[]`. El Maestro no tiene bypass sobre la capacidad de una sede: las rutas de plataforma no declaran capacidad.
+
 ## Health
 
 | Método | Ruta | Auth | Respuesta |
