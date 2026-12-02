@@ -1,0 +1,96 @@
+---
+name: "PlanSuite"
+description: "plan:manage es del catálogo global: solo el Maestro lo administra"
+principals:
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        plan:manage: "platform"
+      isPlatformAdmin: true
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        establishment:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  stale_establishment_grant:
+    id: "user_stale"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        plan:manage: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "own"
+      isPlatformAdmin: false
+  anonymous:
+    id: "anonymous"
+    roles: ["anonymous"]
+    attr: {}
+resources:
+  plan_catalog:
+    id: "PLAN_CATALOG"
+    kind: "plan"
+    attr: {}
+tests:
+  - name: "platform admin manages the catalog"
+    input:
+      principals: ["platform_admin"]
+      resources: ["plan_catalog"]
+      actions: ["manage"]
+    expected:
+      - principal: "platform_admin"
+        resource: "plan_catalog"
+        actions:
+          manage: EFFECT_ALLOW
+  - name: "owner cannot manage the catalog"
+    input:
+      principals: ["owner_e1"]
+      resources: ["plan_catalog"]
+      actions: ["manage"]
+    expected:
+      - principal: "owner_e1"
+        resource: "plan_catalog"
+        actions:
+          manage: EFFECT_DENY
+  - name: "an establishment-scoped grant is not enough"
+    input:
+      principals: ["stale_establishment_grant"]
+      resources: ["plan_catalog"]
+      actions: ["manage"]
+    expected:
+      - principal: "stale_establishment_grant"
+        resource: "plan_catalog"
+        actions:
+          manage: EFFECT_DENY
+  - name: "player cannot manage the catalog"
+    input:
+      principals: ["player_a"]
+      resources: ["plan_catalog"]
+      actions: ["manage"]
+    expected:
+      - principal: "player_a"
+        resource: "plan_catalog"
+        actions:
+          manage: EFFECT_DENY
+  - name: "anonymous is denied"
+    input:
+      principals: ["anonymous"]
+      resources: ["plan_catalog"]
+      actions: ["manage"]
+    expected:
+      - principal: "anonymous"
+        resource: "plan_catalog"
+        actions:
+          manage: EFFECT_DENY

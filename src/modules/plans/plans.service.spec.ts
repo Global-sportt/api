@@ -1,0 +1,275 @@
+import { Prisma } from '@prisma/client';
+import type { CapabilityResolver } from '@/common/plans/capability-resolver.service';
+import type { AppError } from '@/common/errors/app-error';
+import type { PrismaService } from '@/prisma/prisma.service';
+import { PlansService, slugify } from './plans.service';
+
+const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+
+const PLAN_ROW = {
+  id: 'plan-competencias',
+  name: 'Plan competencias',
+  benefits: [
+    { capabilityCode: 'eventos.gestionar', label: 'Competencias' },
+    { capabilityCode: 'noticias.crear', label: 'Noticias' },
+  ],
+};
+
+type PrismaMock = {
+  plan: {
+    findMany: jest.Mock;
+    findFirst: jest.Mock;
+    create: jest.Mock;
+  };
+};
+
+function buildPrisma(): PrismaMock {
+  return {
+    plan: {
+      findMany: jest.fn().mockResolvedValue([PLAN_ROW]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue(PLAN_ROW),
+    },
+  };
+}
+
+function buildService(prisma: PrismaMock, capabilities = { resolve: jest.fn() }) {
+  return {
+    service: new PlansService(
+      prisma as unknown as PrismaService,
+      capabilities as unknown as CapabilityResolver,
+    ),
+    capabilities,
+  };
+}
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  code: string,
+  status: number,
+  details?: unknown,
+): Promise<void> {
+  const error = await promise.catch((caught: unknown) => caught);
+
+  expect(error).toMatchObject({ code, ...(details ? { details } : {}) });
+  expect((error as AppError).getStatus()).toBe(status);
+}
+
+describe('PlansService.list', () => {
+  it('mapea los beneficios al contrato de respuesta', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expect(service.list()).resolves.toEqual([
+      {
+        id: 'plan-competencias',
+        name: 'Plan competencias',
+        benefits: [
+          { capability: 'eventos.gestionar', label: 'Competencias' },
+          { capability: 'noticias.crear', label: 'Noticias' },
+        ],
+      },
+    ]);
+    expect(prisma.plan.findMany).toHaveBeenCalledWith({
+      select: expect.objectContaining({ id: true, name: true }),
+      orderBy: { id: 'asc' },
+    });
+  });
+});
+
+describe('PlansService.create', () => {
+  it('crea el plan con identificador derivado y beneficios normalizados', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    const result = await service.create({
+      name: '  Plan competencias  ',
+      benefits: [
+        { capability: 'eventos.gestionar', label: '  Competencias  ' },
+        { capability: 'noticias.crear', label: 'Noticias' },
+      ],
+    });
+
+    expect(prisma.plan.findFirst).toHaveBeenCalledWith({
+      where: { OR: [{ id: 'plan-competencias' }, { name: 'Plan competencias' }] },
+      select: { id: true },
+    });
+    expect(prisma.plan.create).toHaveBeenCalledWith({
+      data: {
+        id: 'plan-competencias',
+        name: 'Plan competencias',
+        benefits: {
+          create: [
+            { capabilityCode: 'eventos.gestionar', label: 'Competencias' },
+            { capabilityCode: 'noticias.crear', label: 'Noticias' },
+          ],
+        },
+      },
+      select: expect.objectContaining({ id: true, name: true }),
+    });
+    expect(result).toEqual({
+      id: 'plan-competencias',
+      name: 'Plan competencias',
+      benefits: [
+        { capability: 'eventos.gestionar', label: 'Competencias' },
+        { capability: 'noticias.crear', label: 'Noticias' },
+      ],
+    });
+  });
+
+  it('rechaza un plan sin beneficios y no escribe', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({ name: 'Plan vacío', benefits: [] }),
+      'VALIDATION_ERROR',
+      400,
+      [{ field: 'benefits' }],
+    );
+    expect(prisma.plan.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza dos beneficios con la misma capacidad', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'Plan duplicado',
+        benefits: [
+          { capability: 'eventos.gestionar', label: 'Uno' },
+          { capability: 'eventos.gestionar', label: 'Dos' },
+        ],
+      }),
+      'VALIDATION_ERROR',
+      400,
+    );
+    expect(prisma.plan.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una capacidad fuera del catálogo', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'Plan raro',
+        benefits: [{ capability: 'eventos.borrar', label: 'Borrar' }],
+      }),
+      'VALIDATION_ERROR',
+      400,
+      [{ field: 'benefits.0.capability' }],
+    );
+    expect(prisma.plan.create).not.toHaveBeenCalled();
+  });
+
+  it('rechaza un nombre demasiado corto', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'ab',
+        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      }),
+      'VALIDATION_ERROR',
+      400,
+    );
+  });
+
+  it('rechaza un texto de beneficio demasiado corto', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'Plan corto',
+        benefits: [{ capability: 'eventos.gestionar', label: 'ab' }],
+      }),
+      'VALIDATION_ERROR',
+      400,
+      [{ field: 'benefits.0.label' }],
+    );
+  });
+
+  it('rechaza un nombre que no produce identificador', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: '¡¡¡¡',
+        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      }),
+      'VALIDATION_ERROR',
+      400,
+    );
+  });
+
+  it('responde 409 cuando el plan ya existe', async () => {
+    const prisma = buildPrisma();
+    prisma.plan.findFirst.mockResolvedValue({ id: 'plan-competencias' });
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'Plan competencias',
+        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      }),
+      'PLAN_ALREADY_EXISTS',
+      409,
+    );
+    expect(prisma.plan.create).not.toHaveBeenCalled();
+  });
+
+  it('traduce la violación de unicidad de la base a 409', async () => {
+    const prisma = buildPrisma();
+    prisma.plan.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '6.19.3',
+      }),
+    );
+    const { service } = buildService(prisma);
+
+    await expectAppError(
+      service.create({
+        name: 'Plan competencias',
+        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      }),
+      'PLAN_ALREADY_EXISTS',
+      409,
+    );
+  });
+});
+
+describe('PlansService.capabilitiesFor', () => {
+  it('publica el plan y las capacidades sin mezclarlas con permisos', async () => {
+    const prisma = buildPrisma();
+    const resolve = jest.fn().mockResolvedValue({
+      establishmentId: ESTABLISHMENT_ID,
+      plan: { id: 'premium', name: 'Premium' },
+      capabilities: ['eventos.gestionar', 'noticias.crear'],
+    });
+    const { service } = buildService(prisma, { resolve });
+
+    await expect(service.capabilitiesFor(ESTABLISHMENT_ID)).resolves.toEqual({
+      establishmentId: ESTABLISHMENT_ID,
+      plan: { id: 'premium', name: 'Premium' },
+      capabilities: ['eventos.gestionar', 'noticias.crear'],
+    });
+    expect(resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+  });
+});
+
+describe('slugify', () => {
+  it('quita acentos y normaliza separadores', () => {
+    expect(slugify('Básico')).toBe('basico');
+    expect(slugify('  Plan   Premium 2026!! ')).toBe('plan-premium-2026');
+  });
+
+  it('devuelve cadena vacía cuando no queda nada utilizable', () => {
+    expect(slugify('¡¡!!')).toBe('');
+  });
+});
