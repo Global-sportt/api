@@ -32,6 +32,7 @@ import {
   ListJoinRequestsQueryDto,
   ResolveJoinRequestDto,
   TeamDto,
+  TeamRegistrationResponseDto,
 } from './dto/team.dto';
 import {
   CreateIndividualRegistrationDto,
@@ -103,13 +104,16 @@ export class EventosPlayerController {
     description:
       'El equipo se crea con su inscripción en la misma transacción; el costo queda a nombre del líder.',
   })
-  @ApiCreatedResponse({ description: 'Equipo e inscripción creados.' })
+  @ApiCreatedResponse({
+    type: TeamRegistrationResponseDto,
+    description: 'Equipo e inscripción creados.',
+  })
   @ApiResponse({ status: 409, description: 'Competencia cerrada, modalidad o nombre repetido.' })
   createTeam(
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Body() dto: CreateTeamDto,
     @CurrentUser() user: AuthenticatedPrincipal,
-  ) {
+  ): Promise<TeamRegistrationResponseDto> {
     return this.teams.create(user.userId, competitionId, dto);
   }
 

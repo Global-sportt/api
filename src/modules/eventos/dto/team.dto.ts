@@ -83,6 +83,25 @@ export class TeamMemberDto {
   joinedAt!: string;
 }
 
+export class TeamRegistrationResponseDto {
+  @ApiProperty({ type: TeamDto })
+  team!: TeamDto;
+
+  @ApiProperty({
+    description:
+      'Inscripción del equipo. Nace `pending_payment` si la competencia tiene costo y `confirmed` si es gratuita.',
+  })
+  registration!: {
+    id: string;
+    competitionId: string;
+    teamId: string | null;
+    status: string;
+    amountMinor: string;
+    currency: string;
+    paidAt: string | null;
+  };
+}
+
 export class JoinTeamResponseDto {
   @ApiProperty({ format: 'uuid' })
   teamId!: string;
