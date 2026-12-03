@@ -372,6 +372,11 @@ job tiene `timeout-minutes: 90`, guarda `nightly.json` y
 cachea `*.incremental.json` para los reruns. Sigue en report-only, con
 `thresholds.break: null`.
 
+La lista excluye `bookings/day-close.controller.ts`, `bookings/dto/day-close.dto.ts`
+y `auth/services/auth.service.ts`: no tienen spec unitario, `enableFindRelatedTests`
+no encuentra tests y Stryker aborta con `No tests were found`. Su cobertura es
+e2e; incluirlos exige escribir un spec, no relajar el workflow.
+
 ```bash
 # corrida completa (todos los archivos de `mutate`), con el cgroup acotado
 systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \

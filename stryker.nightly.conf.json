@@ -24,14 +24,11 @@
     "src/modules/bookings/booking.constants.ts",
     "src/modules/bookings/bookings.controller.ts",
     "src/modules/bookings/booking-notices.controller.ts",
-    "src/modules/bookings/day-close.controller.ts",
     "src/modules/bookings/dto/agenda-query.dto.ts",
-    "src/modules/bookings/dto/day-close.dto.ts",
     "src/modules/bookings/dto/list-bookings-query.dto.ts",
     "src/modules/establishments/establishments.service.ts",
     "src/modules/card-payments/card-payments.service.ts",
-    "src/modules/auth/services/oauth.service.ts",
-    "src/modules/auth/services/auth.service.ts"
+    "src/modules/auth/services/oauth.service.ts"
   ],
   "reporters": ["clear-text", "json"],
   "jsonReporter": { "fileName": "reports/mutation/nightly.json" },
