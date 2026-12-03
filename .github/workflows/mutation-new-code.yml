@@ -17,9 +17,11 @@ permissions:
   contents: read
 
 # Una medición por PR: si se vuelve a poner la label, el run anterior se
-# cancela en vez de dejar dos jobs compitiendo.
+# cancela en vez de dejar dos jobs compitiendo. El nombre de la label entra en
+# el grupo para que una label distinta (que solo produce un job `skipped`) no
+# cancele una medición en curso.
 concurrency:
-  group: mutation-${{ github.event.pull_request.number || github.run_id }}
+  group: mutation-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name || 'dispatch' }}
   cancel-in-progress: true
 
 jobs:
