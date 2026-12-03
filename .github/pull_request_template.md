@@ -44,4 +44,6 @@
 - [ ] Migraciones revisadas; deriva de esquema verificada
 - [ ] Typecheck, lint, unitarios, e2e con Cerbos real y build ejecutados
 - [ ] PR apunta a `develop` y está vinculado a la tarea de ClickUp
+- [ ] Si el PR necesita medición de mutación, label `mutation` (quitarla y
+      volver a ponerla tras un push); un PR normal no la lleva
 - [ ] Aprobación independiente registrada (no autoaprobación)

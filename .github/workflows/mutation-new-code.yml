@@ -1,28 +1,37 @@
 name: Mutación (código nuevo)
 
-# Mide la cobertura de mutantes solo sobre las líneas que añade el PR. Nace en
-# modo reporte: publica el resultado en el step summary y no bloquea. Para
-# exigirlo, poner MUTATION_GATE_ENFORCE en 'true' (ver docs/quality-gate.md).
+# Mide la cobertura de mutantes solo sobre las líneas que añade el PR. Es
+# opt-in: un PR normal no lo ejecuta ni crea el check. Para medirlo, añadir la
+# label `mutation`. Tras un push hay que quitarla y volver a ponerla: este
+# workflow no escucha `synchronize` a propósito, porque el coste debe ser una
+# decisión y no un efecto de cada push. Nace en modo reporte: publica el
+# resultado en el step summary y no bloquea.
 
 on:
-  pull_request:
-    branches: [develop, main]
-    paths:
-      - 'src/**/*.ts'
   workflow_dispatch:
+  pull_request:
+    types: [labeled]
+    branches: [develop, main]
 
 permissions:
   contents: read
 
+# Una medición por PR: si se vuelve a poner la label, el run anterior se
+# cancela en vez de dejar dos jobs compitiendo.
 concurrency:
-  group: mutation-new-code-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: mutation-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   new-code:
     name: Mutantes en líneas nuevas (reporte)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # `labeled` se dispara con cualquier label; el filtro por nombre evita que
+    # una label distinta (p. ej. `documentation`) arranque la medición.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'mutation')
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
