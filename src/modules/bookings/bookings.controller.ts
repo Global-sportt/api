@@ -37,6 +37,8 @@ import { AgendaQueryDto } from './dto/agenda-query.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
+import { PaymentLinkEmailResponseDto } from './dto/payment-link-email-response.dto';
 import { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto';
 import { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
 import { TransferInstructionsResponseDto } from './dto/transfer-instructions-response.dto';
@@ -173,6 +175,26 @@ export class EstablishmentBookingsController {
     return this.bookings.listTenant(user.userId, establishmentId, query);
   }
 
+  @Get(':bookingId/with-player-contact')
+  @Authorize('booking', 'read')
+  @ApiOperation({
+    summary: 'Reserva con contacto del jugador (tenant)',
+    description:
+      'Devuelve la reserva y el correo/celular del jugador mediante la función SQL `get_booking_with_player_contact`. El listado de reservas no incluye estos campos.',
+  })
+  @ApiOkResponse({ type: BookingWithPlayerContactResponseDto })
+  getWithPlayerContact(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
+  ) {
+    return this.bookings.getWithPlayerContact(
+      user.userId,
+      establishmentId,
+      bookingId,
+    );
+  }
+
   @Post()
   @Authorize('booking', 'create')
   @ApiOperation({
@@ -258,6 +280,27 @@ export class EstablishmentBookingsController {
       establishmentId,
       bookingId,
       dto,
+    );
+  }
+
+  @Post(':bookingId/payment-link-email')
+  @Authorize('booking', 'manage')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reenviar enlace de pago por correo (tenant)',
+    description:
+      'Envía al jugador un correo con el enlace público de pago (`/pagar/reserva/:id`). Reservas `pending_payment` con tarjeta. Máximo un envío cada cuatro horas por reserva.',
+  })
+  @ApiOkResponse({ type: PaymentLinkEmailResponseDto })
+  sendPaymentLinkEmail(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
+  ) {
+    return this.bookings.sendPaymentLinkEmail(
+      user.userId,
+      establishmentId,
+      bookingId,
     );
   }
 

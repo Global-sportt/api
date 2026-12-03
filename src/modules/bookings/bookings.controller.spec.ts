@@ -101,6 +101,54 @@ describe('EstablishmentBookingsController approve', () => {
       permission: 'booking:manage',
     });
   });
+
+  it('declara GET :bookingId/with-player-contact con booking:read', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.getWithPlayerContact)).toBe(
+      ':bookingId/with-player-contact',
+    );
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.getWithPlayerContact)).toBe(
+      RequestMethod.GET,
+    );
+    expect(metadataFor('getWithPlayerContact')).toEqual({
+      resourceKind: 'booking',
+      action: 'read',
+      permission: 'booking:read',
+    });
+  });
+
+  it('delega getWithPlayerContact en BookingsService', async () => {
+    const getWithPlayerContact = jest.fn().mockResolvedValue({ id: 'booking-1' });
+    const controller = new EstablishmentBookingsController({
+      getWithPlayerContact,
+    } as unknown as BookingsService);
+    const user: AuthenticatedPrincipal = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+    };
+
+    await expect(
+      controller.getWithPlayerContact(user, 'establishment-1', 'booking-1'),
+    ).resolves.toEqual({ id: 'booking-1' });
+    expect(getWithPlayerContact).toHaveBeenCalledWith(
+      'user-1',
+      'establishment-1',
+      'booking-1',
+    );
+  });
+
+  it('declara POST :bookingId/payment-link-email con booking:manage', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.sendPaymentLinkEmail)).toBe(
+      ':bookingId/payment-link-email',
+    );
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.sendPaymentLinkEmail)).toBe(
+      RequestMethod.POST,
+    );
+    expect(metadataFor('sendPaymentLinkEmail')).toEqual({
+      resourceKind: 'booking',
+      action: 'manage',
+      permission: 'booking:manage',
+    });
+  });
 });
 
 describe('MyBookingsController transfer instructions', () => {

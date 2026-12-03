@@ -1,6 +1,9 @@
 /** Mínimo entre recordatorios push de cobro enviados por el tenant. */
 export const PAYMENT_REMINDER_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
+/** Mínimo entre correos con enlace de pago reenviados por el tenant. */
+export const PAYMENT_LINK_EMAIL_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+
 export const DEFAULT_BOOKING_HOLD_MINUTES = 15;
 export const BOOKINGS_EXPIRY_INTERVAL_MS = 60_000;
 export const IDEMPOTENCY_HEADER = 'idempotency-key';

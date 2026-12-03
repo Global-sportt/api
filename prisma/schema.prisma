@@ -513,6 +513,8 @@ model Booking {
   expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
   /// Último recordatorio push de cobro enviado por el tenant (máx. uno cada 4 h).
   lastPaymentReminderAt DateTime?   @map("last_payment_reminder_at") @db.Timestamptz(6)
+  /// Último correo con enlace de pago enviado por el tenant (máx. uno cada 4 h).
+  lastPaymentLinkEmailAt DateTime?  @map("last_payment_link_email_at") @db.Timestamptz(6)
   createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 

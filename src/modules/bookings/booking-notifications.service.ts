@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { PaymentMethod } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -21,11 +22,18 @@ const paymentReminderSelect = {
 } as const;
 
 const bookingNotificationSelect = {
+  id: true,
   publicCode: true,
+  paymentMethod: true,
   startsAt: true,
   totalMinor: true,
   currency: true,
-  player: { select: { email: true } },
+  player: {
+    select: {
+      email: true,
+      profile: { select: { phone: true } },
+    },
+  },
   space: { select: { name: true } },
   establishment: { select: { name: true, timezone: true } },
 } as const;
@@ -45,6 +53,50 @@ export class BookingNotificationsService {
 
   async notifyCreated(bookingId: string): Promise<void> {
     await this.notify(bookingId, 'created');
+  }
+
+  /** Correo con enlace de pago; propaga fallos de entrega (p. ej. reenvío tenant). */
+  async deliverPaymentLinkEmail(bookingId: string): Promise<void> {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: bookingNotificationSelect,
+    });
+
+    if (!booking) {
+      throw new Error('BookingNotFound');
+    }
+
+    if (booking.paymentMethod !== PaymentMethod.card) {
+      throw new Error('InvalidPaymentMethod');
+    }
+
+    const details = toBookingEmailDetails(booking);
+    await this.mailer.sendBookingPaymentLinkEmail(
+      booking.player.email,
+      booking.id,
+      details,
+    );
+    this.logWhatsAppPaymentLinkDeferred(
+      booking.id,
+      booking.player.profile?.phone,
+    );
+  }
+
+  /** Correo con enlace de pago público; errores se registran y no se propagan. */
+  async sendPaymentLinkEmail(bookingId: string): Promise<void> {
+    try {
+      await this.deliverPaymentLinkEmail(bookingId);
+      await this.prisma.booking.update({
+        where: { id: bookingId },
+        data: { lastPaymentLinkEmailAt: new Date() },
+      });
+    } catch (error) {
+      this.logFailure(
+        bookingId,
+        'created',
+        error instanceof Error ? error.name : 'UnknownError',
+      );
+    }
   }
 
   async notifyCancelled(bookingId: string): Promise<void> {
@@ -114,10 +166,14 @@ export class BookingNotificationsService {
       const details = toBookingEmailDetails(booking);
 
       if (event === 'created') {
-        await this.mailer.sendBookingCreatedEmail(
-          booking.player.email,
-          details,
-        );
+        if (booking.paymentMethod === PaymentMethod.card) {
+          await this.sendPaymentLinkEmail(bookingId);
+        } else {
+          await this.mailer.sendBookingCreatedEmail(
+            booking.player.email,
+            details,
+          );
+        }
         return;
       }
 
@@ -132,6 +188,24 @@ export class BookingNotificationsService {
         error instanceof Error ? error.name : 'UnknownError',
       );
     }
+  }
+
+  /** WhatsApp se integrará después; hoy solo dejamos trazabilidad cuando hay teléfono. */
+  private logWhatsAppPaymentLinkDeferred(
+    bookingId: string,
+    phone: string | null | undefined,
+  ): void {
+    const trimmed = phone?.trim();
+    if (!trimmed) return;
+
+    this.logger.raw.info(
+      {
+        event: 'booking_payment_link_whatsapp_deferred',
+        bookingId,
+        phoneSuffix: maskPhoneSuffix(trimmed),
+      },
+      'booking_payment_link_whatsapp_deferred',
+    );
   }
 
   /** Logs identifiers and the error class only; never recipient or content. */
@@ -191,6 +265,12 @@ export function formatBookingDateTime(
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(startsAt);
+}
+
+export function maskPhoneSuffix(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length < 4) return '****';
+  return `****${digits.slice(-4)}`;
 }
 
 export function formatBookingAmount(

@@ -24,6 +24,13 @@ export class EstablishmentCustomerDto {
   email!: string;
 
   @ApiProperty({
+    type: String,
+    nullable: true,
+    description: 'Teléfono del perfil del jugador (WhatsApp).',
+  })
+  phone!: string | null;
+
+  @ApiProperty({
     example: 4,
     description: 'Cantidad de reservas del cliente en el establecimiento.',
   })

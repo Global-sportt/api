@@ -1,3 +1,4 @@
+import { PaymentMethod } from '@prisma/client';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { MailerService } from '@/modules/auth/services/mailer.service';
@@ -5,6 +6,7 @@ import {
   BookingNotificationsService,
   formatBookingAmount,
   formatBookingDateTime,
+  maskPhoneSuffix,
 } from './booking-notifications.service';
 
 const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
@@ -12,11 +14,13 @@ const PLAYER_EMAIL = 'jugador@example.com';
 
 function bookingRow(overrides: Record<string, unknown> = {}) {
   return {
+    id: BOOKING_ID,
     publicCode: 'BK0123456789ABCDEF0123',
+    paymentMethod: PaymentMethod.cash,
     startsAt: new Date('2026-12-01T14:30:00.000Z'),
     totalMinor: 25_000n,
     currency: 'COP',
-    player: { email: PLAYER_EMAIL },
+    player: { email: PLAYER_EMAIL, profile: { phone: null } },
     space: { name: 'Cancha 1' },
     establishment: { name: 'Sede Norte', timezone: 'America/Bogota' },
     ...overrides,
@@ -24,9 +28,12 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
 }
 
 function buildService() {
-  const prisma = { booking: { findUnique: jest.fn() } };
+  const prisma = {
+    booking: { findUnique: jest.fn(), update: jest.fn().mockResolvedValue({}) },
+  };
   const mailer = {
     sendBookingCreatedEmail: jest.fn().mockResolvedValue(undefined),
+    sendBookingPaymentLinkEmail: jest.fn().mockResolvedValue(undefined),
     sendBookingCancelledEmail: jest.fn().mockResolvedValue(undefined),
   };
   const logger = {
@@ -54,6 +61,11 @@ describe('BookingNotificationsService', () => {
       expect(formatBookingDateTime(startsAt, 'UTC')).toBe(
         'martes, 1 de diciembre de 2026, 14:30',
       );
+    });
+
+    it('enmascara el sufijo del teléfono para WhatsApp diferido', () => {
+      expect(maskPhoneSuffix('+57 300 123 4567')).toBe('****4567');
+      expect(maskPhoneSuffix('12')).toBe('****');
     });
 
     it('renders the amount using the currency minor units', () => {
@@ -89,6 +101,54 @@ describe('BookingNotificationsService', () => {
         address: null,
         cancellationPolicy: null,
       });
+      expect(mailer.sendBookingPaymentLinkEmail).not.toHaveBeenCalled();
+    });
+
+    it('deliverPaymentLinkEmail llama al mailer con tarjeta', async () => {
+      const { service, prisma, mailer } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        bookingRow({
+          paymentMethod: PaymentMethod.card,
+        }),
+      );
+
+      await expect(service.deliverPaymentLinkEmail(BOOKING_ID)).resolves.toBeUndefined();
+
+      expect(mailer.sendBookingPaymentLinkEmail).toHaveBeenCalledWith(
+        PLAYER_EMAIL,
+        BOOKING_ID,
+        expect.objectContaining({ publicCode: 'BK0123456789ABCDEF0123' }),
+      );
+    });
+
+    it('envía correo con enlace de pago y registra WhatsApp pendiente si hay tarjeta', async () => {
+      const { service, prisma, mailer, logger } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        bookingRow({
+          paymentMethod: PaymentMethod.card,
+          player: {
+            email: PLAYER_EMAIL,
+            profile: { phone: '+573001234567' },
+          },
+        }),
+      );
+
+      await expect(service.notifyCreated(BOOKING_ID)).resolves.toBeUndefined();
+
+      expect(mailer.sendBookingPaymentLinkEmail).toHaveBeenCalledWith(
+        PLAYER_EMAIL,
+        BOOKING_ID,
+        expect.objectContaining({ publicCode: 'BK0123456789ABCDEF0123' }),
+      );
+      expect(mailer.sendBookingCreatedEmail).not.toHaveBeenCalled();
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'booking_payment_link_whatsapp_deferred',
+          bookingId: BOOKING_ID,
+          phoneSuffix: '****4567',
+        }),
+        'booking_payment_link_whatsapp_deferred',
+      );
     });
 
     it('logs a missing booking and does not send anything', async () => {
