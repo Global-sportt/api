@@ -9,6 +9,7 @@ principals:
       permissions:
         establishment:read: "establishment"
         establishment:update: "establishment"
+        establishment:transfer-key: "establishment"
       establishmentId: "E1"
       membershipStatus: "active"
       isPlatformAdmin: false
@@ -19,6 +20,7 @@ principals:
       permissions:
         establishment:read: "establishment"
         establishment:update: "establishment"
+        establishment:transfer-key: "establishment"
       establishmentId: "E2"
       membershipStatus: "active"
       isPlatformAdmin: false
@@ -31,6 +33,16 @@ principals:
       establishmentId: "E1"
       membershipStatus: "active"
       isPlatformAdmin: false
+  owner_update_only:
+    id: "user_owner_update_only"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        establishment:read: "establishment"
+        establishment:update: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
   platform_admin:
     id: "user_admin"
     roles: ["authenticated"]
@@ -39,6 +51,7 @@ principals:
         establishment:read: "platform"
         establishment:create: "platform"
         establishment:update: "platform"
+        establishment:transfer-key: "platform"
         establishment:suspend: "platform"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -288,3 +301,53 @@ tests:
         resource: "establishment_e1"
         actions:
           suspend: EFFECT_DENY
+  - name: "owner E1 can rotate the transfer key of E1"
+    input:
+      principals: ["owner_e1"]
+      resources: ["establishment_e1"]
+      actions: ["transfer-key"]
+    expected:
+      - principal: "owner_e1"
+        resource: "establishment_e1"
+        actions:
+          transfer-key: EFFECT_ALLOW
+  - name: "owner E1 cannot rotate the transfer key of E2"
+    input:
+      principals: ["owner_e1"]
+      resources: ["establishment_e2"]
+      actions: ["transfer-key"]
+    expected:
+      - principal: "owner_e1"
+        resource: "establishment_e2"
+        actions:
+          transfer-key: EFFECT_DENY
+  - name: "staff E1 cannot rotate the transfer key"
+    input:
+      principals: ["staff_e1"]
+      resources: ["establishment_e1"]
+      actions: ["transfer-key"]
+    expected:
+      - principal: "staff_e1"
+        resource: "establishment_e1"
+        actions:
+          transfer-key: EFFECT_DENY
+  - name: "platform admin can rotate any transfer key"
+    input:
+      principals: ["platform_admin"]
+      resources: ["establishment_e2"]
+      actions: ["transfer-key"]
+    expected:
+      - principal: "platform_admin"
+        resource: "establishment_e2"
+        actions:
+          transfer-key: EFFECT_ALLOW
+  - name: "update without transfer-key cannot rotate the key"
+    input:
+      principals: ["owner_update_only"]
+      resources: ["establishment_e1"]
+      actions: ["transfer-key"]
+    expected:
+      - principal: "owner_update_only"
+        resource: "establishment_e1"
+        actions:
+          transfer-key: EFFECT_DENY

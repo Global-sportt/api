@@ -1,0 +1,395 @@
+import { BookingStatus, PaymentMethod } from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import type { PrismaService } from '@/prisma/prisma.service';
+import {
+  PaymentsService,
+  resolvePaymentsPeriod,
+  summarizePaymentGroups,
+} from './payments.service';
+import type { PaymentGroup } from './payments.types';
+
+const TIMEZONE = 'America/Bogota';
+/** 2026-11-28T15:00Z is 10:00 in Bogotá, so the local day is 2026-11-28. */
+const NOW = new Date('2026-11-28T15:00:00.000Z');
+
+interface PrismaMock {
+  establishment: { findUnique: jest.Mock };
+  booking: { findMany: jest.Mock; groupBy: jest.Mock };
+}
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  status: number,
+  code: string,
+): Promise<void> {
+  try {
+    await promise;
+    throw new Error(`Se esperaba un AppError ${status} ${code}`);
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    const appError = error as AppError;
+    expect(appError.getStatus()).toBe(status);
+    expect(appError.code).toBe(code);
+  }
+}
+
+function ledgerRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'booking-1',
+    publicCode: 'BK1',
+    startsAt: new Date('2026-11-10T15:00:00.000Z'),
+    endsAt: new Date('2026-11-10T16:00:00.000Z'),
+    status: BookingStatus.confirmed,
+    paymentMethod: PaymentMethod.cash,
+    totalMinor: 25_000n,
+    currency: 'COP',
+    updatedAt: new Date('2026-11-08T12:00:00.000Z'),
+    space: { id: 'space-1', name: 'Cancha 1' },
+    player: { id: 'user-1', profile: { displayName: 'Ana' } },
+    ...overrides,
+  };
+}
+
+function group(
+  status: BookingStatus,
+  paymentMethod: PaymentMethod,
+  count: number,
+  totalMinor: bigint,
+) {
+  return {
+    status,
+    paymentMethod,
+    _count: { _all: count },
+    _sum: { totalMinor },
+  };
+}
+
+function flatGroup(
+  status: BookingStatus,
+  paymentMethod: PaymentMethod,
+  count: number,
+  totalMinor: bigint,
+): PaymentGroup {
+  return { status, paymentMethod, count, totalMinor };
+}
+
+describe('PaymentsService', () => {
+  let prisma: PrismaMock;
+  let service: PaymentsService;
+
+  beforeEach(() => {
+    prisma = {
+      establishment: { findUnique: jest.fn() },
+      booking: { findMany: jest.fn(), groupBy: jest.fn() },
+    };
+    prisma.establishment.findUnique.mockResolvedValue({
+      timezone: TIMEZONE,
+      currency: 'COP',
+    });
+    prisma.booking.findMany.mockResolvedValue([]);
+    prisma.booking.groupBy.mockResolvedValue([]);
+
+    service = new PaymentsService(prisma as unknown as PrismaService);
+  });
+
+  describe('periodo', () => {
+    it('por defecto usa el mes calendario actual hasta hoy (día local)', () => {
+      const period = resolvePaymentsPeriod(undefined, undefined, TIMEZONE, NOW);
+
+      expect(period).toEqual({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        timezone: TIMEZONE,
+        fromInstant: new Date('2026-11-01T05:00:00.000Z'),
+        toInstant: new Date('2026-11-29T05:00:00.000Z'),
+      });
+    });
+
+    it('trata from y to como días locales inclusivos', () => {
+      const period = resolvePaymentsPeriod(
+        '2026-06-15',
+        '2026-06-15',
+        TIMEZONE,
+        NOW,
+      );
+
+      expect(period.fromInstant).toEqual(
+        new Date('2026-06-15T05:00:00.000Z'),
+      );
+      expect(period.toInstant).toEqual(new Date('2026-06-16T05:00:00.000Z'));
+    });
+
+    it('completa el extremo faltante con hoy o con el día 1 del mes de to', () => {
+      expect(
+        resolvePaymentsPeriod('2026-10-05', undefined, TIMEZONE, NOW),
+      ).toMatchObject({ from: '2026-10-05', to: '2026-11-28' });
+
+      expect(
+        resolvePaymentsPeriod(undefined, '2026-10-15', TIMEZONE, NOW),
+      ).toMatchObject({ from: '2026-10-01', to: '2026-10-15' });
+    });
+
+    it('rechaza fechas imposibles, from > to y rangos mayores a 366 días', async () => {
+      expect(() =>
+        resolvePaymentsPeriod('2026-02-30', '2026-03-01', TIMEZONE, NOW),
+      ).toThrow(AppError);
+      expect(() =>
+        resolvePaymentsPeriod('2026-01-01', '2026-13-01', TIMEZONE, NOW),
+      ).toThrow(AppError);
+
+      await expectAppError(
+        service.list('e1', { from: '2026-11-29', to: '2026-11-28' }, NOW),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      await expectAppError(
+        service.list('e1', { from: '2025-01-01', to: '2026-01-02' }, NOW),
+        400,
+        'VALIDATION_ERROR',
+      );
+    });
+  });
+
+  describe('listado', () => {
+    it('consulta solo la sede del path con el rango de startsAt', async () => {
+      await service.list(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(prisma.booking.findMany).toHaveBeenCalledWith({
+        where: {
+          establishmentId: 'establishment-1',
+          startsAt: {
+            gte: new Date('2026-11-01T05:00:00.000Z'),
+            lt: new Date('2026-11-29T05:00:00.000Z'),
+          },
+        },
+        select: expect.any(Object),
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      });
+    });
+
+    it('aplica los filtros opcionales sin ampliar el tenant', async () => {
+      await service.list(
+        'establishment-1',
+        {
+          from: '2026-11-01',
+          to: '2026-11-28',
+          status: BookingStatus.cancelled,
+          paymentMethod: PaymentMethod.transfer,
+          spaceId: 'space-9',
+        },
+        NOW,
+      );
+
+      expect(prisma.booking.findMany.mock.calls[0][0].where).toEqual({
+        establishmentId: 'establishment-1',
+        startsAt: {
+          gte: new Date('2026-11-01T05:00:00.000Z'),
+          lt: new Date('2026-11-29T05:00:00.000Z'),
+        },
+        status: BookingStatus.cancelled,
+        paymentMethod: PaymentMethod.transfer,
+        spaceId: 'space-9',
+      });
+    });
+
+    it('mapea la fila y deriva cancelledAt de updatedAt solo en canceladas', async () => {
+      prisma.booking.findMany.mockResolvedValue([
+        ledgerRow({
+          id: 'booking-cancelled',
+          publicCode: 'BK-CANCELLED',
+          status: BookingStatus.cancelled,
+          paymentMethod: PaymentMethod.card,
+          totalMinor: 30_000n,
+          updatedAt: new Date('2026-11-09T18:30:00.000Z'),
+        }),
+        ledgerRow({
+          id: 'booking-confirmed',
+          publicCode: 'BK-CONFIRMED',
+          status: BookingStatus.confirmed,
+          player: { id: 'user-2', profile: null },
+        }),
+      ]);
+
+      const rows = await service.list(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(rows).toEqual([
+        {
+          bookingId: 'booking-cancelled',
+          publicCode: 'BK-CANCELLED',
+          espacio: { id: 'space-1', name: 'Cancha 1' },
+          jugador: { id: 'user-1', displayName: 'Ana' },
+          startsAt: '2026-11-10T15:00:00.000Z',
+          endsAt: '2026-11-10T16:00:00.000Z',
+          status: BookingStatus.cancelled,
+          paymentMethod: PaymentMethod.card,
+          totalMinor: '30000',
+          currency: 'COP',
+          cancelledAt: '2026-11-09T18:30:00.000Z',
+        },
+        {
+          bookingId: 'booking-confirmed',
+          publicCode: 'BK-CONFIRMED',
+          espacio: { id: 'space-1', name: 'Cancha 1' },
+          jugador: { id: 'user-2', displayName: null },
+          startsAt: '2026-11-10T15:00:00.000Z',
+          endsAt: '2026-11-10T16:00:00.000Z',
+          status: BookingStatus.confirmed,
+          paymentMethod: PaymentMethod.cash,
+          totalMinor: '25000',
+          currency: 'COP',
+          cancelledAt: null,
+        },
+      ]);
+    });
+  });
+
+  describe('resumen', () => {
+    it('separa cobrado, canceladas, pending_payment y expired por método', async () => {
+      prisma.booking.groupBy.mockResolvedValue([
+        group(BookingStatus.confirmed, PaymentMethod.cash, 2, 50_000n),
+        group(BookingStatus.checked_in, PaymentMethod.transfer, 1, 25_000n),
+        group(BookingStatus.completed, PaymentMethod.card, 1, 30_000n),
+        group(BookingStatus.no_show, PaymentMethod.cash, 1, 25_000n),
+        group(BookingStatus.cancelled, PaymentMethod.cash, 1, 25_000n),
+        group(BookingStatus.cancelled, PaymentMethod.transfer, 1, 15_000n),
+        group(BookingStatus.pending_payment, PaymentMethod.card, 1, 20_000n),
+        group(BookingStatus.expired, PaymentMethod.cash, 1, 10_000n),
+      ]);
+
+      const summary = await service.summary(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(summary).toEqual({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        timezone: TIMEZONE,
+        currency: 'COP',
+        totalBookings: 9,
+        collected: {
+          byMethod: {
+            cash: { count: 3, totalMinor: '75000' },
+            transfer: { count: 1, totalMinor: '25000' },
+            card: { count: 1, totalMinor: '30000' },
+          },
+          total: { count: 5, totalMinor: '130000' },
+        },
+        cancelled: {
+          byMethod: {
+            cash: { count: 1, totalMinor: '25000' },
+            transfer: { count: 1, totalMinor: '15000' },
+            card: { count: 0, totalMinor: '0' },
+          },
+          total: { count: 2, totalMinor: '40000' },
+        },
+        pendingPayment: { count: 1, totalMinor: '20000' },
+        expired: { count: 1, totalMinor: '10000' },
+      });
+
+      // The methods of each bucket must always reconcile with its total.
+      for (const bucket of [summary.collected, summary.cancelled]) {
+        const count = Object.values(bucket.byMethod).reduce(
+          (total, method) => total + method.count,
+          0,
+        );
+        const totalMinor = Object.values(bucket.byMethod).reduce(
+          (total, method) => total + BigInt(method.totalMinor),
+          0n,
+        );
+        expect(bucket.total.count).toBe(count);
+        expect(bucket.total.totalMinor).toBe(totalMinor.toString());
+      }
+
+      // Every booking falls in exactly one reported group.
+      expect(summary.totalBookings).toBe(
+        summary.collected.total.count +
+          summary.cancelled.total.count +
+          summary.pendingPayment.count +
+          summary.expired.count,
+      );
+    });
+
+    it('devuelve ceros y los tres métodos cuando no hay reservas', async () => {
+      const summary = await service.summary(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(summary).toMatchObject({
+        totalBookings: 0,
+        collected: {
+          byMethod: {
+            cash: { count: 0, totalMinor: '0' },
+            transfer: { count: 0, totalMinor: '0' },
+            card: { count: 0, totalMinor: '0' },
+          },
+          total: { count: 0, totalMinor: '0' },
+        },
+        cancelled: {
+          byMethod: {
+            cash: { count: 0, totalMinor: '0' },
+            transfer: { count: 0, totalMinor: '0' },
+            card: { count: 0, totalMinor: '0' },
+          },
+          total: { count: 0, totalMinor: '0' },
+        },
+        pendingPayment: { count: 0, totalMinor: '0' },
+        expired: { count: 0, totalMinor: '0' },
+      });
+      expect(prisma.booking.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            establishmentId: 'establishment-1',
+            startsAt: {
+              gte: new Date('2026-11-01T05:00:00.000Z'),
+              lt: new Date('2026-11-29T05:00:00.000Z'),
+            },
+          },
+        }),
+      );
+    });
+  });
+
+  it('falla con 404 si la sede desapareció antes de consultar', async () => {
+    prisma.establishment.findUnique.mockResolvedValue(null);
+
+    await expectAppError(
+      service.list('missing', {}, NOW),
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+    );
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('summarizePaymentGroups', () => {
+  it('acumula bigint y serializa todos los montos como string', () => {
+    const summary = summarizePaymentGroups(
+      [
+        flatGroup(BookingStatus.confirmed, PaymentMethod.cash, 1, 9_007_199_254_740_993n),
+        flatGroup(BookingStatus.cancelled, PaymentMethod.card, 1, 1n),
+      ],
+      { from: '2026-11-01', to: '2026-11-28', timezone: TIMEZONE },
+      'COP',
+    );
+
+    expect(summary.collected.byMethod.cash.totalMinor).toBe(
+      '9007199254740993',
+    );
+    expect(summary.collected.total.totalMinor).toBe('9007199254740993');
+    expect(summary.cancelled.byMethod.card.totalMinor).toBe('1');
+    expect(summary.totalBookings).toBe(2);
+  });
+});

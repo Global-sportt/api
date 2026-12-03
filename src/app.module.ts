@@ -26,6 +26,8 @@ import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 
 @Module({
   imports: [
@@ -58,6 +60,8 @@ import { CustomersModule } from './modules/customers/customers.module';
     BookingsModule,
     DashboardModule,
     CustomersModule,
+    PaymentsModule,
+    CardPaymentsModule,
   ],
   providers: [
     {

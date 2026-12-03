@@ -2,7 +2,7 @@
 
 **Fuente:** OpenAPI real en `http://127.0.0.1:3000/api/v1/docs-json` + controllers/DTOs del repo.
 **Prefijo:** `/api/v1`. **Health:** fuera del prefijo (`/health/live`, `/health/ready`).
-**Fecha:** 2026-11-29.
+**Fecha:** 2026-12-01.
 
 ## Convenciones
 
@@ -37,21 +37,25 @@
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
-| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `ownerUserId` | 201; 422 `OWNER_NOT_FOUND` |
+| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `transferKey` (4–120), `ownerUserId` | 201; 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
 | GET | `/admin/establishments` | Bearer; `establishment:read` platform | — | 200 |
 | GET | `/me/establishments` | Bearer (sin Cerbos) | — | 200 |
 | GET | `/establishments/:id` | Bearer + Tenant; `establishment:read` | — | 200; 403 T; 404 |
+| PATCH | `/establishments/:id` | Bearer + Tenant; `establishment:update` | `name?`, `timezone?`, `currency?`, `address?`, `contactPhone?`, `contactEmail?`, políticas, `notifyOwnerOnBooking?` | 200; 400; 403 T/P; 404 |
+| PUT | `/establishments/:id/transfer-key` | Bearer + Tenant; `establishment:transfer-key` (sensible) | `transferKey` (4–120; `null`/vacío la limpia) | 200; 400; 403 T/P; 404 |
 | GET | `/establishments/:establishmentId/memberships` | Bearer + Tenant; `membership:read` | — | 200; 403 P/T |
 | POST | `/establishments/:establishmentId/memberships` | Bearer + Tenant; `membership:manage` | `userId`, `groupSlug` (`staff`/`owner`) | 201; 403 P; 404; 409 |
 | PATCH | `/establishments/:establishmentId/memberships/:membershipId` | Bearer + Tenant; `membership:manage` | `status?`, `groupSlug?` | 200; 403 P/T; 404; 409 |
 | DELETE | `/establishments/:establishmentId/memberships/:membershipId` | Bearer + Tenant; `membership:manage` | — | 200; 403 P/T; 404; 409 |
 
-Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último owner no se puede quitar/degradar/suspender (`409 INVALID_STATE`).
+Reglas: solo `platform-admin` asigna `owner`; owner asigna `staff`; el último owner no se puede quitar/degradar/suspender (`409 INVALID_STATE`). Asignar o promover un `owner` exige que la sede tenga `transferKey`; si no, responde `422 TRANSFER_KEY_REQUIRED`. El alta de sede exige `transferKey` (4–120) y `GET /public/establishments/:slug` nunca la expone. `PUT /establishments/:id/transfer-key` la rota o limpia (`null`/vacío) bajo `establishment:transfer-key`, separado de `establishment:update`; el cambio se audita con actor y alcance.
 
 ## Users / status
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
+| GET | `/admin/users` | Bearer; `user:read` platform | — | 200; 403 P |
+| POST | `/admin/users/:userId/password` | Bearer; `user:reset-password` platform | `password` | 200; 403 P; 404; 422 |
 | PATCH | `/admin/users/:userId/status` | Bearer; `user:block` platform | `status` (`active`/`suspended`) | 200; 400; 403 P; 404; 409 |
 | PATCH | `/establishments/:establishmentId/memberships/:membershipId/user-status` | Bearer + Tenant; `user:block` con decisión de objeto en el servicio (objetivo staff, nunca owner) | `status` (`active`/`suspended`) | 200; 400; 403 P/T; 404; 409 |
 
@@ -71,19 +75,23 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 
 | Método | Ruta | Auth / permiso | Cuerpo / query | Respuestas |
 |---|---|---|---|---|
-| POST | `/bookings` | Bearer; `booking:create` own | `spaceId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 409 `SLOT_TAKEN`/`IDEMPOTENCY_KEY_REUSED` |
+| POST | `/bookings` | Bearer; `booking:create` own | `spaceId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 409 `SLOT_TAKEN`/`IDEMPOTENCY_KEY_REUSED`; 422 `TRANSFER_KEY_REQUIRED` |
 | GET | `/me/bookings` | Bearer; `booking:read` own | `status?`, `spaceId?`, `playerId?` | 200 |
 | GET | `/me/bookings/:id` | Bearer; `booking:read` own | — | 200; 404 |
+| GET | `/me/bookings/:id/transfer-instructions` | Bearer; `booking:read` own | — | 200; 404 `BOOKING_NOT_FOUND`; 409 `PAYMENT_METHOD_NOT_TRANSFER`/`BOOKING_NOT_PENDING_PAYMENT`/`BOOKING_EXPIRED`/`TRANSFER_KEY_NOT_AVAILABLE` |
 | POST | `/me/bookings/:id/cancel` | Bearer; `booking:cancel` own | — | 200; 404; 409 `INVALID_STATE`/`CANCELLATION_WINDOW_CLOSED`/`BOOKING_EXPIRED` |
 | GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?` | 200; 403 T/P |
-| POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409 |
+| POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409; 422 `TRANSFER_KEY_REQUIRED` |
 | POST | `/establishments/:establishmentId/bookings/:bookingId/approve` | Bearer + Tenant; `booking:confirm` | — | 200; 403 T/P; 404; 409 `INVALID_STATE`/`BOOKING_EXPIRED` |
 | POST | `/establishments/:establishmentId/bookings/:bookingId/deny` | Bearer + Tenant; `booking:cancel` | — | 200; 403 T/P; 404; 409 `INVALID_STATE` |
 | PATCH | `/establishments/:establishmentId/bookings/:bookingId/status` | Bearer + Tenant; `booking:manage` | `status` | 200; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/booking-notices` | Bearer + Tenant; `booking:read` establishment | `status?`, `limit?` (1–100, default 50) | 200; 403 T/P |
 
 Estados: `pending_payment`, `confirmed`, `checked_in`, `completed`, `cancelled`, `expired`, `no_show`.
 Precio: calculado por el servidor desde la franja T5; el cliente no envía precio.
 Idempotencia: misma clave + mismo hash (incluye `paymentMethod`) → 200 replay; misma clave + hash distinto → 409; reserva terminal → 409.
+Transferencia: al crear con `paymentMethod=transfer` la reserva congela la llave vigente de la sede en `transfer_key_snapshot`; si la sede no tiene llave, ambos altas responden 422 `TRANSFER_KEY_REQUIRED`. El snapshot nunca se reescribe ni aparece en listados o en `GET /me/bookings/:id`. `GET /me/bookings/:id/transfer-instructions` devuelve la llave congelada solo al jugador dueño y solo si la reserva sigue pendiente de pago; la rotación posterior de la llave de la sede no altera reservas existentes.
+Avisos internos: al guardar una reserva se crea un aviso por sede para el Administrador (`staff`) siempre y para el Dueño (`owner`) solo si `notifyOwnerOnBooking` está activo; el cliente que reservó nunca es destinatario. Cada aviso devuelve `bookingId`, `bookingPublicCode`, cancha, horario, cliente, valor y `paymentMethod` para abrir la reserva. Sin destinatarios, la fila queda en `failed` con `failureReason: NO_RECIPIENTS`, `attempts` y `nextAttemptAt` para reintento. `PATCH /establishments/:id` acepta el perfil y `notifyOwnerOnBooking` (booleano, default `false`); la llave se rota por `PUT /establishments/:id/transfer-key`.
 
 ## Dashboard
 
@@ -100,6 +108,41 @@ Periodo por defecto: últimos 30 días incluido hoy. Máximo 366 días y `from <
 | GET | `/establishments/:establishmentId/customers` | Bearer + Tenant; `report:read` establishment | `limit?` (1–100; 50 por defecto) | 200; 400; 403 T; 404 |
 
 Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes: la lista se calcula agrupando `bookings` por `player_id` y completando con `users`/`profiles`. Cada cliente devuelve `id`, `displayName` (`null` si no lo definió), `email`, `bookingsCount` (todas las reservas de esa sede, cualquier estado) y `lastBookingAt` (inicio de la reserva más reciente). Orden estable por id de jugador; el ranking por cantidad y la exclusión de canceladas llegan en entregas posteriores. `limit` acota la página y nunca supera 100; el aislamiento es siempre el `establishmentId` del path.
+
+## Payments (ledger de pagos)
+
+| Método | Ruta | Auth / permiso | Query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/payments` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?`, `status?`, `paymentMethod?`, `spaceId?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/payments/summary` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?` | 200; 400; 403 T/P; 404 |
+
+`from`/`to` son días locales del establecimiento e inclusivos, aplicados sobre `startsAt`; por defecto, `to` es el día local actual y `from` el día 1 de ese mes (máximo 366 días). El listado incluye canceladas y cada fila trae `bookingId`, `publicCode`, `espacio {id,name}`, `jugador {id,displayName}`, `startsAt`, `endsAt`, `status`, `paymentMethod`, `totalMinor` (string), `currency` y `cancelledAt` (derivado de `updatedAt` en canceladas; `null` en el resto). El resumen trae `totalBookings`, `collected` por `cash`/`transfer`/`card` (`confirmed`, `checked_in`, `completed`, `no_show`) con `count`/`totalMinor` y su `total`, `cancelled` por método, `pendingPayment` y `expired`; todos los montos son string. `owner`/`staff` solo su sede; `platform-admin` cualquiera; jugador 403.
+
+## Pagos con tarjeta (DaviPay) y liquidación
+
+El cobro con tarjeta es el único que sale de la plataforma: el formulario de la tarjeta lo presenta DaviPay, de modo que la API nunca ve el número, el vencimiento ni el código de seguridad. La reserva con tarjeta nace en `pending_payment` con un `expires_at` holgado (`CARD_HOLD_TTL_MINUTES`, 20 min por defecto) y solo una confirmación verificada del gateway la pasa a `confirmed`.
+
+Quién paga qué: el establecimiento recibe el valor completo de la reserva; la plataforma registra el 2,65 % del valor de la reserva; DaviPay descuenta su comisión del total cobrado. Por eso el total es un gross-up, no una suma:
+
+```text
+total = (reserva × (1 + 0,0265) + 690 × (1 + 0,19)) / (1 − 0,0264 × (1 + 0,19))
+```
+
+Con una reserva de 100.000 el total es 106.827: 2.650 de plataforma, ≈4.177 de pasarela y 100.000 para la sede. Todas las tasas (plataforma, pasarela, fija, IVA y recargo internacional del 0,8 %) son configuración (`PLATFORM_FEE_RATE`, `DAVIPAY_*`). El recargo internacional queda fuera de la fórmula porque el importe se fija al crear la sesión, antes de que el cliente elija la tarjeta; `DAVIPAY_REJECT_INTERNATIONAL=true` rechaza esas tarjetas mientras no se cobre.
+
+| Método | Ruta | Auth / permiso | Cuerpo / query | Respuestas |
+|---|---|---|---|---|
+| POST | `/me/bookings/:id/card-payment` | Bearer; `booking:read` own | `cardOrigin?` (`national`/`international`) | 201; 409; 422; 503 |
+| POST | `/establishments/:establishmentId/bookings/:bookingId/card-payment` | Bearer + Tenant; `booking:manage` | `cardOrigin?` | 201; 404; 409; 422; 503 |
+| GET | `/establishments/:establishmentId/card-payments` | Bearer + Tenant; `payment:read` | `status?`, `settlement?` (`pending`/`paid`) | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/settlements` | Bearer + Tenant; `payment:read` | — | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/settlements` | Bearer + Tenant; `payment:settle` platform | `paymentIds?` | 201; 400; 403 P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/settlements/:settlementId` | Bearer + Tenant; `payment:settle` platform | `reference`, `paidAt?` | 200; 400; 403 P; 404 |
+| GET/POST | `/webhooks/davipay` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 503 |
+
+Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountMinor`, `platformFeeMinor`, `gatewayFeeEstimatedMinor`, `totalMinor`, todos string), `internationalCardsAllowed` y `checkout {sessionId, checkoutScriptUrl, testMode}`. Repetir la llamada sobre la misma reserva devuelve la sesión viva, no crea otro cobro. Confirmación: es servidor a servidor, valida `sha256(customerId ^ pKey ^ x_ref_payco ^ x_transaction_id ^ x_amount ^ x_currency_code)` antes de tocar la base, es idempotente por `x_transaction_id` y responde 200 también al reintento. Un pago aprobado para una reserva ya vencida o cancelada **no la revive**: queda como `paid_unmatched` para devolución.
+
+Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
 ## Health
 

@@ -1,0 +1,156 @@
+# CodeRabbit — Global-sportt/api
+# Fuente de verdad versionada. Referencia: https://docs.coderabbit.ai/reference/configuration
+# Schema validado: https://coderabbit.ai/integrations/schema.v2.json
+#
+# Contexto del repo: los PRs se integran en `develop` (main es solo releases),
+# la revisión es advisory y la aprobación es humana e independiente
+# (CONTRIBUTING.md). CodeRabbit nunca aprueba ni bloquea el merge.
+language: es
+tone_instructions: >-
+  Responde en español neutro. Señala riesgo, archivo y corrección; no repitas lo que ya cubren
+  ESLint, Sonar o los tests. Prioriza dinero, autorización entre sedes e integridad de datos.
+  No apruebes PRs.
+
+reviews:
+  # `chill`: equilibrio entre señal y ruido. `assertive` se consideró, pero en un repo
+  # con Sonar, Stryker y e2e ya exigentes añade comentarios de estilo que duplican el gate.
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  sequence_diagrams: true
+  estimate_code_review_effort: true
+  related_issues: true
+  related_prs: true
+  suggested_labels: true
+  auto_apply_labels: false
+  enable_prompt_for_ai_agents: true
+  # Repo público: detecta PRs basura de terceros, sin evaluar los del equipo.
+  slop_detection:
+    enabled: true
+    include_all_authors: false
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+    # CRÍTICO: la rama por defecto es `main`, pero todos los PRs van a `develop`.
+    # Sin esta lista CodeRabbit no revisa nada (verificado: PRs 56-60 con review=null).
+    base_branches:
+      - develop
+      - main
+
+  # Artefactos generados o de instalación: no aportan señal de review.
+  path_filters:
+    - "!dist/**"
+    - "!coverage/**"
+    - "!node_modules/**"
+    - "!package-lock.json"
+    - "!**/*.js.map"
+
+  path_instructions:
+    - path: "src/modules/card-payments/**"
+      instructions: >-
+        Cobro con tarjeta (ADR-006): montos en unidad mínima entera (BigInt), nunca float.
+        Verifica idempotencia por `reference` y `provider_transaction_id` únicos, validación de
+        firma en tiempo constante antes de tocar la base, transiciones del hold
+        (`pending_payment` -> `confirmed` solo con confirmación firmada, sin revivir reservas
+        vencidas) y que no se logueen ni persistan PAN, CVC ni payloads crudos. Un redondeo
+        implícito, un doble cobro o una firma no verificada es bloqueante.
+    - path: "src/modules/payments/**"
+      instructions: >-
+        Libro de liquidación (ADR-006): el desglose reserva/plataforma/pasarela/sede debe cuadrar
+        con `card-totals`. Revisa que `payment:settle` sea solo de platform, que los lotes
+        `settlements` no se dupliquen y que una comisión real importada no reescriba pagos ya
+        conciliados.
+    - path: "src/common/payments/**"
+      instructions: >-
+        Matemática de totales con tarjeta: usa aritmética entera o Decimal explícito, documenta el
+        redondeo por moneda (COP al peso) y cubre los bordes con tests. Cualquier `number` para
+        dinero es un hallazgo.
+    - path: "src/common/authz/**"
+      instructions: >-
+        Autorización deny-by-default (ADR-002/ADR-003/ADR-005): cada ruta nueva debe estar en el
+        registry con su permiso y política Cerbos; comprueba que el recurso pertenece al
+        establecimiento del usuario y que no se confía en ids de sede del body/query. Un guard que
+        solo valida el rol sin comprobar el recurso es bloqueante.
+    - path: "src/common/guards/**"
+      instructions: >-
+        Guards: deny-by-default, sin excepciones implícitas. Revisa que `tenant.guard` y
+        `jwt-auth.guard` no se puedan saltar con rutas nuevas y que los tests cubran el caso sin
+        token, token de otra sede y rol insuficiente.
+    - path: "cerbos/**"
+      instructions: >-
+        Políticas Cerbos: coherencia con `src/common/authz/permissions.ts` y el catálogo de rutas.
+        Denegar por defecto, sin comodines que abran permisos entre sedes; los tests de políticas
+        deben cubrir allow y deny.
+    - path: "src/**/*.service.ts"
+      instructions: >-
+        Prisma: toda operación que escriba varias tablas va en `$transaction` y no deja estados
+        parciales. Verifica el filtro por `establishmentId` en cada query (aislamiento entre
+        sedes), el manejo de unique constraints para idempotencia y evita N+1 evidentes.
+    - path: "src/**/*.controller.ts"
+      instructions: >-
+        Controlador delgado: validación con DTO y class-validator, sin lógica de negocio y sin
+        devolver entidades Prisma crudas. Cada endpoint nuevo necesita guard y permiso Cerbos;
+        revisa códigos HTTP y que no se filtren campos internos.
+    - path: "prisma/**"
+      instructions: >-
+        Esquema y migraciones: no rompas constraints ni índices existentes; migraciones aditivas y
+        reversibles. Presta atención a `BigInt` monetario, unique constraints de idempotencia
+        (`booking_payments.reference`, `provider_transaction_id`), borrados en cascada y a que la
+        migración no bloquee tablas grandes.
+    - path: "test/**"
+      instructions: >-
+        E2E: usa fixtures y usuarios del harness, limpia los datos y no hardcodees secretos reales.
+        Una prueba que no falla sin el cambio no cubre nada; señala aserciones débiles, mocks que
+        esconden el comportamiento real y casos de autorización entre sedes ausentes.
+    - path: "docs/adr/**"
+      instructions: >-
+        Coherencia del ADR con el código del PR: decisión, alternativas descartadas y consecuencias.
+        Señala contradicciones entre el ADR y lo implementado, y ADRs nuevos sin código o código
+        que cambia una decisión sin ADR.
+
+  tools:
+    eslint:
+      enabled: true
+      config_file: eslint.config.mjs
+    gitleaks:
+      enabled: true
+    osvScanner:
+      enabled: true
+    prismaLint:
+      enabled: true
+    actionlint:
+      enabled: true
+    markdownlint:
+      enabled: false
+
+  # Advisory: `warning` deja la decisión en el revisor humano y no bloquea el merge.
+  pre_merge_checks:
+    title:
+      mode: warning
+    description:
+      mode: warning
+
+chat:
+  auto_reply: true
+  art: false
+  # Repo público: solo miembros de la organización pueden interactuar en comentarios.
+  allow_non_org_members: false
+
+knowledge_base:
+  # Aprendizajes por repo (no globales): el repo es público y las reglas de dinero/authz son suyas.
+  learnings:
+    scope: local
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - CONTRIBUTING.md
+      - docs/quality-gate.md
+  web_search:
+    enabled: true

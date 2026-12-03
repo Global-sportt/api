@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -39,6 +40,7 @@ import {
 import { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 import { UpdateEstablishmentStatusDto } from './dto/update-establishment-status.dto';
 import { UpdateMembershipDto } from './dto/update-membership.dto';
+import { UpdateTransferKeyDto } from './dto/update-transfer-key.dto';
 import {
   EstablishmentsService,
   type PublicEstablishment,
@@ -164,6 +166,35 @@ export class EstablishmentsController {
     @Body() dto: UpdateEstablishmentDto,
   ) {
     return this.establishments.update(user.userId, id, dto);
+  }
+
+  @Put(':id/transfer-key')
+  @Authorize('establishment', 'transfer-key')
+  @ApiOperation({
+    summary: 'Rotar o limpiar la llave de transferencias',
+    description:
+      'Permiso propio, separado del perfil: un owner con establishment:update no puede rotar la llave si no tiene establishment:transfer-key. null o vacío la limpian; el body vacío responde 400. El evento queda auditado con actor y alcance, nunca con el valor de la llave.',
+  })
+  @ApiOkResponse({
+    type: EstablishmentResponseDto,
+    description: 'Establecimiento con la llave actualizada',
+  })
+  @ApiResponse({ status: 400, description: 'Llave inválida o body vacío.' })
+  @ApiResponse({
+    status: 403,
+    description: 'Sin permiso establishment:transfer-key.',
+  })
+  @ApiResponse({ status: 404, description: 'Establecimiento no encontrado.' })
+  rotateTransferKey(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Body() dto: UpdateTransferKeyDto,
+  ) {
+    return this.establishments.rotateTransferKey(
+      user.userId,
+      id,
+      dto.transferKey,
+    );
   }
 }
 

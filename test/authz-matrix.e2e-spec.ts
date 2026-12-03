@@ -19,7 +19,7 @@ import type { PrismaService } from '@/prisma/prisma.service';
 jest.setTimeout(120_000);
 
 /**
- * F-05 — the 80 cells of docs/authorization-acceptance-matrix.md §2.
+ * F-05 — the cells of docs/authorization-acceptance-matrix.md §2.
  *
  * The expected matrix is written literally below (not derived from the grant
  * constants) so a drift in the seed/catalogue is detected. Every cell is
@@ -35,6 +35,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'establishment:read': null,
   'establishment:create': null,
   'establishment:update': null,
+  'establishment:transfer-key': null,
   'establishment:suspend': null,
   'membership:read': null,
   'membership:manage': null,
@@ -52,7 +53,11 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': null,
   'booking:manage': null,
   'report:read': null,
+  'payment:read': null,
+  'payment:settle': null,
   'day:close': null,
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': null,
 };
 
@@ -64,6 +69,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'establishment:read': 'establishment',
   'establishment:create': null,
   'establishment:update': 'establishment',
+  'establishment:transfer-key': 'establishment',
   'establishment:suspend': null,
   'membership:read': 'establishment',
   'membership:manage': 'establishment',
@@ -81,7 +87,11 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
+  'payment:read': 'establishment',
+  'payment:settle': null,
   'day:close': 'establishment',
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': 'establishment',
 };
 
@@ -89,6 +99,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'establishment:read': 'establishment',
   'establishment:create': null,
   'establishment:update': null,
+  'establishment:transfer-key': null,
   'establishment:suspend': null,
   'membership:read': null,
   'membership:manage': null,
@@ -106,7 +117,11 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
   'report:read': 'establishment',
+  'payment:read': 'establishment',
+  'payment:settle': null,
   'day:close': 'establishment',
+  'user:read': null,
+  'user:reset-password': null,
   'user:block': null,
 };
 
@@ -190,7 +205,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (88 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -361,15 +376,15 @@ describe('Matriz de autorización M-* (88 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 88 IDs M-* únicos (22 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(88);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(88);
+  it('genera exactamente 108 IDs M-* únicos (27 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(108);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(108);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(32); // 32 celdas DENY del contrato
+    ).toHaveLength(44); // 44 celdas DENY del contrato
   });
 
   it.each(CELLS)(

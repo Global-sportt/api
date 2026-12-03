@@ -1,3 +1,4 @@
+import { AppConfigService } from '@/config/app-config.service';
 import { BookingStatus } from '@prisma/client';
 
 // `@cerbos/orm-prisma` imports the ESM-only `@cerbos/core`; unit tests only
@@ -23,6 +24,7 @@ import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
+import type { BookingNoticesService } from './booking-notices.service';
 import { BookingsService } from './bookings.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -63,6 +65,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
     notifyCreated: jest.fn().mockResolvedValue(undefined),
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
   };
+  const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
 
   return {
     service: new BookingsService(
@@ -72,6 +75,8 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       authorization as unknown as AuthorizationService,
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
+      notices as unknown as BookingNoticesService,
+      { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
     ),
     prisma,
     permissions,
@@ -417,5 +422,40 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
       where: { AND: unknown[] };
     };
     expect(call.where.AND).toEqual([{}, { playerId: USER_ID }]);
+  });
+
+  it('convierte un plan condicional en filtro Prisma y lo combina con el tenant', async () => {
+    const { service, prisma, permissions } = buildService({
+      kind: PLAN_KIND.CONDITIONAL,
+      condition: {
+        operator: 'eq',
+        operands: [{ name: 'playerId' }, { value: PLAYER_ID }],
+      },
+    });
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listTenant(USER_ID, ESTABLISHMENT_ID, {});
+
+    // The plan is resolved with the path establishment as the active scope.
+    expect(permissions.resolve).toHaveBeenCalledWith(
+      USER_ID,
+      ESTABLISHMENT_ID,
+    );
+    const call = prisma.booking.findMany.mock.calls[0][0] as {
+      where: { AND: unknown[] };
+    };
+    expect(call.where.AND).toEqual([
+      { playerId: { equals: PLAYER_ID } },
+      { establishmentId: ESTABLISHMENT_ID },
+    ]);
+  });
+
+  it('resuelve el plan de /me sin establecimiento activo', async () => {
+    const { service, prisma, permissions } = buildService();
+    prisma.booking.findMany.mockResolvedValue([]);
+
+    await service.listMine(USER_ID, {});
+
+    expect(permissions.resolve).toHaveBeenCalledWith(USER_ID, undefined);
   });
 });

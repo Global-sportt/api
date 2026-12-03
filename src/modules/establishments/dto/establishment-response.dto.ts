@@ -41,11 +41,26 @@ export class EstablishmentResponseDto {
 
   @ApiPropertyOptional({
     nullable: true,
+    maxLength: 120,
+    description:
+      'Llave de transferencias. Solo se devuelve con establishment:read; nunca en el perfil público.',
+  })
+  transferKey!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
     maxLength: 500,
     description:
       'Plantilla del recordatorio push de cobro. Variables: {{codigo}}, {{cancha}}, {{sede}}, {{fecha}}, {{monto}}.',
   })
   paymentReminderMessageTemplate!: string | null;
+
+  @ApiProperty({
+    example: false,
+    description:
+      'Si es true, las reservas también notifican al Dueño. El Administrador (staff) se notifica siempre.',
+  })
+  notifyOwnerOnBooking!: boolean;
 
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;

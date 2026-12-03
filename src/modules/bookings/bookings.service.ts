@@ -23,6 +23,7 @@ import {
   wallClockToUtc,
 } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
+import { AppConfigService } from '@/config/app-config.service';
 import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
 import { SlotsService } from '@/modules/spaces/slots.service';
 import {
@@ -30,6 +31,7 @@ import {
   normalizeIdempotencyKey,
 } from './booking-idempotency';
 import { BookingNotificationsService } from './booking-notifications.service';
+import { BookingNoticesService } from './booking-notices.service';
 import {
   assertBookingTransition,
   replayErrorForBooking,
@@ -84,6 +86,16 @@ const bookingSelect = {
 } satisfies Prisma.BookingSelect;
 
 type BookingRow = Prisma.BookingGetPayload<{ select: typeof bookingSelect }>;
+
+/**
+ * Transfer instructions need the frozen key snapshot. It is selected only by
+ * the explicit `/transfer-instructions` read, never by the shared
+ * `bookingSelect`, so listings and booking details cannot leak it.
+ */
+const transferBookingSelect = {
+  ...bookingSelect,
+  transferKeySnapshot: true,
+} satisfies Prisma.BookingSelect;
 
 /**
  * Agenda rows only need the fields the daily operation screen renders. The
@@ -155,6 +167,21 @@ export interface BookingActionResult {
   booking: BookingResponse;
   /** True when the result is the current state of a previous request. */
   replay: boolean;
+}
+
+/**
+ * Payment data shown only to the player who owns a pending transfer booking.
+ * The key is the frozen snapshot, not the establishment's current key.
+ */
+export interface TransferInstructionsResponse {
+  bookingId: string;
+  publicCode: string;
+  paymentMethod: PaymentMethod;
+  status: BookingStatus;
+  totalMinor: string;
+  currency: string;
+  expiresAt: string | null;
+  transferKey: string;
 }
 
 export interface AgendaBooking {
@@ -242,6 +269,8 @@ export class BookingsService {
     private readonly authorization: AuthorizationService,
     private readonly logger: AppLogger,
     private readonly notifications: BookingNotificationsService,
+    private readonly bookingNotices: BookingNoticesService,
+    private readonly config: AppConfigService,
   ) {}
 
   /**
@@ -312,6 +341,10 @@ export class BookingsService {
     // Only a real insert triggers the email; idempotent replays stay silent.
     if (!result.replay) {
       void this.notifications.notifyCreated(result.booking.id);
+      // Internal establishment notice, after the booking transaction has
+      // committed. The service never throws, so it cannot turn a persisted
+      // booking into an error response.
+      await this.bookingNotices.createForBooking(result.booking.id);
     }
 
     return result;
@@ -390,6 +423,10 @@ export class BookingsService {
     // Only a real insert triggers the email; idempotent replays stay silent.
     if (!result.replay) {
       void this.notifications.notifyCreated(result.booking.id);
+      // Internal establishment notice, after the booking transaction has
+      // committed. The service never throws, so it cannot turn a persisted
+      // booking into an error response.
+      await this.bookingNotices.createForBooking(result.booking.id);
     }
 
     return result;
@@ -440,6 +477,71 @@ export class BookingsService {
     await this.assertCanAccessOwnBooking(actorId, row, 'read');
 
     return toBookingResponse(row);
+  }
+
+  /**
+   * Transfer instructions for the player who owns the booking.
+   *
+   * Only the frozen snapshot is exposed: rotating the establishment key never
+   * changes what an existing booking shows. A foreign booking is 404, and a
+   * booking that is not a pending transfer payment is a clear 409 without the
+   * key. The response is deliberately not reused by `/me/bookings` or the
+   * tenant listing.
+   */
+  async getTransferInstructions(
+    actorId: string,
+    bookingId: string,
+  ): Promise<TransferInstructionsResponse> {
+    const row = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: transferBookingSelect,
+    });
+
+    if (!row) throw bookingNotFound();
+    await this.assertCanAccessOwnBooking(actorId, row, 'read');
+
+    if (row.paymentMethod !== PaymentMethod.transfer) {
+      throw new AppError(
+        409,
+        'PAYMENT_METHOD_NOT_TRANSFER',
+        'La reserva no se paga por transferencia.',
+      );
+    }
+
+    if (row.status !== BookingStatus.pending_payment) {
+      throw new AppError(
+        409,
+        'BOOKING_NOT_PENDING_PAYMENT',
+        'La reserva no está pendiente de pago.',
+      );
+    }
+
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        409,
+        'BOOKING_EXPIRED',
+        'El hold de la reserva expiró.',
+      );
+    }
+
+    if (!row.transferKeySnapshot) {
+      throw new AppError(
+        409,
+        'TRANSFER_KEY_NOT_AVAILABLE',
+        'La reserva no tiene una llave de transferencia asociada.',
+      );
+    }
+
+    return {
+      bookingId: row.id,
+      publicCode: row.publicCode,
+      paymentMethod: row.paymentMethod,
+      status: row.status,
+      totalMinor: row.totalMinor.toString(),
+      currency: row.currency,
+      expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+      transferKey: row.transferKeySnapshot,
+    };
   }
 
   /**
@@ -1122,8 +1224,28 @@ export class BookingsService {
       const id = randomUUID();
       const publicCode = generatePublicCode();
 
+      // A card booking is a hold: the slot stays blocked while the customer
+      // pays inside the gateway checkout, and only a verified confirmation
+      // turns it into `confirmed`. Cash and transfer keep being confirmed on
+      // creation, exactly as before.
+      const isCardHold = input.paymentMethod === PaymentMethod.card;
+      const status = isCardHold
+        ? BookingStatus.pending_payment
+        : BookingStatus.confirmed;
+      const expiresAt = isCardHold
+        ? new Date(Date.now() + this.config.cardHoldTtlMs)
+        : null;
+
       try {
         const row = await this.prisma.$transaction(async (tx) => {
+          // The snapshot and the insert share the transaction. `FOR SHARE`
+          // pins the establishment row so a concurrent key rotation cannot
+          // land between the read and the booking write.
+          const transferKeySnapshot =
+            input.paymentMethod === PaymentMethod.transfer
+              ? await lockTransferKeyForBooking(tx, input.establishmentId)
+              : null;
+
           await tx.$executeRaw`
             INSERT INTO "bookings" (
               "id",
@@ -1136,6 +1258,7 @@ export class BookingsService {
               "ends_at",
               "status",
               "payment_method",
+              "transfer_key_snapshot",
               "total_minor",
               "currency",
               "idempotency_key",
@@ -1153,13 +1276,14 @@ export class BookingsService {
               ${input.actorId}::uuid,
               CAST(${input.startsAt} AS timestamptz),
               CAST(${input.endsAt} AS timestamptz),
-              CAST(${BookingStatus.confirmed} AS "BookingStatus"),
+              CAST(${status} AS "BookingStatus"),
               CAST(${input.paymentMethod} AS "PaymentMethod"),
+              CAST(${transferKeySnapshot} AS text),
               ${input.totalMinor},
               ${input.currency},
               CAST(${input.idempotencyKey} AS text),
               CAST(${input.requestHash} AS text),
-              CAST(${null} AS timestamptz),
+              CAST(${expiresAt} AS timestamptz),
               NOW(),
               NOW()
             )
@@ -1641,6 +1765,36 @@ function establishmentNotFound(): AppError {
     'ESTABLISHMENT_NOT_FOUND',
     'El establecimiento no existe o no está activo.',
   );
+}
+
+/**
+ * Reads the transfer key inside the booking transaction and fails with the
+ * same 422 used for owner assignment when the establishment has none. Cash and
+ * card bookings never call this.
+ */
+async function lockTransferKeyForBooking(
+  tx: Prisma.TransactionClient,
+  establishmentId: string,
+): Promise<string> {
+  const rows = await tx.$queryRaw<Array<{ transfer_key: string | null }>>`
+    SELECT transfer_key
+    FROM establishments
+    WHERE id = ${establishmentId}::uuid
+    FOR SHARE
+  `;
+
+  if (rows.length === 0) throw establishmentNotFound();
+
+  const transferKey = rows[0].transfer_key;
+  if (!transferKey) {
+    throw new AppError(
+      422,
+      'TRANSFER_KEY_REQUIRED',
+      'La sede no tiene configurada una llave de transferencias; no se puede cobrar por transferencia.',
+    );
+  }
+
+  return transferKey;
 }
 
 function bookingNotFound(): AppError {

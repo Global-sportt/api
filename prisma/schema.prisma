@@ -53,6 +53,46 @@ enum PaymentMethod {
   card
 }
 
+/// State of one card payment attempt. `pending` covers both "session created"
+/// and "the gateway says Pendiente"; `paid_unmatched` means the gateway
+/// approved money for a booking that was already expired or cancelled, so the
+/// cash is real but the booking must never be revived. Those rows are kept for
+/// refund and must stay visible in the settlement ledger.
+enum CardPaymentStatus {
+  pending
+  paid
+  declined
+  failed
+  paid_unmatched
+}
+
+/// Whether a settlement batch has already been paid out to the establishment.
+enum SettlementStatus {
+  pending
+  paid
+}
+
+/// Internal establishment inbox notice. `delivered` means the recipients can
+/// already read it in their inbox; `failed` means no recipient could be
+/// resolved and the row is kept for a retry.
+enum BookingNoticeStatus {
+  delivered
+  failed
+}
+
+enum BookingNoticeDeliveryStatus {
+  delivered
+  failed
+}
+
+/// Why a member of the establishment received the notice. `staff` is the
+/// establishment administrator and is notified always; `owner` is the venue
+/// owner and is notified only when `notifyOwnerOnBooking` is enabled.
+enum BookingNoticeRecipientRole {
+  staff
+  owner
+}
+
 enum UserStatus {
   active
   suspended
@@ -92,17 +132,19 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile            Profile?
-  sessions           Session[]
-  oauthAccounts      OAuthAccount[]
-  verificationTokens VerificationToken[]
-  authEvents         AuthEvent[]
-  memberships        Membership[]
-  globalGroups       UserGlobalGroup[]
-  bookingsAsPlayer   Booking[]           @relation("BookingPlayer")
-  bookingsCreated    Booking[]           @relation("BookingCreatedBy")
-  dayClosesClosed    DayClose[]          @relation("DayCloseClosedBy")
-  dayClosesReopened  DayClose[]          @relation("DayCloseReopenedBy")
+  profile                 Profile?
+  sessions                Session[]
+  oauthAccounts           OAuthAccount[]
+  verificationTokens      VerificationToken[]
+  authEvents              AuthEvent[]
+  memberships             Membership[]
+  globalGroups            UserGlobalGroup[]
+  bookingsAsPlayer        Booking[]               @relation("BookingPlayer")
+  bookingsCreated         Booking[]               @relation("BookingCreatedBy")
+  dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
+  dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
+  bookingNoticeDeliveries BookingNoticeDelivery[]
+  settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -298,17 +340,25 @@ model Establishment {
   cancellationPolicy String?             @map("cancellation_policy")
   usagePolicy        String?             @map("usage_policy")
   rules              String?
+  transferKey        String?             @map("transfer_key")
   /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
   paymentReminderMessageTemplate String? @map("payment_reminder_message_template")
   status             EstablishmentStatus @default(pending)
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  /// When true, a new booking also notifies the establishment owner. Staff
+  /// (the establishment administrator) is always notified.
+  notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
+
   securityGroups SecurityGroup[]
   memberships    Membership[]
   spaces         Space[]
   bookings       Booking[]
+  bookingNotices BookingNotice[]
   dayCloses      DayClose[]
+  cardPayments   BookingPayment[]
+  settlements    Settlement[]
 
   @@map("establishments")
 }
@@ -439,27 +489,32 @@ model PriceRule {
 }
 
 model Booking {
-  id              String        @id @default(uuid()) @db.Uuid
-  publicCode      String        @unique @map("public_code")
-  establishmentId String        @map("establishment_id") @db.Uuid
-  spaceId         String        @map("space_id") @db.Uuid
-  playerId        String        @map("player_id") @db.Uuid
-  createdByUserId String        @map("created_by_user_id") @db.Uuid
-  startsAt        DateTime      @map("starts_at") @db.Timestamptz(6)
-  endsAt          DateTime      @map("ends_at") @db.Timestamptz(6)
-  status          BookingStatus @default(confirmed)
+  id                  String        @id @default(uuid()) @db.Uuid
+  publicCode          String        @unique @map("public_code")
+  establishmentId     String        @map("establishment_id") @db.Uuid
+  spaceId             String        @map("space_id") @db.Uuid
+  playerId            String        @map("player_id") @db.Uuid
+  createdByUserId     String        @map("created_by_user_id") @db.Uuid
+  startsAt            DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt              DateTime      @map("ends_at") @db.Timestamptz(6)
+  status              BookingStatus @default(confirmed)
   // Obligatorio en la API: no hay default para que una reserva sin método de
   // pago falle en la validación y nunca se guarde en silencio.
-  paymentMethod   PaymentMethod @map("payment_method")
-  totalMinor      BigInt        @map("total_minor")
-  currency        String
-  idempotencyKey  String?       @map("idempotency_key")
-  requestHash     String?       @map("request_hash")
-  expiresAt       DateTime?     @map("expires_at") @db.Timestamptz(6)
+  paymentMethod       PaymentMethod @map("payment_method")
+  // Frozen snapshot of the transfer key that was current when the booking was
+  // created. It is only written for `paymentMethod = transfer`, is never
+  // rewritten and is never exposed in listings. Nullable because historical
+  // bookings predate the snapshot.
+  transferKeySnapshot String?       @map("transfer_key_snapshot")
+  totalMinor          BigInt        @map("total_minor")
+  currency            String
+  idempotencyKey      String?       @map("idempotency_key")
+  requestHash         String?       @map("request_hash")
+  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
   /// Último recordatorio push de cobro enviado por el tenant (máx. uno cada 4 h).
-  lastPaymentReminderAt DateTime? @map("last_payment_reminder_at") @db.Timestamptz(6)
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastPaymentReminderAt DateTime?   @map("last_payment_reminder_at") @db.Timestamptz(6)
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   // FK simple histórica (Prisma) y FK compuesta de aislamiento multi-sede
@@ -470,12 +525,92 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
+  notice BookingNotice?
+  cardPayments BookingPayment[]
+
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
   @@index([playerId, startsAt])
   @@index([establishmentId, startsAt])
   @@index([status, expiresAt])
   @@map("bookings")
+}
+
+/// One card payment attempt against a booking. The platform charges the
+/// customer once, on its own DaviPay account: the venue receives the booking
+/// value, the platform registers its fee and the gateway keeps its commission,
+/// so every attempt stores the full breakdown instead of only the total.
+///
+/// No card data lives here. The card form is DaviPay's checkout (an iframe), so
+/// the API never sees the PAN, the expiry or the CVC and has no column for
+/// them. `reference` is our idempotency handle and travels as the gateway
+/// invoice; `provider_transaction_id` is unique so a repeated confirmation is
+/// acknowledged without processing it twice.
+model BookingPayment {
+  id                       String            @id @default(uuid()) @db.Uuid
+  bookingId                String            @map("booking_id") @db.Uuid
+  establishmentId          String            @map("establishment_id") @db.Uuid
+  reference                String            @unique
+  /// Gateway reference (`x_ref_payco`). Null until the session is paid.
+  providerRef              String?           @unique @map("provider_ref")
+  /// Gateway transaction id (`x_transaction_id`). Null until confirmed.
+  providerTransactionId    String?           @unique @map("provider_transaction_id")
+  status                   CardPaymentStatus @default(pending)
+  /// Raw `x_response` / `x_transaction_state` from the gateway, for support.
+  providerStatus           String?           @map("provider_status")
+  currency                 String
+  /// Value of the booking. This is what the establishment must receive.
+  bookingAmountMinor       BigInt            @map("booking_amount_minor")
+  /// Platform fee (2,65 % by default), registered here and settled in cash.
+  platformFeeMinor         BigInt            @map("platform_fee_minor")
+  /// Gateway commission implied by the total, computed with the configured
+  /// rates. This is an estimate by construction: the gateway reports the real
+  /// number in its own settlement file.
+  gatewayFeeEstimatedMinor BigInt            @map("gateway_fee_estimated_minor")
+  /// Real commission reported by the gateway, when that file is imported.
+  /// Keeping both lets the platform measure the deviation instead of assuming.
+  gatewayFeeReportedMinor  BigInt?           @map("gateway_fee_reported_minor")
+  /// Total charged to the customer, gateway commission included.
+  totalMinor               BigInt            @map("total_minor")
+  checkoutSessionId        String?           @map("checkout_session_id")
+  settlementId             String?           @map("settlement_id") @db.Uuid
+  approvedAt               DateTime?         @map("approved_at") @db.Timestamptz(6)
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  settlement    Settlement?   @relation(fields: [settlementId], references: [id], onDelete: SetNull)
+
+  @@index([establishmentId, status])
+  @@index([bookingId])
+  @@index([settlementId])
+  @@map("booking_payments")
+}
+
+/// Payout batch from the platform to one establishment. Pending payments have
+/// no settlement; once the transfer is made, the batch carries the date and the
+/// bank reference so the out-of-band payout stops living in a spreadsheet.
+model Settlement {
+  id              String           @id @default(uuid()) @db.Uuid
+  establishmentId String           @map("establishment_id") @db.Uuid
+  status          SettlementStatus @default(pending)
+  /// Bank/transfer reference. Required once the batch is paid.
+  reference       String?          @unique
+  /// Sum of `bookingAmountMinor` for the included payments: what the venue gets.
+  amountMinor     BigInt           @map("amount_minor")
+  currency        String
+  createdByUserId String           @map("created_by_user_id") @db.Uuid
+  paidAt          DateTime?        @map("paid_at") @db.Timestamptz(6)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User              @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  payments      BookingPayment[]
+
+  @@index([establishmentId, status])
+  @@map("settlements")
 }
 
 /// Foto congelada del cierre diario de una sede. La unicidad
@@ -525,4 +660,64 @@ model DayCloseSpaceTotal {
 
   @@unique([dayCloseId, spaceId])
   @@map("day_close_space_totals")
+}
+
+/// One internal notice per booking. It snapshots the court, schedule, client,
+/// amount and payment method so the inbox keeps working even if the booking is
+/// later edited by an unrelated change. `deliveries` holds one row per
+/// recipient; when no recipient can be resolved the notice is still persisted
+/// as `failed` with `attempts`/`failureReason`/`nextAttemptAt` for the retry
+/// job. `bookingId` is unique: a replayed creation never duplicates the notice.
+model BookingNotice {
+  id              String              @id @default(uuid()) @db.Uuid
+  establishmentId String              @map("establishment_id") @db.Uuid
+  bookingId       String              @unique @map("booking_id") @db.Uuid
+  spaceId         String              @map("space_id") @db.Uuid
+  playerId        String              @map("player_id") @db.Uuid
+  startsAt        DateTime            @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime            @map("ends_at") @db.Timestamptz(6)
+  totalMinor      BigInt              @map("total_minor")
+  currency        String
+  paymentMethod   PaymentMethod       @map("payment_method")
+  status          BookingNoticeStatus @default(delivered)
+  attempts        Int                 @default(1)
+  failureReason   String?             @map("failure_reason")
+  nextAttemptAt   DateTime?           @map("next_attempt_at") @db.Timestamptz(6)
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment           @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking                 @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  deliveries    BookingNoticeDelivery[]
+
+  // Composite key used by the delivery FK: a delivery can never reference a
+  // notice from another establishment.
+  @@unique([id, establishmentId])
+  @@index([establishmentId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@map("booking_notices")
+}
+
+/// Per-recipient delivery state of a booking notice. The inbox is in-app, so a
+/// persisted row is `delivered`; `failed` exists for the retry path.
+model BookingNoticeDelivery {
+  id              String                      @id @default(uuid()) @db.Uuid
+  noticeId        String                      @map("notice_id") @db.Uuid
+  establishmentId String                      @map("establishment_id") @db.Uuid
+  recipientUserId String                      @map("recipient_user_id") @db.Uuid
+  recipientRole   BookingNoticeRecipientRole  @map("recipient_role")
+  status          BookingNoticeDeliveryStatus @default(delivered)
+  attempts        Int                         @default(1)
+  failureReason   String?                     @map("failure_reason")
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  notice    BookingNotice @relation(fields: [noticeId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  recipient User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  // Explicit short names: the generated ones exceed PostgreSQL's 63-byte
+  // identifier limit and would be truncated inconsistently.
+  @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
+  @@map("booking_notice_deliveries")
 }

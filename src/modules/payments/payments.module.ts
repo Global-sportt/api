@@ -1,0 +1,29 @@
+import { Module } from '@nestjs/common';
+import { AUTHZ_PERMISSION_RESOLVER } from '@/common/authz/authorization.types';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { AuthzModule } from '@/common/authz/authz.module';
+import { PermissionResolver } from '@/common/authz/permission-resolver.service';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import { PaymentsController } from './payments.controller';
+import { PaymentsService } from './payments.service';
+
+/**
+ * Tenant payment ledger (reporting). Every route is scoped by the
+ * `establishmentId` in the path; the guards reject foreign tenants and
+ * players before the service runs.
+ */
+@Module({
+  imports: [AuthzModule],
+  controllers: [PaymentsController],
+  providers: [
+    PaymentsService,
+    TenantGuard,
+    AuthorizationGuard,
+    {
+      provide: AUTHZ_PERMISSION_RESOLVER,
+      useExisting: PermissionResolver,
+    },
+  ],
+  exports: [PaymentsService],
+})
+export class PaymentsModule {}

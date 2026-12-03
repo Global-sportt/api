@@ -9,6 +9,7 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { TenantRequestContext } from '@/common/types/express';
 import { EstablishmentsService } from './establishments.service';
+import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 
 jest.mock('@/common/authz/establishment-groups', () => ({
   provisionEstablishmentGroups: jest.fn(),
@@ -25,10 +26,12 @@ const OWNER_GROUP = {
   name: 'Dueño de sede',
 };
 const STAFF_GROUP = { id: 'group-staff-e1', slug: 'staff', name: 'Staff' };
+const TRANSFER_KEY = 'llave-transferencia-unitaria';
 
 const ESTABLISHMENT = {
   id: 'e1',
   name: 'Cancha Norte',
+  notifyOwnerOnBooking: false,
   slug: 'cancha-norte',
   timezone: 'America/Bogota',
   currency: 'COP',
@@ -63,7 +66,11 @@ interface TxMock {
 
 function buildTx(): TxMock {
   return {
-    $queryRaw: jest.fn().mockResolvedValue([{ id: ESTABLISHMENT.id }]),
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: TRANSFER_KEY },
+      ]),
     user: { findUnique: jest.fn() },
     establishment: {
       create: jest.fn().mockResolvedValue(ESTABLISHMENT),
@@ -155,6 +162,7 @@ describe('EstablishmentsService', () => {
     membership: { findMany: jest.Mock };
   };
   let logger: { raw: { info: jest.Mock } };
+  let permissions: { resolve: jest.Mock };
   let service: EstablishmentsService;
 
   beforeEach(() => {
@@ -172,12 +180,14 @@ describe('EstablishmentsService', () => {
       (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
     );
     logger = { raw: { info: jest.fn() } };
+    permissions = { resolve: jest.fn() };
     provisionMock.mockReset();
     provisionMock.mockResolvedValue(undefined);
 
     service = new EstablishmentsService(
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
+      permissions as never,
     );
   });
 
@@ -188,6 +198,7 @@ describe('EstablishmentsService', () => {
       ownerUserId: 'u-owner',
       timezone: 'America/Bogota',
       currency: 'cop',
+      transferKey: TRANSFER_KEY,
     };
 
     it('crea sede, grupos, membresía owner activa y asignación en una transacción', async () => {
@@ -211,6 +222,7 @@ describe('EstablishmentsService', () => {
             slug: 'cancha-norte',
             status: EstablishmentStatus.active,
             currency: 'COP',
+            transferKey: TRANSFER_KEY,
           }),
         }),
       );
@@ -282,6 +294,19 @@ describe('EstablishmentsService', () => {
         400,
         'VALIDATION_ERROR',
       );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(tx.establishment.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza la llave de transferencias vacía o fuera de rango', async () => {
+      for (const transferKey of ['', '   ', 'abc', 'x'.repeat(121)]) {
+        await expectAppError(
+          service.create('admin-1', { ...dto, transferKey }),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.establishment.create).not.toHaveBeenCalled();
@@ -437,6 +462,26 @@ describe('EstablishmentsService', () => {
       );
 
       expect(result.groups[0]?.slug).toBe(OWNER_GROUP.slug);
+    });
+
+    it('no permite asignar owner a una sede sin llave (422 TRANSFER_KEY_REQUIRED)', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: null },
+      ]);
+
+      await expectAppError(
+        service.addMembership(
+          tenant(true),
+          'admin-1',
+          ESTABLISHMENT.id,
+          { userId: 'u-target', groupSlug: 'owner' },
+        ),
+        422,
+        'TRANSFER_KEY_REQUIRED',
+      );
+
+      expect(tx.membership.create).not.toHaveBeenCalled();
+      expect(tx.membershipGroup.create).not.toHaveBeenCalled();
     });
 
     it('rechaza usuario inexistente con 404 USER_NOT_FOUND', async () => {
@@ -636,6 +681,34 @@ describe('EstablishmentsService', () => {
       );
 
       expect(tx.membership.update).not.toHaveBeenCalled();
+    });
+
+    it('no promueve staff a owner sin llave (422 TRANSFER_KEY_REQUIRED)', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { id: ESTABLISHMENT.id, transfer_key: null },
+      ]);
+      tx.membership.findFirst.mockResolvedValue(
+        activeOwnerMembership({
+          id: 'm-staff',
+          userId: 'u-staff',
+          slugs: [STAFF_GROUP.slug],
+        }),
+      );
+
+      await expectAppError(
+        service.updateMembership(
+          tenant(true),
+          'admin-1',
+          ESTABLISHMENT.id,
+          'm-staff',
+          { groupSlug: 'owner' },
+        ),
+        422,
+        'TRANSFER_KEY_REQUIRED',
+      );
+
+      expect(tx.membership.update).not.toHaveBeenCalled();
+      expect(tx.membershipGroup.deleteMany).not.toHaveBeenCalled();
     });
   });
 
@@ -868,6 +941,77 @@ describe('EstablishmentsService', () => {
       );
     });
 
+    it('rota y limpia la llave en una transacción con lock y audita actor/alcance sin el valor', async () => {
+      permissions.resolve.mockResolvedValue({
+        permissions: { 'establishment:transfer-key': 'establishment' },
+      });
+      tx.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        transferKey: 'nueva-llave-2026',
+      });
+
+      const result = await service.rotateTransferKey(
+        'owner-1',
+        ESTABLISHMENT.id,
+        '  nueva-llave-2026  ',
+      );
+
+      expect(permissions.resolve).toHaveBeenCalledWith(
+        'owner-1',
+        ESTABLISHMENT.id,
+      );
+      expect(tx.$queryRaw).toHaveBeenCalled();
+      expect(tx.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { transferKey: 'nueva-llave-2026' },
+        }),
+      );
+      expect(result.transferKey).toBe('nueva-llave-2026');
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'establishment.transfer_key_rotated',
+          actorId: 'owner-1',
+          establishmentId: ESTABLISHMENT.id,
+          scope: 'establishment',
+          cleared: false,
+          changed: true,
+        }),
+        'establishment.transfer_key_rotated',
+      );
+      expect(JSON.stringify(logger.raw.info.mock.calls)).not.toContain(
+        'nueva-llave-2026',
+      );
+
+      tx.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        transferKey: null,
+      });
+      await service.rotateTransferKey('owner-1', ESTABLISHMENT.id, '   ');
+      expect(tx.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { transferKey: null } }),
+      );
+      expect(logger.raw.info).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cleared: true, changed: true }),
+        'establishment.transfer_key_rotated',
+      );
+    });
+
+    it('rechaza un body sin llave o una llave corta sin abrir transacción', async () => {
+      await expectAppError(
+        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, undefined),
+        400,
+        'VALIDATION_ERROR',
+      );
+      await expectAppError(
+        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, 'abc'),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(permissions.resolve).not.toHaveBeenCalled();
+    });
+
     it('audita actor, sede y nombres de campos sin registrar valores', async () => {
       await service.update('owner-1', ESTABLISHMENT.id, profile);
 
@@ -900,6 +1044,30 @@ describe('EstablishmentsService', () => {
       expect(serialized).not.toContain(profile.contactEmail);
       expect(serialized).not.toContain(profile.address);
       expect(serialized).not.toContain(profile.rules);
+    });
+
+    it('guarda notifyOwnerOnBooking y lo incluye en la respuesta', async () => {
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        notifyOwnerOnBooking: true,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith({
+        where: { id: ESTABLISHMENT.id },
+        data: { notifyOwnerOnBooking: true },
+        select: expect.objectContaining({ notifyOwnerOnBooking: true }),
+      });
+    });
+
+    it('rechaza notifyOwnerOnBooking nulo', async () => {
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          notifyOwnerOnBooking: null,
+        } as unknown as UpdateEstablishmentDto),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
     });
   });
 

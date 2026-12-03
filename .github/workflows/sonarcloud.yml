@@ -1,0 +1,127 @@
+# Análisis estático con SonarQube Cloud (plan Free en repos públicos de GitHub).
+# Requiere: proyecto creado en https://sonarcloud.io y secreto SONAR_TOKEN en el repo.
+# Guía: docs/sonarcloud-setup.md
+
+name: SonarCloud
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [main, develop]
+  # La merge queue de develop necesita que este check se reporte en el commit
+  # de la cola, aunque el análisis se hace en el PR (ver el primer step).
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: sonarcloud-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+  # No ejecutar el job (ni fallar el workflow) hasta configurar el token.
+    if: ${{ github.repository == 'Global-sportt/api' && vars.SONAR_ENABLED == 'true' }}
+    steps:
+      # En la cola solo hace falta reportar el check: el PR ya se escaneó y
+      # pasó la gate en su evento pull_request. Analizar el commit de la cola
+      # obligaría a inventar un PR al que colgar el resultado (Sonar lo vería
+      # como una rama `gh-readonly-queue/...`) y el plan Free no deja leer
+      # gates fuera de la rama principal.
+      - name: Merge queue (el PR ya fue analizado)
+        if: github.event_name == 'merge_group'
+        run: echo "Commit de merge queue; el análisis corre en pull_request."
+
+      - name: Checkout
+        if: github.event_name != 'merge_group'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node 22
+        if: github.event_name != 'merge_group'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: Instalar dependencias (npm ci)
+        if: github.event_name != 'merge_group'
+        run: npm ci --no-audit --no-fund --ignore-scripts
+
+      - name: Generar cliente Prisma
+        if: github.event_name != 'merge_group'
+        run: npx prisma generate
+
+      - name: Pruebas unitarias y cobertura (lcov)
+        if: github.event_name != 'merge_group'
+        run: >-
+          npm test --
+          --runInBand
+          --coverage
+          --coverageReporters=lcov
+          --coverageReporters=text
+
+      - name: Comprobar informe LCOV para Sonar
+        if: github.event_name != 'merge_group'
+        run: |
+          set -euo pipefail
+          if [ ! -s coverage/lcov.info ]; then
+            echo "::error::coverage/lcov.info missing or empty"
+            ls -la coverage 2>/dev/null || echo "no coverage directory"
+            exit 1
+          fi
+          count="$(grep -c '^SF:' coverage/lcov.info || true)"
+          if [ "$count" -lt 1 ]; then
+            echo "::error::lcov has no SF records"
+            head -20 coverage/lcov.info
+            exit 1
+          fi
+          if grep -qE '^SF:/' coverage/lcov.info; then
+            echo "::error::lcov contains absolute SF paths; Sonar cannot match them"
+            grep '^SF:' coverage/lcov.info | head -20
+            exit 1
+          fi
+          if grep '^SF:' coverage/lcov.info | grep -qv '^SF:src/'; then
+            echo "::warning::SF paths missing src/ prefix; normalizing for Sonar"
+            sed -i -E '/^SF:src\//! s|^SF:|SF:src/|' coverage/lcov.info
+          fi
+          prefixed="$(grep -c '^SF:src/' coverage/lcov.info || true)"
+          if [ "$prefixed" -ne "$count" ]; then
+            echo "::error::lcov has $count SF records but only $prefixed start with src/"
+            grep '^SF:' coverage/lcov.info | head -20
+            exit 1
+          fi
+          grep -m1 '^SF:' coverage/lcov.info
+
+      - name: SonarCloud Scan
+        if: github.event_name != 'merge_group'
+        uses: SonarSource/sonarqube-scan-action@59db25f34e16620e48ab4bb9e4a5dce155cb5432
+        with:
+          # La gate se espera en PR y en `main`. En `develop` el plan Free no
+          # deja leer el estado de la gate fuera de la rama principal
+          # (`Organization is not allowed to access data from non main branches`),
+          # así que esperarla allí deja un rojo permanente que no informa de nada.
+          args: >
+            -Dsonar.qualitygate.wait=${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+            -Dsonar.qualitygate.timeout=300
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # El plan actual no permite asignar gates personalizadas (ver
+      # docs/quality-gate.md). Este paso aplica la misma política por API,
+      # incluida la cobertura de ramas que `Sonar way` no evalúa.
+      - name: Política de calidad (Reservas way)
+        if: github.event_name == 'pull_request'
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: >-
+          npx ts-node scripts/sonar-quality-gate.ts
+          --audit-pr ${{ github.event.pull_request.number }}

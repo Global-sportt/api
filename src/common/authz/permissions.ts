@@ -8,6 +8,20 @@ export interface PermissionDefinition {
   isSensitive: boolean;
 }
 
+function platformUserPermission(
+  action: string,
+  code: string,
+  isSensitive: boolean,
+): PermissionDefinition {
+  return {
+    code,
+    resource: 'user',
+    action,
+    allowedScopes: [PermissionScope.platform],
+    isSensitive,
+  };
+}
+
 /**
  * Catálogo congelado de permisos (Gate 0, Q2).
  *
@@ -35,6 +49,18 @@ export const PERMISSION_CATALOG = [
     action: 'update',
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: false,
+  },
+  {
+    /**
+     * Rotar o limpiar la llave de transferencias. Es sensible porque la llave
+     * habilita el flujo de pago por transferencia y se congela en cada reserva;
+     * no se concede a `staff`.
+     */
+    code: 'establishment:transfer-key',
+    resource: 'establishment',
+    action: 'transfer-key',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
   },
   {
     code: 'establishment:suspend',
@@ -173,12 +199,38 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   {
+    /**
+     * Reading the card payment ledger and its settlement state. It reuses the
+     * recaudo audience: owner and staff already see the money ledger with
+     * `report:read`.
+     */
+    code: 'payment:read',
+    resource: 'payment',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Grouping card payments into a payout batch and marking it as paid. The
+     * platform holds the money and transfers it to the venue, so only the
+     * platform scope gets it.
+     */
+    code: 'payment:settle',
+    resource: 'payment',
+    action: 'settle',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
     code: 'day:close',
     resource: 'day',
     action: 'close',
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  platformUserPermission('read', 'user:read', false),
+  platformUserPermission('reset-password', 'user:reset-password', true),
   {
     code: 'user:block',
     resource: 'user',
@@ -221,6 +273,7 @@ export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES
 export const OWNER_GRANT_CODES: PermissionCode[] = [
   'establishment:read',
   'establishment:update',
+  'establishment:transfer-key',
   'membership:read',
   'membership:manage',
   'space:read',
@@ -237,6 +290,7 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'booking:confirm',
   'booking:manage',
   'report:read',
+  'payment:read',
   'day:close',
   'user:block',
 ];
@@ -252,5 +306,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'booking:confirm',
   'booking:manage',
   'report:read',
+  'payment:read',
   'day:close',
 ];
