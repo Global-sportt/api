@@ -2580,6 +2580,59 @@ describe('BookingsService — recordatorio push de cobro', () => {
     jest.useRealTimers();
   });
 
+  it('rechaza mensaje de recordatorio demasiado largo', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {
+        message: 'x'.repeat(501),
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rechaza recordatorio en cooldown antes del claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const sentRecently = new Date('2026-12-01T10:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: sentRecently,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'PAYMENT_REMINDER_COOLDOWN',
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
   it('responde sentAt cuando el handoff tiene éxito', async () => {
     const { service, prisma, notifications } = buildService();
     const now = new Date('2026-12-01T12:00:00.000Z');
@@ -2642,6 +2695,64 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
     );
     expect(result.sentToEmail).toBe('jugador@example.test');
     expect(result.bookingId).toBe(BOOKING_ID);
+    jest.useRealTimers();
+  });
+
+  it('rechaza reenvío en cooldown previo al claim', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const sentRecently = new Date('2026-12-01T10:30:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: sentRecently,
+      player: { email: 'a@test.com' },
+    });
+
+    const err = await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      409,
+      'PAYMENT_LINK_EMAIL_COOLDOWN',
+    );
+    expect((err as AppError).details).toEqual(
+      expect.objectContaining({ nextAllowedAt: expect.any(String) }),
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+    expect(notifications.deliverPaymentLinkEmail).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  it('revierte lastPaymentLinkEmailAt si falla el correo', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const previous = new Date('2026-11-01T12:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: previous,
+      player: { email: 'a@test.com' },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    notifications.deliverPaymentLinkEmail.mockRejectedValue(new Error('smtp down'));
+    prisma.booking.update.mockResolvedValue({});
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      503,
+      'EMAIL_DELIVERY_FAILED',
+    );
+    expect(prisma.booking.update).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID },
+      data: { lastPaymentLinkEmailAt: previous },
+    });
     jest.useRealTimers();
   });
 
