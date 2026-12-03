@@ -35,6 +35,8 @@ import { AgendaQueryDto } from './dto/agenda-query.dto';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto';
+import { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
 
 @ApiTags('bookings')
@@ -206,6 +208,29 @@ export class EstablishmentBookingsController {
     @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
   ) {
     return this.bookings.deny(user.userId, establishmentId, bookingId);
+  }
+
+  @Post(':bookingId/payment-reminder')
+  @Authorize('booking', 'manage')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Recordatorio push de cobro (tenant)',
+    description:
+      'No realiza cobros: envía al jugador un push con los datos de la reserva pendiente de pago. Máximo un envío cada cuatro horas por reserva.',
+  })
+  @ApiOkResponse({ type: PaymentReminderResponseDto })
+  sendPaymentReminder(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('bookingId', new ParseUUIDPipe()) bookingId: string,
+    @Body() dto: SendPaymentReminderDto,
+  ) {
+    return this.bookings.sendPaymentReminder(
+      user.userId,
+      establishmentId,
+      bookingId,
+      dto,
+    );
   }
 
   @Patch(':bookingId/status')

@@ -39,6 +39,14 @@ export class EstablishmentResponseDto {
   @ApiPropertyOptional({ nullable: true, maxLength: 4000 })
   rules!: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Plantilla del recordatorio push de cobro. Variables: {{codigo}}, {{cancha}}, {{sede}}, {{fecha}}, {{monto}}.',
+  })
+  paymentReminderMessageTemplate!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }

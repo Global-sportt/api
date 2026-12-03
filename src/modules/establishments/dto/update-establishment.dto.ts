@@ -108,4 +108,17 @@ export class UpdateEstablishmentDto {
   @IsString()
   @MaxLength(4000)
   rules?: string | null;
+
+  @ApiPropertyOptional({
+    example:
+      'Hola, completa el pago de {{codigo}} en {{cancha}} ({{sede}}), {{fecha}}. Total: {{monto}}.',
+    maxLength: 500,
+    nullable: true,
+    description:
+      'Plantilla del recordatorio push de cobro. Variables: {{codigo}}, {{cancha}}, {{sede}}, {{fecha}}, {{monto}}.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  paymentReminderMessageTemplate?: string | null;
 }

@@ -8,6 +8,18 @@ import {
 
 export type BookingNotificationEvent = 'created' | 'cancelled';
 
+const paymentReminderSelect = {
+  id: true,
+  publicCode: true,
+  playerId: true,
+  startsAt: true,
+  endsAt: true,
+  totalMinor: true,
+  currency: true,
+  space: { select: { name: true } },
+  establishment: { select: { name: true, timezone: true } },
+} as const;
+
 const bookingNotificationSelect = {
   publicCode: true,
   startsAt: true,
@@ -37,6 +49,51 @@ export class BookingNotificationsService {
 
   async notifyCancelled(bookingId: string): Promise<void> {
     await this.notify(bookingId, 'cancelled');
+  }
+
+  /**
+   * Encola el recordatorio push de cobro al jugador. Hoy registra el payload
+   * estructurado para el conector móvil; un fallo no invalida el envío del tenant.
+   */
+  async notifyPaymentReminder(bookingId: string, message: string): Promise<void> {
+    try {
+      const booking = await this.prisma.booking.findUnique({
+        where: { id: bookingId },
+        select: paymentReminderSelect,
+      });
+
+      if (!booking) {
+        this.logFailure(bookingId, 'created', 'BookingNotFound');
+        return;
+      }
+
+      const startsAt = formatBookingDateTime(
+        booking.startsAt,
+        booking.establishment.timezone,
+      );
+      const amount = formatBookingAmount(booking.totalMinor, booking.currency);
+
+      this.logger.raw.info(
+        {
+          event: 'booking_payment_reminder_push',
+          bookingId: booking.id,
+          publicCode: booking.publicCode,
+          playerId: booking.playerId,
+          establishmentName: booking.establishment.name,
+          spaceName: booking.space.name,
+          startsAt,
+          amount,
+          message,
+        },
+        'booking_payment_reminder_push',
+      );
+    } catch (error) {
+      this.logFailure(
+        bookingId,
+        'created',
+        error instanceof Error ? error.name : 'UnknownError',
+      );
+    }
   }
 
   private async notify(

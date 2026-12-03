@@ -298,6 +298,8 @@ model Establishment {
   cancellationPolicy String?             @map("cancellation_policy")
   usagePolicy        String?             @map("usage_policy")
   rules              String?
+  /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
+  paymentReminderMessageTemplate String? @map("payment_reminder_message_template")
   status             EstablishmentStatus @default(pending)
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -454,6 +456,8 @@ model Booking {
   idempotencyKey  String?       @map("idempotency_key")
   requestHash     String?       @map("request_hash")
   expiresAt       DateTime?     @map("expires_at") @db.Timestamptz(6)
+  /// Último recordatorio push de cobro enviado por el tenant (máx. uno cada 4 h).
+  lastPaymentReminderAt DateTime? @map("last_payment_reminder_at") @db.Timestamptz(6)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 

@@ -49,6 +49,17 @@ import {
 import type { CreateBookingDto } from './dto/create-booking.dto';
 import type { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import type { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import type { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto';
+import type { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
+import {
+  formatBookingAmount,
+  formatBookingDateTime,
+} from './booking-notifications.service';
+import {
+  PAYMENT_REMINDER_MESSAGE_MAX_LEN,
+  renderPaymentReminderMessage,
+} from './payment-reminder-message';
+import { PAYMENT_REMINDER_COOLDOWN_MS } from './booking.constants';
 import { assertDayOpenForInstant } from './day-close.service';
 
 const bookingSelect = {
@@ -67,6 +78,7 @@ const bookingSelect = {
   idempotencyKey: true,
   requestHash: true,
   expiresAt: true,
+  lastPaymentReminderAt: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.BookingSelect;
@@ -134,6 +146,7 @@ export interface BookingResponse {
   totalMinor: string;
   currency: string;
   expiresAt: string | null;
+  lastPaymentReminderAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -661,6 +674,135 @@ export class BookingsService {
       BookingStatus.cancelled,
       'booking.denied',
     );
+  }
+
+  /**
+   * `POST .../bookings/:bookingId/payment-reminder`.
+   *
+   * No cobra: ubica una reserva `pending_payment` con tarjeta y envía (o encola)
+   * un push al jugador. El tenant solo puede dispararlo una vez cada cuatro horas
+   * por reserva.
+   */
+  async sendPaymentReminder(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+    dto: SendPaymentReminderDto = {},
+  ): Promise<PaymentReminderResponseDto> {
+    void actorId;
+
+    const override = dto.message?.trim();
+    if (override && override.length > PAYMENT_REMINDER_MESSAGE_MAX_LEN) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `El mensaje no puede superar ${PAYMENT_REMINDER_MESSAGE_MAX_LEN} caracteres.`,
+      );
+    }
+
+    const row = await this.prisma.booking.findFirst({
+      where: { id: bookingId, establishmentId },
+      select: {
+        id: true,
+        publicCode: true,
+        status: true,
+        paymentMethod: true,
+        lastPaymentReminderAt: true,
+        startsAt: true,
+        totalMinor: true,
+        currency: true,
+        space: { select: { name: true } },
+        establishment: {
+          select: {
+            name: true,
+            timezone: true,
+            paymentReminderMessageTemplate: true,
+          },
+        },
+      },
+    });
+
+    if (!row) throw bookingNotFound();
+
+    if (
+      row.status !== BookingStatus.pending_payment ||
+      row.paymentMethod !== PaymentMethod.card
+    ) {
+      throw new AppError(
+        409,
+        'INVALID_BOOKING_STATE',
+        'Solo puedes recordar el cobro de reservas pendientes de pago con tarjeta.',
+      );
+    }
+
+    const now = new Date();
+    const cooldownSince = new Date(now.getTime() - PAYMENT_REMINDER_COOLDOWN_MS);
+
+    if (
+      row.lastPaymentReminderAt &&
+      row.lastPaymentReminderAt.getTime() > cooldownSince.getTime()
+    ) {
+      const nextAllowedAt = new Date(
+        row.lastPaymentReminderAt.getTime() + PAYMENT_REMINDER_COOLDOWN_MS,
+      );
+      throw new AppError(
+        409,
+        'PAYMENT_REMINDER_COOLDOWN',
+        'Ya enviaste un recordatorio hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    const claimed = await this.prisma.booking.updateMany({
+      where: {
+        id: row.id,
+        establishmentId,
+        status: BookingStatus.pending_payment,
+        paymentMethod: PaymentMethod.card,
+        OR: [
+          { lastPaymentReminderAt: null },
+          { lastPaymentReminderAt: { lte: cooldownSince } },
+        ],
+      },
+      data: { lastPaymentReminderAt: now },
+    });
+
+    if (claimed.count === 0) {
+      const latest = await this.prisma.booking.findUnique({
+        where: { id: row.id },
+        select: { lastPaymentReminderAt: true },
+      });
+      const last = latest?.lastPaymentReminderAt ?? row.lastPaymentReminderAt;
+      const nextAllowedAt = last
+        ? new Date(last.getTime() + PAYMENT_REMINDER_COOLDOWN_MS)
+        : new Date(now.getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
+      throw new AppError(
+        409,
+        'PAYMENT_REMINDER_COOLDOWN',
+        'Ya enviaste un recordatorio hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    const template =
+      override ?? row.establishment.paymentReminderMessageTemplate;
+    const message = renderPaymentReminderMessage(template, {
+      codigo: row.publicCode,
+      cancha: row.space.name,
+      sede: row.establishment.name,
+      fecha: formatBookingDateTime(row.startsAt, row.establishment.timezone),
+      monto: formatBookingAmount(row.totalMinor, row.currency),
+    });
+
+    void this.notifications.notifyPaymentReminder(row.id, message);
+
+    const nextAllowedAt = new Date(now.getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
+    return {
+      bookingId: row.id,
+      publicCode: row.publicCode,
+      sentAt: now.toISOString(),
+      nextAllowedAt: nextAllowedAt.toISOString(),
+    };
   }
 
   private async transitionStatus(
@@ -1356,6 +1498,9 @@ function toBookingResponse(row: BookingRow): BookingResponse {
     totalMinor: row.totalMinor.toString(),
     currency: row.currency,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+    lastPaymentReminderAt: row.lastPaymentReminderAt
+      ? row.lastPaymentReminderAt.toISOString()
+      : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
