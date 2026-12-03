@@ -40,7 +40,17 @@ jobs:
 
       - name: Leer la matriz desde la config
         id: matrix
-        run: echo "files=$(jq -c '.mutate' stryker.nightly.conf.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          if ! jq -e '
+            (.mutate | type == "array") and
+            (.mutate | length > 0 and length <= 50) and
+            all(.mutate[]; test("^src/[A-Za-z0-9_./-]+\\.ts$"))
+          ' stryker.nightly.conf.json > /dev/null; then
+            echo "::error::stryker.nightly.conf.json: mutate debe tener entre 1 y 50 rutas .ts bajo src/"
+            exit 1
+          fi
+          echo "files=$(jq -c '.mutate' stryker.nightly.conf.json)" >> "$GITHUB_OUTPUT"
 
   mutate:
     name: ${{ matrix.file }}
@@ -71,19 +81,23 @@ jobs:
       - name: Generar cliente Prisma
         run: npx prisma generate
 
-      # El incremental se invalida solo cuando cambia el archivo mutado; la
-      # clave lleva el hash para no mezclar contenido distinto y el run_id para
-      # poder guardar una entrada nueva en cada ejecución.
+      # El incremental se invalida cuando cambia el archivo mutado, la config o
+      # las dependencias; la clave lleva esos hashes para no mezclar contenido
+      # distinto y el run_id para poder guardar una entrada nueva por ejecución.
       - name: Restaurar incremental
         uses: actions/cache@v4
         with:
           path: reports/mutation/nightly.incremental.json
-          key: stryker-nightly-${{ hashFiles(matrix.file) }}-${{ github.run_id }}
+          key: stryker-nightly-${{ hashFiles(matrix.file) }}-${{ hashFiles('stryker.nightly.conf.json', 'package-lock.json') }}-${{ github.run_id }}
           restore-keys: |
-            stryker-nightly-${{ hashFiles(matrix.file) }}-
+            stryker-nightly-${{ hashFiles(matrix.file) }}-${{ hashFiles('stryker.nightly.conf.json', 'package-lock.json') }}-
 
+      # El objetivo se pasa por entorno: el texto de `mutate` viene del PR y no
+      # debe interpretarse como shell.
       - name: Medir ${{ matrix.file }}
-        run: npx ts-node scripts/mutation-nightly.ts --file "${{ matrix.file }}"
+        env:
+          TARGET: ${{ matrix.file }}
+        run: npx ts-node scripts/mutation-nightly.ts --file "$TARGET"
 
       - name: Guardar informe
         if: always()

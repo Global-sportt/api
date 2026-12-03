@@ -22,7 +22,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, normalize, relative } from 'node:path';
 
 const BASE_CONFIG = 'stryker.nightly.conf.json';
 const REPORT_DIR = join('reports', 'mutation');
@@ -61,7 +61,7 @@ interface Totals {
 interface Summary {
   file: string;
   ranAt: string;
-  status: 'ok' | 'no-report';
+  status: 'ok' | 'failed' | 'no-report' | 'no-target';
   durationSeconds: number;
   minutesPerMutant: number | null;
   totals: Totals;
@@ -89,6 +89,21 @@ function parseArgs(argv: string[]): { file: string } {
     throw new Error('Falta --file <ruta al archivo a mutar>');
   }
   return { file };
+}
+
+/**
+ * Stryker resuelve `mutate` a rutas relativas al cwd. Normalizar antes de
+ * generar la config y de buscar en el informe evita que `./src/x.ts` y
+ * `src/x.ts` acaben en claves distintas (y en un resumen con 0 mutantes).
+ */
+function normalizeTarget(file: string): string {
+  const raw = isAbsolute(file) ? relative(process.cwd(), file) : normalize(file);
+  const normalized = raw.split('\\').join('/').replace(/^\.\//, '');
+
+  if (!normalized || normalized.startsWith('..')) {
+    throw new Error(`--file debe estar dentro del repositorio: ${file}`);
+  }
+  return normalized;
 }
 
 function emptyTotals(): Totals {
@@ -135,20 +150,20 @@ function countMutant(totals: Totals, status: MutantStatus): void {
   }
 }
 
-/** Stryker cuenta un timeout como mutante detectado. */
+/**
+ * Stryker cuenta un timeout como detectado y excluye de los denominadores los
+ * mutantes inválidos (`RuntimeError`/`CompileError`).
+ */
 function totalScore(totals: Totals): number | null {
-  if (totals.mutants === 0) return null;
-  return ((totals.killed + totals.timeout) / totals.mutants) * 100;
+  const denominator =
+    totals.killed + totals.survived + totals.timeout + totals.noCoverage;
+  if (denominator === 0) return null;
+  return ((totals.killed + totals.timeout) / denominator) * 100;
 }
 
 /** Excluye `NoCoverage`: mide qué se mata donde un test llega a ejecutarse. */
 function coveredScore(totals: Totals): number | null {
-  const denominator =
-    totals.killed +
-    totals.survived +
-    totals.timeout +
-    totals.runtimeError +
-    totals.compileError;
+  const denominator = totals.killed + totals.survived + totals.timeout;
   if (denominator === 0) return null;
   return ((totals.killed + totals.timeout) / denominator) * 100;
 }
@@ -179,7 +194,10 @@ function writeGeneratedConfig(file: string): void {
   writeFileSync(GENERATED_CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 }
 
-function findMutants(report: StrykerReport, file: string): StrykerMutant[] {
+function findMutants(
+  report: StrykerReport,
+  file: string,
+): StrykerMutant[] | null {
   const normalized = file.replace(/\\/g, '/');
   const key = Object.keys(report.files).find(
     (candidate) => candidate.replace(/\\/g, '/') === normalized,
@@ -190,7 +208,7 @@ function findMutants(report: StrykerReport, file: string): StrykerMutant[] {
   const fallback = Object.keys(report.files).find((candidate) =>
     candidate.replace(/\\/g, '/').endsWith(suffix),
   );
-  return fallback ? report.files[fallback].mutants : [];
+  return fallback ? report.files[fallback].mutants : null;
 }
 
 function renderSummary(summary: Summary): string {
@@ -204,6 +222,21 @@ function renderSummary(summary: Summary): string {
     );
     lines.push('');
     return `${lines.join('\n')}\n`;
+  }
+
+  if (summary.status === 'no-target') {
+    lines.push(
+      '> El informe no contiene este archivo. Stryker pudo no instrumentarlo (0 mutantes) o el patrón de `mutate` no coincide; no se publica un score.',
+    );
+    lines.push('');
+    return `${lines.join('\n')}\n`;
+  }
+
+  if (summary.status === 'failed') {
+    lines.push(
+      `> Stryker terminó con código ${summary.strykerExitCode ?? '—'}: el informe puede estar incompleto.`,
+    );
+    lines.push('');
   }
 
   const { totals } = summary;
@@ -224,7 +257,7 @@ function renderSummary(summary: Summary): string {
   );
   lines.push('');
   lines.push(
-    'Total = (eliminados + timeout) / mutantes. Cubierto excluye los mutantes sin cobertura.',
+    'Total = (eliminados + timeout) / (eliminados + supervivientes + timeout + sin cobertura). Cubierto excluye los mutantes sin cobertura. Los errores de ejecución/compilación quedan fuera de ambos denominadores.',
   );
   lines.push('');
   return `${lines.join('\n')}\n`;
@@ -232,13 +265,14 @@ function renderSummary(summary: Summary): string {
 
 function main(): void {
   const { file } = parseArgs(process.argv.slice(2));
-  if (!existsSync(file)) {
-    throw new Error(`No existe el archivo: ${file}`);
+  const target = normalizeTarget(file);
+  if (!existsSync(target)) {
+    throw new Error(`No existe el archivo: ${target}`);
   }
 
   mkdirSync(REPORT_DIR, { recursive: true });
   rmSync(RAW_REPORT, { force: true });
-  writeGeneratedConfig(file);
+  writeGeneratedConfig(target);
 
   const startedAt = Date.now();
   const stryker = spawnSync(
@@ -255,8 +289,8 @@ function main(): void {
   const totals = emptyTotals();
 
   if (!existsSync(RAW_REPORT)) {
-    const summary: Summary = {
-      file,
+    writeSummary({
+      file: target,
       ranAt,
       status: 'no-report',
       durationSeconds,
@@ -265,23 +299,39 @@ function main(): void {
       totalScore: null,
       coveredScore: null,
       strykerExitCode: stryker.status,
-    };
-    writeFileSync(SUMMARY_REPORT, `${JSON.stringify(summary, null, 2)}\n`);
-    appendSummary(renderSummary(summary));
-    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    });
     process.exitCode = 1;
     return;
   }
 
   const report = JSON.parse(readFileSync(RAW_REPORT, 'utf8')) as StrykerReport;
-  for (const mutant of findMutants(report, file)) {
+  const mutants = findMutants(report, target);
+
+  if (mutants === null) {
+    writeSummary({
+      file: target,
+      ranAt,
+      status: 'no-target',
+      durationSeconds,
+      minutesPerMutant: null,
+      totals,
+      totalScore: null,
+      coveredScore: null,
+      strykerExitCode: stryker.status,
+    });
+    process.exitCode = 1;
+    return;
+  }
+
+  for (const mutant of mutants) {
     countMutant(totals, mutant.status);
   }
 
-  const summary: Summary = {
-    file,
+  const failed = stryker.status !== 0;
+  writeSummary({
+    file: target,
     ranAt,
-    status: 'ok',
+    status: failed ? 'failed' : 'ok',
     durationSeconds,
     minutesPerMutant:
       totals.mutants > 0 ? durationSeconds / 60 / totals.mutants : null,
@@ -289,15 +339,17 @@ function main(): void {
     totalScore: totalScore(totals),
     coveredScore: coveredScore(totals),
     strykerExitCode: stryker.status,
-  };
+  });
 
+  if (failed) {
+    process.exitCode = stryker.status ?? 1;
+  }
+}
+
+function writeSummary(summary: Summary): void {
   writeFileSync(SUMMARY_REPORT, `${JSON.stringify(summary, null, 2)}\n`);
   appendSummary(renderSummary(summary));
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-
-  if (stryker.status !== 0) {
-    process.exitCode = stryker.status ?? 1;
-  }
 }
 
 function appendSummary(markdown: string): void {
