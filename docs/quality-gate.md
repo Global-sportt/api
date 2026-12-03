@@ -319,9 +319,10 @@ solo sobre los archivos de `src/` que toca el PR y cuenta los mutantes cuya
 línea cae dentro de un rango **añadido** por el diff, así que no exige limpiar
 el histórico.
 
-El workflow es **opt-in**: se dispara al añadir la label `mutation` a un PR (no
-con un push ni con otra label) y también por `workflow_dispatch`, así que un PR
-normal no paga la medición. Tras un push hay que quitar y volver a poner la
+El workflow es **opt-in**: se dispara al añadir la label `mutation` a un PR y
+también por `workflow_dispatch`, así que un PR normal no paga la medición. Un
+push no lo relanza y otra label deja el job en `skipped` (el filtro está en el
+`if` del job, no en el evento). Tras un push hay que quitar y volver a poner la
 label: no escucha `synchronize` a propósito. El check es report-only y no es
 required en el ruleset de `develop`.
 
