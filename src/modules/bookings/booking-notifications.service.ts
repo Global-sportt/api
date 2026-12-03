@@ -104,48 +104,44 @@ export class BookingNotificationsService {
   }
 
   /**
-   * Encola el recordatorio push de cobro al jugador. Hoy registra el payload
-   * estructurado para el conector móvil; un fallo no invalida el envío del tenant.
+   * Handoff del recordatorio push al conector móvil. Hoy persiste el payload en
+   * el log estructurado `booking_payment_reminder_push`; el llamador debe
+   * revertir el cooldown si esta entrega falla.
    */
-  async notifyPaymentReminder(bookingId: string, message: string): Promise<void> {
-    try {
-      const booking = await this.prisma.booking.findUnique({
-        where: { id: bookingId },
-        select: paymentReminderSelect,
-      });
+  async notifyPaymentReminder(
+    establishmentId: string,
+    bookingId: string,
+    message: string,
+  ): Promise<void> {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id: bookingId, establishmentId },
+      select: paymentReminderSelect,
+    });
 
-      if (!booking) {
-        this.logFailure(bookingId, 'created', 'BookingNotFound');
-        return;
-      }
-
-      const startsAt = formatBookingDateTime(
-        booking.startsAt,
-        booking.establishment.timezone,
-      );
-      const amount = formatBookingAmount(booking.totalMinor, booking.currency);
-
-      this.logger.raw.info(
-        {
-          event: 'booking_payment_reminder_push',
-          bookingId: booking.id,
-          publicCode: booking.publicCode,
-          playerId: booking.playerId,
-          establishmentName: booking.establishment.name,
-          spaceName: booking.space.name,
-          startsAt,
-          amount,
-          message,
-        },
-        'booking_payment_reminder_push',
-      );
-    } catch (error) {
-      this.logFailure(
-        bookingId,
-        'created',
-        error instanceof Error ? error.name : 'UnknownError',
-      );
+    if (!booking) {
+      throw new Error('BookingNotFound');
     }
+
+    const startsAt = formatBookingDateTime(
+      booking.startsAt,
+      booking.establishment.timezone,
+    );
+    const amount = formatBookingAmount(booking.totalMinor, booking.currency);
+
+    this.logger.raw.info(
+      {
+        event: 'booking_payment_reminder_push',
+        bookingId: booking.id,
+        publicCode: booking.publicCode,
+        playerId: booking.playerId,
+        establishmentName: booking.establishment.name,
+        spaceName: booking.space.name,
+        startsAt,
+        amount,
+        message,
+      },
+      'booking_payment_reminder_push',
+    );
   }
 
   private async notify(

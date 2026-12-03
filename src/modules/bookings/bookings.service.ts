@@ -896,6 +896,18 @@ export class BookingsService {
       );
     }
 
+    const template =
+      override ?? row.establishment.paymentReminderMessageTemplate;
+    const message = renderPaymentReminderMessage(template, {
+      codigo: row.publicCode,
+      cancha: row.space.name,
+      sede: row.establishment.name,
+      fecha: formatBookingDateTime(row.startsAt, row.establishment.timezone),
+      monto: formatBookingAmount(row.totalMinor, row.currency),
+    });
+
+    const previousReminderAt = row.lastPaymentReminderAt;
+
     const claimed = await this.prisma.booking.updateMany({
       where: {
         id: row.id,
@@ -927,17 +939,24 @@ export class BookingsService {
       );
     }
 
-    const template =
-      override ?? row.establishment.paymentReminderMessageTemplate;
-    const message = renderPaymentReminderMessage(template, {
-      codigo: row.publicCode,
-      cancha: row.space.name,
-      sede: row.establishment.name,
-      fecha: formatBookingDateTime(row.startsAt, row.establishment.timezone),
-      monto: formatBookingAmount(row.totalMinor, row.currency),
-    });
-
-    void this.notifications.notifyPaymentReminder(row.id, message);
+    try {
+      await this.notifications.notifyPaymentReminder(
+        establishmentId,
+        row.id,
+        message,
+      );
+    } catch (error) {
+      await this.prisma.booking.update({
+        where: { id: row.id },
+        data: { lastPaymentReminderAt: previousReminderAt },
+      });
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        503,
+        'PAYMENT_REMINDER_DELIVERY_FAILED',
+        'No pudimos entregar el recordatorio. Intenta de nuevo en unos minutos.',
+      );
+    }
 
     const nextAllowedAt = new Date(now.getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
     return {

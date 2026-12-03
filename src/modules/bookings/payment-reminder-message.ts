@@ -10,15 +10,22 @@ export type PaymentReminderPlaceholders = {
   monto: string;
 };
 
+const PLACEHOLDER_KEYS: Record<string, keyof PaymentReminderPlaceholders> = {
+  codigo: 'codigo',
+  cancha: 'cancha',
+  sede: 'sede',
+  fecha: 'fecha',
+  monto: 'monto',
+};
+
 export function renderPaymentReminderMessage(
   template: string | null | undefined,
   values: PaymentReminderPlaceholders,
 ): string {
   const source = template?.trim() || DEFAULT_PAYMENT_REMINDER_TEMPLATE;
-  return source
-    .replaceAll('{{codigo}}', values.codigo)
-    .replaceAll('{{cancha}}', values.cancha)
-    .replaceAll('{{sede}}', values.sede)
-    .replaceAll('{{fecha}}', values.fecha)
-    .replaceAll('{{monto}}', values.monto);
+  return source.replace(
+    /\{\{(\w+)\}\}/g,
+    (match, key: string) =>
+      PLACEHOLDER_KEYS[key] ? values[PLACEHOLDER_KEYS[key]] : match,
+  );
 }

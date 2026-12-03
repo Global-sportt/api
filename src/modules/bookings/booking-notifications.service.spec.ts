@@ -29,7 +29,11 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
 
 function buildService() {
   const prisma = {
-    booking: { findUnique: jest.fn(), update: jest.fn().mockResolvedValue({}) },
+    booking: {
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+      update: jest.fn().mockResolvedValue({}),
+    },
   };
   const mailer = {
     sendBookingCreatedEmail: jest.fn().mockResolvedValue(undefined),
@@ -167,6 +171,47 @@ describe('BookingNotificationsService', () => {
         },
         'booking_notification_failed',
       );
+    });
+  });
+
+  describe('notifyPaymentReminder', () => {
+    const EST_ID = '33333333-3333-4333-8333-333333333333';
+
+    it('registra el payload con aislamiento por sede', async () => {
+      const { service, prisma, logger } = buildService();
+      prisma.booking.findFirst.mockResolvedValue({
+        id: BOOKING_ID,
+        publicCode: 'BK0123456789ABCDEF0123',
+        playerId: '11111111-1111-4111-8111-111111111111',
+        startsAt: new Date('2026-12-01T14:30:00.000Z'),
+        totalMinor: 25_000n,
+        currency: 'COP',
+        space: { name: 'Cancha 1' },
+        establishment: { name: 'Sede Norte', timezone: 'America/Bogota' },
+      });
+
+      await service.notifyPaymentReminder(EST_ID, BOOKING_ID, 'Paga ya');
+
+      expect(prisma.booking.findFirst).toHaveBeenCalledWith({
+        where: { id: BOOKING_ID, establishmentId: EST_ID },
+        select: expect.any(Object),
+      });
+      expect(logger.raw.info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'booking_payment_reminder_push',
+          message: 'Paga ya',
+        }),
+        'booking_payment_reminder_push',
+      );
+    });
+
+    it('propaga si la reserva no pertenece a la sede', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.notifyPaymentReminder(EST_ID, BOOKING_ID, 'Paga ya'),
+      ).rejects.toThrow('BookingNotFound');
     });
   });
 
