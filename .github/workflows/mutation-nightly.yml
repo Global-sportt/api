@@ -5,26 +5,33 @@ name: Mutación (nightly)
 # matriz se deriva de su `mutate`, así que un PR que añade un archivo solo tiene
 # que añadirlo ahí (y el job nuevo aparece sin tocar este workflow).
 #
-# Trigger inicial: solo `workflow_dispatch`. N2 añadirá el `schedule` diario y
-# el issue fijo cuando exista la línea base de B2. `workflow_dispatch` exige que
-# el workflow exista en la rama por defecto (`main`); hasta entonces se puede
-# correr completo en local con el comando de docs/quality-gate.md.
+# Trigger inicial: `workflow_dispatch` y la label `mutation-nightly` en un PR.
+# La label no es solo una comodidad: `workflow_dispatch` exige que el workflow
+# esté registrado (en la rama por defecto o por una corrida previa), así que la
+# primera ejecución necesita un evento de PR. N2 añadirá el `schedule` diario y
+# el issue fijo cuando exista la línea base de B2.
 
 on:
   workflow_dispatch:
+  pull_request:
+    types: [labeled]
+    branches: [develop, main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mutation-nightly
-  cancel-in-progress: false
+  group: mutation-nightly-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name || 'dispatch' }}
+  cancel-in-progress: true
 
 jobs:
   targets:
     name: Objetivos
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'mutation-nightly')
     outputs:
       files: ${{ steps.matrix.outputs.files }}
     steps:
@@ -38,7 +45,7 @@ jobs:
   mutate:
     name: ${{ matrix.file }}
     needs: targets
-    if: needs.targets.outputs.files != '[]'
+    if: needs.targets.result == 'success' && needs.targets.outputs.files != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:

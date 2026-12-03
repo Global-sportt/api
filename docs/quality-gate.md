@@ -383,6 +383,8 @@ npx ts-node scripts/mutation-nightly.ts --file src/modules/bookings/booking-slot
 
 `scripts/mutation-nightly.ts` imprime un JSON con tiempo real, mutantes, score
 total/cubierto y minutos por mutante: es el formato de la tabla de línea base
-que produce B2. `workflow_dispatch` exige que el workflow exista en la rama por
-defecto (`main`, hoy por detrás de `develop`); hasta que se promueva, la primera
-corrida se hace en local y N2 (schedule) queda bloqueado por la misma condición.
+que produce B2. El workflow se dispara por `workflow_dispatch` y por la label
+`mutation-nightly` en un PR. La label es el arranque en frío: `workflow_dispatch`
+exige que el workflow esté registrado, y aquí la rama por defecto (`main`) va
+por detrás de `develop`; una vez registrado, el dispatch funciona desde
+cualquier rama.
