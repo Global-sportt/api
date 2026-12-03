@@ -307,6 +307,9 @@ fundamenta en las medidas actuales, no en el valor histórico.
       autorización en 95,6 %; sin check bloqueante.
 - [ ] Ratchet por archivo en CI y umbral por módulo antes de plantear Stryker
       como check bloqueante.
+- [ ] Workflow nightly en matriz por archivo (B1): existe y se dispara a mano;
+      la primera corrida completa (B2) y el `schedule` (N2) esperan a que el
+      workflow esté en la rama por defecto.
 
 ## Cobertura de mutantes en código nuevo (modo reporte)
 
@@ -315,6 +318,12 @@ fallaría cuando la condición cambia. El workflow `Mutación (código nuevo)` c
 solo sobre los archivos de `src/` que toca el PR y cuenta los mutantes cuya
 línea cae dentro de un rango **añadido** por el diff, así que no exige limpiar
 el histórico.
+
+El workflow es **opt-in**: se dispara al añadir la label `mutation` a un PR (no
+con un push ni con otra label) y también por `workflow_dispatch`, así que un PR
+normal no paga la medición. Tras un push hay que quitar y volver a poner la
+label: no escucha `synchronize` a propósito. El check es report-only y no es
+required en el ruleset de `develop`.
 
 - **Umbral de referencia:** 60 % *cubierto* (eliminados / eliminados +
   supervivientes + timeout) sobre las líneas nuevas. Es el mismo punto de
@@ -351,3 +360,28 @@ informe lo dice y omite el resto, para que la corrida no crezca sin límite.
 Stryker corre con `concurrency: 1` y `maxWorkers: 1` a propósito: en la máquina
 de desarrollo 16 GB no alcanzan para más y en el runner comparte CPU con el
 resto del job.
+
+## Medición nightly en matriz (B1)
+
+`stryker.nightly.conf.json` es la lista única de archivos a medir y
+`.github/workflows/mutation-nightly.yml` lanza un job por archivo: la matriz se
+deriva de su `mutate`, así que un archivo nuevo se añade en un solo sitio. Cada
+job tiene `timeout-minutes: 90`, guarda `nightly.json` y
+`nightly-summary.json` como artefacto, publica una tabla en el step summary y
+cachea `*.incremental.json` para los reruns. Sigue en report-only, con
+`thresholds.break: null`.
+
+```bash
+# corrida completa (todos los archivos de `mutate`), con el cgroup acotado
+systemd-run --user --scope -p MemoryMax=3500M -p MemorySwapMax=1500M -- \
+  npx stryker run stryker.nightly.conf.json --incremental
+
+# un solo archivo, igual que un job de la matriz
+npx ts-node scripts/mutation-nightly.ts --file src/modules/bookings/booking-slot.ts
+```
+
+`scripts/mutation-nightly.ts` imprime un JSON con tiempo real, mutantes, score
+total/cubierto y minutos por mutante: es el formato de la tabla de línea base
+que produce B2. `workflow_dispatch` exige que el workflow exista en la rama por
+defecto (`main`, hoy por detrás de `develop`); hasta que se promueva, la primera
+corrida se hace en local y N2 (schedule) queda bloqueado por la misma condición.

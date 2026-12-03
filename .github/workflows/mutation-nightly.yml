@@ -1,0 +1,90 @@
+name: Mutación (nightly)
+
+# Mide la línea base de mutación archivo por archivo: un job de la matriz por
+# archivo, con `stryker.nightly.conf.json` como única fuente de verdad. La
+# matriz se deriva de su `mutate`, así que un PR que añade un archivo solo tiene
+# que añadirlo ahí (y el job nuevo aparece sin tocar este workflow).
+#
+# Trigger inicial: solo `workflow_dispatch`. N2 añadirá el `schedule` diario y
+# el issue fijo cuando exista la línea base de B2. `workflow_dispatch` exige que
+# el workflow exista en la rama por defecto (`main`); hasta entonces se puede
+# correr completo en local con el comando de docs/quality-gate.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-nightly
+  cancel-in-progress: false
+
+jobs:
+  targets:
+    name: Objetivos
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      files: ${{ steps.matrix.outputs.files }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Leer la matriz desde la config
+        id: matrix
+        run: echo "files=$(jq -c '.mutate' stryker.nightly.conf.json)" >> "$GITHUB_OUTPUT"
+
+  mutate:
+    name: ${{ matrix.file }}
+    needs: targets
+    if: needs.targets.outputs.files != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # Cuatro jobs a la vez: la matriz completa tarda menos de la hora y no
+      # satura la cuota del repositorio público.
+      max-parallel: 4
+      matrix:
+        file: ${{ fromJson(needs.targets.outputs.files) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Generar cliente Prisma
+        run: npx prisma generate
+
+      # El incremental se invalida solo cuando cambia el archivo mutado; la
+      # clave lleva el hash para no mezclar contenido distinto y el run_id para
+      # poder guardar una entrada nueva en cada ejecución.
+      - name: Restaurar incremental
+        uses: actions/cache@v4
+        with:
+          path: reports/mutation/nightly.incremental.json
+          key: stryker-nightly-${{ hashFiles(matrix.file) }}-${{ github.run_id }}
+          restore-keys: |
+            stryker-nightly-${{ hashFiles(matrix.file) }}-
+
+      - name: Medir ${{ matrix.file }}
+        run: npx ts-node scripts/mutation-nightly.ts --file "${{ matrix.file }}"
+
+      - name: Guardar informe
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-${{ strategy.job-index }}
+          path: |
+            reports/mutation/nightly.json
+            reports/mutation/nightly-summary.json
+          if-no-files-found: ignore
+          retention-days: 30
