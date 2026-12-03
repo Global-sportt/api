@@ -1,0 +1,136 @@
+name: Deploy dev
+
+# Despliega en la instancia de desarrollo cada push a develop.
+#
+# - El build ocurre en la instancia (`docker compose build`); si falla, el
+#   contenedor anterior sigue sirviendo.
+# - Antes de arrancar se reconcilia el catalogo de permisos: la API aborta el
+#   boot si a la base le falta un codigo de `PERMISSION_CATALOG`.
+# - La instancia se apaga sola por inactividad, asi que el primer paso la
+#   despierta y espera al SSH.
+# - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-dev-api
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Desplegar API en dev
+    if: github.repository == 'Global-sportt/api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Preparar SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_KEY" > "$HOME/.ssh/deploy"
+          chmod 600 "$HOME/.ssh/deploy"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Despertar la instancia
+        env:
+          WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
+        run: |
+          set -euo pipefail
+          curl -fsS -m 30 "$WAKE_URL" || true
+          for intento in $(seq 1 36); do
+            if ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes -o ConnectTimeout=5 \
+              "$DEPLOY_USER@$DEPLOY_HOST" true 2>/dev/null; then
+              echo "SSH disponible"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La instancia no respondio por SSH en 3 minutos"
+          exit 1
+
+      - name: Empaquetar el commit
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --output=/tmp/api.tar.gz "$GITHUB_SHA"
+
+      - name: Copiar el paquete
+        run: |
+          set -euo pipefail
+          scp -i "$HOME/.ssh/deploy" -o BatchMode=yes /tmp/api.tar.gz \
+            "$DEPLOY_USER@$DEPLOY_HOST:/tmp/api-$GITHUB_SHA.tar.gz"
+
+      - name: Construir y reiniciar
+        id: deploy
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          destino="$1"
+          sha="$2"
+          cd "$destino"
+          test -f docker-compose.yml
+          test -f .env
+
+          # La imagen anterior queda etiquetada para poder revertir.
+          docker tag n7q4d8-node:local n7q4d8-node:previous 2>/dev/null || true
+
+          rm -rf api.new
+          mkdir api.new
+          tar -xzf "/tmp/api-$sha.tar.gz" -C api.new
+          rm -f "/tmp/api-$sha.tar.gz"
+
+          # El arbol del repo reemplaza al anterior; el .env no esta en git.
+          rsync -a --delete api.new/ api/
+          rm -rf api.new
+
+          docker compose up -d db pdp
+          for intento in $(seq 1 60); do
+            estado=$(docker inspect -f '{{.State.Health.Status}}' n7q4d8-db-1 2>/dev/null || echo desconocido)
+            [ "$estado" = "healthy" ] && break
+            sleep 2
+          done
+
+          docker compose build node
+          docker compose run --rm --no-deps --entrypoint "" node npm run authz:reconcile
+          docker compose up -d node
+          REMOTE
+
+      - name: Comprobar salud
+        id: health
+        env:
+          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          for intento in $(seq 1 30); do
+            if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
+              echo "API sana"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La API no respondio sana despues del despliegue"
+          exit 1
+
+      - name: Revertir si fallo el despliegue
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
+        run: |
+          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd '$DEPLOY_PATH' && docker tag n7q4d8-node:previous n7q4d8-node:local && docker compose up -d --force-recreate node" || true
