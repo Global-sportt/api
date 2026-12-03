@@ -174,6 +174,28 @@ describe('BookingNotificationsService', () => {
     });
   });
 
+  describe('deliverPaymentLinkEmail', () => {
+    it('propaga cuando la reserva no existe', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(null);
+
+      await expect(service.deliverPaymentLinkEmail(BOOKING_ID)).rejects.toThrow(
+        'BookingNotFound',
+      );
+    });
+
+    it('propaga cuando el método de pago no es tarjeta', async () => {
+      const { service, prisma } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(
+        bookingRow({ paymentMethod: PaymentMethod.cash }),
+      );
+
+      await expect(service.deliverPaymentLinkEmail(BOOKING_ID)).rejects.toThrow(
+        'InvalidPaymentMethod',
+      );
+    });
+  });
+
   describe('notifyPaymentReminder', () => {
     const EST_ID = '33333333-3333-4333-8333-333333333333';
 

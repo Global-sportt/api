@@ -2495,6 +2495,23 @@ describe('BookingsService — contacto del jugador (SP)', () => {
     expect(result.totalMinor).toBe('25000');
   });
 
+  it('getWithPlayerContact deja playerPhone en null sin celular', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.$queryRaw.mockResolvedValue([
+      spBookingContactRow({ player_phone: null }),
+    ]);
+    prisma.booking.findFirst.mockResolvedValue({ id: BOOKING_ID });
+
+    const result = await service.getWithPlayerContact(
+      USER_ID,
+      ESTABLISHMENT_ID,
+      BOOKING_ID,
+    );
+    expect(result.playerPhone).toBeNull();
+  });
+
   it('getWithPlayerContact responde 404 si el SP no devuelve filas', async () => {
     const { service, prisma, permissions, authorization } = buildService();
     allowPlan(authorization);
@@ -2577,6 +2594,68 @@ describe('BookingsService — recordatorio push de cobro', () => {
       where: { id: BOOKING_ID },
       data: { lastPaymentReminderAt: previous },
     });
+    jest.useRealTimers();
+  });
+
+  it('rechaza recordatorio si no encuentra la reserva', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('rechaza recordatorio fuera de estado tarjeta pendiente', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.confirmed,
+      paymentMethod: PaymentMethod.cash,
+      lastPaymentReminderAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'INVALID_BOOKING_STATE',
+    );
+  });
+
+  it('rechaza recordatorio concurrente tras perder el claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const last = new Date('2026-12-01T11:30:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
+    prisma.booking.findUnique.mockResolvedValue({ lastPaymentReminderAt: last });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'PAYMENT_REMINDER_COOLDOWN',
+    );
     jest.useRealTimers();
   });
 
@@ -2753,6 +2832,42 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       where: { id: BOOKING_ID },
       data: { lastPaymentLinkEmailAt: previous },
     });
+    jest.useRealTimers();
+  });
+
+  it('rechaza reenvío si no encuentra la reserva', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('rechaza reenvío concurrente tras perder el claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const last = new Date('2026-12-01T11:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: null,
+      player: { email: 'a@test.com' },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
+    prisma.booking.findUnique.mockResolvedValue({ lastPaymentLinkEmailAt: last });
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      409,
+      'PAYMENT_LINK_EMAIL_COOLDOWN',
+    );
     jest.useRealTimers();
   });
 
