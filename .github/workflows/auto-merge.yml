@@ -32,7 +32,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
+          # Con merge queue en develop no se pasa estrategia: la fija la cola.
           # Si el PR todavía no es mergeable (conflictos, p. ej. PRs apilados)
-          # GitHub rechaza armar el auto-merge. No es un fallo del PR: la
-          # próxima ejecución (nuevo push o review) lo reintenta.
-          gh pr merge --auto --merge "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"
+          # GitHub rechaza armar el auto-merge; la próxima ejecución lo
+          # reintenta cuando el PR reciba un push o una review.
+          gh pr merge --auto "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"
