@@ -217,8 +217,13 @@ Lanzar la matriz completa sin caché y bajar los artefactos. No omitas
 gh workflow run mutation-nightly.yml --ref develop -f fresh=true
 gh run list --workflow mutation-nightly.yml --event workflow_dispatch --limit 5
 gh run view <run-id> --json headSha,status,conclusion,jobs
-gh run download <run-id> -D /tmp/mutation-run
+RUN_DIR="$(mktemp -d /tmp/mutation-run.XXXXXX)"
+gh run download <run-id> -D "$RUN_DIR"
 ```
+
+Usa un directorio vacío por corrida (`mktemp -d`); no reutilices
+`/tmp/mutation-run`, porque `gh run download` no borra summaries de una corrida
+anterior y el agregado podría mezclar objetivos de runs distintos.
 
 Agregar la tabla (los 18 `nightly-summary.json`, uno por job). Antes de sumar,
 el comando exige que estén todos los objetivos de `stryker.nightly.conf.json`,
@@ -266,7 +271,7 @@ jq -s --slurpfile cfg stryker.nightly.conf.json '
       minutesPerMutant: (if $t.mutants == 0 then null
         else (($rows | map(.durationSeconds) | add) / 60 / $t.mutants) end)
     }]
-' /tmp/mutation-run/mutation-*/nightly-summary.json
+' "$RUN_DIR"/mutation-*/nightly-summary.json
 ```
 
 El `headSha` de la corrida es el SHA que hay que anotar en la tabla: si `develop`
