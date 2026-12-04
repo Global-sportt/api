@@ -81,16 +81,33 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" <<'REMOTE'
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE'
           set -euo pipefail
           destino="$1"
           sha="$2"
+          run_id="$3"
           cd "$destino"
           test -f docker-compose.yml
           test -f .env
 
-          # La imagen anterior queda etiquetada para poder revertir.
-          docker tag n7q4d8-node:local n7q4d8-node:previous 2>/dev/null || true
+          # La imagen del contenedor que esta sirviendo queda etiquetada para
+          # poder revertir. Se usa el ID de imagen, no el tag `:local`, porque
+          # `docker compose build` reasigna `:local` antes de terminar.
+          # El marcador es por ejecucion: solo existe si este despliegue llego
+          # a reemplazar un contenedor en ejecucion.
+          marker=".deploy-rollback-$run_id"
+          rm -f .deploy-rollback-*
+          contenedor_previo=$(docker compose ps -q node | head -n1)
+          if [ -n "$contenedor_previo" ]; then
+            imagen_previa=$(docker inspect -f '{{.Image}}' "$contenedor_previo")
+            docker tag "$imagen_previa" n7q4d8-node:previous
+            printf '%s\n' "$imagen_previa" > "$marker"
+          else
+            # Sin contenedor en ejecucion no hay nada que restaurar: se borra
+            # cualquier tag viejo para que la reversion no lo reutilice.
+            docker image rm n7q4d8-node:previous >/dev/null 2>&1 || true
+            echo "::warning::No hay contenedor node en ejecucion; la reversion automatica queda deshabilitada."
+          fi
 
           rm -rf api.new
           mkdir api.new
@@ -131,6 +148,33 @@ jobs:
 
       - name: Revertir si fallo el despliegue
         if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
+        env:
+          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
         run: |
+          set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "cd '$DEPLOY_PATH' && docker tag n7q4d8-node:previous n7q4d8-node:local && docker compose up -d --force-recreate node" || true
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID" <<'REMOTE'
+          set -euo pipefail
+          destino="$1"
+          run_id="$2"
+          cd "$destino"
+
+          marker=".deploy-rollback-$run_id"
+          if [ ! -f "$marker" ]; then
+            echo "No hay imagen previa registrada por este despliegue; no se revierte."
+            exit 0
+          fi
+
+          docker tag n7q4d8-node:previous n7q4d8-node:local
+          docker compose up -d --no-build --force-recreate node
+          REMOTE
+
+          for intento in $(seq 1 24); do
+            if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
+              echo "API restaurada"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::La reversión no dejó la API sana"
+          exit 1
