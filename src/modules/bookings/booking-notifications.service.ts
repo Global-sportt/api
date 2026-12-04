@@ -128,6 +128,7 @@ export class BookingNotificationsService {
       await revertBookingTimestampClaim(
         this.prisma,
         bookingId,
+        snapshot.establishmentId,
         'lastPaymentLinkEmailAt',
         claim.claimedAt,
         claim.previousAt,

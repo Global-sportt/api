@@ -959,6 +959,7 @@ export class BookingsService {
       await revertBookingTimestampClaim(
         this.prisma,
         row.id,
+        establishmentId,
         'lastPaymentReminderAt',
         now,
         previousReminderAt,
@@ -1084,6 +1085,7 @@ export class BookingsService {
       await revertBookingTimestampClaim(
         this.prisma,
         row.id,
+        establishmentId,
         'lastPaymentLinkEmailAt',
         now,
         row.lastPaymentLinkEmailAt,

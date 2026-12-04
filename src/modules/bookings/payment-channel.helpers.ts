@@ -8,12 +8,13 @@ import {
 export async function revertBookingTimestampClaim(
   prisma: PrismaService,
   bookingId: string,
+  establishmentId: string,
   field: 'lastPaymentReminderAt' | 'lastPaymentLinkEmailAt',
   claimedAt: Date,
   previousAt: Date | null,
 ): Promise<void> {
   await prisma.booking.updateMany({
-    where: { id: bookingId, [field]: claimedAt },
+    where: { id: bookingId, establishmentId, [field]: claimedAt },
     data: { [field]: previousAt },
   });
 }

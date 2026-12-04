@@ -2593,7 +2593,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
     );
 
     expect(prisma.booking.updateMany).toHaveBeenCalledWith({
-      where: { id: BOOKING_ID, lastPaymentReminderAt: now },
+      where: { id: BOOKING_ID, establishmentId: EST, lastPaymentReminderAt: now },
       data: { lastPaymentReminderAt: previous },
     });
     jest.useRealTimers();
@@ -2840,7 +2840,11 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       'EMAIL_DELIVERY_FAILED',
     );
     expect(prisma.booking.updateMany).toHaveBeenLastCalledWith({
-      where: { id: BOOKING_ID, lastPaymentLinkEmailAt: now },
+      where: {
+        id: BOOKING_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        lastPaymentLinkEmailAt: now,
+      },
       data: { lastPaymentLinkEmailAt: previous },
     });
     jest.useRealTimers();
