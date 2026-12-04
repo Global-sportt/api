@@ -67,7 +67,10 @@ import {
   PAYMENT_LINK_EMAIL_COOLDOWN_MS,
   PAYMENT_REMINDER_COOLDOWN_MS,
 } from './booking.constants';
-import { revertBookingTimestampClaim } from './payment-channel.helpers';
+import {
+  claimPaymentLinkEmailCooldown,
+  revertBookingTimestampClaim,
+} from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
 
 const bookingSelect = {
@@ -924,6 +927,7 @@ export class BookingsService {
         establishmentId,
         status: BookingStatus.pending_payment,
         paymentMethod: PaymentMethod.card,
+        lastPaymentReminderAt: previousReminderAt,
         OR: [
           { lastPaymentReminderAt: null },
           { lastPaymentReminderAt: { lte: cooldownSince } },
@@ -1048,21 +1052,14 @@ export class BookingsService {
       );
     }
 
-    const claimed = await this.prisma.booking.updateMany({
-      where: {
-        id: row.id,
-        establishmentId,
-        status: BookingStatus.pending_payment,
-        paymentMethod: PaymentMethod.card,
-        OR: [
-          { lastPaymentLinkEmailAt: null },
-          { lastPaymentLinkEmailAt: { lte: cooldownSince } },
-        ],
-      },
-      data: { lastPaymentLinkEmailAt: now },
-    });
+    const claim = await claimPaymentLinkEmailCooldown(
+      this.prisma,
+      row.id,
+      establishmentId,
+      now,
+    );
 
-    if (claimed.count === 0) {
+    if (!claim.claimed) {
       const latest = await this.prisma.booking.findUnique({
         where: { id: row.id },
         select: { lastPaymentLinkEmailAt: true },
@@ -1087,8 +1084,8 @@ export class BookingsService {
         row.id,
         establishmentId,
         'lastPaymentLinkEmailAt',
-        now,
-        row.lastPaymentLinkEmailAt,
+        claim.claimedAt,
+        claim.previousAt,
       );
       if (error instanceof AppError) throw error;
       throw new AppError(

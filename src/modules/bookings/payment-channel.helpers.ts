@@ -44,6 +44,7 @@ export async function claimPaymentLinkEmailCooldown(
       establishmentId,
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: previousAt,
       OR: [
         { lastPaymentLinkEmailAt: null },
         { lastPaymentLinkEmailAt: { lte: cooldownSince } },
