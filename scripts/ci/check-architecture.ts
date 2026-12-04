@@ -315,16 +315,44 @@ function isFunctionBodyBlock(block: ts.Block): boolean {
     ts.isMethodDeclaration(parent) ||
     ts.isConstructorDeclaration(parent) ||
     ts.isGetAccessorDeclaration(parent) ||
-    ts.isSetAccessorDeclaration(parent)
+    ts.isSetAccessorDeclaration(parent) ||
+    parent.kind === ts.SyntaxKind.ClassStaticBlockDeclaration
   );
+}
+
+function isLexicalOwner(node: ts.Node): boolean {
+  return (
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isConstructorDeclaration(node) ||
+    ts.isGetAccessorDeclaration(node) ||
+    ts.isSetAccessorDeclaration(node) ||
+    node.kind === ts.SyntaxKind.ClassStaticBlockDeclaration
+  );
+}
+
+function lexicalOwner(node: ts.Node): ts.Node {
+  let current: ts.Node | undefined = node.parent;
+  while (current && !ts.isSourceFile(current)) {
+    if (isLexicalOwner(current)) {
+      return current;
+    }
+    current = current.parent;
+  }
+  return current ?? node.getSourceFile();
 }
 
 function blockOrdinalsFor(sourceFile: ts.SourceFile): Map<ts.Block, number> {
   const ordinals = new Map<ts.Block, number>();
-  let next = 0;
+  const counters = new Map<ts.Node, number>();
   const visit = (node: ts.Node): void => {
     if (ts.isBlock(node) && !isFunctionBodyBlock(node)) {
-      ordinals.set(node, (next += 1));
+      const owner = lexicalOwner(node);
+      const ordinal = (counters.get(owner) ?? 0) + 1;
+      counters.set(owner, ordinal);
+      ordinals.set(node, ordinal);
     }
     node.forEachChild(visit);
   };

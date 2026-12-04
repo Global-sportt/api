@@ -143,8 +143,9 @@ aplica a una clave que exista en el código. El archivo está cubierto por
   de la función o método que las contiene (`archivo#Funcion.Clase`), de modo que
   dos `class Local {}` en funciones distintas no colisionan. Las clases dentro
   de bloques de sentencia llevan `blockN` en el ámbito para separar bloques
-  distintos con los mismos nombres; el ordinal sigue el orden del AST y no
-  cambia al insertar líneas en blanco. Las clases expresadas
+  distintos con los mismos nombres; el ordinal se reinicia en cada función,
+  método o bloque estático propietario, sigue el orden del AST y no cambia al
+  insertar líneas en blanco ni bloques en otra función. Las clases expresadas
   (`const Service = class { ... }`) se miden igual que las declaraciones.
 - Los métodos estáticos usan la clave `Clase.static:metodo`; los de instancia
   conservan `Clase.metodo`. Así `static run` y `run` no comparten techo ni

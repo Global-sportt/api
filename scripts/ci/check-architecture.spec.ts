@@ -38,4 +38,34 @@ ${fields}
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('no desplaza los ordinales por bloques de otras funciones', () => {
+    const root = mkdtempSync(join(tmpdir(), 'architecture-scan-'));
+    try {
+      mkdirSync(join(root, 'src'));
+      writeFileSync(
+        join(root, 'src', 'a.ts'),
+        `function other(ready: boolean) {
+  if (ready) { class X {} }
+}
+
+function host() {
+  { const a = { b: () => { class C {} } }; }
+  { const a = () => { const b = () => { class C {} }; }; }
+}
+`,
+      );
+
+      const keys = [...scanSources(root).classes.keys()];
+
+      expect(keys).toEqual(
+        expect.arrayContaining([
+          'src/a.ts#host.block1.a.b.C',
+          'src/a.ts#host.block2.a.b.C',
+        ]),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
