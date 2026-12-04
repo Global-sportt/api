@@ -85,19 +85,19 @@ interface Baseline {
   exceptions: ExceptionEntry[];
 }
 
-interface ScannedMethod {
+export interface ScannedMethod {
   key: string;
   lines: number;
 }
 
-interface ScannedClass {
+export interface ScannedClass {
   key: string;
   lines: number;
   branches: number;
   methods: Map<string, ScannedMethod>;
 }
 
-interface ScanResult {
+export interface ScanResult {
   classes: Map<string, ScannedClass>;
   methods: Map<string, ScannedMethod>;
 }
@@ -236,6 +236,7 @@ function isStaticMember(member: ts.ClassElement): boolean {
 function lexicalScope(
   node: ts.ClassDeclaration | ts.ClassExpression,
   sourceFile: ts.SourceFile,
+  blockOrdinals: Map<ts.Block, number>,
 ): string[] {
   const parts: string[] = [];
   let current: ts.Node | undefined = node.parent;
@@ -245,6 +246,8 @@ function lexicalScope(
       parts.unshift(
         current.name?.text ?? `anonymous@${lineOf(current, sourceFile) + 1}`,
       );
+    } else if (ts.isBlock(current) && blockOrdinals.has(current)) {
+      parts.unshift(`block${blockOrdinals.get(current)}`);
     } else if (ts.isFunctionDeclaration(current)) {
       parts.unshift(
         current.name?.text ?? `function@${lineOf(current, sourceFile) + 1}`,
@@ -303,7 +306,33 @@ function lexicalScope(
   return parts;
 }
 
-function scanSources(root: string): ScanResult {
+function isFunctionBodyBlock(block: ts.Block): boolean {
+  const parent = block.parent;
+  return (
+    ts.isFunctionDeclaration(parent) ||
+    ts.isFunctionExpression(parent) ||
+    ts.isArrowFunction(parent) ||
+    ts.isMethodDeclaration(parent) ||
+    ts.isConstructorDeclaration(parent) ||
+    ts.isGetAccessorDeclaration(parent) ||
+    ts.isSetAccessorDeclaration(parent)
+  );
+}
+
+function blockOrdinalsFor(sourceFile: ts.SourceFile): Map<ts.Block, number> {
+  const ordinals = new Map<ts.Block, number>();
+  let next = 0;
+  const visit = (node: ts.Node): void => {
+    if (ts.isBlock(node) && !isFunctionBodyBlock(node)) {
+      ordinals.set(node, (next += 1));
+    }
+    node.forEachChild(visit);
+  };
+  visit(sourceFile);
+  return ordinals;
+}
+
+export function scanSources(root: string): ScanResult {
   const sourceRoot = path.join(root, 'src');
   const classes = new Map<string, ScannedClass>();
   const methods = new Map<string, ScannedMethod>();
@@ -322,6 +351,7 @@ function scanSources(root: string): ScanResult {
       true,
       ts.ScriptKind.TS,
     );
+    const blockOrdinals = blockOrdinalsFor(sourceFile);
 
     const visit = (node: ts.Node): void => {
       if (!ts.isClassDeclaration(node) && !ts.isClassExpression(node)) {
@@ -337,7 +367,7 @@ function scanSources(root: string): ScanResult {
           (ts.isPropertyAssignment(parent) && parent.initializer === node));
       const className =
         node.name?.text ?? (namedByParent ? '' : `anonymous@${anonymousLine}`);
-      const scope = lexicalScope(node, sourceFile);
+      const scope = lexicalScope(node, sourceFile, blockOrdinals);
       const key = `${relativeFile}#${[...scope, className]
         .filter((part) => part !== '')
         .join('.')}`;
@@ -1286,4 +1316,6 @@ function main(): number {
   }
 }
 
-process.exitCode = main();
+if (require.main === module) {
+  process.exitCode = main();
+}
