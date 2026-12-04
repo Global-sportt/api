@@ -252,6 +252,20 @@ function lexicalScope(
     } else if (
       ts.isVariableDeclaration(current) &&
       current.initializer &&
+      ts.isClassExpression(current.initializer) &&
+      !current.initializer.name
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
+      ts.isPropertyAssignment(current) &&
+      current.initializer &&
+      ts.isClassExpression(current.initializer) &&
+      !current.initializer.name
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
       (ts.isArrowFunction(current.initializer) ||
         ts.isFunctionExpression(current.initializer))
     ) {
@@ -304,9 +318,17 @@ function scanSources(root: string): ScanResult {
       }
 
       const anonymousLine = lineOf(node, sourceFile) + 1;
-      const className = node.name?.text ?? `anonymous@${anonymousLine}`;
+      const parent = node.parent;
+      const namedByParent =
+        !node.name &&
+        ((ts.isVariableDeclaration(parent) && parent.initializer === node) ||
+          (ts.isPropertyAssignment(parent) && parent.initializer === node));
+      const className =
+        node.name?.text ?? (namedByParent ? '' : `anonymous@${anonymousLine}`);
       const scope = lexicalScope(node, sourceFile);
-      const key = `${relativeFile}#${[...scope, className].join('.')}`;
+      const key = `${relativeFile}#${[...scope, className]
+        .filter((part) => part !== '')
+        .join('.')}`;
       if (classes.has(key)) {
         fail(`Clase duplicada en el mismo ámbito: ${key}`);
       }
@@ -639,6 +661,32 @@ function allowedValue(
   return Math.max(ceiling, exceptionValue ?? 0);
 }
 
+function frozenCeiling(
+  key: string,
+  metric: LimitKey,
+  frozen: number,
+  allowed: Map<string, number>,
+): number {
+  const exception = allowed.get(`${key}\u0000${metric}`);
+  return Math.max(frozen, exception ?? 0);
+}
+
+function removableCeiling(
+  key: string,
+  metric: LimitKey,
+  frozen: number,
+  allowed: Map<string, number>,
+): number {
+  // Retirar una entrada deja la clave sujeta al límite global, así que el
+  // valor actual debe caber en ese límite o en una excepción vigente, y no
+  // puede superar el techo congelado salvo que la excepción lo amplíe.
+  const exception = allowed.get(`${key}\u0000${metric}`) ?? 0;
+  return Math.min(
+    Math.max(LIMITS[metric], exception),
+    Math.max(frozen, exception),
+  );
+}
+
 function formatValue(metric: LimitKey, value: number): string {
   return `${METRIC_LABEL[metric]} actual=${value}`;
 }
@@ -674,6 +722,7 @@ function validateBaselineTransition(
   base: Baseline,
   next: Baseline,
   scan: ScanResult,
+  allowed: Map<string, number>,
   baseScan?: ScanResult,
 ): string[] {
   const problems: string[] = [];
@@ -687,7 +736,13 @@ function validateBaselineTransition(
       continue;
     }
     for (const metric of CLASS_METRICS) {
-      if (entry[metric] > previous[metric]) {
+      const ceiling = frozenCeiling(
+        key,
+        LIMIT_OF_CLASS_METRIC[metric],
+        previous[metric],
+        allowed,
+      );
+      if (entry[metric] > ceiling) {
         problems.push(
           `Transición del baseline: ${key} subió ${METRIC_LABEL[LIMIT_OF_CLASS_METRIC[metric]]} de ${previous[metric]} a ${entry[metric]} respecto a la revisión base.`,
         );
@@ -708,7 +763,8 @@ function validateBaselineTransition(
   for (const [key, entry] of Object.entries(next.methods)) {
     const previous = base.methods[key];
     if (previous) {
-      if (entry.lines > previous.lines) {
+      const ceiling = frozenCeiling(key, 'methodLines', previous.lines, allowed);
+      if (entry.lines > ceiling) {
         problems.push(
           `Transición del baseline: ${key} subió líneas de método de ${previous.lines} a ${entry.lines} respecto a la revisión base.`,
         );
@@ -725,7 +781,10 @@ function validateBaselineTransition(
     // con el mismo valor que una clave retirada.
     const source = removedMethods.find(
       (candidate) =>
-        !usedSources.has(candidate) && base.methods[candidate].lines === entry.lines,
+        !usedSources.has(candidate) &&
+        base.methods[candidate].lines === entry.lines &&
+        (!baseScan || baseScan.methods.has(candidate)) &&
+        (scan.methods.get(candidate)?.lines ?? 0) <= LIMITS.methodLines,
     );
     if (!source) {
       problems.push(
@@ -753,6 +812,46 @@ function validateBaselineTransition(
     }
   }
 
+  // Retirar una entrada no puede servir para saltarse su techo congelado: si
+  // la clase o el método sigue existiendo, debe caber en el límite global
+  // (o en una excepción vigente) y no puede superar el techo retirado.
+  for (const [key, entry] of Object.entries(base.classes)) {
+    if (next.classes[key]) continue;
+    const scanned = scan.classes.get(key);
+    if (!scanned) continue;
+    for (const metric of CLASS_METRICS) {
+      const ceiling = removableCeiling(
+        key,
+        LIMIT_OF_CLASS_METRIC[metric],
+        entry[metric],
+        allowed,
+      );
+      const current = classValue(scanned, metric);
+      if (current > ceiling) {
+        problems.push(
+          `Transición del baseline: ${key} retiró su entrada pero ${METRIC_LABEL[LIMIT_OF_CLASS_METRIC[metric]]} actual=${current} supera ${ceiling} (baseline ${entry[metric]}); no se puede retirar sin cumplir el límite global.`,
+        );
+      }
+    }
+  }
+
+  for (const [key, entry] of Object.entries(base.methods)) {
+    if (next.methods[key]) continue;
+    const scanned = scan.methods.get(key);
+    if (!scanned) continue;
+    const ceiling = removableCeiling(
+      key,
+      'methodLines',
+      entry.lines,
+      allowed,
+    );
+    if (scanned.lines > ceiling) {
+      problems.push(
+        `Transición del baseline: ${key} retiró su entrada pero el método mide ${scanned.lines} líneas y el techo retirable es ${ceiling} (baseline ${entry.lines}); no se puede retirar sin cumplir el límite global.`,
+      );
+    }
+  }
+
   return problems;
 }
 
@@ -766,17 +865,19 @@ function runCheck(
   const scan = scanSources(root);
   const problems: string[] = [];
 
-  if (baseBaselineFile) {
-    const base = loadBaseline(baseBaselineFile);
-    const baseScan = baseRoot ? scanSources(baseRoot) : undefined;
-    problems.push(...validateBaselineTransition(base, baseline, scan, baseScan));
-  }
-
   const { allowed, problems: exceptionProblems } = validateExceptions(
     baseline,
     scan,
   );
   problems.push(...exceptionProblems);
+
+  if (baseBaselineFile) {
+    const base = loadBaseline(baseBaselineFile);
+    const baseScan = baseRoot ? scanSources(baseRoot) : undefined;
+    problems.push(
+      ...validateBaselineTransition(base, baseline, scan, allowed, baseScan),
+    );
+  }
 
   if (problems.length === 0) {
     for (const [key, scanned] of scan.classes) {

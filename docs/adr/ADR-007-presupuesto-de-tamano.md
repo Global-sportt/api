@@ -49,12 +49,14 @@ Definiciones exactas, implementadas con la API del compilador de TypeScript en
 `architecture-baseline.json` contiene **solo las claves que hoy superan algún
 límite**, con el valor actual de sus métricas. Es deuda aceptada, no una foto
 de todo el repositorio. Para una clase se guardan las tres métricas; mientras
-la entrada exista, ninguna de las tres puede subir, aunque alguna esté por
-debajo del límite global. Para un método se guarda `lines`.
+la entrada exista, ninguna de las tres puede subir, salvo que una excepción
+vigente amplíe esa métrica, aunque alguna esté por debajo del límite global.
+Para un método se guarda `lines`.
 
 - `--check` (CI): una clave con baseline debe quedar en cada métrica por debajo
-  o igual al valor registrado; una clave sin baseline debe cumplir el límite
-  global desde el día uno. Una entrada obsoleta se avisa, no falla.
+  o igual al valor registrado o al techo de una excepción vigente; una clave sin
+  baseline debe cumplir el límite global desde el día uno. Una entrada obsoleta
+  se avisa, no falla.
 - `--update`: solo puede bajar valores. Retira las entradas que ya cumplen el
   límite o cuya clave desapareció. Falla si un valor subió o si una clave nueva
   nace por encima del límite: no puede añadir deuda nueva.
@@ -129,10 +131,13 @@ aplica a una clave que exista en el código. El archivo está cubierto por
   `.github/workflows/ci.yml`. En PR compara la transición contra la revisión
   base antes de validar las fuentes:
   `npx ts-node scripts/ci/check-architecture.ts --check --base <baseline-base> --base-root <checkout-base>`.
-  Rechaza cualquier aumento de un techo heredado, las entradas nuevas que no
-  sean un traslado `--move` con el mismo valor y la reutilización de claves que
-  ya no existían en la base. Las reducciones y las excepciones temporales del
-  ADR se conservan.
+  La referencia es el primer padre del commit de merge (`fetch-depth: 2`), no la
+  punta actual de la rama base, para que el check no dependa de que `develop`
+  avance durante el job. Rechaza cualquier aumento de un techo heredado, las
+  entradas nuevas que no sean un traslado `--move` con el mismo valor, la
+  reutilización de claves que ya no existían en la base y la retirada de una
+  entrada que seguiría superando su techo congelado. Las reducciones y las
+  excepciones temporales del ADR se conservan.
 - Las claves distinguen el ámbito léxico: las clases locales llevan el nombre
   de la función o método que las contiene (`archivo#Funcion.Clase`), de modo que
   dos `class Local {}` en funciones distintas no colisionan. Las clases
@@ -144,11 +149,14 @@ aplica a una clave que exista en el código. El archivo está cubierto por
 
 ## Consecuencias
 
-- Ningún PR sube el presupuesto: una clave existente no crece y una nueva nace
-  por debajo del límite.
+- Ningún PR sube el presupuesto por defecto: una clave existente no crece y una
+  nueva nace por debajo del límite. La garantía no es absoluta: una excepción
+  temporal aprobada en `exceptions` puede ampliar el techo de una clave
+  existente mientras esté vigente, justificada y con caducidad (por ejemplo,
+  baseline 154 + excepción 170 permite 170).
 - Una feature nueva añade un colaborador; no suma líneas al servicio que ya
   está en el baseline.
 - Una mejora se consolida ejecutando `--update`; si no se ejecuta, el baseline
-  queda flojo, pero nunca puede subir.
+  queda flojo, pero nunca puede subir salvo por una excepción temporal aprobada.
 - El coste de revisión y la superficie de mutación dejan de crecer en los
   servicios grandes y bajan a medida que se extraen colaboradores.
