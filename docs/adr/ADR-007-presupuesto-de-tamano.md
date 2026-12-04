@@ -49,9 +49,10 @@ Definiciones exactas, implementadas con la API del compilador de TypeScript en
 `architecture-baseline.json` contiene **solo las claves que hoy superan algún
 límite**, con el valor actual de sus métricas. Es deuda aceptada, no una foto
 de todo el repositorio. Para una clase se guardan las tres métricas; mientras
-la entrada exista, ninguna de las tres puede subir, salvo que una excepción
-vigente amplíe esa métrica, aunque alguna esté por debajo del límite global.
-Para un método se guarda `lines`.
+la entrada exista, ninguna de las tres puede subir en el baseline, aunque alguna
+esté por debajo del límite global. Una excepción vigente amplía el techo
+aplicable al comprobar el código actual, pero no autoriza a subir el valor
+persistido. Para un método se guarda `lines`.
 
 - `--check` (CI): una clave con baseline debe quedar en cada métrica por debajo
   o igual al valor registrado o al techo de una excepción vigente; una clave sin
@@ -149,14 +150,14 @@ aplica a una clave que exista en el código. El archivo está cubierto por
 
 ## Consecuencias
 
-- Ningún PR sube el presupuesto por defecto: una clave existente no crece y una
-  nueva nace por debajo del límite. La garantía no es absoluta: una excepción
-  temporal aprobada en `exceptions` puede ampliar el techo de una clave
-  existente mientras esté vigente, justificada y con caducidad (por ejemplo,
-  baseline 154 + excepción 170 permite 170).
+- Ningún PR sube el presupuesto por defecto: una clave existente no crece en el
+  baseline y una nueva nace por debajo del límite. Una excepción temporal
+  aprobada en `exceptions` puede ampliar el techo aplicable mientras esté
+  vigente, justificada y con caducidad (por ejemplo, baseline 154 + excepción
+  170 permite medir 170 sin cambiar el baseline a 170).
 - Una feature nueva añade un colaborador; no suma líneas al servicio que ya
   está en el baseline.
 - Una mejora se consolida ejecutando `--update`; si no se ejecuta, el baseline
-  queda flojo, pero nunca puede subir salvo por una excepción temporal aprobada.
+  queda flojo, pero nunca puede subir, ni siquiera con una excepción temporal.
 - El coste de revisión y la superficie de mutación dejan de crecer en los
   servicios grandes y bajan a medida que se extraen colaboradores.

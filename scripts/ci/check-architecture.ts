@@ -264,6 +264,18 @@ function lexicalScope(
     ) {
       parts.unshift(current.name.getText(sourceFile));
     } else if (
+      ts.isPropertyAssignment(current) &&
+      current.initializer &&
+      ts.isObjectLiteralExpression(current.initializer)
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
+      ts.isObjectLiteralExpression(current.initializer)
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
       ts.isVariableDeclaration(current) &&
       current.initializer &&
       (ts.isArrowFunction(current.initializer) ||
@@ -661,16 +673,6 @@ function allowedValue(
   return Math.max(ceiling, exceptionValue ?? 0);
 }
 
-function frozenCeiling(
-  key: string,
-  metric: LimitKey,
-  frozen: number,
-  allowed: Map<string, number>,
-): number {
-  const exception = allowed.get(`${key}\u0000${metric}`);
-  return Math.max(frozen, exception ?? 0);
-}
-
 function removableCeiling(
   key: string,
   metric: LimitKey,
@@ -736,13 +738,7 @@ function validateBaselineTransition(
       continue;
     }
     for (const metric of CLASS_METRICS) {
-      const ceiling = frozenCeiling(
-        key,
-        LIMIT_OF_CLASS_METRIC[metric],
-        previous[metric],
-        allowed,
-      );
-      if (entry[metric] > ceiling) {
+      if (entry[metric] > previous[metric]) {
         problems.push(
           `Transición del baseline: ${key} subió ${METRIC_LABEL[LIMIT_OF_CLASS_METRIC[metric]]} de ${previous[metric]} a ${entry[metric]} respecto a la revisión base.`,
         );
@@ -763,8 +759,7 @@ function validateBaselineTransition(
   for (const [key, entry] of Object.entries(next.methods)) {
     const previous = base.methods[key];
     if (previous) {
-      const ceiling = frozenCeiling(key, 'methodLines', previous.lines, allowed);
-      if (entry.lines > ceiling) {
+      if (entry.lines > previous.lines) {
         problems.push(
           `Transición del baseline: ${key} subió líneas de método de ${previous.lines} a ${entry.lines} respecto a la revisión base.`,
         );
