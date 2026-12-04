@@ -72,11 +72,13 @@ interface PrismaMock {
     findFirst: jest.Mock;
     findMany: jest.Mock;
     updateMany: jest.Mock;
+    update: jest.Mock;
     findUniqueOrThrow: jest.Mock;
   };
   scheduleException: { findFirst: jest.Mock };
   dayClose: { findUnique: jest.Mock };
   $transaction: jest.Mock;
+  $queryRaw: jest.Mock;
 }
 
 interface ServiceMocks {
@@ -85,7 +87,12 @@ interface ServiceMocks {
   slots: { generate: jest.Mock };
   permissions: { resolve: jest.Mock };
   authorization: { can: jest.Mock; plan: jest.Mock };
-  notifications: { notifyCreated: jest.Mock; notifyCancelled: jest.Mock };
+  notifications: {
+    notifyCreated: jest.Mock;
+    notifyCancelled: jest.Mock;
+    deliverPaymentLinkEmail: jest.Mock;
+    notifyPaymentReminder: jest.Mock;
+  };
   notices: { createForBooking: jest.Mock };
   logger: { raw: { info: jest.Mock }; error: jest.Mock };
 }
@@ -100,11 +107,13 @@ function buildService(): ServiceMocks {
       findFirst: jest.fn(),
       findMany: jest.fn(),
       updateMany: jest.fn(),
+      update: jest.fn(),
       findUniqueOrThrow: jest.fn(),
     },
     scheduleException: { findFirst: jest.fn() },
     dayClose: { findUnique: jest.fn() },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
   const slots = { generate: jest.fn() };
   const permissions = { resolve: jest.fn() };
@@ -113,6 +122,8 @@ function buildService(): ServiceMocks {
   const notifications = {
     notifyCreated: jest.fn().mockResolvedValue(undefined),
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
+    deliverPaymentLinkEmail: jest.fn().mockResolvedValue(undefined),
+    notifyPaymentReminder: jest.fn().mockResolvedValue(undefined),
   };
   const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
 
@@ -2430,5 +2441,469 @@ describe('BookingsService — listados con filtros', () => {
 
     expect(rows).toEqual([]);
     expect(prisma.booking.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('BookingsService — contacto del jugador (SP)', () => {
+  function allowPlan(authorization: { plan: jest.Mock }): void {
+    authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_ALLOWED });
+  }
+
+  function spBookingContactRow(overrides: Record<string, unknown> = {}) {
+    const base = bookingRow(overrides);
+    return {
+      id: base.id,
+      public_code: base.publicCode,
+      establishment_id: base.establishmentId,
+      space_id: base.spaceId,
+      player_id: base.playerId,
+      created_by_user_id: base.createdByUserId,
+      starts_at: base.startsAt,
+      ends_at: base.endsAt,
+      status: base.status,
+      payment_method: base.paymentMethod,
+      total_minor: base.totalMinor,
+      currency: base.currency,
+      expires_at: base.expiresAt,
+      last_payment_reminder_at: null,
+      last_payment_link_email_at: null,
+      created_at: base.createdAt,
+      updated_at: base.updatedAt,
+      player_email: 'jugador@example.test',
+      player_phone: ' 3001234567 ',
+      ...overrides,
+    };
+  }
+
+  it('getWithPlayerContact mapea la fila del SP con correo y teléfono recortado', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.$queryRaw.mockResolvedValue([spBookingContactRow()]);
+    prisma.booking.findFirst.mockResolvedValue({ id: BOOKING_ID });
+
+    const result = await service.getWithPlayerContact(
+      USER_ID,
+      ESTABLISHMENT_ID,
+      BOOKING_ID,
+    );
+
+    expect(prisma.$queryRaw).toHaveBeenCalled();
+    expect(result.playerEmail).toBe('jugador@example.test');
+    expect(result.playerPhone).toBe('3001234567');
+    expect(result.publicCode).toBe('BK0123456789ABCDEF0123');
+    expect(result.totalMinor).toBe('25000');
+  });
+
+  it('getWithPlayerContact deja playerPhone en null sin celular', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.$queryRaw.mockResolvedValue([
+      spBookingContactRow({ player_phone: null }),
+    ]);
+    prisma.booking.findFirst.mockResolvedValue({ id: BOOKING_ID });
+
+    const result = await service.getWithPlayerContact(
+      USER_ID,
+      ESTABLISHMENT_ID,
+      BOOKING_ID,
+    );
+    expect(result.playerPhone).toBeNull();
+  });
+
+  it('getWithPlayerContact responde 404 si el SP no devuelve filas', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    await expectAppError(
+      service.getWithPlayerContact(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+    expect(prisma.booking.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('getWithPlayerContact responde 404 si Cerbos niega el plan', async () => {
+    const { service, prisma, authorization } = buildService();
+    authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_DENIED });
+
+    await expectAppError(
+      service.getWithPlayerContact(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('getWithPlayerContact responde 404 si Cerbos oculta la reserva tras el SP', async () => {
+    const { service, prisma, permissions, authorization } = buildService();
+    allowPlan(authorization);
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    prisma.$queryRaw.mockResolvedValue([spBookingContactRow()]);
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.getWithPlayerContact(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+});
+
+describe('BookingsService — recordatorio push de cobro', () => {
+  const EST = ESTABLISHMENT_ID;
+
+  it('reclama cooldown solo tras renderizar y revierte si falla el handoff', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const previous = new Date('2026-11-01T12:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: previous,
+      expiresAt: null,
+      startsAt: new Date('2026-12-10T15:00:00.000Z'),
+      totalMinor: 50_000n,
+      currency: 'COP',
+      space: { name: 'Cancha 1' },
+      establishment: {
+        name: 'Sede',
+        timezone: 'America/Bogota',
+        paymentReminderMessageTemplate: null,
+      },
+    });
+    prisma.booking.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
+    notifications.notifyPaymentReminder.mockRejectedValue(
+      new Error('handoff failed'),
+    );
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      503,
+      'PAYMENT_REMINDER_DELIVERY_FAILED',
+    );
+
+    expect(prisma.booking.updateMany).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID, establishmentId: EST, lastPaymentReminderAt: now },
+      data: { lastPaymentReminderAt: previous },
+    });
+    jest.useRealTimers();
+  });
+
+  it('rechaza recordatorio si no encuentra la reserva', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('rechaza recordatorio fuera de estado tarjeta pendiente', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.confirmed,
+      paymentMethod: PaymentMethod.cash,
+      lastPaymentReminderAt: null,
+      expiresAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'INVALID_BOOKING_STATE',
+    );
+  });
+
+  it('rechaza recordatorio concurrente tras perder el claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const last = new Date('2026-12-01T11:30:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: null,
+      expiresAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
+    prisma.booking.findUnique.mockResolvedValue({ lastPaymentReminderAt: last });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'PAYMENT_REMINDER_COOLDOWN',
+    );
+    jest.useRealTimers();
+  });
+
+  it('rechaza mensaje de recordatorio demasiado largo', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: null,
+      expiresAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {
+        message: 'x'.repeat(501),
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rechaza recordatorio en cooldown antes del claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const sentRecently = new Date('2026-12-01T10:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: sentRecently,
+      expiresAt: null,
+      startsAt: new Date(),
+      totalMinor: 1n,
+      currency: 'COP',
+      space: { name: 'A' },
+      establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
+    });
+
+    await expectAppError(
+      service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
+      409,
+      'PAYMENT_REMINDER_COOLDOWN',
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  it('responde sentAt cuando el handoff tiene éxito', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-RM',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentReminderAt: null,
+      expiresAt: null,
+      startsAt: new Date('2026-12-10T15:00:00.000Z'),
+      totalMinor: 50_000n,
+      currency: 'COP',
+      space: { name: 'Cancha 1' },
+      establishment: {
+        name: 'Sede',
+        timezone: 'America/Bogota',
+        paymentReminderMessageTemplate: null,
+      },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {});
+
+    expect(notifications.notifyPaymentReminder).toHaveBeenCalledWith(
+      EST,
+      BOOKING_ID,
+      expect.stringContaining('BK-RM'),
+    );
+    expect(result.sentAt).toBe(now.toISOString());
+    jest.useRealTimers();
+  });
+});
+
+describe('BookingsService — reenvío correo enlace de pago', () => {
+  it('envía el correo y actualiza el cooldown cuando la reserva es tarjeta pendiente', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD-1',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: null,
+      expiresAt: null,
+      player: { email: 'jugador@example.test' },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.sendPaymentLinkEmail(
+      USER_ID,
+      ESTABLISHMENT_ID,
+      BOOKING_ID,
+    );
+
+    expect(notifications.deliverPaymentLinkEmail).toHaveBeenCalledWith(
+      BOOKING_ID,
+    );
+    expect(result.sentToEmail).toBe('jugador@example.test');
+    expect(result.bookingId).toBe(BOOKING_ID);
+    jest.useRealTimers();
+  });
+
+  it('rechaza reenvío en cooldown previo al claim', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const sentRecently = new Date('2026-12-01T10:30:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: sentRecently,
+      expiresAt: null,
+      player: { email: 'a@test.com' },
+    });
+
+    const err = await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      409,
+      'PAYMENT_LINK_EMAIL_COOLDOWN',
+    );
+    expect((err as AppError).details).toEqual(
+      expect.objectContaining({ nextAllowedAt: expect.any(String) }),
+    );
+    expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+    expect(notifications.deliverPaymentLinkEmail).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  it('revierte lastPaymentLinkEmailAt si falla el correo', async () => {
+    const { service, prisma, notifications } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const previous = new Date('2026-11-01T12:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: previous,
+      expiresAt: null,
+      player: { email: 'a@test.com' },
+    });
+    prisma.booking.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
+    notifications.deliverPaymentLinkEmail.mockRejectedValue(new Error('smtp down'));
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      503,
+      'EMAIL_DELIVERY_FAILED',
+    );
+    expect(prisma.booking.updateMany).toHaveBeenLastCalledWith({
+      where: {
+        id: BOOKING_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        lastPaymentLinkEmailAt: now,
+      },
+      data: { lastPaymentLinkEmailAt: previous },
+    });
+    jest.useRealTimers();
+  });
+
+  it('rechaza reenvío si no encuentra la reserva', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      404,
+      'BOOKING_NOT_FOUND',
+    );
+  });
+
+  it('rechaza reenvío concurrente tras perder el claim', async () => {
+    const { service, prisma } = buildService();
+    const now = new Date('2026-12-01T12:00:00.000Z');
+    jest.useFakeTimers().setSystemTime(now);
+    const last = new Date('2026-12-01T11:00:00.000Z');
+
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CARD',
+      status: BookingStatus.pending_payment,
+      paymentMethod: PaymentMethod.card,
+      lastPaymentLinkEmailAt: null,
+      expiresAt: null,
+      player: { email: 'a@test.com' },
+    });
+    prisma.booking.updateMany.mockResolvedValue({ count: 0 });
+    prisma.booking.findUnique.mockResolvedValue({ lastPaymentLinkEmailAt: last });
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      409,
+      'PAYMENT_LINK_EMAIL_COOLDOWN',
+    );
+    jest.useRealTimers();
+  });
+
+  it('rechaza reenvío si la reserva no es tarjeta pendiente', async () => {
+    const { service, prisma, notifications } = buildService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      publicCode: 'BK-CASH',
+      status: BookingStatus.confirmed,
+      paymentMethod: PaymentMethod.cash,
+      lastPaymentLinkEmailAt: null,
+      expiresAt: null,
+      player: { email: 'jugador@example.test' },
+    });
+
+    await expectAppError(
+      service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      409,
+      'INVALID_BOOKING_STATE',
+    );
+    expect(notifications.deliverPaymentLinkEmail).not.toHaveBeenCalled();
   });
 });

@@ -48,9 +48,29 @@ import {
   type BookingAlternative,
   type BookingRange,
 } from './booking-slot';
+import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
 import type { CreateBookingDto } from './dto/create-booking.dto';
 import type { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
 import type { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
+import type { PaymentLinkEmailResponseDto } from './dto/payment-link-email-response.dto';
+import type { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto';
+import type { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
+import {
+  formatBookingAmount,
+  formatBookingDateTime,
+} from './booking-notifications.service';
+import {
+  PAYMENT_REMINDER_MESSAGE_MAX_LEN,
+  renderPaymentReminderMessage,
+} from './payment-reminder-message';
+import {
+  PAYMENT_LINK_EMAIL_COOLDOWN_MS,
+  PAYMENT_REMINDER_COOLDOWN_MS,
+} from './booking.constants';
+import {
+  claimPaymentLinkEmailCooldown,
+  revertBookingTimestampClaim,
+} from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
 
 const bookingSelect = {
@@ -69,6 +89,8 @@ const bookingSelect = {
   idempotencyKey: true,
   requestHash: true,
   expiresAt: true,
+  lastPaymentReminderAt: true,
+  lastPaymentLinkEmailAt: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.BookingSelect;
@@ -146,6 +168,8 @@ export interface BookingResponse {
   totalMinor: string;
   currency: string;
   expiresAt: string | null;
+  lastPaymentReminderAt: string | null;
+  lastPaymentLinkEmailAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -630,6 +654,40 @@ export class BookingsService {
   }
 
   /**
+   * Lee una reserva del tenant con correo y celular del jugador vía
+   * `get_booking_with_player_contact`. El listado de reservas no incluye estos
+   * campos; usa esta lectura cuando el panel necesita contactar al jugador.
+   */
+  async getWithPlayerContact(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+  ): Promise<BookingWithPlayerContactResponseDto> {
+    const planFilter = await this.planFilter(actorId, establishmentId);
+    if (planFilter === null) throw bookingNotFound();
+
+    const rows = await this.prisma.$queryRaw<
+      BookingWithPlayerContactDbRow[]
+    >`
+      SELECT *
+      FROM get_booking_with_player_contact(
+        ${establishmentId}::uuid,
+        ${bookingId}::uuid
+      )
+    `;
+
+    if (rows.length === 0) throw bookingNotFound();
+
+    const visible = await this.prisma.booking.findFirst({
+      where: { AND: [planFilter, { id: bookingId, establishmentId }] },
+      select: { id: true },
+    });
+    if (!visible) throw bookingNotFound();
+
+    return toBookingWithPlayerContact(rows[0]);
+  }
+
+  /**
    * Daily agenda for the operations team.
    *
    * The day is the local calendar date in the establishment timezone: a
@@ -763,6 +821,290 @@ export class BookingsService {
       BookingStatus.cancelled,
       'booking.denied',
     );
+  }
+
+  /**
+   * `POST .../bookings/:bookingId/payment-reminder`.
+   *
+   * No cobra: ubica una reserva `pending_payment` con tarjeta y envía (o encola)
+   * un push al jugador. El tenant solo puede dispararlo una vez cada cuatro horas
+   * por reserva.
+   */
+  async sendPaymentReminder(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+    dto: SendPaymentReminderDto = {},
+  ): Promise<PaymentReminderResponseDto> {
+    void actorId;
+
+    const override = dto.message?.trim();
+    if (override && override.length > PAYMENT_REMINDER_MESSAGE_MAX_LEN) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `El mensaje no puede superar ${PAYMENT_REMINDER_MESSAGE_MAX_LEN} caracteres.`,
+      );
+    }
+
+    const row = await this.prisma.booking.findFirst({
+      where: { id: bookingId, establishmentId },
+      select: {
+        id: true,
+        publicCode: true,
+        status: true,
+        paymentMethod: true,
+        lastPaymentReminderAt: true,
+        expiresAt: true,
+        startsAt: true,
+        totalMinor: true,
+        currency: true,
+        space: { select: { name: true } },
+        establishment: {
+          select: {
+            name: true,
+            timezone: true,
+            paymentReminderMessageTemplate: true,
+          },
+        },
+      },
+    });
+
+    if (!row) throw bookingNotFound();
+
+    if (
+      row.status !== BookingStatus.pending_payment ||
+      row.paymentMethod !== PaymentMethod.card
+    ) {
+      throw new AppError(
+        409,
+        'INVALID_BOOKING_STATE',
+        'Solo puedes recordar el cobro de reservas pendientes de pago con tarjeta.',
+      );
+    }
+
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        409,
+        'BOOKING_EXPIRED',
+        'La reserva expiró y no se puede enviar el recordatorio.',
+      );
+    }
+
+    const now = new Date();
+    const cooldownSince = new Date(now.getTime() - PAYMENT_REMINDER_COOLDOWN_MS);
+
+    if (
+      row.lastPaymentReminderAt &&
+      row.lastPaymentReminderAt.getTime() > cooldownSince.getTime()
+    ) {
+      const nextAllowedAt = new Date(
+        row.lastPaymentReminderAt.getTime() + PAYMENT_REMINDER_COOLDOWN_MS,
+      );
+      throw new AppError(
+        409,
+        'PAYMENT_REMINDER_COOLDOWN',
+        'Ya enviaste un recordatorio hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    const template =
+      override ?? row.establishment.paymentReminderMessageTemplate;
+    const message = renderPaymentReminderMessage(template, {
+      codigo: row.publicCode,
+      cancha: row.space.name,
+      sede: row.establishment.name,
+      fecha: formatBookingDateTime(row.startsAt, row.establishment.timezone),
+      monto: formatBookingAmount(row.totalMinor, row.currency),
+    });
+
+    const previousReminderAt = row.lastPaymentReminderAt;
+
+    const claimed = await this.prisma.booking.updateMany({
+      where: {
+        id: row.id,
+        establishmentId,
+        status: BookingStatus.pending_payment,
+        paymentMethod: PaymentMethod.card,
+        lastPaymentReminderAt: previousReminderAt,
+        OR: [
+          { lastPaymentReminderAt: null },
+          { lastPaymentReminderAt: { lte: cooldownSince } },
+        ],
+      },
+      data: { lastPaymentReminderAt: now },
+    });
+
+    if (claimed.count === 0) {
+      const latest = await this.prisma.booking.findUnique({
+        where: { id: row.id },
+        select: { lastPaymentReminderAt: true },
+      });
+      const last = latest?.lastPaymentReminderAt ?? row.lastPaymentReminderAt;
+      const nextAllowedAt = last
+        ? new Date(last.getTime() + PAYMENT_REMINDER_COOLDOWN_MS)
+        : new Date(now.getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
+      throw new AppError(
+        409,
+        'PAYMENT_REMINDER_COOLDOWN',
+        'Ya enviaste un recordatorio hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    try {
+      await this.notifications.notifyPaymentReminder(
+        establishmentId,
+        row.id,
+        message,
+      );
+    } catch (error) {
+      await revertBookingTimestampClaim(
+        this.prisma,
+        row.id,
+        establishmentId,
+        'lastPaymentReminderAt',
+        now,
+        previousReminderAt,
+      );
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        503,
+        'PAYMENT_REMINDER_DELIVERY_FAILED',
+        'No pudimos entregar el recordatorio. Intenta de nuevo en unos minutos.',
+      );
+    }
+
+    const nextAllowedAt = new Date(now.getTime() + PAYMENT_REMINDER_COOLDOWN_MS);
+    return {
+      bookingId: row.id,
+      publicCode: row.publicCode,
+      sentAt: now.toISOString(),
+      nextAllowedAt: nextAllowedAt.toISOString(),
+    };
+  }
+
+  /**
+   * `POST .../bookings/:bookingId/payment-link-email`.
+   *
+   * Reenvía al jugador el correo con el enlace público de pago. Máximo uno
+   * cada cuatro horas por reserva (independiente del recordatorio push).
+   */
+  async sendPaymentLinkEmail(
+    actorId: string,
+    establishmentId: string,
+    bookingId: string,
+  ): Promise<PaymentLinkEmailResponseDto> {
+    void actorId;
+
+    const row = await this.prisma.booking.findFirst({
+      where: { id: bookingId, establishmentId },
+      select: {
+        id: true,
+        publicCode: true,
+        status: true,
+        paymentMethod: true,
+        lastPaymentLinkEmailAt: true,
+        expiresAt: true,
+        player: { select: { email: true } },
+      },
+    });
+
+    if (!row) throw bookingNotFound();
+
+    if (
+      row.status !== BookingStatus.pending_payment ||
+      row.paymentMethod !== PaymentMethod.card
+    ) {
+      throw new AppError(
+        409,
+        'INVALID_BOOKING_STATE',
+        'Solo puedes enviar el enlace por correo en reservas pendientes de pago con tarjeta.',
+      );
+    }
+
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        409,
+        'BOOKING_EXPIRED',
+        'La reserva expiró y no se puede enviar el enlace de pago.',
+      );
+    }
+
+    const now = new Date();
+    const cooldownSince = new Date(
+      now.getTime() - PAYMENT_LINK_EMAIL_COOLDOWN_MS,
+    );
+
+    if (
+      row.lastPaymentLinkEmailAt &&
+      row.lastPaymentLinkEmailAt.getTime() > cooldownSince.getTime()
+    ) {
+      const nextAllowedAt = new Date(
+        row.lastPaymentLinkEmailAt.getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS,
+      );
+      throw new AppError(
+        409,
+        'PAYMENT_LINK_EMAIL_COOLDOWN',
+        'Ya enviaste el enlace por correo hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    const claim = await claimPaymentLinkEmailCooldown(
+      this.prisma,
+      row.id,
+      establishmentId,
+      now,
+    );
+
+    if (!claim.claimed) {
+      const latest = await this.prisma.booking.findUnique({
+        where: { id: row.id },
+        select: { lastPaymentLinkEmailAt: true },
+      });
+      const last = latest?.lastPaymentLinkEmailAt ?? row.lastPaymentLinkEmailAt;
+      const nextAllowedAt = last
+        ? new Date(last.getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS)
+        : new Date(now.getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS);
+      throw new AppError(
+        409,
+        'PAYMENT_LINK_EMAIL_COOLDOWN',
+        'Ya enviaste el enlace por correo hace poco. Espera antes de reenviar.',
+        { nextAllowedAt: nextAllowedAt.toISOString() },
+      );
+    }
+
+    try {
+      await this.notifications.deliverPaymentLinkEmail(row.id);
+    } catch (error) {
+      await revertBookingTimestampClaim(
+        this.prisma,
+        row.id,
+        establishmentId,
+        'lastPaymentLinkEmailAt',
+        claim.claimedAt,
+        claim.previousAt,
+      );
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        503,
+        'EMAIL_DELIVERY_FAILED',
+        'No pudimos enviar el correo. Intenta de nuevo en unos minutos.',
+      );
+    }
+
+    const nextAllowedAt = new Date(
+      now.getTime() + PAYMENT_LINK_EMAIL_COOLDOWN_MS,
+    );
+    return {
+      bookingId: row.id,
+      publicCode: row.publicCode,
+      sentAt: now.toISOString(),
+      nextAllowedAt: nextAllowedAt.toISOString(),
+      sentToEmail: row.player.email,
+    };
   }
 
   private async transitionStatus(
@@ -1465,6 +1807,58 @@ function assertCancellableByPlayer(row: BookingRow): void {
   }
 }
 
+type BookingWithPlayerContactDbRow = {
+  id: string;
+  public_code: string;
+  establishment_id: string;
+  space_id: string;
+  player_id: string;
+  created_by_user_id: string;
+  starts_at: Date;
+  ends_at: Date;
+  status: BookingStatus;
+  payment_method: PaymentMethod;
+  total_minor: bigint;
+  currency: string;
+  expires_at: Date | null;
+  last_payment_reminder_at: Date | null;
+  last_payment_link_email_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+  player_email: string;
+  player_phone: string | null;
+};
+
+function toBookingWithPlayerContact(
+  row: BookingWithPlayerContactDbRow,
+): BookingWithPlayerContactResponseDto {
+  return {
+    id: row.id,
+    publicCode: row.public_code,
+    establishmentId: row.establishment_id,
+    spaceId: row.space_id,
+    playerId: row.player_id,
+    createdByUserId: row.created_by_user_id,
+    startsAt: row.starts_at.toISOString(),
+    endsAt: row.ends_at.toISOString(),
+    status: row.status,
+    paymentMethod: row.payment_method,
+    totalMinor: row.total_minor.toString(),
+    currency: row.currency,
+    expiresAt: row.expires_at ? row.expires_at.toISOString() : null,
+    lastPaymentReminderAt: row.last_payment_reminder_at
+      ? row.last_payment_reminder_at.toISOString()
+      : null,
+    lastPaymentLinkEmailAt: row.last_payment_link_email_at
+      ? row.last_payment_link_email_at.toISOString()
+      : null,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    playerEmail: row.player_email,
+    playerPhone: row.player_phone?.trim() || null,
+  };
+}
+
 function toBookingResponse(row: BookingRow): BookingResponse {
   return {
     id: row.id,
@@ -1480,6 +1874,12 @@ function toBookingResponse(row: BookingRow): BookingResponse {
     totalMinor: row.totalMinor.toString(),
     currency: row.currency,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
+    lastPaymentReminderAt: row.lastPaymentReminderAt
+      ? row.lastPaymentReminderAt.toISOString()
+      : null,
+    lastPaymentLinkEmailAt: row.lastPaymentLinkEmailAt
+      ? row.lastPaymentLinkEmailAt.toISOString()
+      : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

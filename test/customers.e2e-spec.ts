@@ -70,6 +70,7 @@ interface CustomerBody {
   id: string;
   displayName: string | null;
   email: string;
+  phone: string | null;
   bookingsCount: number;
   lastBookingAt: string;
 }
@@ -133,14 +134,21 @@ function at(date: string, hour: number, minute = 0): Date {
 async function createUser(
   label: string,
   playerGroupId: string,
-  options: { displayName?: string } = {},
+  options: { displayName?: string; phone?: string } = {},
 ): Promise<FixtureUser> {
+  const profile =
+    options.displayName || options.phone
+      ? {
+          create: {
+            ...(options.displayName ? { displayName: options.displayName } : {}),
+            ...(options.phone ? { phone: options.phone } : {}),
+          },
+        }
+      : undefined;
   const user = await prisma.user.create({
     data: {
       email: `customers-${label}-${Date.now()}-${Math.floor(Math.random() * 10000)}@example.test`,
-      ...(options.displayName
-        ? { profile: { create: { displayName: options.displayName } } }
-        : {}),
+      ...(profile ? { profile } : {}),
     },
     select: { id: true, email: true },
   });
@@ -277,6 +285,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     users.ownerE2 = await createUser('owner2', playerGroup.id);
     users.player = await createUser('player', playerGroup.id, {
       displayName: 'Jugador Fiel',
+      phone: '+57 300 123 4567',
     });
 
     await addMembership(users.ownerE1.id, e1, 'owner');
@@ -423,6 +432,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           id: playerIds.a,
           displayName: 'Jugador Fiel',
           email: users.player!.email,
+          phone: '****4567',
           bookingsCount: 3,
           lastBookingAt: at('2026-10-12', 9).toISOString(),
         },
@@ -430,6 +440,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           id: playerIds.b,
           displayName: 'Cliente Dos',
           email: expect.any(String),
+          phone: null,
           bookingsCount: 1,
           lastBookingAt: at('2026-09-15', 18).toISOString(),
         },

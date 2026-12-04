@@ -43,6 +43,7 @@ const establishmentSelect = {
   usagePolicy: true,
   rules: true,
   transferKey: true,
+  paymentReminderMessageTemplate: true,
   status: true,
   notifyOwnerOnBooking: true,
   createdAt: true,
@@ -75,6 +76,7 @@ const PROFILE_TEXT_LIMITS = {
   cancellationPolicy: 4000,
   usagePolicy: 4000,
   rules: 4000,
+  paymentReminderMessageTemplate: 500,
 } as const;
 
 const membershipSelect = {
@@ -456,6 +458,15 @@ export class EstablishmentsService {
       }
       data.notifyOwnerOnBooking = dto.notifyOwnerOnBooking;
       changedFields.push('notifyOwnerOnBooking');
+    }
+
+    if (dto.paymentReminderMessageTemplate !== undefined) {
+      data.paymentReminderMessageTemplate = normalizeProfileText(
+        dto.paymentReminderMessageTemplate,
+        'paymentReminderMessageTemplate',
+        PROFILE_TEXT_LIMITS.paymentReminderMessageTemplate,
+      );
+      changedFields.push('paymentReminderMessageTemplate');
     }
 
     if (changedFields.length === 0) {

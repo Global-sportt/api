@@ -78,6 +78,39 @@ export class MailerService {
     });
   }
 
+  async sendBookingPaymentLinkEmail(
+    to: string,
+    bookingId: string,
+    details: BookingEmailDetails,
+  ): Promise<void> {
+    const paymentUrl = this.bookingPaymentUrl(bookingId);
+    const rows = this.bookingRows(details);
+    await this.send(
+      {
+        to,
+        subject: `Completa el pago de tu reserva · ${details.publicCode}`,
+        text: [
+        'Tu reserva está pendiente de pago con tarjeta.',
+        '',
+        ...rows.map(([label, value]) => `${label}: ${value}`),
+        '',
+        `Paga en línea: ${paymentUrl}`,
+        '',
+        'Comparte este enlace solo contigo; desde ahí completarás el pago seguro.',
+      ].join('\n'),
+      html: this.bookingLayout(
+        'Pago pendiente',
+        'Tu reserva quedó registrada. Completa el pago con tarjeta en el enlace siguiente.',
+        rows,
+        'Si ya pagaste, ignora este mensaje.',
+        paymentUrl,
+        'Pagar reserva',
+      ),
+    },
+    { requireTransporter: true },
+    );
+  }
+
   async sendBookingCreatedEmail(
     to: string,
     details: BookingEmailDetails,
@@ -146,9 +179,12 @@ export class MailerService {
     return rows;
   }
 
-  private async send(input: MailInput): Promise<void> {
+  private async send(
+    input: MailInput,
+    options?: { requireTransporter?: boolean },
+  ): Promise<void> {
     if (!this.transporter) {
-      if (this.config.isProduction) {
+      if (this.config.isProduction || options?.requireTransporter) {
         throw new AppError(
           503,
           'EMAIL_NOT_CONFIGURED',
@@ -200,6 +236,13 @@ export class MailerService {
     return url.toString();
   }
 
+  private bookingPaymentUrl(bookingId: string): string {
+    return new URL(
+      `/pagar/reserva/${encodeURIComponent(bookingId)}`,
+      this.config.env.WEB_APP_URL,
+    ).toString();
+  }
+
   private maskEmail(email: string): string {
     const [local, domain] = email.split('@');
     if (!domain) return '***';
@@ -229,6 +272,8 @@ export class MailerService {
     intro: string,
     rows: Array<[string, string]>,
     footer: string,
+    actionUrl?: string,
+    actionLabel?: string,
   ): string {
     const body = rows
       .map(
@@ -237,14 +282,26 @@ export class MailerService {
       )
       .join('\n');
 
+    const action =
+      actionUrl && actionLabel
+        ? this.actionButton(actionUrl, actionLabel)
+        : '';
+
     return this.shell(
       title,
       intro,
       `            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:0 0 8px">
 ${body}
-            </table>`,
+            </table>
+${action}`,
       footer,
     );
+  }
+
+  private actionButton(url: string, label: string): string {
+    const safeUrl = this.escapeHtml(url);
+    return `            <a href="${safeUrl}" style="display:inline-block;background:#14532d;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold;margin:8px 0 0">${this.escapeHtml(label)}</a>
+            <p style="font-size:11px;line-height:1.6;color:#7b8a80;margin:16px 0 0;word-break:break-all">${safeUrl}</p>`;
   }
 
   private shell(

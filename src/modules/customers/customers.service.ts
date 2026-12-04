@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { maskPhoneForReport } from '@/common/privacy/mask-phone';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   CUSTOMERS_DEFAULT_LIMIT,
@@ -53,7 +54,7 @@ export class CustomersService {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true } },
+        profile: { select: { displayName: true, phone: true } },
       },
     });
     const userById = new Map(users.map((user) => [user.id, user]));
@@ -70,6 +71,7 @@ export class CustomersService {
           id: user.id,
           displayName: user.profile?.displayName ?? null,
           email: user.email,
+          phone: maskPhoneForReport(user.profile?.phone),
           bookingsCount: group._count._all,
           lastBookingAt: lastBookingAt.toISOString(),
         },

@@ -47,6 +47,14 @@ export class EstablishmentResponseDto {
   })
   transferKey!: string | null;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Plantilla del recordatorio push de cobro. Variables: {{codigo}}, {{cancha}}, {{sede}}, {{fecha}}, {{monto}}.',
+  })
+  paymentReminderMessageTemplate!: string | null;
+
   @ApiProperty({
     example: false,
     description:

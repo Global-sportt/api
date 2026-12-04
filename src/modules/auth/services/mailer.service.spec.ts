@@ -66,6 +66,23 @@ describe('MailerService booking emails', () => {
     createTransport.mockReset();
   });
 
+  it('incluye el enlace de pago público en reservas con tarjeta', async () => {
+    const { service, sendMail } = buildMailer();
+    const bookingId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+    await service.sendBookingPaymentLinkEmail('jugador@example.com', bookingId, details);
+
+    const message = sentMessage(sendMail);
+    expect(message.subject).toBe(
+      'Completa el pago de tu reserva · BK0123456789ABCDEF0123',
+    );
+    expect(message.text).toContain(
+      `http://localhost:5173/pagar/reserva/${encodeURIComponent(bookingId)}`,
+    );
+    expect(message.html).toContain('Pagar reserva');
+    expect(message.html).toContain(encodeURIComponent(bookingId));
+  });
+
   it('includes the address and cancellation policy rows when present', async () => {
     const { service, sendMail } = buildMailer();
 

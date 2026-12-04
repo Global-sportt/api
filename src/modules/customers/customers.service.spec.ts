@@ -43,8 +43,9 @@ function user(
   id: string,
   email: string,
   displayName: string | null,
+  phone: string | null = null,
 ) {
-  return { id, email, profile: { displayName } };
+  return { id, email, profile: { displayName, phone } };
 }
 
 describe('CustomersService — clientes fieles por establecimiento', () => {
@@ -74,6 +75,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         id: USER_A,
         displayName: 'Ana Cliente',
         email: 'ana@example.test',
+        phone: null,
         bookingsCount: 3,
         lastBookingAt: lastA.toISOString(),
       },
@@ -81,6 +83,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         id: USER_B,
         displayName: null,
         email: 'bruno@example.test',
+        phone: null,
         bookingsCount: 1,
         lastBookingAt: lastB.toISOString(),
       },
@@ -115,7 +118,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true } },
+        profile: { select: { displayName: true, phone: true } },
       },
     });
   });
@@ -168,8 +171,31 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         id: USER_C,
         displayName: 'Carla Cliente',
         email: 'carla@example.test',
+        phone: null,
         bookingsCount: 1,
         lastBookingAt: new Date('2026-11-01T15:00:00.000Z').toISOString(),
+      },
+    ]);
+  });
+
+  it('expone el teléfono del perfil cuando está definido', async () => {
+    const { service, prisma } = buildService();
+    const lastAt = new Date('2026-11-20T15:00:00.000Z');
+    prisma.booking.groupBy.mockResolvedValue([group(USER_A, 1, lastAt)]);
+    prisma.user.findMany.mockResolvedValue([
+      user(USER_A, 'ana@example.test', 'Ana', '3007654321'),
+    ]);
+
+    const customers = await service.listForEstablishment(ESTABLISHMENT_ID, {});
+
+    expect(customers).toEqual([
+      {
+        id: USER_A,
+        displayName: 'Ana',
+        email: 'ana@example.test',
+        phone: '****4321',
+        bookingsCount: 1,
+        lastBookingAt: lastAt.toISOString(),
       },
     ]);
   });
