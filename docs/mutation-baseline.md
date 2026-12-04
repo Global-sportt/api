@@ -32,14 +32,19 @@ Definiciones usadas en las tablas:
 - **Timeout/errores** = `timeout + runtimeError + compileError`. Un timeout
   cuenta como detectado en el score, pero se muestra aparte porque suele ser un
   test que cuelga, no una aserción.
-- **min/mutante** = `durationSeconds / 60 / mutants`; mide el coste real de cada
-  mutante en ese archivo.
+- **min/mutante (promedio)** = `durationSeconds / 60 / mutants`. Es el promedio
+  de la corrida completa, no el coste de ejecutar cada mutante: el workflow
+  restaura `nightly.incremental.json` y Stryker puede reutilizar veredictos ya
+  medidos. Para comparar costes de ejecución hay que medir sin caché
+  (`fresh=true` en el workflow o `--no-incremental` en el script).
 - **Tiempo** es el del job de Stryker (medición + arranque de Jest), no el reloj
   de pared de la corrida: con `max-parallel: 4`, la suma de la columna no es la
   duración del workflow.
-- **Spec más lento** = spec que se lleva más segundos de mutante del job. Se
-  atribuye cada mutante matado a los tests de `killedBy`, así que es una medida
-  del coste del spec dentro de la corrida, no del `jest` aislado.
+- **Spec atribuido (aprox.)** = spec que acumula más segundos de mutante según
+  `killedBy`. No es necesariamente el spec más lento: `duration` mide la
+  ejecución del mutante, no el test que lo mata; si un spec lento corre antes y
+  otro rápido mata el mutante, el tiempo se atribuye al segundo. Es una
+  aproximación de coste dentro del job, no una medición aislada del spec.
 
 ## Medición 1 — `8b60387` (CI de #64)
 
@@ -47,7 +52,7 @@ Definiciones usadas en las tablas:
 evento `pull_request` (label `mutation-nightly`), creado el 2026-12-03 a las 23:42 UTC, head `8b603879fdace582dfcac1ecefeefa5a0347e687`, base `4120217`.
 18/18 artefactos con `status: ok`; suma de tiempos 46m39s.
 
-| Archivo | Tiempo | Mutantes | Matados | Superviv. | Sin cob. | Timeout/err. | Score total | Score cubierto | min/mutante | Spec propio (líneas) | Spec más lento (relacionado) |
+| Archivo | Tiempo | Mutantes | Matados | Superviv. | Sin cob. | Timeout/err. | Score total | Score cubierto | min/mutante | Spec propio (líneas) | Spec atribuido (aprox.) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | `src/common/authz/authorization.guard.ts` | 4m39s | 183 | 175 | 8 | 0 | 0 | 95,6 % | 95,6 % | 0,025 | `authorization.guard.spec.ts` (1109 L) | `authorization.guard.spec.ts` (100 % del tiempo) |
 | `src/modules/bookings/bookings.service.ts` | 17m50s | 675 | 528 | 122 | 24 | 1 | 78,4 % | 81,3 % | 0,026 | `bookings.service.spec.ts` (2434 L) | `bookings.service.spec.ts` (89 % del tiempo) |
@@ -75,7 +80,7 @@ Run [47257270897](https://github.com/Global-sportt/api/actions/runs/47257270897)
 `workflow_dispatch` sobre `develop`, creado el 2026-12-04 a las 03:11 UTC, head `a7c9fc9750ff85d8368d24de4cb3c4470e268587` (merge de #63, con #62 y #64
 dentro). 18/18 artefactos con `status: ok`; suma de tiempos 50m34s.
 
-| Archivo | Tiempo | Mutantes | Matados | Superviv. | Sin cob. | Timeout/err. | Score total | Score cubierto | min/mutante | Spec propio (líneas) | Spec más lento (relacionado) |
+| Archivo | Tiempo | Mutantes | Matados | Superviv. | Sin cob. | Timeout/err. | Score total | Score cubierto | min/mutante | Spec propio (líneas) | Spec atribuido (aprox.) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
 | `src/common/authz/authorization.guard.ts` | 4m02s | 183 | 175 | 8 | 0 | 0 | 95,6 % | 95,6 % | 0,022 | `authorization.guard.spec.ts` (1109 L) | `authorization.guard.spec.ts` (100 % del tiempo) |
 | `src/modules/bookings/bookings.service.ts` | 23m33s | 875 | 620 | 216 | 38 | 1 | 71,0 % | 74,2 % | 0,027 | `bookings.service.spec.ts` (2909 L) | `bookings.service.spec.ts` (91 % del tiempo) |
@@ -169,7 +174,7 @@ tablas porque no hay job que los reproduzca.
   diario y la reapertura.
 - El único error de las dos corridas es un timeout en `bookings.service.ts`
   (uno en cada medición); cuenta como detectado en el score.
-- En archivos pequeños el «spec más lento» puede ser `bookings.service.spec.ts`:
+- En archivos pequeños el spec atribuido puede ser `bookings.service.spec.ts`:
   su suite mata unos pocos mutantes de ese archivo y arrastra el tiempo del job.
   Es una medida de coste del job, no del spec aislado.
 
@@ -181,6 +186,25 @@ Medir un archivo suelto (mismo comando que ejecuta el workflow en cada job):
 npx ts-node scripts/mutation-nightly.ts --file src/modules/bookings/booking-slot.ts
 ```
 
+Para una medición sin caché, añade `--no-incremental`. El script omite
+`incrementalFile` y no pasa `--incremental` a Stryker:
+
+```bash
+npx ts-node scripts/mutation-nightly.ts \
+  --file src/modules/bookings/booking-slot.ts --no-incremental
+```
+
+El workflow restaura `reports/mutation/nightly.incremental.json` con una clave
+que combina el hash del archivo mutado, `stryker.nightly.conf.json` y
+`package-lock.json`. Un cambio en un helper o en un test no invalida esa clave,
+así que una corrida normal puede reutilizar veredictos medidos antes del cambio
+y alterar el score. **Un comparativo solo es válido si la corrida se hizo sin
+caché.** Para eso el `workflow_dispatch` tiene la entrada `fresh`:
+
+```bash
+gh workflow run mutation-nightly.yml --ref develop -f fresh=true
+```
+
 Lanzar la matriz completa sobre una rama y bajar los artefactos:
 
 ```bash
@@ -190,11 +214,38 @@ gh run view <run-id> --json headSha,status,conclusion,jobs
 gh run download <run-id> -D /tmp/mutation-run
 ```
 
-Agregar la tabla (los 18 `nightly-summary.json`, uno por job):
+Agregar la tabla (los 18 `nightly-summary.json`, uno por job). La última fila
+suma los contadores y calcula los scores globales a partir de esas sumas; no
+promedia los scores por archivo:
 
 ```bash
-jq -s 'map({file, status, durationSeconds, minutesPerMutant, totals, totalScore,
-  coveredScore}) | sort_by(.file)' /tmp/mutation-run/mutation-*/nightly-summary.json
+jq -s '
+  def pct($n; $d): if $d == 0 then null else (($n * 1000 / $d | round) / 10) end;
+  map({file, status, durationSeconds, minutesPerMutant, totals, totalScore, coveredScore})
+  | sort_by(.file) as $rows
+  | ($rows | reduce .[] as $r (
+      {mutants:0,killed:0,survived:0,noCoverage:0,timeout:0,runtimeError:0,compileError:0};
+      .mutants += $r.totals.mutants
+      | .killed += $r.totals.killed
+      | .survived += $r.totals.survived
+      | .noCoverage += $r.totals.noCoverage
+      | .timeout += $r.totals.timeout
+      | .runtimeError += $r.totals.runtimeError
+      | .compileError += $r.totals.compileError
+    )) as $t
+  | $rows + [{
+      file: "TOTAL",
+      status: "ok",
+      durationSeconds: ($rows | map(.durationSeconds) | add),
+      totals: $t,
+      totalScore: pct($t.killed + $t.timeout;
+        $t.killed + $t.survived + $t.timeout + $t.noCoverage),
+      coveredScore: pct($t.killed + $t.timeout;
+        $t.killed + $t.survived + $t.timeout),
+      minutesPerMutant: (if $t.mutants == 0 then null
+        else (($rows | map(.durationSeconds) | add) / 60 / $t.mutants) end)
+    }]
+' /tmp/mutation-run/mutation-*/nightly-summary.json
 ```
 
 El `headSha` de la corrida es el SHA que hay que anotar en la tabla: si `develop`

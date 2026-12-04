@@ -62,6 +62,7 @@ interface Summary {
   file: string;
   ranAt: string;
   status: 'ok' | 'failed' | 'no-report' | 'no-target';
+  incremental: boolean;
   durationSeconds: number;
   minutesPerMutant: number | null;
   totals: Totals;
@@ -70,8 +71,9 @@ interface Summary {
   strykerExitCode: number | null;
 }
 
-function parseArgs(argv: string[]): { file: string } {
+function parseArgs(argv: string[]): { file: string; incremental: boolean } {
   let file = '';
+  let incremental = true;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -82,13 +84,17 @@ function parseArgs(argv: string[]): { file: string } {
       index += 1;
       continue;
     }
+    if (arg === '--no-incremental') {
+      incremental = false;
+      continue;
+    }
     throw new Error(`Argumento desconocido: ${arg}`);
   }
 
   if (!file) {
     throw new Error('Falta --file <ruta al archivo a mutar>');
   }
-  return { file };
+  return { file, incremental };
 }
 
 /**
@@ -178,18 +184,22 @@ function formatDuration(seconds: number): string {
   return minutes > 0 ? `${minutes} min ${rest} s` : `${rest} s`;
 }
 
-function writeGeneratedConfig(file: string): void {
+function writeGeneratedConfig(file: string, incremental: boolean): void {
   const base = JSON.parse(readFileSync(BASE_CONFIG, 'utf8')) as Record<
     string,
     unknown
   >;
 
-  const config = {
+  const config: Record<string, unknown> = {
     ...base,
     mutate: [file],
     jsonReporter: { fileName: RAW_REPORT },
-    incrementalFile: join(REPORT_DIR, 'nightly.incremental.json'),
   };
+  if (incremental) {
+    config.incrementalFile = join(REPORT_DIR, 'nightly.incremental.json');
+  } else {
+    delete config.incrementalFile;
+  }
 
   writeFileSync(GENERATED_CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 }
@@ -214,6 +224,10 @@ function findMutants(
 function renderSummary(summary: Summary): string {
   const lines: string[] = [];
   lines.push(`## Mutación nightly — \`${summary.file}\``);
+  lines.push('');
+  lines.push(
+    `> Modo: ${summary.incremental ? 'caché incremental' : 'sin caché (`--no-incremental`)'}.`,
+  );
   lines.push('');
 
   if (summary.status === 'no-report') {
@@ -264,7 +278,7 @@ function renderSummary(summary: Summary): string {
 }
 
 function main(): void {
-  const { file } = parseArgs(process.argv.slice(2));
+  const { file, incremental } = parseArgs(process.argv.slice(2));
   const target = normalizeTarget(file);
   if (!existsSync(target)) {
     throw new Error(`No existe el archivo: ${target}`);
@@ -272,12 +286,17 @@ function main(): void {
 
   mkdirSync(REPORT_DIR, { recursive: true });
   rmSync(RAW_REPORT, { force: true });
-  writeGeneratedConfig(target);
+  writeGeneratedConfig(target, incremental);
 
   const startedAt = Date.now();
   const stryker = spawnSync(
     'npx',
-    ['stryker', 'run', GENERATED_CONFIG, '--incremental'],
+    [
+      'stryker',
+      'run',
+      GENERATED_CONFIG,
+      ...(incremental ? ['--incremental'] : []),
+    ],
     { stdio: 'inherit' },
   );
   const durationSeconds = Math.max(
@@ -293,6 +312,7 @@ function main(): void {
       file: target,
       ranAt,
       status: 'no-report',
+      incremental,
       durationSeconds,
       minutesPerMutant: null,
       totals,
@@ -312,6 +332,7 @@ function main(): void {
       file: target,
       ranAt,
       status: 'no-target',
+      incremental,
       durationSeconds,
       minutesPerMutant: null,
       totals,
@@ -332,6 +353,7 @@ function main(): void {
     file: target,
     ranAt,
     status: failed ? 'failed' : 'ok',
+    incremental,
     durationSeconds,
     minutesPerMutant:
       totals.mutants > 0 ? durationSeconds / 60 / totals.mutants : null,
