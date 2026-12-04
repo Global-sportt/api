@@ -1,0 +1,9 @@
+# Propietarios de las zonas con presupuesto de arquitectura y de los umbrales
+# de mutación. El owner real del repositorio es @Global-sportt; no se inventan
+# equipos que no existan en la organización.
+
+/src/modules/bookings/        @Global-sportt
+/src/modules/establishments/  @Global-sportt
+/src/modules/card-payments/   @Global-sportt
+/architecture-baseline.json   @Global-sportt
+/stryker*.json                @Global-sportt

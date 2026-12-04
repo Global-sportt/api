@@ -103,6 +103,11 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # El baseline congela las clases y métodos que hoy superan el límite.
+      # Una clave nueva debe nacer por debajo y ninguna existente puede subir.
+      - name: Presupuesto de arquitectura
+        run: npx ts-node scripts/ci/check-architecture.ts --check
+
       - name: Pruebas unitarias
         run: npm test -- --runInBand
 

@@ -23,6 +23,7 @@
 |---|---|
 | `npm run typecheck` | |
 | `npm run lint` | |
+| `npx ts-node scripts/ci/check-architecture.ts --check` | |
 | `npm test -- --runInBand` | |
 | `E2E_REAL_CERBOS=1 npm run test:e2e` | |
 | `cerbos compile cerbos --tests` | |
@@ -41,6 +42,10 @@
 
 - [ ] Rama propia y commits atómicos con Conventional Commits
 - [ ] Sin secretos, sin servicios externos ni credenciales versionadas
+- [ ] Ningún PR sube el presupuesto de arquitectura: `architecture-baseline.json`
+      solo baja con `--update` o se traslada con `--move` en una extracción
+- [ ] Si es una feature nueva, añade un colaborador; no suma líneas al servicio
+      existente
 - [ ] Migraciones revisadas; deriva de esquema verificada
 - [ ] Typecheck, lint, unitarios, e2e con Cerbos real y build ejecutados
 - [ ] PR apunta a `develop` y está vinculado a la tarea de ClickUp
