@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "generatedBy": "npx ts-node scripts/ci/check-architecture.ts --init",
+  "limits": {
+    "classLines": 400,
+    "methodLines": 80,
+    "branches": 40,
+    "methods": 15
+  },
+  "classes": {
+    "src/config/app-config.service.ts#AppConfigService": {
+      "lines": 162,
+      "branches": 12,
+      "methods": 18
+    },
+    "src/modules/auth/auth.controller.ts#AuthController": {
+      "lines": 348,
+      "branches": 16,
+      "methods": 16
+    },
+    "src/modules/auth/services/auth.service.ts#AuthService": {
+      "lines": 444,
+      "branches": 36,
+      "methods": 14
+    },
+    "src/modules/auth/services/mailer.service.ts#MailerService": {
+      "lines": 316,
+      "branches": 11,
+      "methods": 16
+    },
+    "src/modules/auth/services/oauth.service.ts#OAuthService": {
+      "lines": 543,
+      "branches": 68,
+      "methods": 20
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService": {
+      "lines": 1448,
+      "branches": 101,
+      "methods": 30
+    },
+    "src/modules/card-payments/card-payments.service.ts#CardPaymentsService": {
+      "lines": 681,
+      "branches": 48,
+      "methods": 16
+    },
+    "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
+      "lines": 800,
+      "branches": 71,
+      "methods": 14
+    }
+  },
+  "methods": {
+    "src/common/authz/authorization.guard.ts#AuthorizationGuard.canActivate": {
+      "lines": 86
+    },
+    "src/common/authz/permission-resolver.service.ts#PermissionResolver.load": {
+      "lines": 81
+    },
+    "src/common/authz/route-policy.registry.ts#RoutePolicyRegistry.scan": {
+      "lines": 116
+    },
+    "src/common/guards/tenant.guard.ts#TenantGuard.canActivate": {
+      "lines": 86
+    },
+    "src/modules/auth/services/auth.service.ts#AuthService.login": {
+      "lines": 92
+    },
+    "src/modules/auth/services/session.service.ts#SessionService.refresh": {
+      "lines": 138
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.insertBooking": {
+      "lines": 144
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.resolveBookableSlot": {
+      "lines": 133
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.sendPaymentLinkEmail": {
+      "lines": 115
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.sendPaymentReminder": {
+      "lines": 154
+    },
+    "src/modules/bookings/day-close.service.ts#DayCloseService.closeDay": {
+      "lines": 124
+    },
+    "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.createSettlement": {
+      "lines": 82
+    },
+    "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.handleConfirmation": {
+      "lines": 138
+    },
+    "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.markSettlementPaid": {
+      "lines": 83
+    },
+    "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.start": {
+      "lines": 109
+    },
+    "src/modules/dashboard/dashboard.service.ts#DashboardService.getPlatformDashboard": {
+      "lines": 100
+    },
+    "src/modules/establishments/establishments.service.ts#EstablishmentsService.addMembership": {
+      "lines": 114
+    },
+    "src/modules/establishments/establishments.service.ts#EstablishmentsService.create": {
+      "lines": 103
+    },
+    "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
+      "lines": 151
+    },
+    "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
+      "lines": 114
+    },
+    "src/modules/spaces/spaces.service.ts#SpacesService.getPublicAvailability": {
+      "lines": 115
+    },
+    "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
+      "lines": 114
+    }
+  },
+  "exceptions": []
+}
