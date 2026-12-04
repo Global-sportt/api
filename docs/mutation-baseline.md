@@ -1,13 +1,18 @@
-# Línea base de mutación por archivo
+# Observación histórica de mutación por archivo
 
 Medición real, no estimada, del score de mutación de los archivos de
 `stryker.nightly.conf.json`. El workflow `Mutación (nightly)` lanza un job por
 archivo con `scripts/mutation-nightly.ts --file <ruta>`; cada job publica
 `nightly.json` (Stryker completo) y `nightly-summary.json` (resumen con tiempo,
-totales y score). Este documento fija dos mediciones —la de `8b60387`, tomada
-durante el CI de #64, y la de `develop` actual (`a7c9fc9`)— y las deja
-comparables: es la referencia para decidir umbrales y para medir si un PR mejora
-o empeora.
+totales y score). Este documento reúne dos mediciones históricas —la de
+`8b60387`, tomada durante el CI de #64, y la de `develop` (`a7c9fc9`)— para
+dimensionar el universo y ver la evolución observada.
+
+> **No son una línea base limpia ni una referencia para fijar umbrales.** Ambos
+> runs usaron `--incremental` y no registraron cuántos mutantes se reutilizaron
+> del informe anterior. Los scores y tiempos de las tablas son observaciones
+> históricas; para una referencia limpia hay que repetir la matriz con
+> `fresh=true` y anotar ese run.
 
 ## Metadatos
 
@@ -46,7 +51,7 @@ Definiciones usadas en las tablas:
   otro rápido mata el mutante, el tiempo se atribuye al segundo. Es una
   aproximación de coste dentro del job, no una medición aislada del spec.
 
-## Medición 1 — `8b60387` (CI de #64)
+## Medición 1 — `8b60387` (CI de #64, con caché incremental)
 
 `develop` + cambios CI de #64. Run [47229819368](https://github.com/Global-sportt/api/actions/runs/47229819368),
 evento `pull_request` (label `mutation-nightly`), creado el 2026-12-03 a las 23:42 UTC, head `8b603879fdace582dfcac1ecefeefa5a0347e687`, base `4120217`.
@@ -74,7 +79,7 @@ evento `pull_request` (label `mutation-nightly`), creado el 2026-12-03 a las 23:
 | `src/modules/auth/services/oauth.service.ts` | 0m15s | 367 | 20 | 23 | 324 | 0 | 5,4 % | 46,5 % | 0,001 | `oauth.service.spec.ts` (88 L) | `oauth.service.spec.ts` (100 % del tiempo) |
 | **18 archivos** | **46m39s** | **3094** | **1939** | **726** | **428** | **1** | **62,7 %** | **72,8 %** | **0,015** | — | — |
 
-## Medición 2 — `develop` actual (`a7c9fc9`)
+## Medición 2 — `develop` (`a7c9fc9`, con caché incremental)
 
 Run [47257270897](https://github.com/Global-sportt/api/actions/runs/47257270897),
 `workflow_dispatch` sobre `develop`, creado el 2026-12-04 a las 03:11 UTC, head `a7c9fc9750ff85d8368d24de4cb3c4470e268587` (merge de #63, con #62 y #64
@@ -205,24 +210,40 @@ caché.** Para eso el `workflow_dispatch` tiene la entrada `fresh`:
 gh workflow run mutation-nightly.yml --ref develop -f fresh=true
 ```
 
-Lanzar la matriz completa sobre una rama y bajar los artefactos:
+Lanzar la matriz completa sin caché y bajar los artefactos. No omitas
+`fresh=true` para una comparación: el comando por defecto reutiliza la caché.
 
 ```bash
-gh workflow run mutation-nightly.yml --ref develop
+gh workflow run mutation-nightly.yml --ref develop -f fresh=true
 gh run list --workflow mutation-nightly.yml --event workflow_dispatch --limit 5
 gh run view <run-id> --json headSha,status,conclusion,jobs
 gh run download <run-id> -D /tmp/mutation-run
 ```
 
-Agregar la tabla (los 18 `nightly-summary.json`, uno por job). La última fila
-suma los contadores y calcula los scores globales a partir de esas sumas; no
-promedia los scores por archivo:
+Agregar la tabla (los 18 `nightly-summary.json`, uno por job). Antes de sumar,
+el comando exige que estén todos los objetivos de `stryker.nightly.conf.json`,
+que cada summary venga sin caché (`incremental: false`) y que todos tengan
+`status: "ok"`; si algo falla, aborta sin emitir `TOTAL`. La última fila suma los
+contadores y calcula los scores globales a partir de esas sumas; no promedia los
+scores por archivo:
 
 ```bash
-jq -s '
+jq -s --slurpfile cfg stryker.nightly.conf.json '
   def pct($n; $d): if $d == 0 then null else (($n * 1000 / $d | round) / 10) end;
-  map({file, status, durationSeconds, minutesPerMutant, totals, totalScore, coveredScore})
+  map({file, status, incremental, durationSeconds, minutesPerMutant, totals,
+    totalScore, coveredScore})
   | sort_by(.file) as $rows
+  | ($cfg[0].mutate | sort) as $expected
+  | ($rows | map(.file) | sort) as $actual
+  | if $actual != $expected then
+      error("Summaries incompletos: se esperaban \($expected | length) archivos y hay \($actual | length)")
+    else $rows end
+  | if any(.[]; .incremental != false) then
+      error("Hay summaries con caché incremental; repetir con fresh=true")
+    else . end
+  | if any(.[]; .status != "ok") then
+      error("Hay summaries con status distinto de ok; revisar el run")
+    else . end
   | ($rows | reduce .[] as $r (
       {mutants:0,killed:0,survived:0,noCoverage:0,timeout:0,runtimeError:0,compileError:0};
       .mutants += $r.totals.mutants
