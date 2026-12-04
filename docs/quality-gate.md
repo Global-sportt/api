@@ -307,9 +307,9 @@ fundamenta en las medidas actuales, no en el valor histórico.
       autorización en 95,6 %; sin check bloqueante.
 - [ ] Ratchet por archivo en CI y umbral por módulo antes de plantear Stryker
       como check bloqueante.
-- [ ] Workflow nightly en matriz por archivo (B1): existe y se dispara a mano;
-      la primera corrida completa (B2) y el `schedule` (N2) esperan a que el
-      workflow esté en la rama por defecto.
+- [ ] Workflow nightly en matriz por archivo: existe y se dispara a mano; la
+      primera corrida completa y el `schedule` diario esperan a que el workflow
+      esté en la rama por defecto.
 
 ## Cobertura de mutantes en código nuevo (modo reporte)
 
@@ -362,7 +362,7 @@ Stryker corre con `concurrency: 1` y `maxWorkers: 1` a propósito: en la máquin
 de desarrollo 16 GB no alcanzan para más y en el runner comparte CPU con el
 resto del job.
 
-## Medición nightly en matriz (B1)
+## Medición nightly en matriz
 
 `stryker.nightly.conf.json` es la lista única de archivos a medir y
 `.github/workflows/mutation-nightly.yml` lanza un job por archivo: la matriz se
@@ -387,9 +387,9 @@ npx ts-node scripts/mutation-nightly.ts --file src/modules/bookings/booking-slot
 ```
 
 `scripts/mutation-nightly.ts` imprime un JSON con tiempo real, mutantes, score
-total/cubierto y minutos por mutante: es el formato de la tabla de línea base
-que produce B2. El workflow se dispara por `workflow_dispatch` y por la label
-`mutation-nightly` en un PR. La label es el arranque en frío: `workflow_dispatch`
-exige que el workflow esté registrado, y aquí la rama por defecto (`main`) va
-por detrás de `develop`; una vez registrado, el dispatch funciona desde
-cualquier rama.
+total/cubierto y minutos por mutante: es el formato de la línea base por archivo
+que produce el workflow. El workflow se dispara por `workflow_dispatch` y por la
+label `mutation-nightly` en un PR. La label es el arranque en frío:
+`workflow_dispatch` exige que el workflow esté registrado, y aquí la rama por
+defecto (`main`) va por detrás de `develop`; una vez registrado, el dispatch
+funciona desde cualquier rama.

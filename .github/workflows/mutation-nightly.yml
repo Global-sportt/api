@@ -8,8 +8,8 @@ name: Mutación (nightly)
 # Trigger inicial: `workflow_dispatch` y la label `mutation-nightly` en un PR.
 # La label no es solo una comodidad: `workflow_dispatch` exige que el workflow
 # esté registrado (en la rama por defecto o por una corrida previa), así que la
-# primera ejecución necesita un evento de PR. N2 añadirá el `schedule` diario y
-# el issue fijo cuando exista la línea base de B2.
+# primera ejecución necesita un evento de PR. El `schedule` diario y el issue
+# fijo se añadirán cuando el workflow esté en la rama por defecto.
 
 on:
   workflow_dispatch:
