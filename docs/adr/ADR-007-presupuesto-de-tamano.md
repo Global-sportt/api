@@ -100,12 +100,17 @@ el propio baseline:
 {
   "key": "src/modules/bookings/bookings.service.ts#BookingsService.sendPaymentReminder",
   "metric": "methodLines",
-  "limit": 110,
+  "limit": 170,
   "reason": "Ventana de compatibilidad mientras se extrae el colaborador",
   "expires": "2026-12-20",
-  "approvedBy": "@Global-sportt"
+  "approvedBy": "@Dan1el71"
 }
 ```
+
+El verificador aplica `Math.max(baseline, excepción)`: una excepción puede
+ampliar el techo aplicable, pero nunca reducirlo. En el ejemplo, si el baseline
+del método es 154 y la excepción es 170, el techo efectivo es 170; una excepción
+de 110 no daría margen porque `Math.max(154, 110)` sigue siendo 154.
 
 El script valida el esquema completo (`key`, `metric`, `limit`, `reason`,
 `expires`, `approvedBy`, sin campos extra). `expires` es una fecha
@@ -121,8 +126,21 @@ aplica a una clave que exista en el código. El archivo está cubierto por
   superan las 80 líneas y convertirlo en error obligaría a un refactor masivo.
   El gate que bloquea es el ratchet.
 - El paso **Presupuesto de arquitectura** corre después de Lint en
-  `.github/workflows/ci.yml`:
-  `npx ts-node scripts/ci/check-architecture.ts --check`.
+  `.github/workflows/ci.yml`. En PR compara la transición contra la revisión
+  base antes de validar las fuentes:
+  `npx ts-node scripts/ci/check-architecture.ts --check --base <baseline-base> --base-root <checkout-base>`.
+  Rechaza cualquier aumento de un techo heredado, las entradas nuevas que no
+  sean un traslado `--move` con el mismo valor y la reutilización de claves que
+  ya no existían en la base. Las reducciones y las excepciones temporales del
+  ADR se conservan.
+- Las claves distinguen el ámbito léxico: las clases locales llevan el nombre
+  de la función o método que las contiene (`archivo#Funcion.Clase`), de modo que
+  dos `class Local {}` en funciones distintas no colisionan. Las clases
+  expresadas (`const Service = class { ... }`) se miden igual que las
+  declaraciones.
+- Los métodos estáticos usan la clave `Clase.static:metodo`; los de instancia
+  conservan `Clase.metodo`. Así `static run` y `run` no comparten techo ni
+  cuentan como un solo miembro.
 
 ## Consecuencias
 

@@ -186,7 +186,10 @@ function methodName(
   return node.name.getText(sourceFile);
 }
 
-function countBranches(node: ts.Node, root: ts.ClassDeclaration): number {
+function countBranches(
+  node: ts.Node,
+  root: ts.ClassDeclaration | ts.ClassExpression,
+): number {
   if (
     node !== root &&
     (ts.isClassDeclaration(node) || ts.isClassExpression(node))
@@ -220,6 +223,60 @@ function countBranches(node: ts.Node, root: ts.ClassDeclaration): number {
   return branches;
 }
 
+function isStaticMember(member: ts.ClassElement): boolean {
+  const modifiers = ts.canHaveModifiers(member) ? ts.getModifiers(member) : undefined;
+  return (
+    modifiers?.some(
+      (modifier: ts.ModifierLike) =>
+        modifier.kind === ts.SyntaxKind.StaticKeyword,
+    ) ?? false
+  );
+}
+
+function lexicalScope(
+  node: ts.ClassDeclaration | ts.ClassExpression,
+  sourceFile: ts.SourceFile,
+): string[] {
+  const parts: string[] = [];
+  let current: ts.Node | undefined = node.parent;
+
+  while (current && !ts.isSourceFile(current)) {
+    if (ts.isClassDeclaration(current) || ts.isClassExpression(current)) {
+      parts.unshift(
+        current.name?.text ?? `anonymous@${lineOf(current, sourceFile) + 1}`,
+      );
+    } else if (ts.isFunctionDeclaration(current)) {
+      parts.unshift(
+        current.name?.text ?? `function@${lineOf(current, sourceFile) + 1}`,
+      );
+    } else if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
+      (ts.isArrowFunction(current.initializer) ||
+        ts.isFunctionExpression(current.initializer))
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
+      ts.isPropertyAssignment(current) &&
+      current.initializer &&
+      (ts.isArrowFunction(current.initializer) ||
+        ts.isFunctionExpression(current.initializer))
+    ) {
+      parts.unshift(current.name.getText(sourceFile));
+    } else if (
+      ts.isMethodDeclaration(current) ||
+      ts.isConstructorDeclaration(current) ||
+      ts.isGetAccessorDeclaration(current) ||
+      ts.isSetAccessorDeclaration(current)
+    ) {
+      parts.unshift(methodName(current, sourceFile));
+    }
+    current = current.parent;
+  }
+
+  return parts;
+}
+
 function scanSources(root: string): ScanResult {
   const sourceRoot = path.join(root, 'src');
   const classes = new Map<string, ScannedClass>();
@@ -241,16 +298,17 @@ function scanSources(root: string): ScanResult {
     );
 
     const visit = (node: ts.Node): void => {
-      if (!ts.isClassDeclaration(node)) {
+      if (!ts.isClassDeclaration(node) && !ts.isClassExpression(node)) {
         node.forEachChild(visit);
         return;
       }
 
       const anonymousLine = lineOf(node, sourceFile) + 1;
       const className = node.name?.text ?? `anonymous@${anonymousLine}`;
-      const key = `${relativeFile}#${className}`;
+      const scope = lexicalScope(node, sourceFile);
+      const key = `${relativeFile}#${[...scope, className].join('.')}`;
       if (classes.has(key)) {
-        fail(`Clase duplicada en el mismo archivo: ${key}`);
+        fail(`Clase duplicada en el mismo ámbito: ${key}`);
       }
 
       const classMethods = new Map<string, ScannedMethod>();
@@ -264,12 +322,16 @@ function scanSources(root: string): ScanResult {
           continue;
         }
         const name = methodName(member, sourceFile);
-        const methodKey = `${key}.${name}`;
+        // Estático y de instancia pueden compartir nombre: son miembros
+        // distintos y deben conservar techos separados.
+        const memberName = isStaticMember(member) ? `static:${name}` : name;
+        const methodKey = `${key}.${memberName}`;
         const lines = spanLines(member, sourceFile);
-        const previous = classMethods.get(name);
-        // Las sobrecargas comparten clave: se conserva la firma más grande.
+        const previous = classMethods.get(memberName);
+        // Las sobrecargas del mismo miembro comparten clave: se conserva la
+        // firma más grande.
         if (!previous || lines > previous.lines) {
-          classMethods.set(name, { key: methodKey, lines });
+          classMethods.set(memberName, { key: methodKey, lines });
         }
       }
 
@@ -608,14 +670,113 @@ function checkExceeded(
   return `${key}: ${formatValue(metric, value)}, ${where} (límite ${limit}).`;
 }
 
-function runCheck(root: string, baselineFile: string): number {
+function validateBaselineTransition(
+  base: Baseline,
+  next: Baseline,
+  scan: ScanResult,
+  baseScan?: ScanResult,
+): string[] {
+  const problems: string[] = [];
+
+  for (const [key, entry] of Object.entries(next.classes)) {
+    const previous = base.classes[key];
+    if (!previous) {
+      problems.push(
+        `Transición del baseline: la clase ${key} no existía en la revisión base; --update no puede añadir deuda nueva (--move solo aplica a métodos).`,
+      );
+      continue;
+    }
+    for (const metric of CLASS_METRICS) {
+      if (entry[metric] > previous[metric]) {
+        problems.push(
+          `Transición del baseline: ${key} subió ${METRIC_LABEL[LIMIT_OF_CLASS_METRIC[metric]]} de ${previous[metric]} a ${entry[metric]} respecto a la revisión base.`,
+        );
+      }
+    }
+    if (baseScan && !baseScan.classes.has(key) && scan.classes.has(key)) {
+      problems.push(
+        `Transición del baseline: ${key} reutiliza el techo de una clase que ya no existía en la revisión base.`,
+      );
+    }
+  }
+
+  const removedMethods = Object.keys(base.methods).filter(
+    (key) => !next.methods[key],
+  );
+  const usedSources = new Set<string>();
+
+  for (const [key, entry] of Object.entries(next.methods)) {
+    const previous = base.methods[key];
+    if (previous) {
+      if (entry.lines > previous.lines) {
+        problems.push(
+          `Transición del baseline: ${key} subió líneas de método de ${previous.lines} a ${entry.lines} respecto a la revisión base.`,
+        );
+      }
+      if (baseScan && !baseScan.methods.has(key) && scan.methods.has(key)) {
+        problems.push(
+          `Transición del baseline: ${key} reutiliza el techo de un método que ya no existía en la revisión base.`,
+        );
+      }
+      continue;
+    }
+
+    // Una clave nueva solo puede llevar techo si es el destino de un traslado
+    // con el mismo valor que una clave retirada.
+    const source = removedMethods.find(
+      (candidate) =>
+        !usedSources.has(candidate) && base.methods[candidate].lines === entry.lines,
+    );
+    if (!source) {
+      problems.push(
+        `Transición del baseline: ${key} es una entrada nueva de método sin un traslado equivalente; usa --move o extrae el método.`,
+      );
+      continue;
+    }
+    usedSources.add(source);
+
+    if (!scan.methods.has(key)) {
+      problems.push(
+        `Transición del baseline: ${key} está en el baseline pero no existe en el código actual.`,
+      );
+    }
+    if (baseScan && !baseScan.methods.has(source)) {
+      problems.push(
+        `Transición del baseline: ${key} se traslada desde ${source}, que no existía en la revisión base.`,
+      );
+    }
+    const sourceStillExists = scan.methods.get(source);
+    if (sourceStillExists && sourceStillExists.lines > LIMITS.methodLines) {
+      problems.push(
+        `Transición del baseline: ${source} sigue midiendo ${sourceStillExists.lines} líneas; un traslado exige que el origen quede como delegado bajo el límite.`,
+      );
+    }
+  }
+
+  return problems;
+}
+
+function runCheck(
+  root: string,
+  baselineFile: string,
+  baseBaselineFile?: string,
+  baseRoot?: string,
+): number {
   const baseline = loadBaseline(baselineFile);
   const scan = scanSources(root);
+  const problems: string[] = [];
+
+  if (baseBaselineFile) {
+    const base = loadBaseline(baseBaselineFile);
+    const baseScan = baseRoot ? scanSources(baseRoot) : undefined;
+    problems.push(...validateBaselineTransition(base, baseline, scan, baseScan));
+  }
+
   const { allowed, problems: exceptionProblems } = validateExceptions(
     baseline,
     scan,
   );
-  const problems: string[] = [...exceptionProblems];
+  problems.push(...exceptionProblems);
 
   if (problems.length === 0) {
     for (const [key, scanned] of scan.classes) {
@@ -932,9 +1093,15 @@ function runMove(root: string, baselineFile: string, move: string): number {
   const methods = { ...baseline.methods };
   delete methods[sourceKey];
   methods[targetKey] = { lines: sourceEntry.lines };
+  // Si la clave origen desapareció, su excepción ya no aplica. Si queda un
+  // delegado con esa clave, se conserva. La aprobación nunca viaja al destino.
+  const exceptions = baseline.exceptions.filter(
+    (exception) => exception.key !== sourceKey || scan.methods.has(sourceKey),
+  );
   writeBaseline(baselineFile, {
     ...baseline,
     methods: sortedRecord(Object.entries(methods)),
+    exceptions,
   });
   console.log(
     `Baseline: ${sourceKey} trasladado a ${targetKey} conservando ${sourceEntry.lines} líneas.`,
@@ -947,6 +1114,9 @@ function printUsage(): void {
 
 Modos:
   --check   Falla si una clave supera su baseline o si una clave nueva supera el límite.
+            Con --base <archivo> compara la transición contra el baseline de la
+            revisión base; con --base-root <dir> además detecta la reutilización
+            de claves obsoletas escaneando las fuentes de esa revisión.
   --update  Baja valores del baseline y retira claves que ya cumplen o no existen. Nunca sube.
   --init    Genera el baseline inicial. Solo si architecture-baseline.json no existe.
   --move 'Origen -> Destino'
@@ -967,11 +1137,31 @@ function main(): number {
   const mode = args[0];
   try {
     switch (mode) {
-      case '--check':
-        if (args.length !== 1) {
-          fail('--check no acepta argumentos adicionales.');
+      case '--check': {
+        let baseBaselineFile: string | undefined;
+        let baseRoot: string | undefined;
+        const rest = args.slice(1);
+        for (let index = 0; index < rest.length; index += 1) {
+          const arg = rest[index];
+          if (arg === '--base') {
+            const value = rest[index + 1];
+            if (!value) fail('--base requiere la ruta del baseline base.');
+            baseBaselineFile = value;
+            index += 1;
+          } else if (arg === '--base-root') {
+            const value = rest[index + 1];
+            if (!value) fail('--base-root requiere la ruta del checkout base.');
+            baseRoot = value;
+            index += 1;
+          } else {
+            fail(`--check no acepta el argumento: ${arg}.`);
+          }
         }
-        return runCheck(root, baselineFile);
+        if (baseRoot && !baseBaselineFile) {
+          fail('--base-root requiere --base para comparar la transición.');
+        }
+        return runCheck(root, baselineFile, baseBaselineFile, baseRoot);
+      }
       case '--update':
         if (args.length !== 1) {
           fail('--update no acepta argumentos adicionales.');

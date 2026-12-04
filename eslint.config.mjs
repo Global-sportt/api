@@ -13,9 +13,11 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
-      // Señal temprana: el gate que bloquea es el ratchet de
-      // scripts/ci/check-architecture.ts. Se cuenta la función completa,
-      // igual que la métrica de líneas por método del presupuesto.
+      // Señal complementaria: comparte el umbral de 80 líneas con el ratchet
+      // de scripts/ci/check-architecture.ts, pero no replica su cómputo. El
+      // ratchet mide la firma de sobrecarga más larga; ESLint no visita los
+      // nodos sin cuerpo que genera el parser para esas firmas. El gate que
+      // bloquea sigue siendo el ratchet.
       'max-lines-per-function': ['warn', { max: 80 }],
     },
   },

@@ -105,8 +105,31 @@ jobs:
 
       # El baseline congela las clases y métodos que hoy superan el límite.
       # Una clave nueva debe nacer por debajo y ninguna existente puede subir.
+      # En PR se compara también la transición contra el baseline y las fuentes
+      # de la rama base: un --update local no puede subir techos ni reutilizar
+      # claves obsoletas.
+      - name: Baseline de la rama base
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          mkdir -p "$RUNNER_TEMP/architecture-base"
+          git archive FETCH_HEAD src | tar -x -C "$RUNNER_TEMP/architecture-base"
+          # La primera PR que introduce el baseline no lo tiene en la base.
+          git show FETCH_HEAD:architecture-baseline.json \
+            > "$RUNNER_TEMP/architecture-base/architecture-baseline.json" \
+            2>/dev/null || rm -f "$RUNNER_TEMP/architecture-base/architecture-baseline.json"
+
       - name: Presupuesto de arquitectura
-        run: npx ts-node scripts/ci/check-architecture.ts --check
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/architecture-base/architecture-baseline.json" ]; then
+            npx ts-node scripts/ci/check-architecture.ts --check \
+              --base "$RUNNER_TEMP/architecture-base/architecture-baseline.json" \
+              --base-root "$RUNNER_TEMP/architecture-base"
+          else
+            npx ts-node scripts/ci/check-architecture.ts --check
+          fi
 
       - name: Pruebas unitarias
         run: npm test -- --runInBand
