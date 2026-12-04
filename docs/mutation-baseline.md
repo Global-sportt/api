@@ -271,3 +271,44 @@ jq -s --slurpfile cfg stryker.nightly.conf.json '
 
 El `headSha` de la corrida es el SHA que hay que anotar en la tabla: si `develop`
 avanzó después, la medición ya no corresponde a `develop` y hay que repetirla.
+
+### Columnas de specs
+
+`Spec propio (líneas)` no sale de Stryker: es `wc -l` del spec que la tabla
+nombra, leído en el commit medido. Por ejemplo:
+
+```bash
+git show a7c9fc9:src/modules/bookings/bookings.service.spec.ts | wc -l
+```
+
+`Spec atribuido (aprox.)` se calcula desde `nightly.json`. Se mapea cada id de
+`killedBy` al spec dueño del test usando `testFiles`; se suma la `duration` de
+los mutantes matados por spec (repartida entre varios `killedBy` si los hubiera,
+para no contarla dos veces) y se divide entre la duración total de los mutantes
+matados de ese archivo:
+
+```bash
+jq '
+  (.testFiles | to_entries
+    | map(.key as $spec | .value.tests[] | {key: .id, value: $spec})
+    | from_entries) as $id2spec
+  | .files | keys[0] as $source
+  | .[$source].mutants
+  | map(select(.status == "Killed"))
+  | map({duration: (.duration // 0),
+      specs: [.killedBy[] | $id2spec[.] | select(. != null)]})
+  | map(select(.specs | length > 0))
+  | (map(.duration) | add) as $total
+  | [ .[] | . as $m | $m.specs[]
+      | {spec: ., duration: ($m.duration / ($m.specs | length))} ]
+  | group_by(.spec)
+  | map({spec: .[0].spec, duration: (map(.duration) | add)})
+  | map(. + {percent: ((.duration / $total) * 1000 | round / 10)})
+  | sort_by(-.duration)
+  | {file: $source, top: .[0]}
+' /tmp/mutation-run/mutation-*/nightly.json
+```
+
+El resultado trae el spec con más tiempo atribuido y su porcentaje sobre los
+mutantes matados. No es una medición aislada del spec: `duration` mide la
+ejecución del mutante y el tiempo se asigna al test que finalmente lo mata.
