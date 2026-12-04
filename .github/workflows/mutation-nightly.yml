@@ -1,0 +1,111 @@
+name: Mutación (nightly)
+
+# Mide la línea base de mutación archivo por archivo: un job de la matriz por
+# archivo, con `stryker.nightly.conf.json` como única fuente de verdad. La
+# matriz se deriva de su `mutate`, así que un PR que añade un archivo solo tiene
+# que añadirlo ahí (y el job nuevo aparece sin tocar este workflow).
+#
+# Trigger inicial: `workflow_dispatch` y la label `mutation-nightly` en un PR.
+# La label no es solo una comodidad: `workflow_dispatch` exige que el workflow
+# esté registrado (en la rama por defecto o por una corrida previa), así que la
+# primera ejecución necesita un evento de PR. N2 añadirá el `schedule` diario y
+# el issue fijo cuando exista la línea base de B2.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-nightly-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name || 'dispatch' }}
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    name: Objetivos
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'mutation-nightly')
+    outputs:
+      files: ${{ steps.matrix.outputs.files }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Leer la matriz desde la config
+        id: matrix
+        run: |
+          set -euo pipefail
+          if ! jq -e '
+            (.mutate | type == "array") and
+            (.mutate | length > 0 and length <= 50) and
+            all(.mutate[]; test("^src/[A-Za-z0-9_./-]+\\.ts$"))
+          ' stryker.nightly.conf.json > /dev/null; then
+            echo "::error::stryker.nightly.conf.json: mutate debe tener entre 1 y 50 rutas .ts bajo src/"
+            exit 1
+          fi
+          echo "files=$(jq -c '.mutate' stryker.nightly.conf.json)" >> "$GITHUB_OUTPUT"
+
+  mutate:
+    name: ${{ matrix.file }}
+    needs: targets
+    if: needs.targets.result == 'success' && needs.targets.outputs.files != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # Cuatro jobs a la vez: la matriz completa tarda menos de la hora y no
+      # satura la cuota del repositorio público.
+      max-parallel: 4
+      matrix:
+        file: ${{ fromJson(needs.targets.outputs.files) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Configurar Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci --no-audit --no-fund
+
+      - name: Generar cliente Prisma
+        run: npx prisma generate
+
+      # El incremental se invalida cuando cambia el archivo mutado, la config o
+      # las dependencias; la clave lleva esos hashes para no mezclar contenido
+      # distinto y el run_id para poder guardar una entrada nueva por ejecución.
+      - name: Restaurar incremental
+        uses: actions/cache@v4
+        with:
+          path: reports/mutation/nightly.incremental.json
+          key: stryker-nightly-${{ hashFiles(matrix.file) }}-${{ hashFiles('stryker.nightly.conf.json', 'package-lock.json') }}-${{ github.run_id }}
+          restore-keys: |
+            stryker-nightly-${{ hashFiles(matrix.file) }}-${{ hashFiles('stryker.nightly.conf.json', 'package-lock.json') }}-
+
+      # El objetivo se pasa por entorno: el texto de `mutate` viene del PR y no
+      # debe interpretarse como shell.
+      - name: Medir ${{ matrix.file }}
+        env:
+          TARGET: ${{ matrix.file }}
+        run: npx ts-node scripts/mutation-nightly.ts --file "$TARGET"
+
+      - name: Guardar informe
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutation-${{ strategy.job-index }}
+          path: |
+            reports/mutation/nightly.json
+            reports/mutation/nightly-summary.json
+          if-no-files-found: ignore
+          retention-days: 30
