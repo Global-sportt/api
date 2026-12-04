@@ -93,7 +93,7 @@ jobs:
       # comparativo limpio hay que lanzar el workflow con `fresh: true`, que
       # omite esta restauración y mide sin caché.
       - name: Restaurar incremental
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.fresh != true }}
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.fresh != 'true' }}
         uses: actions/cache@v4
         with:
           path: reports/mutation/nightly.incremental.json
@@ -106,7 +106,7 @@ jobs:
       - name: Medir ${{ matrix.file }}
         env:
           TARGET: ${{ matrix.file }}
-          FRESH: ${{ inputs.fresh }}
+          FRESH: ${{ github.event.inputs.fresh }}
         run: |
           set -euo pipefail
           args=(--file "$TARGET")
