@@ -93,15 +93,16 @@ jobs:
           # La imagen del contenedor que esta sirviendo queda etiquetada para
           # poder revertir. Se usa el ID de imagen, no el tag `:local`, porque
           # `docker compose build` reasigna `:local` antes de terminar.
-          # El marcador es por ejecucion: solo existe si este despliegue llego
-          # a reemplazar un contenedor en ejecucion.
+          # El marcador es por ejecucion y se crea justo antes de reemplazar
+          # node: los fallos de build o reconciliacion no deben reiniciar la API.
           marker=".deploy-rollback-$run_id"
           rm -f .deploy-rollback-*
+          rollback_disponible=0
           contenedor_previo=$(docker compose ps -q node | head -n1)
           if [ -n "$contenedor_previo" ]; then
             imagen_previa=$(docker inspect -f '{{.Image}}' "$contenedor_previo")
             docker tag "$imagen_previa" n7q4d8-node:previous
-            printf '%s\n' "$imagen_previa" > "$marker"
+            rollback_disponible=1
           else
             # Sin contenedor en ejecucion no hay nada que restaurar: se borra
             # cualquier tag viejo para que la reversion no lo reutilice.
@@ -127,6 +128,12 @@ jobs:
 
           docker compose build node
           docker compose run --rm --no-deps --entrypoint "" node npm run authz:reconcile
+
+          # A partir de aqui se reemplaza el contenedor. Si el reemplazo o el
+          # health check fallan, la reversion ya tiene su imagen registrada.
+          if [ "$rollback_disponible" = "1" ]; then
+            printf '%s\n' "$imagen_previa" > "$marker"
+          fi
           docker compose up -d node
           REMOTE
 
