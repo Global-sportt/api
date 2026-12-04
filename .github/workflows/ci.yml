@@ -49,6 +49,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # El paso de baseline necesita el primer padre del commit de merge.
+          fetch-depth: 2
 
       - name: Configurar Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -102,6 +105,40 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      # El baseline congela las clases y métodos que hoy superan el límite.
+      # Una clave nueva debe nacer por debajo y ninguna existente puede subir
+      # salvo que una excepción vigente amplíe su techo.
+      # En PR se compara también la transición contra el baseline y las fuentes
+      # de la rama base: un --update local no puede subir techos ni reutilizar
+      # claves obsoletas.
+      - name: Baseline de la rama base
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify HEAD^1 > /dev/null; then
+            echo "::error::No está disponible el primer padre del commit de merge; revisa fetch-depth."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/architecture-base"
+          # El primer padre es la base exacta contra la que se comparó el PR;
+          # no la punta actual de la rama, que pudo avanzar después.
+          git archive HEAD^1 src | tar -x -C "$RUNNER_TEMP/architecture-base"
+          # La primera PR que introduce el baseline no lo tiene en la base.
+          git show HEAD^1:architecture-baseline.json \
+            > "$RUNNER_TEMP/architecture-base/architecture-baseline.json" \
+            2>/dev/null || rm -f "$RUNNER_TEMP/architecture-base/architecture-baseline.json"
+
+      - name: Presupuesto de arquitectura
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/architecture-base/architecture-baseline.json" ]; then
+            npx ts-node scripts/ci/check-architecture.ts --check \
+              --base "$RUNNER_TEMP/architecture-base/architecture-baseline.json" \
+              --base-root "$RUNNER_TEMP/architecture-base"
+          else
+            npx ts-node scripts/ci/check-architecture.ts --check
+          fi
 
       - name: Pruebas unitarias
         run: npm test -- --runInBand
