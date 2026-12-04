@@ -2,7 +2,7 @@
 
 ## Rama
 
-`feature/<dominio-funcional>` — sin identificadores internos del plan.
+`feature/<dominio-funcional>` — sin identificadores internos de seguimiento.
 
 ## Objetivo
 
