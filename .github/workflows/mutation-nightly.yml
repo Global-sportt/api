@@ -13,6 +13,11 @@ name: Mutación (nightly)
 
 on:
   workflow_dispatch:
+    inputs:
+      fresh:
+        description: 'Ignorar la caché incremental (medición limpia)'
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
     branches: [develop, main]
@@ -84,7 +89,11 @@ jobs:
       # El incremental se invalida cuando cambia el archivo mutado, la config o
       # las dependencias; la clave lleva esos hashes para no mezclar contenido
       # distinto y el run_id para poder guardar una entrada nueva por ejecución.
+      # Un cambio en un helper o en un test no cambia la clave: para un
+      # comparativo limpio hay que lanzar el workflow con `fresh: true`, que
+      # omite esta restauración y mide sin caché.
       - name: Restaurar incremental
+        if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.fresh != 'true' }}
         uses: actions/cache@v4
         with:
           path: reports/mutation/nightly.incremental.json
@@ -97,7 +106,14 @@ jobs:
       - name: Medir ${{ matrix.file }}
         env:
           TARGET: ${{ matrix.file }}
-        run: npx ts-node scripts/mutation-nightly.ts --file "$TARGET"
+          FRESH: ${{ github.event.inputs.fresh }}
+        run: |
+          set -euo pipefail
+          args=(--file "$TARGET")
+          if [ "${FRESH:-false}" = "true" ]; then
+            args+=(--no-incremental)
+          fi
+          npx ts-node scripts/mutation-nightly.ts "${args[@]}"
 
       - name: Guardar informe
         if: always()
