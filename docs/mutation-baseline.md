@@ -311,7 +311,7 @@ jq '
   | map(. + {percent: ((.duration / $total) * 1000 | round / 10)})
   | sort_by(-.duration)
   | {file: $source, top: .[0]}
-' /tmp/mutation-run/mutation-*/nightly.json
+' "$RUN_DIR"/mutation-*/nightly.json
 ```
 
 El resultado trae el spec con más tiempo atribuido y su porcentaje sobre los
