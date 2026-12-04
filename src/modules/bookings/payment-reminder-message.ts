@@ -23,9 +23,10 @@ export function renderPaymentReminderMessage(
   values: PaymentReminderPlaceholders,
 ): string {
   const source = template?.trim() || DEFAULT_PAYMENT_REMINDER_TEMPLATE;
-  return source.replace(
-    /\{\{(\w+)\}\}/g,
-    (match, key: string) =>
-      PLACEHOLDER_KEYS[key] ? values[PLACEHOLDER_KEYS[key]] : match,
-  );
+  return source.replace(/\{\{(\w+)\}\}/g, (match, key: string) => {
+    if (!Object.hasOwn(PLACEHOLDER_KEYS, key)) {
+      return match;
+    }
+    return values[PLACEHOLDER_KEYS[key as keyof typeof PLACEHOLDER_KEYS]];
+  });
 }

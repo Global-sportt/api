@@ -85,10 +85,11 @@ export class MailerService {
   ): Promise<void> {
     const paymentUrl = this.bookingPaymentUrl(bookingId);
     const rows = this.bookingRows(details);
-    await this.send({
-      to,
-      subject: `Completa el pago de tu reserva · ${details.publicCode}`,
-      text: [
+    await this.send(
+      {
+        to,
+        subject: `Completa el pago de tu reserva · ${details.publicCode}`,
+        text: [
         'Tu reserva está pendiente de pago con tarjeta.',
         '',
         ...rows.map(([label, value]) => `${label}: ${value}`),
@@ -105,7 +106,9 @@ export class MailerService {
         paymentUrl,
         'Pagar reserva',
       ),
-    });
+    },
+    { requireTransporter: true },
+    );
   }
 
   async sendBookingCreatedEmail(
@@ -176,9 +179,12 @@ export class MailerService {
     return rows;
   }
 
-  private async send(input: MailInput): Promise<void> {
+  private async send(
+    input: MailInput,
+    options?: { requireTransporter?: boolean },
+  ): Promise<void> {
     if (!this.transporter) {
-      if (this.config.isProduction) {
+      if (this.config.isProduction || options?.requireTransporter) {
         throw new AppError(
           503,
           'EMAIL_NOT_CONFIGURED',

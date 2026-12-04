@@ -193,7 +193,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         id: USER_A,
         displayName: 'Ana',
         email: 'ana@example.test',
-        phone: '3007654321',
+        phone: '****4321',
         bookingsCount: 1,
         lastBookingAt: lastAt.toISOString(),
       },

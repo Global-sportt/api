@@ -19,6 +19,10 @@ describe('renderPaymentReminderMessage', () => {
     expect(renderPaymentReminderMessage('{{foo}}', values)).toBe('{{foo}}');
   });
 
+  it('no sustituye claves que no son propias del mapeo', () => {
+    expect(renderPaymentReminderMessage('{{toString}}', values)).toBe('{{toString}}');
+  });
+
   it('intercala marcadores en una sola pasada sin reemplazar dentro de valores', () => {
     const out = renderPaymentReminderMessage('{{sede}} — {{codigo}}', {
       codigo: 'BK-1',

@@ -67,6 +67,7 @@ import {
   PAYMENT_LINK_EMAIL_COOLDOWN_MS,
   PAYMENT_REMINDER_COOLDOWN_MS,
 } from './booking.constants';
+import { revertBookingTimestampClaim } from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
 
 const bookingSelect = {
@@ -851,6 +852,7 @@ export class BookingsService {
         status: true,
         paymentMethod: true,
         lastPaymentReminderAt: true,
+        expiresAt: true,
         startsAt: true,
         totalMinor: true,
         currency: true,
@@ -875,6 +877,14 @@ export class BookingsService {
         409,
         'INVALID_BOOKING_STATE',
         'Solo puedes recordar el cobro de reservas pendientes de pago con tarjeta.',
+      );
+    }
+
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        409,
+        'BOOKING_EXPIRED',
+        'La reserva expiró y no se puede enviar el recordatorio.',
       );
     }
 
@@ -946,10 +956,13 @@ export class BookingsService {
         message,
       );
     } catch (error) {
-      await this.prisma.booking.update({
-        where: { id: row.id },
-        data: { lastPaymentReminderAt: previousReminderAt },
-      });
+      await revertBookingTimestampClaim(
+        this.prisma,
+        row.id,
+        'lastPaymentReminderAt',
+        now,
+        previousReminderAt,
+      );
       if (error instanceof AppError) throw error;
       throw new AppError(
         503,
@@ -988,6 +1001,7 @@ export class BookingsService {
         status: true,
         paymentMethod: true,
         lastPaymentLinkEmailAt: true,
+        expiresAt: true,
         player: { select: { email: true } },
       },
     });
@@ -1002,6 +1016,14 @@ export class BookingsService {
         409,
         'INVALID_BOOKING_STATE',
         'Solo puedes enviar el enlace por correo en reservas pendientes de pago con tarjeta.',
+      );
+    }
+
+    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+      throw new AppError(
+        409,
+        'BOOKING_EXPIRED',
+        'La reserva expiró y no se puede enviar el enlace de pago.',
       );
     }
 
@@ -1059,10 +1081,13 @@ export class BookingsService {
     try {
       await this.notifications.deliverPaymentLinkEmail(row.id);
     } catch (error) {
-      await this.prisma.booking.update({
-        where: { id: row.id },
-        data: { lastPaymentLinkEmailAt: row.lastPaymentLinkEmailAt },
-      });
+      await revertBookingTimestampClaim(
+        this.prisma,
+        row.id,
+        'lastPaymentLinkEmailAt',
+        now,
+        row.lastPaymentLinkEmailAt,
+      );
       if (error instanceof AppError) throw error;
       throw new AppError(
         503,

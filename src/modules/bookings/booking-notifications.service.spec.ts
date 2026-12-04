@@ -15,6 +15,7 @@ const PLAYER_EMAIL = 'jugador@example.com';
 function bookingRow(overrides: Record<string, unknown> = {}) {
   return {
     id: BOOKING_ID,
+    establishmentId: '33333333-3333-4333-8333-333333333333',
     publicCode: 'BK0123456789ABCDEF0123',
     paymentMethod: PaymentMethod.cash,
     startsAt: new Date('2026-12-01T14:30:00.000Z'),
@@ -31,8 +32,9 @@ function buildService() {
   const prisma = {
     booking: {
       findUnique: jest.fn(),
-      findFirst: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue({ lastPaymentLinkEmailAt: null }),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
   const mailer = {
@@ -127,15 +129,23 @@ describe('BookingNotificationsService', () => {
 
     it('envía correo con enlace de pago y registra WhatsApp pendiente si hay tarjeta', async () => {
       const { service, prisma, mailer, logger } = buildService();
-      prisma.booking.findUnique.mockResolvedValue(
-        bookingRow({
+      const cardRow = bookingRow({
+        paymentMethod: PaymentMethod.card,
+        player: {
+          email: PLAYER_EMAIL,
+          profile: { phone: '+573001234567' },
+        },
+      });
+      prisma.booking.findUnique
+        .mockResolvedValueOnce(cardRow)
+        .mockResolvedValueOnce({
+          establishmentId: cardRow.establishmentId,
+          status: 'pending_payment',
           paymentMethod: PaymentMethod.card,
-          player: {
-            email: PLAYER_EMAIL,
-            profile: { phone: '+573001234567' },
-          },
-        }),
-      );
+          expiresAt: null,
+        })
+        .mockResolvedValueOnce(cardRow);
+      prisma.booking.findFirst.mockResolvedValue({ lastPaymentLinkEmailAt: null });
 
       await expect(service.notifyCreated(BOOKING_ID)).resolves.toBeUndefined();
 
@@ -205,6 +215,7 @@ describe('BookingNotificationsService', () => {
         id: BOOKING_ID,
         publicCode: 'BK0123456789ABCDEF0123',
         playerId: '11111111-1111-4111-8111-111111111111',
+        status: 'pending_payment',
         startsAt: new Date('2026-12-01T14:30:00.000Z'),
         totalMinor: 25_000n,
         currency: 'COP',
@@ -221,7 +232,7 @@ describe('BookingNotificationsService', () => {
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'booking_payment_reminder_push',
-          message: 'Paga ya',
+          messageLength: 7,
         }),
         'booking_payment_reminder_push',
       );

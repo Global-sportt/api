@@ -1,11 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { PaymentMethod } from '@prisma/client';
+import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
+import { maskPhoneSuffix } from '@/common/privacy/mask-phone';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   BookingEmailDetails,
   MailerService,
 } from '@/modules/auth/services/mailer.service';
+import {
+  claimPaymentLinkEmailCooldown,
+  revertBookingTimestampClaim,
+} from './payment-channel.helpers';
 
 export type BookingNotificationEvent = 'created' | 'cancelled';
 
@@ -13,6 +18,7 @@ const paymentReminderSelect = {
   id: true,
   publicCode: true,
   playerId: true,
+  status: true,
   startsAt: true,
   endsAt: true,
   totalMinor: true,
@@ -84,13 +90,48 @@ export class BookingNotificationsService {
 
   /** Correo con enlace de pago público; errores se registran y no se propagan. */
   async sendPaymentLinkEmail(bookingId: string): Promise<void> {
+    const snapshot = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      select: {
+        establishmentId: true,
+        status: true,
+        paymentMethod: true,
+        expiresAt: true,
+      },
+    });
+    if (
+      !snapshot ||
+      snapshot.status !== BookingStatus.pending_payment ||
+      snapshot.paymentMethod !== PaymentMethod.card
+    ) {
+      return;
+    }
+    if (
+      snapshot.expiresAt !== null &&
+      snapshot.expiresAt.getTime() <= Date.now()
+    ) {
+      return;
+    }
+
+    const claim = await claimPaymentLinkEmailCooldown(
+      this.prisma,
+      bookingId,
+      snapshot.establishmentId,
+    );
+    if (!claim.claimed) {
+      return;
+    }
+
     try {
       await this.deliverPaymentLinkEmail(bookingId);
-      await this.prisma.booking.update({
-        where: { id: bookingId },
-        data: { lastPaymentLinkEmailAt: new Date() },
-      });
     } catch (error) {
+      await revertBookingTimestampClaim(
+        this.prisma,
+        bookingId,
+        'lastPaymentLinkEmailAt',
+        claim.claimedAt,
+        claim.previousAt,
+      );
       this.logFailure(
         bookingId,
         'created',
@@ -122,6 +163,10 @@ export class BookingNotificationsService {
       throw new Error('BookingNotFound');
     }
 
+    if (booking.status !== BookingStatus.pending_payment) {
+      throw new Error('InvalidBookingState');
+    }
+
     const startsAt = formatBookingDateTime(
       booking.startsAt,
       booking.establishment.timezone,
@@ -133,12 +178,12 @@ export class BookingNotificationsService {
         event: 'booking_payment_reminder_push',
         bookingId: booking.id,
         publicCode: booking.publicCode,
-        playerId: booking.playerId,
+        playerIdSuffix: booking.playerId.slice(-8),
         establishmentName: booking.establishment.name,
         spaceName: booking.space.name,
         startsAt,
         amount,
-        message,
+        messageLength: message.length,
       },
       'booking_payment_reminder_push',
     );
@@ -263,11 +308,7 @@ export function formatBookingDateTime(
   }).format(startsAt);
 }
 
-export function maskPhoneSuffix(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.length < 4) return '****';
-  return `****${digits.slice(-4)}`;
-}
+export { maskPhoneSuffix } from '@/common/privacy/mask-phone';
 
 export function formatBookingAmount(
   totalMinor: bigint,

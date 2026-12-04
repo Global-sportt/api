@@ -2568,6 +2568,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentReminderAt: previous,
+      expiresAt: null,
       startsAt: new Date('2026-12-10T15:00:00.000Z'),
       totalMinor: 50_000n,
       currency: 'COP',
@@ -2578,11 +2579,12 @@ describe('BookingsService — recordatorio push de cobro', () => {
         paymentReminderMessageTemplate: null,
       },
     });
-    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    prisma.booking.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
     notifications.notifyPaymentReminder.mockRejectedValue(
       new Error('handoff failed'),
     );
-    prisma.booking.update.mockResolvedValue({});
 
     await expectAppError(
       service.sendPaymentReminder(USER_ID, EST, BOOKING_ID, {}),
@@ -2590,8 +2592,8 @@ describe('BookingsService — recordatorio push de cobro', () => {
       'PAYMENT_REMINDER_DELIVERY_FAILED',
     );
 
-    expect(prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: BOOKING_ID },
+    expect(prisma.booking.updateMany).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID, lastPaymentReminderAt: now },
       data: { lastPaymentReminderAt: previous },
     });
     jest.useRealTimers();
@@ -2616,6 +2618,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.confirmed,
       paymentMethod: PaymentMethod.cash,
       lastPaymentReminderAt: null,
+      expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
       currency: 'COP',
@@ -2642,6 +2645,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentReminderAt: null,
+      expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
       currency: 'COP',
@@ -2667,6 +2671,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentReminderAt: null,
+      expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
       currency: 'COP',
@@ -2696,6 +2701,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentReminderAt: sentRecently,
+      expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
       currency: 'COP',
@@ -2723,6 +2729,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentReminderAt: null,
+      expiresAt: null,
       startsAt: new Date('2026-12-10T15:00:00.000Z'),
       totalMinor: 50_000n,
       currency: 'COP',
@@ -2759,6 +2766,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: null,
+      expiresAt: null,
       player: { email: 'jugador@example.test' },
     });
     prisma.booking.updateMany.mockResolvedValue({ count: 1 });
@@ -2789,6 +2797,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: sentRecently,
+      expiresAt: null,
       player: { email: 'a@test.com' },
     });
 
@@ -2817,19 +2826,21 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: previous,
+      expiresAt: null,
       player: { email: 'a@test.com' },
     });
-    prisma.booking.updateMany.mockResolvedValue({ count: 1 });
+    prisma.booking.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
     notifications.deliverPaymentLinkEmail.mockRejectedValue(new Error('smtp down'));
-    prisma.booking.update.mockResolvedValue({});
 
     await expectAppError(
       service.sendPaymentLinkEmail(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
       503,
       'EMAIL_DELIVERY_FAILED',
     );
-    expect(prisma.booking.update).toHaveBeenCalledWith({
-      where: { id: BOOKING_ID },
+    expect(prisma.booking.updateMany).toHaveBeenLastCalledWith({
+      where: { id: BOOKING_ID, lastPaymentLinkEmailAt: now },
       data: { lastPaymentLinkEmailAt: previous },
     });
     jest.useRealTimers();
@@ -2858,6 +2869,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       status: BookingStatus.pending_payment,
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: null,
+      expiresAt: null,
       player: { email: 'a@test.com' },
     });
     prisma.booking.updateMany.mockResolvedValue({ count: 0 });
@@ -2879,6 +2891,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       status: BookingStatus.confirmed,
       paymentMethod: PaymentMethod.cash,
       lastPaymentLinkEmailAt: null,
+      expiresAt: null,
       player: { email: 'jugador@example.test' },
     });
 
