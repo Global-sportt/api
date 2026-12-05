@@ -99,7 +99,13 @@ jobs:
                 continue
               fi
 
-              if [ "$estado" = "CLEAN" ]; then
+              # Este mismo workflow crea un check no requerido; mientras corre,
+              # el PR queda en UNSTABLE y nunca en CLEAN. Aceptar solo CLEAN
+              # hacía que el barrido no viera listo justo el PR que lo disparó
+              # (pasó con #71: hubo que encolarlo a mano). La cola valida de
+              # verdad, así que se intenta en CLEAN y en UNSTABLE; si falta
+              # algo, la mutación falla y el motivo queda en el log.
+              if [ "$estado" = "CLEAN" ] || [ "$estado" = "UNSTABLE" ]; then
                 local salida
                 if salida=$(gh api graphql \
                   -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position state}}}' \
