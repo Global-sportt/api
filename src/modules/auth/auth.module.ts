@@ -4,6 +4,7 @@ import { AppConfigService } from '@/config/app-config.service';
 import { AuthzModule } from '@/common/authz/authz.module';
 import { UsersModule } from '@/modules/users/users.module';
 import { AuthController } from './auth.controller';
+import { SessionPermissionsController } from './session-permissions.controller';
 import { AuthService } from './services/auth.service';
 import { AuthEventsService } from './services/auth-events.service';
 import { AuthCookiesService } from './services/auth-cookies.service';
@@ -12,6 +13,7 @@ import { OAuthService } from './services/oauth.service';
 import { PasswordService } from './services/password.service';
 import { AdminUsersService } from './services/admin-users.service';
 import { SessionService } from './services/session.service';
+import { SessionPermissionsService } from './services/session-permissions.service';
 import { TokenService } from './services/token.service';
 import { VerificationTokenService } from './services/verification-token.service';
 
@@ -36,7 +38,7 @@ import { VerificationTokenService } from './services/verification-token.service'
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, SessionPermissionsController],
   providers: [
     AuthService,
     AdminUsersService,
@@ -46,6 +48,7 @@ import { VerificationTokenService } from './services/verification-token.service'
     OAuthService,
     PasswordService,
     SessionService,
+    SessionPermissionsService,
     TokenService,
     VerificationTokenService,
   ],

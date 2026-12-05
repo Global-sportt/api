@@ -23,6 +23,7 @@
 | POST | `/auth/logout` | Cookie o body | `refreshToken?` | 204 |
 | POST | `/auth/logout-all` | Bearer | — | 200 `{message}` |
 | GET | `/auth/me` | Bearer | — | 200 `UserResponse`; 401 |
+| GET | `/auth/me/permissions` | Bearer | `establishmentId?` (UUID) | 200 `PermissionsSnapshot` + `ETag`/`X-Permissions-Version`; 304; 401; 422 |
 | POST | `/auth/password/change` | Bearer | `currentPassword`, `newPassword` (12–128) | 200; 409 |
 | POST | `/auth/password/forgot` | Pública | `email` | 202 `{message, dev?}` |
 | POST | `/auth/password/reset` | Pública | `token`, `password` (12–128) | 200 |

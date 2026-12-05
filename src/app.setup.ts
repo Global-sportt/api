@@ -35,7 +35,7 @@ export function configureApp(
       'x-request-id',
       'accept',
     ],
-    exposedHeaders: ['x-request-id'],
+    exposedHeaders: ['x-request-id', 'ETag', 'X-Permissions-Version'],
     maxAge: 600,
   });
 
