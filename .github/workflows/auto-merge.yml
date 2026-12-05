@@ -17,6 +17,9 @@ name: Auto-merge
 # tanto esos dos disparadores están inertes y el reintento depende del sondeo
 # y de los eventos de PR. Al llegar a main se activan solos.
 #
+# Si aun así un PR se queda a medias (checks terminados después del sondeo),
+# se relanza a mano: `gh workflow run auto-merge.yml --ref develop`.
+#
 # main queda fuera a propósito: sus releases se mergean a mano.
 
 on:
@@ -46,7 +49,7 @@ concurrency:
 jobs:
   encolar:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - name: Encolar PRs listos
         env:
@@ -117,7 +120,7 @@ jobs:
             done <<< "$filas"
           }
 
-          for intento in $(seq 1 20); do
+          for intento in $(seq 1 40); do
             echo "— Barrido $intento —"
             if ! barrido; then
               exit 1
