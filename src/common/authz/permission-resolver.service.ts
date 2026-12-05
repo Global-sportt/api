@@ -89,10 +89,15 @@ export class PermissionResolver {
     }
 
     const resolved = await this.load(userId, establishmentId);
-    this.cache.set(cacheKey, {
-      expiresAt: Date.now() + PERMISSIONS_CACHE_TTL_MS,
-      value: cloneResolved(resolved),
-    });
+    // No retener una entrada por cada sede ajena/inexistente: la proyección
+    // es la global y el cliente ya conoce el id que pidió. Así el endpoint no
+    // permite crecer la caché compartida con UUIDs arbitrarios.
+    if (!establishmentId || resolved.membershipStatus) {
+      this.cache.set(cacheKey, {
+        expiresAt: Date.now() + PERMISSIONS_CACHE_TTL_MS,
+        value: cloneResolved(resolved),
+      });
+    }
 
     return resolved;
   }

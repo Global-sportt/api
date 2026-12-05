@@ -67,6 +67,7 @@ export class SessionPermissionsController {
 /**
  * Compara `If-None-Match` con el ETag actual. Acepta ETags débiles (`W/"..."`)
  * porque el proxy o la compresión pueden debilitarlos, y el comodín `*`.
+ * Las comas dentro de un ETag entre comillas no separan candidatos.
  */
 function ifNoneMatch(
   header: string | string[] | undefined,
@@ -75,11 +76,31 @@ function ifNoneMatch(
   const value = Array.isArray(header) ? header.join(',') : header;
   if (!value) return false;
 
-  return value
-    .split(',')
-    .map((candidate) => candidate.trim())
-    .some(
-      (candidate) =>
-        candidate === '*' || candidate === etag || candidate === `W/${etag}`,
-    );
+  return splitEtags(value).some(
+    (candidate) =>
+      candidate === '*' || candidate === etag || candidate === `W/${etag}`,
+  );
+}
+
+function splitEtags(value: string): string[] {
+  const candidates: string[] = [];
+  let current = '';
+  let quoted = false;
+
+  for (const char of value) {
+    if (char === '"') {
+      quoted = !quoted;
+      current += char;
+      continue;
+    }
+    if (char === ',' && !quoted) {
+      candidates.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += char;
+  }
+
+  candidates.push(current.trim());
+  return candidates.filter(Boolean);
 }

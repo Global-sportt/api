@@ -209,8 +209,11 @@ describe('GET /auth/me/permissions (e2e)', () => {
       membershipStatus: MembershipStatus.suspended,
       isPlatformAdmin: false,
     });
-    expect(suspended.body.permissions['establishment:read']).toBeUndefined();
-    expect(suspended.body.permissions['booking:manage']).toBeUndefined();
+    expect(suspended.body.permissions).toEqual({
+      'booking:read': PermissionScope.own,
+      'booking:create': PermissionScope.own,
+      'booking:cancel': PermissionScope.own,
+    });
     expect(suspended.headers.etag).not.toBe(active.headers.etag);
 
     await e2ePrisma().membership.update({
@@ -257,6 +260,19 @@ describe('GET /auth/me/permissions (e2e)', () => {
     ).toLowerCase();
     expect(exposed).toContain('etag');
     expect(exposed).toContain('x-permissions-version');
+  });
+
+  it('permite If-None-Match en el preflight CORS', async () => {
+    const response = await request(e2eServer())
+      .options(PATH)
+      .set('Origin', E2E_ORIGIN)
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'if-none-match')
+      .expect(204);
+
+    expect(
+      String(response.headers['access-control-allow-headers']).toLowerCase(),
+    ).toContain('if-none-match');
   });
 
   it('rechaza sin access token', async () => {

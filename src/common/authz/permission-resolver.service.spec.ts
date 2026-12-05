@@ -295,6 +295,17 @@ describe('PermissionResolver', () => {
     });
   });
 
+  it('no cachea una sede ajena o inexistente', async () => {
+    const { resolver, fake } = setup();
+    fake.addUser('player-1', [playerGroup()]);
+
+    await resolver.resolve('player-1', 'sede-inexistente');
+    await resolver.resolve('player-1', 'sede-inexistente');
+
+    // La proyección es la global y no debe retener una entrada por UUID.
+    expect(fake.calls.membership).toBe(2);
+  });
+
   it('concede al owner membership y la familia de escritura de space', async () => {
     const { resolver, fake } = setup();
     fake.addUser('owner-1', [playerGroup()]);

@@ -95,6 +95,21 @@ describe('SessionPermissionsController', () => {
     }
   });
 
+  it('no confunde una coma dentro de comillas con el comodín', async () => {
+    const { controller } = build();
+    const res = fakeResponse();
+
+    await controller.snapshot(
+      principal,
+      {},
+      fakeRequest({ 'if-none-match': '"a,*,b"' }),
+      res,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(snapshot);
+  });
+
   it('devuelve 200 si el If-None-Match no coincide', async () => {
     const { controller } = build();
     const res = fakeResponse();

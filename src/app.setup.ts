@@ -34,6 +34,7 @@ export function configureApp(
       'x-csrf-token',
       'x-request-id',
       'accept',
+      'if-none-match',
     ],
     exposedHeaders: ['x-request-id', 'ETag', 'X-Permissions-Version'],
     maxAge: 600,
