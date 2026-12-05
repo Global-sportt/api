@@ -1,39 +1,131 @@
 name: Auto-merge
 
-# Arma el auto-merge nativo de GitHub en los PRs que apuntan a develop. El
-# merge no ocurre aquí: lo dispara GitHub cuando el PR cumple el ruleset de
-# develop, es decir 1 aprobación + el check "Calidad" en verde. main queda
-# fuera a propósito: sus releases se mergean a mano.
+# Mete en la merge queue de develop los PRs que ya cumplen el ruleset.
+#
+# Por qué no basta `gh pr merge --auto`: develop exige merge queue desde un
+# ruleset, y el auto-merge nativo de GitHub no enlaza con rulesets. El PR se
+# queda en `CLEAN` indefinidamente, sin entrar nunca en la cola
+# (github/community#162623 y #190610). La vía que sí funciona es llamar a la
+# mutación `enqueuePullRequest`, que es lo que hace este workflow.
+#
+# Se barre en cada evento que puede cambiar los requisitos: push, review, fin
+# de los workflows de CI y al mergear en develop. Si un PR aprobado aún espera
+# checks, el job sondea hasta 20 minutos antes de rendirse.
+#
+# `schedule` y `workflow_run` solo se ejecutan desde la rama predeterminada
+# (main), y este archivo vive en develop hasta el próximo release: mientras
+# tanto esos dos disparadores están inertes y el reintento depende del sondeo
+# y de los eventos de PR. Al llegar a main se activan solos.
+#
+# Si aun así un PR se queda a medias (checks terminados después del sondeo),
+# se relanza a mano: `gh workflow run auto-merge.yml --ref develop`.
+#
+# main queda fuera a propósito: sus releases se mergean a mano.
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review, synchronize]
   pull_request_review:
-    types: [submitted]
+    types: [submitted, dismissed]
+  push:
+    branches: [develop]
+  # `check_suite` no sirve: GitHub Actions no emite ese evento para los check
+  # suites que crean sus propios workflows.
+  workflow_run:
+    workflows: [CI, SonarCloud]
+    types: [completed]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
   pull-requests: write
 
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: auto-merge-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  armar:
-    if: >-
-      github.event.pull_request.draft == false &&
-      github.event.pull_request.base.ref == 'develop'
+  encolar:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     steps:
-      - name: Armar auto-merge
+      - name: Encolar PRs listos
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
-          # Con merge queue en develop no se pasa estrategia: la fija la cola.
-          # Si el PR todavía no es mergeable (conflictos, p. ej. PRs apilados)
-          # GitHub rechaza armar el auto-merge; la próxima ejecución lo
-          # reintenta cuando el PR reciba un push o una review.
-          gh pr merge --auto "$PR" || echo "Auto-merge no armado (¿conflictos o ya mergeado?)"
+          set -uo pipefail
+
+          owner="${GH_REPO%%/*}"
+          repo="${GH_REPO##*/}"
+          pendientes=0
+
+          # Paginado: con más de 50 PRs abiertos, un PR elegible de la segunda
+          # página no puede quedar fuera del barrido.
+          listar() {
+            gh api graphql --paginate -f query='
+              query($owner:String!,$name:String!,$endCursor:String){
+                repository(owner:$owner,name:$name){
+                  pullRequests(baseRefName:"develop",states:OPEN,first:50,after:$endCursor){
+                    pageInfo{hasNextPage endCursor}
+                    nodes{ id number isDraft mergeable mergeStateStatus reviewDecision mergeQueueEntry{state} }
+                  }
+                }
+              }' -f owner="$owner" -f name="$repo" \
+              --jq '.data.repository.pullRequests.nodes[]
+                    | [.id,.number,(.isDraft|tostring),(.mergeable//"UNKNOWN"),(.mergeStateStatus//"UNKNOWN"),(.reviewDecision//"NONE"),(.mergeQueueEntry.state//"none")]
+                    | @tsv'
+          }
+
+          barrido() {
+            local filas
+            # Si la consulta falla no hay que confundirlo con "no hay PRs":
+            # sin esto, `pendientes` quedaría en cero y el job terminaría en
+            # verde sin haber mirado nada.
+            if ! filas=$(listar); then
+              echo "::error::No se pudo listar los PRs abiertos a develop; no se encola nada en este intento."
+              return 1
+            fi
+
+            pendientes=0
+            while IFS=$'\t' read -r id num draft mergeable estado revision cola; do
+              [ -z "${num:-}" ] && continue
+              [ "$draft" = "true" ] && continue
+
+              if [ "$cola" != "none" ]; then
+                echo "#$num ya está en la cola ($cola)"
+                continue
+              fi
+
+              if [ "$estado" = "CLEAN" ]; then
+                local salida
+                if salida=$(gh api graphql \
+                  -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position state}}}' \
+                  -f id="$id" 2>&1); then
+                  echo "#$num encolado"
+                  continue
+                fi
+                echo "#$num CLEAN pero la cola lo rechazó: $salida"
+              else
+                echo "#$num todavía no cumple (estado=$estado revisión=$revision)"
+              fi
+
+              # Si ya está aprobado, lo único que falta suelen ser los checks:
+              # merece la pena esperar aquí en vez de depender de otro evento.
+              if [ "$revision" = "APPROVED" ]; then
+                pendientes=$((pendientes + 1))
+              fi
+            done <<< "$filas"
+          }
+
+          for intento in $(seq 1 40); do
+            echo "— Barrido $intento —"
+            if ! barrido; then
+              exit 1
+            fi
+            [ "$pendientes" -eq 0 ] && break
+            echo "$pendientes PR(s) aprobado(s) esperando checks; reintento en 60 s"
+            sleep 60
+          done
