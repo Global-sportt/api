@@ -100,6 +100,12 @@ jobs:
           echo "::error::Cerbos no respondió en $CERBOS_URL"
           exit 1
 
+      # Los contratos se generan contra el PDP real y el propio commit. El
+      # paso falla si el JSON committed no coincide con el generado o si dos
+      # generaciones consecutivas difieren (orden de claves inestable).
+      - name: Contratos de autorización
+        run: npm run authz:contracts:check
+
       - name: Typecheck
         run: npm run typecheck
 

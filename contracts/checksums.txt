@@ -1,0 +1,3 @@
+ab2f70ccac698f628b5c69a852611bfbd6feb94f38ef1c5ea0e2ee4bad98e675  golden-matrix.json
+42007123810d8532f089c6cb8f44bc15d646e0402468fa7499352fa1df96273c  permission-catalog.json
+16da5e2d8777b7efa7c2c791fc26f25d3e5719cd2ff1efd789e3b9c35e4a36a9  ui-actions.json
