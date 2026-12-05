@@ -1,0 +1,16 @@
+{
+  "name": "@reservas/authz-contracts",
+  "version": "0.1.0",
+  "description": "Catálogo, acciones de UI y matriz dorada de autorización de Reservas.",
+  "license": "UNLICENSED",
+  "files": [
+    "permission-catalog.json",
+    "ui-actions.json",
+    "golden-matrix.json",
+    "checksums.txt",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "restricted"
+  }
+}
