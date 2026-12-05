@@ -23,6 +23,11 @@ El generador ordena catálogo, acciones y celdas antes de serializar. No uses
 `JSON.stringify` sobre un objeto sin ordenar: el hash de la matriz cambiaría sin
 que cambie ninguna decisión.
 
+La matriz es una muestra contractual de roles, acciones y estados
+representativos. Un `allowed: true` no sustituye las comprobaciones vivas de la
+API, como `expiresAt` o las transiciones de `BookingsService`; el portal no debe
+usarlo como elegibilidad en tiempo real.
+
 ## Consumo desde el front
 
 El portal no deriva permisos de roles. Consume los códigos y alcances del
