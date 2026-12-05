@@ -8,10 +8,14 @@ name: Auto-merge
 # (github/community#162623 y #190610). La vía que sí funciona es llamar a la
 # mutación `enqueuePullRequest`, que es lo que hace este workflow.
 #
-# Se intenta en cada evento que puede cambiar los requisitos: push, review,
-# fin de checks y un barrido periódico de seguridad. Si un PR aprobado aún
-# espera checks, el job sondea unos minutos antes de rendirse; el siguiente
-# evento lo reintenta.
+# Se barre en cada evento que puede cambiar los requisitos: push, review, fin
+# de los workflows de CI y al mergear en develop. Si un PR aprobado aún espera
+# checks, el job sondea hasta 20 minutos antes de rendirse.
+#
+# `schedule` y `workflow_run` solo se ejecutan desde la rama predeterminada
+# (main), y este archivo vive en develop hasta el próximo release: mientras
+# tanto esos dos disparadores están inertes y el reintento depende del sondeo
+# y de los eventos de PR. Al llegar a main se activan solos.
 #
 # main queda fuera a propósito: sus releases se mergean a mano.
 
@@ -22,7 +26,10 @@ on:
     types: [submitted, dismissed]
   push:
     branches: [develop]
-  check_suite:
+  # `check_suite` no sirve: GitHub Actions no emite ese evento para los check
+  # suites que crean sus propios workflows.
+  workflow_run:
+    workflows: [CI, SonarCloud]
     types: [completed]
   schedule:
     - cron: '*/10 * * * *'
@@ -39,7 +46,7 @@ concurrency:
 jobs:
   encolar:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - name: Encolar PRs listos
         env:
@@ -52,11 +59,14 @@ jobs:
           repo="${GH_REPO##*/}"
           pendientes=0
 
+          # Paginado: con más de 50 PRs abiertos, un PR elegible de la segunda
+          # página no puede quedar fuera del barrido.
           listar() {
-            gh api graphql -f query='
-              query($owner:String!,$name:String!){
+            gh api graphql --paginate -f query='
+              query($owner:String!,$name:String!,$endCursor:String){
                 repository(owner:$owner,name:$name){
-                  pullRequests(baseRefName:"develop",states:OPEN,first:50){
+                  pullRequests(baseRefName:"develop",states:OPEN,first:50,after:$endCursor){
+                    pageInfo{hasNextPage endCursor}
                     nodes{ id number isDraft mergeable mergeStateStatus reviewDecision mergeQueueEntry{state} }
                   }
                 }
@@ -67,6 +77,15 @@ jobs:
           }
 
           barrido() {
+            local filas
+            # Si la consulta falla no hay que confundirlo con "no hay PRs":
+            # sin esto, `pendientes` quedaría en cero y el job terminaría en
+            # verde sin haber mirado nada.
+            if ! filas=$(listar); then
+              echo "::error::No se pudo listar los PRs abiertos a develop; no se encola nada en este intento."
+              return 1
+            fi
+
             pendientes=0
             while IFS=$'\t' read -r id num draft mergeable estado revision cola; do
               [ -z "${num:-}" ] && continue
@@ -78,13 +97,14 @@ jobs:
               fi
 
               if [ "$estado" = "CLEAN" ]; then
-                if gh api graphql \
+                local salida
+                if salida=$(gh api graphql \
                   -f query='mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position state}}}' \
-                  -f id="$id" >/dev/null 2>&1; then
+                  -f id="$id" 2>&1); then
                   echo "#$num encolado"
                   continue
                 fi
-                echo "#$num CLEAN pero la cola lo rechazó; reintento en el próximo evento"
+                echo "#$num CLEAN pero la cola lo rechazó: $salida"
               else
                 echo "#$num todavía no cumple (estado=$estado revisión=$revision)"
               fi
@@ -94,12 +114,14 @@ jobs:
               if [ "$revision" = "APPROVED" ]; then
                 pendientes=$((pendientes + 1))
               fi
-            done < <(listar)
+            done <<< "$filas"
           }
 
-          for intento in $(seq 1 10); do
+          for intento in $(seq 1 20); do
             echo "— Barrido $intento —"
-            barrido
+            if ! barrido; then
+              exit 1
+            fi
             [ "$pendientes" -eq 0 ] && break
             echo "$pendientes PR(s) aprobado(s) esperando checks; reintento en 60 s"
             sleep 60
