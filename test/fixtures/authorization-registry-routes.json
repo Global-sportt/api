@@ -8,6 +8,10 @@
     "policy": "authenticated-only"
   },
   {
+    "key": "GET /auth/me/permissions",
+    "policy": "authenticated-only"
+  },
+  {
     "key": "POST /auth/logout-all",
     "policy": "authenticated-only"
   },

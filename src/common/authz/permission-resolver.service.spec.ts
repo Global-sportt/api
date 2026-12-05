@@ -240,6 +240,7 @@ describe('PermissionResolver', () => {
         'booking:create': PermissionScope.own,
         'booking:cancel': PermissionScope.own,
       },
+      role: 'player',
       isPlatformAdmin: false,
     });
     expect(result.establishmentId).toBeUndefined();
@@ -263,6 +264,7 @@ describe('PermissionResolver', () => {
       permissions: { ...playerOwn, ...staffAtEstablishment },
       establishmentId: 'E1',
       membershipStatus: MembershipStatus.active,
+      role: 'staff',
       isPlatformAdmin: false,
     });
     // own en el grupo global queda elevado a establishment por el grupo staff.
@@ -288,8 +290,20 @@ describe('PermissionResolver', () => {
       permissions: playerOwn,
       establishmentId: 'E1',
       membershipStatus: MembershipStatus.suspended,
+      role: 'staff',
       isPlatformAdmin: false,
     });
+  });
+
+  it('no cachea una sede ajena o inexistente', async () => {
+    const { resolver, fake } = setup();
+    fake.addUser('player-1', [playerGroup()]);
+
+    await resolver.resolve('player-1', 'sede-inexistente');
+    await resolver.resolve('player-1', 'sede-inexistente');
+
+    // La proyección es la global y no debe retener una entrada por UUID.
+    expect(fake.calls.membership).toBe(2);
   });
 
   it('concede al owner membership y la familia de escritura de space', async () => {
@@ -308,6 +322,7 @@ describe('PermissionResolver', () => {
       ...ownerAtEstablishment,
     });
     expect(result.membershipStatus).toBe(MembershipStatus.active);
+    expect(result.role).toBe('owner');
     expect(result.permissions['membership:read']).toBe(
       PermissionScope.establishment,
     );
@@ -399,6 +414,7 @@ describe('PermissionResolver', () => {
       PermissionScope.platform,
     );
     expect(global.isPlatformAdmin).toBe(true);
+    expect(global.role).toBe('platform_admin');
     expect(global.establishmentId).toBeUndefined();
     expect(fake.membership.findUnique).not.toHaveBeenCalled();
 
@@ -407,6 +423,7 @@ describe('PermissionResolver', () => {
 
     expect(tenant.permissions).toEqual(platformAtPlatform);
     expect(tenant.isPlatformAdmin).toBe(true);
+    expect(tenant.role).toBe('platform_admin');
     expect(tenant.establishmentId).toBe('E9');
     expect(tenant.membershipStatus).toBeUndefined();
   });
@@ -543,6 +560,7 @@ describe('PermissionResolver', () => {
     expect(Object.keys(global).sort()).toEqual([
       'isPlatformAdmin',
       'permissions',
+      'role',
       'userId',
     ]);
     expect(Object.keys(tenant).sort()).toEqual([
@@ -550,6 +568,7 @@ describe('PermissionResolver', () => {
       'isPlatformAdmin',
       'membershipStatus',
       'permissions',
+      'role',
       'userId',
     ]);
 

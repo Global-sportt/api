@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AppConfigService } from '../src/config/app-config.service';
+import { PermissionResolver } from '../src/common/authz/permission-resolver.service';
 import {
   AUTHORIZATION_SERVICE,
   PLAN_KIND,
@@ -53,6 +54,11 @@ export function e2eServer() {
 
 export function e2ePrisma(): PrismaService {
   return prisma;
+}
+
+/** Invalida la caché del resolver tras una mutación directa en la base. */
+export function invalidateE2ePermissions(): void {
+  app.get(PermissionResolver).invalidate();
 }
 
 export function e2eNextIp(): string {
