@@ -20,6 +20,8 @@ on:
     types: [opened, reopened, ready_for_review, synchronize]
   pull_request_review:
     types: [submitted, dismissed]
+  push:
+    branches: [develop]
   check_suite:
     types: [completed]
   schedule:
