@@ -14,121 +14,46 @@ export interface UiActionDefinition {
   permission: PermissionCode;
 }
 
-export const UI_ACTIONS = [
-  {
-    id: 'booking.create',
-    resource: 'booking',
-    action: 'create',
-    permission: 'booking:create',
-  },
-  {
-    id: 'booking.approve',
-    resource: 'booking',
-    action: 'confirm',
-    permission: 'booking:confirm',
-  },
-  {
-    id: 'booking.deny',
-    resource: 'booking',
-    action: 'cancel',
-    permission: 'booking:cancel',
-  },
-  {
-    id: 'booking.status',
-    resource: 'booking',
-    action: 'manage',
-    permission: 'booking:manage',
-  },
-  {
-    id: 'booking.payment-link',
-    resource: 'booking',
-    action: 'manage',
-    permission: 'booking:manage',
-  },
-  {
-    id: 'booking.payment-reminder',
-    resource: 'booking',
-    action: 'manage',
-    permission: 'booking:manage',
-  },
-  {
-    id: 'booking.payment-method',
-    resource: 'booking',
-    action: 'manage',
-    permission: 'booking:manage',
-  },
-  {
-    id: 'day.close',
-    resource: 'day',
-    action: 'close',
-    permission: 'day:close',
-  },
-  {
-    id: 'day.reopen',
-    resource: 'establishment',
-    action: 'update',
-    permission: 'establishment:update',
-  },
-  {
-    id: 'establishment.update',
-    resource: 'establishment',
-    action: 'update',
-    permission: 'establishment:update',
-  },
-  {
-    id: 'establishment.transfer-key',
-    resource: 'establishment',
-    action: 'transfer-key',
-    permission: 'establishment:transfer-key',
-  },
-  {
-    id: 'establishment.suspend',
-    resource: 'establishment',
-    action: 'suspend',
-    permission: 'establishment:suspend',
-  },
-  {
-    id: 'membership.manage',
-    resource: 'membership',
-    action: 'manage',
-    permission: 'membership:manage',
-  },
-  {
-    id: 'space.create',
-    resource: 'space',
-    action: 'create',
-    permission: 'space:create',
-  },
-  {
-    id: 'space.update',
-    resource: 'space',
-    action: 'update',
-    permission: 'space:update',
-  },
-  {
-    id: 'space.delete',
-    resource: 'space',
-    action: 'delete',
-    permission: 'space:delete',
-  },
-  {
-    id: 'user.block',
-    resource: 'user',
-    action: 'block',
-    permission: 'user:block',
-  },
-  {
-    id: 'user.reset-password',
-    resource: 'user',
-    action: 'reset-password',
-    permission: 'user:reset-password',
-  },
-  {
-    id: 'payment.settle',
-    resource: 'payment',
-    action: 'settle',
-    permission: 'payment:settle',
-  },
-] as const satisfies readonly UiActionDefinition[];
+const ACTIONS = {
+  'booking.create': ['booking', 'create', 'booking:create'],
+  'booking.approve': ['booking', 'confirm', 'booking:confirm'],
+  'booking.deny': ['booking', 'cancel', 'booking:cancel'],
+  'booking.status': ['booking', 'manage', 'booking:manage'],
+  'booking.payment-link': ['booking', 'manage', 'booking:manage'],
+  'booking.payment-reminder': ['booking', 'manage', 'booking:manage'],
+  'booking.payment-method': ['booking', 'manage', 'booking:manage'],
+  'day.close': ['day', 'close', 'day:close'],
+  'day.reopen': ['establishment', 'update', 'establishment:update'],
+  'establishment.update': ['establishment', 'update', 'establishment:update'],
+  'establishment.transfer-key': [
+    'establishment',
+    'transfer-key',
+    'establishment:transfer-key',
+  ],
+  'establishment.suspend': [
+    'establishment',
+    'suspend',
+    'establishment:suspend',
+  ],
+  'membership.manage': ['membership', 'manage', 'membership:manage'],
+  'space.create': ['space', 'create', 'space:create'],
+  'space.update': ['space', 'update', 'space:update'],
+  'space.delete': ['space', 'delete', 'space:delete'],
+  'user.block': ['user', 'block', 'user:block'],
+  'user.reset-password': ['user', 'reset-password', 'user:reset-password'],
+  'payment.settle': ['payment', 'settle', 'payment:settle'],
+} as const satisfies Record<
+  string,
+  readonly [resource: string, action: string, permission: PermissionCode]
+>;
 
-export type UiActionId = (typeof UI_ACTIONS)[number]['id'];
+export const UI_ACTIONS: readonly UiActionDefinition[] = Object.entries(
+  ACTIONS,
+).map(([id, [resource, action, permission]]) => ({
+  id,
+  resource,
+  action,
+  permission,
+}));
+
+export type UiActionId = keyof typeof ACTIONS;
