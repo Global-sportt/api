@@ -85,6 +85,42 @@
       "role": "player",
       "action": "booking.approve",
       "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
       "state": "confirmed",
       "policyAllowed": false,
       "transitionAllowed": false,
@@ -332,6 +368,42 @@
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",
@@ -584,6 +656,42 @@
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",
@@ -805,7 +913,7 @@
       "role": "player",
       "action": "booking.payment-link",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": false,
       "transitionAllowed": true,
       "allowed": false
@@ -814,7 +922,7 @@
       "role": "staff",
       "action": "booking.payment-link",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -823,7 +931,7 @@
       "role": "owner",
       "action": "booking.payment-link",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -832,10 +940,82 @@
       "role": "platform-admin",
       "action": "booking.payment-link",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",
@@ -1057,7 +1237,7 @@
       "role": "player",
       "action": "booking.payment-reminder",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": false,
       "transitionAllowed": true,
       "allowed": false
@@ -1066,7 +1246,7 @@
       "role": "staff",
       "action": "booking.payment-reminder",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1075,7 +1255,7 @@
       "role": "owner",
       "action": "booking.payment-reminder",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1084,10 +1264,82 @@
       "role": "platform-admin",
       "action": "booking.payment-reminder",
       "permission": "booking:manage",
-      "state": "pending_payment",
+      "state": "pending_payment_card",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",
@@ -1340,6 +1592,42 @@
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",
@@ -1561,7 +1849,7 @@
       "role": "player",
       "action": "day.close",
       "permission": "day:close",
-      "state": "none",
+      "state": "day-open",
       "policyAllowed": false,
       "transitionAllowed": true,
       "allowed": false
@@ -1570,7 +1858,7 @@
       "role": "staff",
       "action": "day.close",
       "permission": "day:close",
-      "state": "none",
+      "state": "day-open",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1579,7 +1867,7 @@
       "role": "owner",
       "action": "day.close",
       "permission": "day:close",
-      "state": "none",
+      "state": "day-open",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1588,7 +1876,79 @@
       "role": "platform-admin",
       "action": "day.close",
       "permission": "day:close",
-      "state": "none",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1596,8 +1956,44 @@
     {
       "role": "player",
       "action": "day.reopen",
-      "permission": "establishment:update",
-      "state": "none",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-closed",
       "policyAllowed": false,
       "transitionAllowed": true,
       "allowed": false
@@ -1605,17 +2001,17 @@
     {
       "role": "staff",
       "action": "day.reopen",
-      "permission": "establishment:update",
-      "state": "none",
-      "policyAllowed": false,
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
       "transitionAllowed": true,
-      "allowed": false
+      "allowed": true
     },
     {
       "role": "owner",
       "action": "day.reopen",
-      "permission": "establishment:update",
-      "state": "none",
+      "permission": "day:close",
+      "state": "day-closed",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
@@ -1623,11 +2019,47 @@
     {
       "role": "platform-admin",
       "action": "day.reopen",
-      "permission": "establishment:update",
-      "state": "none",
+      "permission": "day:close",
+      "state": "day-closed",
       "policyAllowed": true,
       "transitionAllowed": true,
       "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
     },
     {
       "role": "player",

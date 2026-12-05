@@ -27,11 +27,23 @@ const fakeCheck = async (
   `${resource.kind}:${actionName}` in permissionsOf(principal);
 
 describe('golden matrix', () => {
-  it('mantiene los siete estados de reserva como dimensión', () => {
+  it('mantiene los estados de reserva, vencimiento y cierre como dimensiones', () => {
     expect(statesForAction(action('booking.approve'))).toEqual([
       ...BOOKING_STATES,
+      'pending_payment_expired',
     ]);
     expect(statesForAction(action('booking.create'))).toEqual(['none']);
+    expect(statesForAction(action('booking.payment-link'))).toEqual([
+      'pending_payment_card',
+      'pending_payment_transfer',
+      'pending_payment_expired',
+      ...BOOKING_STATES.filter((state) => state !== 'pending_payment'),
+    ]);
+    expect(statesForAction(action('day.close'))).toEqual([
+      'day-open',
+      'day-closed',
+      'day-reopened',
+    ]);
     expect(statesForAction(action('user.block'))).toEqual([
       'target-staff',
       'target-owner',
@@ -41,6 +53,30 @@ describe('golden matrix', () => {
   it('solo permite confirmar una reserva pendiente de pago', () => {
     expect(transitionAllows('booking.approve', 'pending_payment')).toBe(true);
     expect(transitionAllows('booking.approve', 'confirmed')).toBe(false);
+    expect(transitionAllows('booking.approve', 'pending_payment_expired')).toBe(
+      false,
+    );
+  });
+
+  it('exige tarjeta para el enlace y el recordatorio', () => {
+    expect(transitionAllows('booking.payment-link', 'pending_payment_card')).toBe(
+      true,
+    );
+    expect(
+      transitionAllows('booking.payment-link', 'pending_payment_transfer'),
+    ).toBe(false);
+    expect(
+      transitionAllows('booking.payment-reminder', 'pending_payment_transfer'),
+    ).toBe(false);
+  });
+
+  it('distingue día abierto, cerrado y reabierto', () => {
+    expect(transitionAllows('day.close', 'day-open')).toBe(true);
+    expect(transitionAllows('day.close', 'day-closed')).toBe(false);
+    expect(transitionAllows('day.close', 'day-reopened')).toBe(true);
+    expect(transitionAllows('day.reopen', 'day-closed')).toBe(true);
+    expect(transitionAllows('day.reopen', 'day-open')).toBe(false);
+    expect(transitionAllows('day.reopen', 'day-reopened')).toBe(false);
   });
 
   it('combina la decisión de Cerbos con la transición de estado', async () => {

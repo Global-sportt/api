@@ -23,7 +23,7 @@ const ACTIONS = {
   'booking.payment-reminder': ['booking', 'manage', 'booking:manage'],
   'booking.payment-method': ['booking', 'manage', 'booking:manage'],
   'day.close': ['day', 'close', 'day:close'],
-  'day.reopen': ['establishment', 'update', 'establishment:update'],
+  'day.reopen': ['day', 'close', 'day:close'],
   'establishment.update': ['establishment', 'update', 'establishment:update'],
   'establishment.transfer-key': [
     'establishment',

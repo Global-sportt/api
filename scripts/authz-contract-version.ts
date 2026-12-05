@@ -55,9 +55,10 @@ function main(): void {
 
   if (CHECK) {
     const packageJson = readPackageJson();
-    if (packageJson.version !== version) {
+    const expected = NEXT ? nextVersion : version;
+    if (packageJson.version !== expected) {
       console.error(
-        `contracts/package.json está en ${String(packageJson.version)}; corresponde ${version} (${bump}).`,
+        `contracts/package.json está en ${String(packageJson.version)}; corresponde ${expected} (${bump}).`,
       );
       process.exitCode = 1;
       return;
@@ -132,13 +133,15 @@ function classifyBump(lastStable: string): Bump {
     ]),
   );
 
+  let hasAdditions = false;
+
   for (const [code, permission] of previousByCode) {
     const next = currentByCode.get(code);
     if (!next) return 'major';
     if (JSON.stringify(permission) !== JSON.stringify(next)) return 'major';
   }
 
-  if (currentByCode.size > previousByCode.size) return 'minor';
+  if (currentByCode.size > previousByCode.size) hasAdditions = true;
 
   const previousById = new Map(
     previousActions.actions.map((action) => [action.id, action]),
@@ -153,7 +156,9 @@ function classifyBump(lastStable: string): Bump {
     if (JSON.stringify(action) !== JSON.stringify(next)) return 'major';
   }
 
-  return currentById.size > previousById.size ? 'minor' : 'patch';
+  if (currentById.size > previousById.size) hasAdditions = true;
+
+  return hasAdditions ? 'minor' : 'patch';
 }
 
 function increment(version: string, bump: Bump): string {

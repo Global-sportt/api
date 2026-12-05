@@ -21,7 +21,6 @@ const OUTPUT_DIR = resolve(process.cwd(), 'contracts');
 const CERBOS_URL = process.env.CERBOS_URL ?? 'http://127.0.0.1:3592';
 const CHECK = process.argv.includes('--check');
 const DETERMINISM = process.argv.includes('--determinism');
-const SKIP_GOLDEN = process.argv.includes('--skip-golden');
 
 function main(): Promise<void> {
   return generate().then((artifacts) => {
@@ -43,15 +42,13 @@ async function generate(): Promise<Record<string, string>> {
     'ui-actions.json': uiActions,
   };
 
-  if (!SKIP_GOLDEN) {
-    const cerbos = new CerbosClient({ url: CERBOS_URL, timeoutMs: 5_000 });
-    const matrix = await buildGoldenMatrix(
-      (principal, resource, action) =>
-        cerbos.check(principal, resource, action),
-      hashPolicies(),
-    );
-    artifacts['golden-matrix.json'] = canonicalJson(sortMatrix(matrix));
-  }
+  const cerbos = new CerbosClient({ url: CERBOS_URL, timeoutMs: 5_000 });
+  const matrix = await buildGoldenMatrix(
+    (principal, resource, action) =>
+      cerbos.check(principal, resource, action),
+    hashPolicies(),
+  );
+  artifacts['golden-matrix.json'] = canonicalJson(sortMatrix(matrix));
 
   artifacts['checksums.txt'] = checksums(artifacts);
   return artifacts;
@@ -131,12 +128,18 @@ function sortMatrix(matrix: Awaited<ReturnType<typeof buildGoldenMatrix>>) {
     const states = [
       'none',
       'pending_payment',
+      'pending_payment_card',
+      'pending_payment_transfer',
+      'pending_payment_expired',
       'confirmed',
       'checked_in',
       'completed',
       'cancelled',
       'expired',
       'no_show',
+      'day-open',
+      'day-closed',
+      'day-reopened',
       'target-staff',
       'target-owner',
     ];

@@ -51,9 +51,9 @@
     },
     {
       "id": "day.reopen",
-      "resource": "establishment",
-      "action": "update",
-      "permission": "establishment:update"
+      "resource": "day",
+      "action": "close",
+      "permission": "day:close"
     },
     {
       "id": "establishment.suspend",

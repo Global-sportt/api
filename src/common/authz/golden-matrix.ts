@@ -32,6 +32,12 @@ export const BOOKING_STATES = [
   'no_show',
 ] as const;
 
+const EXPIRED_HOLD = 'pending_payment_expired';
+const CARD_HOLD = 'pending_payment_card';
+const TRANSFER_HOLD = 'pending_payment_transfer';
+
+const DAY_STATES = ['day-open', 'day-closed', 'day-reopened'] as const;
+
 const ROLE_GRANTS: Record<MatrixRole, readonly PermissionCode[]> = {
   player: PLAYER_GRANT_CODES,
   staff: unique([...PLAYER_GRANT_CODES, ...STAFF_GRANT_CODES]),
@@ -112,7 +118,23 @@ export async function buildGoldenMatrix(
 
 export function statesForAction(action: UiActionDefinition): string[] {
   if (action.id === 'booking.create') return ['none'];
-  if (action.id.startsWith('booking.')) return [...BOOKING_STATES];
+  if (
+    action.id === 'booking.payment-link' ||
+    action.id === 'booking.payment-reminder'
+  ) {
+    return [
+      CARD_HOLD,
+      TRANSFER_HOLD,
+      EXPIRED_HOLD,
+      ...BOOKING_STATES.filter((state) => state !== 'pending_payment'),
+    ];
+  }
+  if (action.id.startsWith('booking.')) {
+    return [...BOOKING_STATES, EXPIRED_HOLD];
+  }
+  if (action.id === 'day.close' || action.id === 'day.reopen') {
+    return [...DAY_STATES];
+  }
   if (action.id === 'user.block') return ['target-staff', 'target-owner'];
   return ['none'];
 }
@@ -137,8 +159,13 @@ export function transitionAllows(actionId: string, state: string): boolean {
       );
     case 'booking.payment-link':
     case 'booking.payment-reminder':
+      return state === CARD_HOLD;
     case 'booking.payment-method':
       return state === 'pending_payment';
+    case 'day.close':
+      return state === 'day-open' || state === 'day-reopened';
+    case 'day.reopen':
+      return state === 'day-closed';
     default:
       return true;
   }
@@ -167,13 +194,35 @@ export function resourceFor(
   principal: CerbosPrincipal,
 ): CerbosResource {
   if (action.resource === 'booking') {
+    const paymentMethod =
+      state === TRANSFER_HOLD ? 'transfer' : 'card';
+    const expired = state === EXPIRED_HOLD;
+    const status = state.startsWith('pending_payment')
+      ? 'pending_payment'
+      : state;
+
     return {
       kind: 'booking',
       id: 'booking-1',
       attr: {
         establishmentId: 'E1',
         playerId: 'player-1',
-        status: state === 'none' ? 'pending_payment' : state,
+        status,
+        paymentMethod,
+        expired,
+      },
+    };
+  }
+
+  if (action.resource === 'day') {
+    return {
+      kind: 'day',
+      id: 'day-1',
+      attr: {
+        establishmentId: 'E1',
+        localDate: '2026-12-05',
+        closed: state === 'day-closed',
+        reopened: state === 'day-reopened',
       },
     };
   }
