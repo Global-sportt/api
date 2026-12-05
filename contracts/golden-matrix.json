@@ -1,0 +1,2461 @@
+{
+  "schemaVersion": 1,
+  "pdp": "cerbos",
+  "policiesHash": "sha256:4e516d89799791557affaa98542c85a9ccd10ecdd249776c85d2d8b063b0ef5e",
+  "roles": [
+    "player",
+    "staff",
+    "owner",
+    "platform-admin"
+  ],
+  "cells": [
+    {
+      "role": "player",
+      "action": "booking.create",
+      "permission": "booking:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "staff",
+      "action": "booking.create",
+      "permission": "booking:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.create",
+      "permission": "booking:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.create",
+      "permission": "booking:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "confirmed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "checked_in",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "completed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "cancelled",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "no_show",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.approve",
+      "permission": "booking:confirm",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.deny",
+      "permission": "booking:cancel",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.status",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-link",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_card",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_transfer",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-reminder",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "pending_payment_expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "confirmed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "checked_in",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "completed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "cancelled",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "expired",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "booking.payment-method",
+      "permission": "booking:manage",
+      "state": "no_show",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.close",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-open",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-closed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": false,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "day.reopen",
+      "permission": "day:close",
+      "state": "day-reopened",
+      "policyAllowed": true,
+      "transitionAllowed": false,
+      "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "establishment.update",
+      "permission": "establishment:update",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "establishment.update",
+      "permission": "establishment:update",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "establishment.update",
+      "permission": "establishment:update",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "establishment.update",
+      "permission": "establishment:update",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "establishment.transfer-key",
+      "permission": "establishment:transfer-key",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "establishment.transfer-key",
+      "permission": "establishment:transfer-key",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "establishment.transfer-key",
+      "permission": "establishment:transfer-key",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "establishment.transfer-key",
+      "permission": "establishment:transfer-key",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "establishment.suspend",
+      "permission": "establishment:suspend",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "establishment.suspend",
+      "permission": "establishment:suspend",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "establishment.suspend",
+      "permission": "establishment:suspend",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "establishment.suspend",
+      "permission": "establishment:suspend",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "membership.manage",
+      "permission": "membership:manage",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "membership.manage",
+      "permission": "membership:manage",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "membership.manage",
+      "permission": "membership:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "membership.manage",
+      "permission": "membership:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "space.create",
+      "permission": "space:create",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "space.create",
+      "permission": "space:create",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "space.create",
+      "permission": "space:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "space.create",
+      "permission": "space:create",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "space.update",
+      "permission": "space:update",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "space.update",
+      "permission": "space:update",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "space.update",
+      "permission": "space:update",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "space.update",
+      "permission": "space:update",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "space.delete",
+      "permission": "space:delete",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "space.delete",
+      "permission": "space:delete",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "space.delete",
+      "permission": "space:delete",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "space.delete",
+      "permission": "space:delete",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-staff",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-staff",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-staff",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-staff",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-owner",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-owner",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-owner",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "user.block",
+      "permission": "user:block",
+      "state": "target-owner",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "user.reset-password",
+      "permission": "user:reset-password",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "user.reset-password",
+      "permission": "user:reset-password",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "user.reset-password",
+      "permission": "user:reset-password",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "user.reset-password",
+      "permission": "user:reset-password",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "payment.settle",
+      "permission": "payment:settle",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "payment.settle",
+      "permission": "payment:settle",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "payment.settle",
+      "permission": "payment:settle",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "platform-admin",
+      "action": "payment.settle",
+      "permission": "payment:settle",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    }
+  ]
+}

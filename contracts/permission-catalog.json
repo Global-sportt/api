@@ -1,0 +1,347 @@
+{
+  "schemaVersion": 1,
+  "permissions": [
+    {
+      "code": "booking:cancel",
+      "resource": "booking",
+      "action": "cancel",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "booking:confirm",
+      "resource": "booking",
+      "action": "confirm",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "booking:create",
+      "resource": "booking",
+      "action": "create",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "booking:manage",
+      "resource": "booking",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "booking:read",
+      "resource": "booking",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "day:close",
+      "resource": "day",
+      "action": "close",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "establishment:create",
+      "resource": "establishment",
+      "action": "create",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "establishment:read",
+      "resource": "establishment",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "establishment:suspend",
+      "resource": "establishment",
+      "action": "suspend",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "establishment:transfer-key",
+      "resource": "establishment",
+      "action": "transfer-key",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "establishment:update",
+      "resource": "establishment",
+      "action": "update",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "membership:manage",
+      "resource": "membership",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "membership:read",
+      "resource": "membership",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "payment:read",
+      "resource": "payment",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "payment:settle",
+      "resource": "payment",
+      "action": "settle",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "price:manage",
+      "resource": "price",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "price:read",
+      "resource": "price",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "report:read",
+      "resource": "report",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "schedule:manage",
+      "resource": "schedule",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "schedule:read",
+      "resource": "schedule",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "space:create",
+      "resource": "space",
+      "action": "create",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "space:delete",
+      "resource": "space",
+      "action": "delete",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "space:read",
+      "resource": "space",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "space:update",
+      "resource": "space",
+      "action": "update",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "user:block",
+      "resource": "user",
+      "action": "block",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "user:read",
+      "resource": "user",
+      "action": "read",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "user:reset-password",
+      "resource": "user",
+      "action": "reset-password",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": true
+    }
+  ],
+  "grants": {
+    "player": [
+      "booking:cancel",
+      "booking:create",
+      "booking:read"
+    ],
+    "staff": [
+      "booking:cancel",
+      "booking:confirm",
+      "booking:create",
+      "booking:manage",
+      "booking:read",
+      "day:close",
+      "establishment:read",
+      "payment:read",
+      "price:read",
+      "report:read",
+      "schedule:read",
+      "space:read"
+    ],
+    "owner": [
+      "booking:cancel",
+      "booking:confirm",
+      "booking:create",
+      "booking:manage",
+      "booking:read",
+      "day:close",
+      "establishment:read",
+      "establishment:transfer-key",
+      "establishment:update",
+      "membership:manage",
+      "membership:read",
+      "payment:read",
+      "price:manage",
+      "price:read",
+      "report:read",
+      "schedule:manage",
+      "schedule:read",
+      "space:create",
+      "space:delete",
+      "space:read",
+      "space:update",
+      "user:block"
+    ],
+    "platform-admin": [
+      "booking:cancel",
+      "booking:confirm",
+      "booking:create",
+      "booking:manage",
+      "booking:read",
+      "day:close",
+      "establishment:create",
+      "establishment:read",
+      "establishment:suspend",
+      "establishment:transfer-key",
+      "establishment:update",
+      "membership:manage",
+      "membership:read",
+      "payment:read",
+      "payment:settle",
+      "price:manage",
+      "price:read",
+      "report:read",
+      "schedule:manage",
+      "schedule:read",
+      "space:create",
+      "space:delete",
+      "space:read",
+      "space:update",
+      "user:block",
+      "user:read",
+      "user:reset-password"
+    ]
+  }
+}
