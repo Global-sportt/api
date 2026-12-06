@@ -194,30 +194,19 @@ export class PaymentsService {
     query: PaymentsPeriodQueryDto,
     now: Date = new Date(),
   ): Promise<PaymentsSummary> {
-    const { period, currency } = await this.resolveContext(
+    const response = await this.recaudo(
       establishmentId,
-      query,
+      { ...query, includeSummary: true, limit: 1 },
       now,
     );
-
-    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
-      establishmentId,
-      fromInstant: period.fromInstant,
-      toInstant: period.toInstant,
-      includeMovements: false,
-      includeGroups: true,
-      includeCollectedTotals: false,
-    });
-
-    return summarizePaymentGroups(
-      paymentGroupsFromLedgerSql(ledger.groups),
-      {
-        from: period.from,
-        to: period.to,
-        timezone: period.timezone,
-      },
-      currency,
-    );
+    if (!response.summary) {
+      throw new AppError(
+        500,
+        'INTERNAL_ERROR',
+        'No se pudo calcular el resumen de pagos.',
+      );
+    }
+    return response.summary;
   }
 
   private async resolveContext(

@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  decodeOpaqueJsonCursor,
+  encodeOpaqueJsonCursor,
+  parseIsoInstant,
+} from '@/common/pagination/opaque-json-cursor';
 
 export interface PaymentMovementCursor {
   startsAt: string;
@@ -8,32 +12,22 @@ export interface PaymentMovementCursor {
 export function encodePaymentMovementCursor(
   cursor: PaymentMovementCursor,
 ): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+  return encodeOpaqueJsonCursor(cursor);
 }
 
 export function decodePaymentMovementCursor(
   encoded: string,
 ): PaymentMovementCursor {
-  try {
-    const json = Buffer.from(encoded, 'base64url').toString('utf8');
-    const parsed = JSON.parse(json) as Partial<PaymentMovementCursor>;
-    if (
-      typeof parsed.startsAt !== 'string' ||
-      typeof parsed.bookingId !== 'string' ||
-      !parsed.startsAt ||
-      !parsed.bookingId
-    ) {
-      throw new Error('invalid cursor shape');
-    }
-    const startsAt = new Date(parsed.startsAt);
-    if (Number.isNaN(startsAt.getTime())) {
-      throw new Error('invalid cursor date');
-    }
-    return { startsAt: startsAt.toISOString(), bookingId: parsed.bookingId };
-  } catch {
-    throw new BadRequestException({
-      code: 'VALIDATION_ERROR',
-      message: 'cursor de paginación inválido.',
-    });
-  }
+  return decodeOpaqueJsonCursor(
+    encoded,
+    (value) => {
+      const record = value as Partial<PaymentMovementCursor>;
+      const startsAt = parseIsoInstant(record.startsAt);
+      if (typeof record.bookingId !== 'string' || !record.bookingId) {
+        throw new Error('invalid bookingId');
+      }
+      return { startsAt, bookingId: record.bookingId };
+    },
+    'cursor de paginación inválido.',
+  );
 }

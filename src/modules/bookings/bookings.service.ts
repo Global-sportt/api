@@ -51,14 +51,12 @@ import {
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
 import type { CreateBookingDto } from './dto/create-booking.dto';
 import type { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
-import { decodeBookingListCursor } from './booking-list-cursor';
 import {
-  BOOKINGS_LIST_DEFAULT_LIMIT,
-  BOOKINGS_LIST_MAX_LIMIT,
-} from './bookings.constants';
+  findBookingListPage,
+  mapBookingListPage,
+} from './booking-list-page.query';
 import {
   emptyBookingListPage,
-  sliceBookingListPage,
   type PaginatedBookingList,
 } from './bookings-pagination';
 import type { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
@@ -465,51 +463,12 @@ export class BookingsService {
     const planFilter = await this.planFilter(actorId, null);
     if (planFilter === null) return emptyBookingListPage();
 
-    const pageSize = Math.min(
-      query.limit ?? BOOKINGS_LIST_DEFAULT_LIMIT,
-      BOOKINGS_LIST_MAX_LIMIT,
-    );
-    const cursor = query.cursor
-      ? decodeBookingListCursor(query.cursor)
-      : null;
-    const cursorStartsAt = cursor ? new Date(cursor.startsAt) : null;
-
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        AND: [
-          planFilter,
-          { playerId: actorId },
-          ...(query.playerId ? [{ playerId: query.playerId }] : []),
-          ...(query.status ? [{ status: query.status }] : []),
-          ...(query.spaceId ? [{ spaceId: query.spaceId }] : []),
-          ...(cursor && cursorStartsAt
-            ? [
-                {
-                  OR: [
-                    { startsAt: { gt: cursorStartsAt } },
-                    {
-                      AND: [
-                        { startsAt: cursorStartsAt },
-                        { id: { gt: cursor.id } },
-                      ],
-                    },
-                  ],
-                },
-              ]
-            : []),
-        ],
-      },
+    const page = await findBookingListPage(this.prisma, {
+      and: [planFilter, { playerId: actorId }],
+      query,
       select: bookingSelect,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-      take: pageSize + 1,
     });
-
-    const page = sliceBookingListPage(rows, pageSize);
-    return {
-      items: page.items.map(toBookingResponse),
-      nextCursor: page.nextCursor,
-      hasMore: page.hasMore,
-    };
+    return mapBookingListPage(page, toBookingResponse);
   }
 
   /**
@@ -673,54 +632,18 @@ export class BookingsService {
       ? await this.resolveEstablishmentDay(establishmentId, query.date)
       : null;
 
-    const pageSize = Math.min(
-      query.limit ?? BOOKINGS_LIST_DEFAULT_LIMIT,
-      BOOKINGS_LIST_MAX_LIMIT,
-    );
-    const cursor = query.cursor
-      ? decodeBookingListCursor(query.cursor)
-      : null;
-    const cursorStartsAt = cursor ? new Date(cursor.startsAt) : null;
-
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        AND: [
-          planFilter,
-          { establishmentId },
-          ...(query.playerId ? [{ playerId: query.playerId }] : []),
-          ...(query.status ? [{ status: query.status }] : []),
-          ...(query.spaceId ? [{ spaceId: query.spaceId }] : []),
-          ...(day
-            ? [{ startsAt: { gte: day.startsAt, lt: day.endsAt } }]
-            : []),
-          ...(cursor && cursorStartsAt
-            ? [
-                {
-                  OR: [
-                    { startsAt: { gt: cursorStartsAt } },
-                    {
-                      AND: [
-                        { startsAt: cursorStartsAt },
-                        { id: { gt: cursor.id } },
-                      ],
-                    },
-                  ],
-                },
-              ]
-            : []),
-        ],
-      },
+    const page = await findBookingListPage(this.prisma, {
+      and: [
+        planFilter,
+        { establishmentId },
+        ...(day
+          ? [{ startsAt: { gte: day.startsAt, lt: day.endsAt } }]
+          : []),
+      ],
+      query,
       select: bookingSelect,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-      take: pageSize + 1,
     });
-
-    const page = sliceBookingListPage(rows, pageSize);
-    return {
-      items: page.items.map(toBookingResponse),
-      nextCursor: page.nextCursor,
-      hasMore: page.hasMore,
-    };
+    return mapBookingListPage(page, toBookingResponse);
   }
 
   /**

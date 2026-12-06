@@ -2421,15 +2421,15 @@ describe('BookingsService — listados con filtros', () => {
         AND: [
           {},
           { establishmentId: ESTABLISHMENT_ID },
-          { playerId: USER_ID },
-          { status: BookingStatus.checked_in },
-          { spaceId: OTHER_SPACE_ID },
           {
             startsAt: {
               gte: wallClockToUtc('2030-01-15', 0, TZ).instant,
               lt: wallClockToUtc('2030-01-16', 0, TZ).instant,
             },
           },
+          { playerId: USER_ID },
+          { status: BookingStatus.checked_in },
+          { spaceId: OTHER_SPACE_ID },
         ],
       },
       select: expect.objectContaining({ id: true, establishmentId: true }),
