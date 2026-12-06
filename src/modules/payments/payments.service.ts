@@ -105,6 +105,7 @@ export class PaymentsService {
       status: query.status,
       spaceId: query.spaceId,
       includeMovements: true,
+      includeAggregates: false,
     });
 
     return movementRowsFromLedgerSql(ledger.movements).map(toPaymentLedgerEntry);
@@ -171,6 +172,7 @@ export class PaymentsService {
       fromInstant: period.fromInstant,
       toInstant: period.toInstant,
       includeMovements: false,
+      includeAggregates: true,
     });
 
     return summarizePaymentGroups(

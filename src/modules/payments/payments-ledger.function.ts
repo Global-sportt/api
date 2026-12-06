@@ -53,6 +53,8 @@ export interface QueryEstablishmentPaymentMovementsInput {
   status?: BookingStatus;
   spaceId?: string;
   includeMovements: boolean;
+  /** Cuando es false, la función SQL omite grupos y totales cobrados. */
+  includeAggregates?: boolean;
 }
 
 export async function queryEstablishmentPaymentMovements(
@@ -68,7 +70,8 @@ export async function queryEstablishmentPaymentMovements(
         ${instantSql(input.toInstant)},
         ${statusSql(input.status)},
         ${uuidSql(input.spaceId)},
-        ${input.includeMovements}
+        ${input.includeMovements},
+        ${input.includeAggregates ?? true}
       ) AS result
     `,
   );

@@ -543,10 +543,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     await app.close();
   });
 
-  it('lista todas las reservas del rango, incluidas las canceladas', async () => {
-    const response = await listPayments(owner1.token, e1.id, range).expect(200);
-    const rows = response.body as LedgerEntry[];
-
+  function assertHarnessMovements(rows: LedgerEntry[]): void {
     expect(rows).toHaveLength(7);
     const byId = new Map(rows.map((row) => [row.bookingId, row]));
 
@@ -607,6 +604,11 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       expect(row.totalMinor).toBe('25000');
       expect(typeof row.totalMinor).toBe('string');
     }
+  }
+
+  it('lista todas las reservas del rango, incluidas las canceladas', async () => {
+    const response = await listPayments(owner1.token, e1.id, range).expect(200);
+    assertHarnessMovements(response.body as LedgerEntry[]);
   });
 
   it('filtra por estado, método de pago y cancha', async () => {
@@ -643,7 +645,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     expect(body.from).toBe(range.from);
     expect(body.to).toBe(range.to);
     expect(body.timezone).toBe(TIMEZONE);
-    expect(body.movements).toHaveLength(7);
+    assertHarnessMovements(body.movements);
     expect(body.totalsByPaymentMethod).toEqual({
       cash: { count: 2, totalMinor: '50000' },
       transfer: { count: 1, totalMinor: '25000' },
@@ -723,6 +725,12 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     expect(otherTenant.body.code).toBe('TENANT_FORBIDDEN');
 
     await getSummary(owner2.token, e1.id, range).expect(403);
+
+    const recaudoPlayer = await getRecaudo(playerA.token, e1.id, range).expect(403);
+    expect(recaudoPlayer.body.code).toBe('TENANT_FORBIDDEN');
+
+    const recaudoOtherTenant = await getRecaudo(owner2.token, e1.id, range).expect(403);
+    expect(recaudoOtherTenant.body.code).toBe('TENANT_FORBIDDEN');
 
     const unknown = await listPayments(
       admin.token,

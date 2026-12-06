@@ -1,6 +1,7 @@
 import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
+import * as ledger from './payments-ledger.function';
 import {
   PaymentsService,
   resolvePaymentsPeriod,
@@ -162,17 +163,50 @@ describe('PaymentsService', () => {
   });
 
   describe('listado', () => {
+    let querySpy: jest.SpiedFunction<
+      typeof ledger.queryEstablishmentPaymentMovements
+    >;
+
+    beforeEach(() => {
+      querySpy = jest.spyOn(ledger, 'queryEstablishmentPaymentMovements');
+    });
+
+    afterEach(() => {
+      querySpy.mockRestore();
+    });
+
     it('invoca la función SQL con la sede y el rango de startsAt', async () => {
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [],
+      });
+
       await service.list(
         'establishment-1',
         { from: '2026-11-01', to: '2026-11-28' },
         NOW,
       );
 
-      expect(prisma.$queryRaw).toHaveBeenCalled();
+      expect(querySpy).toHaveBeenCalledWith(prisma, {
+        establishmentId: 'establishment-1',
+        paymentMethod: undefined,
+        fromInstant: new Date('2026-11-01T05:00:00.000Z'),
+        toInstant: new Date('2026-11-29T05:00:00.000Z'),
+        status: undefined,
+        spaceId: undefined,
+        includeMovements: true,
+        includeAggregates: false,
+      });
     });
 
     it('pasa método de pago, estado y espacio a la función SQL', async () => {
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [],
+      });
+
       await service.list(
         'establishment-1',
         {
@@ -185,30 +219,39 @@ describe('PaymentsService', () => {
         NOW,
       );
 
-      expect(prisma.$queryRaw).toHaveBeenCalled();
+      expect(querySpy).toHaveBeenCalledWith(prisma, {
+        establishmentId: 'establishment-1',
+        paymentMethod: PaymentMethod.transfer,
+        fromInstant: new Date('2026-11-01T05:00:00.000Z'),
+        toInstant: new Date('2026-11-29T05:00:00.000Z'),
+        status: BookingStatus.cancelled,
+        spaceId: 'space-9',
+        includeMovements: true,
+        includeAggregates: false,
+      });
     });
 
     it('mapea la fila y deriva cancelledAt de updatedAt solo en canceladas', async () => {
-      prisma.$queryRaw.mockResolvedValue([
-        {
-          result: sqlLedgerPayload([], [
-            sqlMovement({
-              booking_id: 'booking-cancelled',
-              public_code: 'BK-CANCELLED',
-              status: BookingStatus.cancelled,
-              payment_method: PaymentMethod.card,
-              total_minor: '30000',
-              updated_at: '2026-11-09T18:30:00.000Z',
-            }),
-            sqlMovement({
-              booking_id: 'booking-confirmed',
-              public_code: 'BK-CONFIRMED',
-              player_id: 'user-2',
-              player_display_name: null,
-            }),
-          ]),
-        },
-      ]);
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [
+          sqlMovement({
+            booking_id: 'booking-cancelled',
+            public_code: 'BK-CANCELLED',
+            status: BookingStatus.cancelled,
+            payment_method: PaymentMethod.card,
+            total_minor: '30000',
+            updated_at: '2026-11-09T18:30:00.000Z',
+          }),
+          sqlMovement({
+            booking_id: 'booking-confirmed',
+            public_code: 'BK-CONFIRMED',
+            player_id: 'user-2',
+            player_display_name: null,
+          }),
+        ],
+      });
 
       const rows = await service.list(
         'establishment-1',
