@@ -696,14 +696,16 @@ describe('Agenda diaria por establecimiento (HTTP e2e)', () => {
       'playerA',
     ).expect(200);
 
-    const ids = (response.body as Array<{ id: string }>).map(
+    const ids = (response.body.items as Array<{ id: string }>).map(
       (booking) => booking.id,
     );
     // The filtered date still returns the booking of the next local day.
     expect(ids).toContain(bookings.nextDay0600);
     expect(ids).toContain(bookings.alpha2330);
-    expect((response.body as Array<{ playerId: string }>).every(
-      (booking) => booking.playerId === users.playerA!.id,
-    )).toBe(true);
+    expect(
+      (response.body.items as Array<{ playerId: string }>).every(
+        (booking) => booking.playerId === users.playerA!.id,
+      ),
+    ).toBe(true);
   });
 });

@@ -93,9 +93,9 @@ export class MyBookingsController {
   @ApiOperation({
     summary: 'Listar mis reservas',
     description:
-      'Siempre limitado a playerId = principal.id, incluso para platform-admin.',
+      'Siempre limitado a playerId = principal.id, incluso para platform-admin. Paginado con `limit` y `cursor` (`items`, `nextCursor`, `hasMore`). El filtro `date` se ignora.',
   })
-  @ApiOkResponse({ description: 'Reservas propias' })
+  @ApiOkResponse({ description: 'Página de reservas propias' })
   list(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Query() query: ListBookingsQueryDto,

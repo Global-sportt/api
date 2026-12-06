@@ -361,13 +361,13 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
         principal,
       ).expect(200);
 
-      expect(response.body).toEqual(
+      expect(response.body.items).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ id: selfBookings[principal] }),
         ]),
       );
       expect(
-        (response.body as Array<{ playerId: string }>).every(
+        (response.body.items as Array<{ playerId: string }>).every(
           (booking) => booking.playerId === users[principal]!.id,
         ),
       ).toBe(true);
@@ -378,8 +378,8 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
       'playerA',
     ).expect(200);
     expect(
-      playerAList.body.some(
-        (booking: { id: string }) => booking.id === selfBookings.staffE1,
+      (playerAList.body.items as Array<{ id: string }>).some(
+        (booking) => booking.id === selfBookings.staffE1,
       ),
     ).toBe(false);
 

@@ -679,9 +679,9 @@ describe('Reglas de precio por franja (HTTP e2e)', () => {
         'player',
       ).expect(200);
       const mineById = new Map(
-        (mine.body as Array<{ id: string; totalMinor: string }>).map(
-          (booking) => [booking.id, booking.totalMinor],
-        ),
+        (
+          mine.body as { items: Array<{ id: string; totalMinor: string }> }
+        ).items.map((booking) => [booking.id, booking.totalMinor]),
       );
       expect(mineById.get(bookingBaseId as string)).toBe(String(BASE_PRICE_MINOR));
       expect(mineById.get(bookingRuleId as string)).toBe(String(PEAK_PRICE_MINOR));

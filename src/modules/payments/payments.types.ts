@@ -60,6 +60,8 @@ export interface PaymentsRecaudoResponse {
   movements: PaymentLedgerEntry[];
   nextCursor: string | null;
   hasMore: boolean;
+  /** Presente cuando la petición incluye `includeSummary=true`. */
+  summary?: PaymentsSummary;
 }
 
 export interface PaymentsSummary {

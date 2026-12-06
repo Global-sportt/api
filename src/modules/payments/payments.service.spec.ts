@@ -197,7 +197,7 @@ describe('PaymentsService', () => {
         spaceId: undefined,
         includeMovements: true,
         includeGroups: false,
-        includeCollectedTotals: false,
+        includeCollectedTotals: true,
         movementsLimit: 51,
       });
     });
@@ -230,7 +230,7 @@ describe('PaymentsService', () => {
         spaceId: 'space-9',
         includeMovements: true,
         includeGroups: false,
-        includeCollectedTotals: false,
+        includeCollectedTotals: true,
         movementsLimit: 51,
       });
     });
@@ -361,6 +361,43 @@ describe('PaymentsService', () => {
         cancelledInRange: { count: 0, totalMinor: '0' },
       });
       expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('incluye summary cuando includeSummary es true', async () => {
+      const spy = jest.spyOn(ledger, 'queryEstablishmentPaymentMovements');
+      spy.mockResolvedValue({
+        groups: [
+          {
+            status: BookingStatus.confirmed,
+            payment_method: PaymentMethod.cash,
+            count: 1,
+            total_minor: '25000',
+          },
+        ],
+        totals_by_payment_method: {},
+        movements: [],
+        cancelled_in_range: { count: 0, total_minor: '0' },
+      });
+
+      const response = await service.recaudo(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28', includeSummary: true },
+        NOW,
+      );
+
+      expect(response.summary).toMatchObject({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        totalBookings: 1,
+        collected: {
+          total: { count: 1, totalMinor: '25000' },
+        },
+      });
+      expect(spy).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ includeGroups: true }),
+      );
+      spy.mockRestore();
     });
   });
 

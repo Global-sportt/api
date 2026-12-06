@@ -33,7 +33,7 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Recaudo del establecimiento (movimientos y totales por método)',
     description:
-      `${PERIOD_DESCRIPTION} Devuelve totales cobrados del rango completo y movimientos paginados con \`limit\` y \`cursor\`. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos.`,
+      `${PERIOD_DESCRIPTION} Devuelve totales cobrados del rango completo y movimientos paginados con \`limit\` y \`cursor\`. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos. Con \`includeSummary=true\` añade el objeto \`summary\` (sustituye GET .../payments/summary).`,
   })
   @ApiOkResponse({ description: 'Movimientos del rango y totales cobrados por método.' })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
@@ -49,9 +49,10 @@ export class PaymentsController {
   @Get('summary')
   @Authorize('report', 'read')
   @ApiOperation({
+    deprecated: true,
     summary: 'Resumen de pagos del establecimiento por rango de fechas',
     description:
-      `${PERIOD_DESCRIPTION} Los totales se calculan con \`get_establishment_payment_movements\` en el mismo rango. Cobrado agrupa confirmed, checked_in, completed y no_show por método; las canceladas se informan aparte, igual que pending_payment y expired. Los importes van como string.`,
+      `**Deprecado.** Preferir \`GET .../payments/recaudo?includeSummary=true\`. ${PERIOD_DESCRIPTION} Los totales se calculan con \`get_establishment_payment_movements\` en el mismo rango. Cobrado agrupa confirmed, checked_in, completed y no_show por método; las canceladas se informan aparte, igual que pending_payment y expired. Los importes van como string.`,
   })
   @ApiOkResponse({ description: 'Totales del rango solicitado.' })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
@@ -67,9 +68,10 @@ export class PaymentsController {
   @Get()
   @Authorize('report', 'read')
   @ApiOperation({
+    deprecated: true,
     summary: 'Listar las reservas y su método de pago (tenant)',
     description:
-      `${PERIOD_DESCRIPTION} Los movimientos se leen con \`get_establishment_payment_movements\`, paginados por \`limit\` y \`cursor\` (más recientes primero). Incluye canceladas con \`cancelledAt\` derivado de \`updatedAt\`.`,
+      `**Deprecado.** Preferir \`GET .../payments/recaudo\`. ${PERIOD_DESCRIPTION} Los movimientos se leen con \`get_establishment_payment_movements\`, paginados por \`limit\` y \`cursor\` (más recientes primero). Incluye canceladas con \`cancelledAt\` derivado de \`updatedAt\`.`,
   })
   @ApiOkResponse({ description: 'Página de movimientos del rango.' })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })

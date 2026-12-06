@@ -100,35 +100,17 @@ type MethodAccumulators = Record<PaymentMethod, MethodAccumulator>;
 export class PaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** @deprecated Usa {@link recaudo}; se mantiene como alias del ledger paginado. */
   async list(
     establishmentId: string,
     query: ListPaymentsQueryDto,
     now: Date = new Date(),
   ): Promise<PaginatedPaymentLedger> {
-    const { period } = await this.resolveContext(establishmentId, query, now);
-    const pageSize = resolveMovementPageSize(query.limit);
-    const cursor = cursorFromQuery(query.cursor);
-
-    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
-      establishmentId,
-      paymentMethod: query.paymentMethod,
-      fromInstant: period.fromInstant,
-      toInstant: period.toInstant,
-      status: query.status,
-      spaceId: query.spaceId,
-      includeMovements: true,
-      includeGroups: false,
-      includeCollectedTotals: false,
-      movementsLimit: pageSize + 1,
-      ...cursor,
-    });
-
-    const page = movementPageFromJson(ledger.movements, pageSize);
-
+    const recaudo = await this.recaudo(establishmentId, query, now);
     return {
-      items: movementRowsFromLedgerSql(page.items).map(toPaymentLedgerEntry),
-      nextCursor: page.nextCursor,
-      hasMore: page.hasMore,
+      items: recaudo.movements,
+      nextCursor: recaudo.nextCursor,
+      hasMore: recaudo.hasMore,
     };
   }
 
@@ -149,6 +131,7 @@ export class PaymentsService {
 
     const pageSize = resolveMovementPageSize(query.limit);
     const cursor = cursorFromQuery(query.cursor);
+    const includeSummary = query.includeSummary === true;
 
     const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
       establishmentId,
@@ -158,7 +141,7 @@ export class PaymentsService {
       status: query.status,
       spaceId: query.spaceId,
       includeMovements: true,
-      includeGroups: false,
+      includeGroups: includeSummary,
       includeCollectedTotals: true,
       movementsLimit: pageSize + 1,
       ...cursor,
@@ -170,7 +153,7 @@ export class PaymentsService {
     const page = movementPageFromJson(ledger.movements, pageSize);
     const cancelled = ledger.cancelled_in_range;
 
-    return {
+    const response: PaymentsRecaudoResponse = {
       from: period.from,
       to: period.to,
       timezone: period.timezone,
@@ -190,6 +173,20 @@ export class PaymentsService {
       nextCursor: page.nextCursor,
       hasMore: page.hasMore,
     };
+
+    if (includeSummary) {
+      response.summary = summarizePaymentGroups(
+        paymentGroupsFromLedgerSql(ledger.groups),
+        {
+          from: period.from,
+          to: period.to,
+          timezone: period.timezone,
+        },
+        currency,
+      );
+    }
+
+    return response;
   }
 
   async summary(

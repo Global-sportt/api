@@ -1,7 +1,16 @@
 import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  Min,
+} from 'class-validator';
 import {
   PAYMENTS_MOVEMENTS_DEFAULT_LIMIT,
   PAYMENTS_MOVEMENTS_MAX_LIMIT,
@@ -55,4 +64,17 @@ export class ListPaymentsQueryDto extends PaymentsPeriodQueryDto {
   @IsOptional()
   @IsString()
   cursor?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Si es true, incluye `summary` (mismo contrato que GET .../payments/summary) en la respuesta de recaudo.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === true || value === 'true' || value === '1') return true;
+    if (value === false || value === 'false' || value === '0') return false;
+    return value;
+  })
+  @IsBoolean({ message: 'includeSummary debe ser true o false.' })
+  includeSummary?: boolean;
 }

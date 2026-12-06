@@ -461,9 +461,18 @@ export class BookingsService {
   async listMine(
     actorId: string,
     query: ListBookingsQueryDto,
-  ): Promise<BookingResponse[]> {
+  ): Promise<PaginatedBookingList<BookingResponse>> {
     const planFilter = await this.planFilter(actorId, null);
-    if (planFilter === null) return [];
+    if (planFilter === null) return emptyBookingListPage();
+
+    const pageSize = Math.min(
+      query.limit ?? BOOKINGS_LIST_DEFAULT_LIMIT,
+      BOOKINGS_LIST_MAX_LIMIT,
+    );
+    const cursor = query.cursor
+      ? decodeBookingListCursor(query.cursor)
+      : null;
+    const cursorStartsAt = cursor ? new Date(cursor.startsAt) : null;
 
     const rows = await this.prisma.booking.findMany({
       where: {
@@ -473,13 +482,34 @@ export class BookingsService {
           ...(query.playerId ? [{ playerId: query.playerId }] : []),
           ...(query.status ? [{ status: query.status }] : []),
           ...(query.spaceId ? [{ spaceId: query.spaceId }] : []),
+          ...(cursor && cursorStartsAt
+            ? [
+                {
+                  OR: [
+                    { startsAt: { gt: cursorStartsAt } },
+                    {
+                      AND: [
+                        { startsAt: cursorStartsAt },
+                        { id: { gt: cursor.id } },
+                      ],
+                    },
+                  ],
+                },
+              ]
+            : []),
         ],
       },
       select: bookingSelect,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: pageSize + 1,
     });
 
-    return rows.map(toBookingResponse);
+    const page = sliceBookingListPage(rows, pageSize);
+    return {
+      items: page.items.map(toBookingResponse),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    };
   }
 
   /**
