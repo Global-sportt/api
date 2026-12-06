@@ -2,6 +2,7 @@ import {
   decodeOpaqueJsonCursor,
   encodeOpaqueJsonCursor,
   parseIsoInstant,
+  parseUuid,
 } from '@/common/pagination/opaque-json-cursor';
 
 export interface PaymentMovementCursor {
@@ -23,10 +24,8 @@ export function decodePaymentMovementCursor(
     (value) => {
       const record = value as Partial<PaymentMovementCursor>;
       const startsAt = parseIsoInstant(record.startsAt);
-      if (typeof record.bookingId !== 'string' || !record.bookingId) {
-        throw new Error('invalid bookingId');
-      }
-      return { startsAt, bookingId: record.bookingId };
+      const bookingId = parseUuid(record.bookingId);
+      return { startsAt, bookingId };
     },
     'cursor de paginación inválido.',
   );

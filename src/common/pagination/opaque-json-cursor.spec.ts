@@ -3,6 +3,7 @@ import {
   decodeOpaqueJsonCursor,
   encodeOpaqueJsonCursor,
   parseIsoInstant,
+  parseUuid,
 } from './opaque-json-cursor';
 
 describe('opaque-json-cursor', () => {
@@ -56,6 +57,25 @@ describe('opaque-json-cursor', () => {
       expect(() => parseIsoInstant('not-a-date')).toThrow(
         'invalid instant date',
       );
+    });
+
+    it('rechaza instantes fuera del rango de timestamptz en PostgreSQL', () => {
+      expect(() => parseIsoInstant('-271821-04-20T00:00:00.000Z')).toThrow(
+        'instant out of postgres range',
+      );
+    });
+  });
+
+  describe('parseUuid', () => {
+    it('normaliza un UUID válido', () => {
+      expect(parseUuid('00000000-0000-4000-8000-000000000099')).toBe(
+        '00000000-0000-4000-8000-000000000099',
+      );
+    });
+
+    it('rechaza valores vacíos o mal formados', () => {
+      expect(() => parseUuid('')).toThrow('invalid uuid');
+      expect(() => parseUuid('not-a-uuid')).toThrow('invalid uuid');
     });
   });
 });

@@ -32,5 +32,16 @@ describe('booking-list-cursor', () => {
     expect(() => decodeBookingListCursor(fechaInvalida)).toThrow(
       BadRequestException,
     );
+
+    const idInvalido = Buffer.from(
+      JSON.stringify({
+        startsAt: '2026-11-10T15:00:00.000Z',
+        id: '00000000-0000-4000-8000', // truncado
+      }),
+      'utf8',
+    ).toString('base64url');
+    expect(() => decodeBookingListCursor(idInvalido)).toThrow(
+      BadRequestException,
+    );
   });
 });

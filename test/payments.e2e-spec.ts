@@ -625,6 +625,48 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     expect(listPage.hasMore).toBe(false);
   });
 
+  it('pagina movimientos con limit y cursor hasta completar el rango', async () => {
+    const collected: LedgerEntry[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+
+    while (pages < 10) {
+      const query: Record<string, string> = { ...range, limit: '3' };
+      if (cursor) query.cursor = cursor;
+      const response = await listPayments(owner1.token, e1.id, query).expect(
+        200,
+      );
+      const page = response.body as PaginatedLedgerBody;
+      collected.push(...page.items);
+      pages += 1;
+      if (!page.hasMore) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      expect(page.nextCursor).toEqual(expect.any(String));
+      cursor = page.nextCursor!;
+    }
+
+    expect(pages).toBeGreaterThan(1);
+    assertHarnessMovements(collected);
+  });
+
+  it('rechaza un cursor con bookingId inválido con 400', async () => {
+    const badCursor = Buffer.from(
+      JSON.stringify({
+        startsAt: cashSlot.startsAt,
+        bookingId: 'not-a-uuid',
+      }),
+      'utf8',
+    ).toString('base64url');
+
+    const response = await listPayments(owner1.token, e1.id, {
+      ...range,
+      cursor: badCursor,
+    }).expect(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+  });
+
   it('filtra por estado, método de pago y cancha', async () => {
     const cancelled = await listPayments(owner1.token, e1.id, {
       ...range,

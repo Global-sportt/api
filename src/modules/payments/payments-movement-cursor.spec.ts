@@ -21,4 +21,17 @@ describe('payments-movement-cursor', () => {
       BadRequestException,
     );
   });
+
+  it('rechaza bookingId que no es UUID', () => {
+    const encoded = Buffer.from(
+      JSON.stringify({
+        startsAt: '2026-11-10T15:00:00.000Z',
+        bookingId: 'not-a-uuid',
+      }),
+      'utf8',
+    ).toString('base64url');
+    expect(() => decodePaymentMovementCursor(encoded)).toThrow(
+      BadRequestException,
+    );
+  });
 });
