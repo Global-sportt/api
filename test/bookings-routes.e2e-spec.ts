@@ -165,14 +165,13 @@ interface PaginatedBookingsBody {
 }
 
 function expectPaginatedBookings(body: unknown): PaginatedBookingsBody['items'] {
-  expect(body).toEqual(
-    expect.objectContaining({
-      items: expect.any(Array),
-      hasMore: expect.any(Boolean),
-      nextCursor: expect.anything(),
-    }),
+  const page = body as PaginatedBookingsBody;
+  expect(Array.isArray(page.items)).toBe(true);
+  expect(typeof page.hasMore).toBe('boolean');
+  expect(page.nextCursor === null || typeof page.nextCursor === 'string').toBe(
+    true,
   );
-  return (body as PaginatedBookingsBody).items;
+  return page.items;
 }
 
 const emptyPaginatedBookings = {
@@ -523,12 +522,7 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
       .set('Authorization', `Bearer ${forgedToken}`)
       .set('Origin', ORIGIN)
       .expect(200);
-    expect(e1Allowed.body).toEqual(
-      expect.objectContaining({
-        items: expect.any(Array),
-        hasMore: expect.any(Boolean),
-      }),
-    );
+    expectPaginatedBookings(e1Allowed.body);
 
     const e2Denied = await request(server())
       .get(`/api/v1/establishments/${e2}/bookings`)
