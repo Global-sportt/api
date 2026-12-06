@@ -2429,6 +2429,7 @@ describe('BookingsService — listados con filtros', () => {
       },
       select: expect.objectContaining({ id: true, establishmentId: true }),
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: 51,
     });
   });
 
@@ -2439,7 +2440,7 @@ describe('BookingsService — listados con filtros', () => {
 
     const rows = await service.listTenant(USER_ID, ESTABLISHMENT_ID, {});
 
-    expect(rows).toEqual([]);
+    expect(rows).toEqual({ items: [], nextCursor: null, hasMore: false });
     expect(prisma.booking.findMany).not.toHaveBeenCalled();
   });
 });

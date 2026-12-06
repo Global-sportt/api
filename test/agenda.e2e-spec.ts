@@ -663,9 +663,11 @@ describe('Agenda diaria por establecimiento (HTTP e2e)', () => {
       ),
       'staffE1',
     ).expect(200);
-    expect((next.body as Array<{ id: string }>).map((booking) => booking.id)).toEqual(
-      [bookings.nextDay0600],
-    );
+    expect(
+      (next.body as { items: Array<{ id: string }> }).items.map(
+        (booking) => booking.id,
+      ),
+    ).toEqual([bookings.nextDay0600]);
 
     const current = await auth(
       request(server()).get(
@@ -674,7 +676,9 @@ describe('Agenda diaria por establecimiento (HTTP e2e)', () => {
       'ownerE1',
     ).expect(200);
     expect(
-      (current.body as Array<{ id: string }>).map((booking) => booking.id),
+      (current.body as { items: Array<{ id: string }> }).items.map(
+        (booking) => booking.id,
+      ),
     ).toEqual([bookings.alpha0900, bookings.alpha1200, bookings.alpha2330]);
 
     const invalid = await auth(

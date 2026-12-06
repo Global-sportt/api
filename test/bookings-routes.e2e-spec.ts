@@ -501,7 +501,12 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
       .set('Authorization', `Bearer ${forgedToken}`)
       .set('Origin', ORIGIN)
       .expect(200);
-    expect(e1Allowed.body).toEqual(expect.any(Array));
+    expect(e1Allowed.body).toEqual(
+      expect.objectContaining({
+        items: expect.any(Array),
+        hasMore: expect.any(Boolean),
+      }),
+    );
 
     const e2Denied = await request(server())
       .get(`/api/v1/establishments/${e2}/bookings`)

@@ -1,5 +1,20 @@
 import { BookingStatus } from '@prisma/client';
-import { IsEnum, IsOptional, IsUUID, Matches } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  Min,
+} from 'class-validator';
+import {
+  BOOKINGS_LIST_DEFAULT_LIMIT,
+  BOOKINGS_LIST_MAX_LIMIT,
+} from '@/modules/bookings/bookings.constants';
 
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -32,4 +47,26 @@ export class ListBookingsQueryDto {
     message: 'date debe tener el formato YYYY-MM-DD.',
   })
   date?: string;
+
+  @ApiPropertyOptional({
+    description: `Máximo de reservas por página (1–${BOOKINGS_LIST_MAX_LIMIT}).`,
+    minimum: 1,
+    maximum: BOOKINGS_LIST_MAX_LIMIT,
+    default: BOOKINGS_LIST_DEFAULT_LIMIT,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt({ message: 'limit debe ser un entero.' })
+  @Min(1, { message: 'limit debe ser mayor o igual a 1.' })
+  @Max(BOOKINGS_LIST_MAX_LIMIT, {
+    message: `limit no puede superar ${BOOKINGS_LIST_MAX_LIMIT}.`,
+  })
+  limit?: number;
+
+  @ApiPropertyOptional({
+    description: 'Cursor opaco para la página siguiente (campo `nextCursor`).',
+  })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
 }
