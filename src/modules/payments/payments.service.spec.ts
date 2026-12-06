@@ -248,6 +248,22 @@ describe('PaymentsService', () => {
   });
 
   describe('recaudo', () => {
+    it('tolera una respuesta SQL vacía', async () => {
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      const response = await service.recaudo(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(response.movements).toEqual([]);
+      expect(response.totalsByPaymentMethod.card).toEqual({
+        count: 0,
+        totalMinor: '0',
+      });
+    });
+
     it('devuelve movimientos y totales cobrados por método en el rango', async () => {
       prisma.$queryRaw.mockResolvedValue([
         {
