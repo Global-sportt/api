@@ -2,10 +2,12 @@ name: Deploy dev
 
 # Despliega en la instancia de desarrollo cada push a develop.
 #
-# - El build ocurre en la instancia (`docker compose build`); si falla, el
-#   contenedor anterior sigue sirviendo.
-# - Antes de arrancar se reconcilia el catalogo de permisos: la API aborta el
-#   boot si a la base le falta un codigo de `PERMISSION_CATALOG`.
+# - El build y las migraciones ocurren en la instancia. Si algo falla antes de
+#   reemplazar `node`, el contenedor anterior sigue sirviendo.
+# - Las migraciones se aplican con la imagen nueva antes de reconciliar los
+#   permisos: `authz:reconcile` necesita el esquema actualizado.
+# - El cliente Prisma se genera en el build (`postinstall` -> `prisma generate`)
+#   y la API se reconstruye con el mismo commit que trae las migraciones.
 # - La instancia se apaga sola por inactividad, asi que el primer paso la
 #   despierta y espera al SSH.
 # - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
@@ -127,6 +129,12 @@ jobs:
           done
 
           docker compose build node
+
+          # Aplica las migraciones pendientes con la imagen nueva antes de
+          # tocar el contenedor en servicio. Si falla, la version anterior
+          # sigue atendiendo y no se reemplaza nada.
+          docker compose run --rm --no-deps --entrypoint "" node npm run db:deploy
+
           docker compose run --rm --no-deps --entrypoint "" node npm run authz:reconcile
 
           # A partir de aqui se reemplaza el contenedor. Si el reemplazo o el
@@ -135,6 +143,16 @@ jobs:
             printf '%s\n' "$imagen_previa" > "$marker"
           fi
           docker compose up -d node
+
+          # El health check puede pasar con el contenedor viejo si Compose no
+          # lo recreo. Verifica que el servicio corra la imagen recien armada.
+          contenedor_node=$(docker compose ps -q node | head -n1)
+          imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node")
+          imagen_nueva=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local)
+          if [ "$imagen_actual" != "$imagen_nueva" ]; then
+            echo "::error::El contenedor node no quedo con la imagen recien construida"
+            exit 1
+          fi
           REMOTE
 
       - name: Comprobar salud
