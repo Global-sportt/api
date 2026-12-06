@@ -301,8 +301,12 @@ describe('PaymentsService', () => {
         groups: [],
         totals_by_payment_method: {},
         movements: [
-          sqlMovement({ booking_id: 'booking-page-1' }),
-          sqlMovement({ booking_id: 'booking-page-2' }),
+          sqlMovement({
+            booking_id: '11111111-1111-4111-8111-111111111101',
+          }),
+          sqlMovement({
+            booking_id: '11111111-1111-4111-8111-111111111102',
+          }),
         ],
       });
 
@@ -324,7 +328,7 @@ describe('PaymentsService', () => {
 
       const cursor = encodePaymentMovementCursor({
         startsAt: '2026-11-10T15:00:00.000Z',
-        bookingId: 'booking-page-1',
+        bookingId: '11111111-1111-4111-8111-111111111101',
       });
 
       await service.list(
@@ -341,7 +345,7 @@ describe('PaymentsService', () => {
         prisma,
         expect.objectContaining({
           cursorStartsAt: new Date('2026-11-10T15:00:00.000Z'),
-          cursorBookingId: 'booking-page-1',
+          cursorBookingId: '11111111-1111-4111-8111-111111111101',
           movementsLimit: 51,
         }),
       );
