@@ -344,6 +344,28 @@ function getSummary(
   );
 }
 
+interface RecaudoBody {
+  from: string;
+  to: string;
+  timezone: string;
+  currency: string;
+  totalsByPaymentMethod: Record<PaymentMethod, { count: number; totalMinor: string }>;
+  movements: LedgerEntry[];
+}
+
+function getRecaudo(
+  token: string,
+  establishmentId: string,
+  query: Record<string, string> = {},
+): request.Test {
+  return bearer(
+    request(server())
+      .get(`/api/v1/establishments/${establishmentId}/payments/recaudo`)
+      .query(query),
+    token,
+  );
+}
+
 describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () => {
   let admin: TestUser;
   let owner1: TestUser;
@@ -521,10 +543,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     await app.close();
   });
 
-  it('lista todas las reservas del rango, incluidas las canceladas', async () => {
-    const response = await listPayments(owner1.token, e1.id, range).expect(200);
-    const rows = response.body as LedgerEntry[];
-
+  function assertHarnessMovements(rows: LedgerEntry[]): void {
     expect(rows).toHaveLength(7);
     const byId = new Map(rows.map((row) => [row.bookingId, row]));
 
@@ -585,6 +604,11 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       expect(row.totalMinor).toBe('25000');
       expect(typeof row.totalMinor).toBe('string');
     }
+  }
+
+  it('lista todas las reservas del rango, incluidas las canceladas', async () => {
+    const response = await listPayments(owner1.token, e1.id, range).expect(200);
+    assertHarnessMovements(response.body as LedgerEntry[]);
   });
 
   it('filtra por estado, método de pago y cancha', async () => {
@@ -612,6 +636,34 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     }).expect(200);
     expect(secondSpace.body as LedgerEntry[]).toHaveLength(1);
     expect((secondSpace.body as LedgerEntry[])[0]?.bookingId).toBe(bOtherSpace);
+  });
+
+  it('exponen recaudo con movimientos y totales cobrados por método en una respuesta', async () => {
+    const response = await getRecaudo(owner1.token, e1.id, range).expect(200);
+    const body = response.body as RecaudoBody;
+
+    expect(body.from).toBe(range.from);
+    expect(body.to).toBe(range.to);
+    expect(body.timezone).toBe(TIMEZONE);
+    assertHarnessMovements(body.movements);
+    expect(body.totalsByPaymentMethod).toEqual({
+      cash: { count: 2, totalMinor: '50000' },
+      transfer: { count: 1, totalMinor: '25000' },
+      card: { count: 1, totalMinor: '25000' },
+    });
+
+    const transferOnly = await getRecaudo(owner1.token, e1.id, {
+      ...range,
+      paymentMethod: 'transfer',
+    }).expect(200);
+    const filtered = transferOnly.body as RecaudoBody;
+    expect(filtered.movements).toHaveLength(1);
+    expect(filtered.movements[0]?.paymentMethod).toBe(PaymentMethod.transfer);
+    expect(filtered.totalsByPaymentMethod.transfer).toEqual({
+      count: 1,
+      totalMinor: '25000',
+    });
+    expect(filtered.totalsByPaymentMethod.cash.count).toBe(2);
   });
 
   it('resume cobrado por método, canceladas, pending_payment y expired', async () => {
@@ -673,6 +725,12 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     expect(otherTenant.body.code).toBe('TENANT_FORBIDDEN');
 
     await getSummary(owner2.token, e1.id, range).expect(403);
+
+    const recaudoPlayer = await getRecaudo(playerA.token, e1.id, range).expect(403);
+    expect(recaudoPlayer.body.code).toBe('TENANT_FORBIDDEN');
+
+    const recaudoOtherTenant = await getRecaudo(owner2.token, e1.id, range).expect(403);
+    expect(recaudoOtherTenant.body.code).toBe('TENANT_FORBIDDEN');
 
     const unknown = await listPayments(
       admin.token,

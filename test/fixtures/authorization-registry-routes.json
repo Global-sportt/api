@@ -137,6 +137,11 @@
     "permission": "report:read"
   },
   {
+    "key": "GET /establishments/:establishmentId/payments/recaudo",
+    "policy": "authorize",
+    "permission": "report:read"
+  },
+  {
     "key": "POST /me/bookings/:id/card-payment",
     "policy": "authorize",
     "permission": "booking:read"
