@@ -16,13 +16,23 @@ import {
   queryEstablishmentPaymentMovements,
   type PaymentLedgerMovementRow,
 } from './payments-ledger.function';
+import {
+  PAYMENTS_MOVEMENTS_DEFAULT_LIMIT,
+  PAYMENTS_MOVEMENTS_MAX_LIMIT,
+} from './payments.constants';
+import {
+  decodePaymentMovementCursor,
+  encodePaymentMovementCursor,
+} from './payments-movement-cursor';
 import type {
+  PaginatedPaymentLedger,
   PaymentGroup,
   PaymentLedgerEntry,
   PaymentMethodTotals,
   PaymentsRecaudoResponse,
   PaymentsSummary,
 } from './payments.types';
+import type { PaymentLedgerMovementJson } from './payments-ledger.function';
 
 /** Inclusive range ceiling, aligned with the platform dashboard. */
 export const PAYMENTS_MAX_RANGE_DAYS = 366;
@@ -94,8 +104,10 @@ export class PaymentsService {
     establishmentId: string,
     query: ListPaymentsQueryDto,
     now: Date = new Date(),
-  ): Promise<PaymentLedgerEntry[]> {
+  ): Promise<PaginatedPaymentLedger> {
     const { period } = await this.resolveContext(establishmentId, query, now);
+    const pageSize = resolveMovementPageSize(query.limit);
+    const cursor = cursorFromQuery(query.cursor);
 
     const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
       establishmentId,
@@ -107,9 +119,17 @@ export class PaymentsService {
       includeMovements: true,
       includeGroups: false,
       includeCollectedTotals: false,
+      movementsLimit: pageSize + 1,
+      ...cursor,
     });
 
-    return movementRowsFromLedgerSql(ledger.movements).map(toPaymentLedgerEntry);
+    const page = movementPageFromJson(ledger.movements, pageSize);
+
+    return {
+      items: movementRowsFromLedgerSql(page.items).map(toPaymentLedgerEntry),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
+    };
   }
 
   /**
@@ -127,6 +147,9 @@ export class PaymentsService {
       now,
     );
 
+    const pageSize = resolveMovementPageSize(query.limit);
+    const cursor = cursorFromQuery(query.cursor);
+
     const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
       establishmentId,
       paymentMethod: query.paymentMethod,
@@ -137,11 +160,15 @@ export class PaymentsService {
       includeMovements: true,
       includeGroups: false,
       includeCollectedTotals: true,
+      movementsLimit: pageSize + 1,
+      ...cursor,
     });
 
     const totalsByMethod = collectedTotalsByMethodFromSql(
       ledger.totals_by_payment_method,
     );
+    const page = movementPageFromJson(ledger.movements, pageSize);
+    const cancelled = ledger.cancelled_in_range;
 
     return {
       from: period.from,
@@ -153,9 +180,15 @@ export class PaymentsService {
         transfer: totalsByMethod.transfer,
         card: totalsByMethod.card,
       },
-      movements: movementRowsFromLedgerSql(ledger.movements).map(
+      cancelledInRange: {
+        count: cancelled?.count ?? 0,
+        totalMinor: cancelled?.total_minor ?? '0',
+      },
+      movements: movementRowsFromLedgerSql(page.items).map(
         toPaymentLedgerEntry,
       ),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
     };
   }
 
@@ -327,6 +360,46 @@ export function summarizePaymentGroups(
     pendingPayment: methodAccumulatorToResponse(pendingPayment),
     expired: methodAccumulatorToResponse(expired),
   };
+}
+
+function resolveMovementPageSize(limit?: number): number {
+  const requested = limit ?? PAYMENTS_MOVEMENTS_DEFAULT_LIMIT;
+  return Math.min(Math.max(requested, 1), PAYMENTS_MOVEMENTS_MAX_LIMIT);
+}
+
+function cursorFromQuery(cursor?: string): {
+  cursorStartsAt?: Date;
+  cursorBookingId?: string;
+} {
+  if (!cursor) {
+    return {};
+  }
+  const decoded = decodePaymentMovementCursor(cursor);
+  return {
+    cursorStartsAt: new Date(decoded.startsAt),
+    cursorBookingId: decoded.bookingId,
+  };
+}
+
+function movementPageFromJson(
+  movements: PaymentLedgerMovementJson[],
+  pageSize: number,
+): {
+  items: PaymentLedgerMovementJson[];
+  hasMore: boolean;
+  nextCursor: string | null;
+} {
+  const hasMore = movements.length > pageSize;
+  const items = hasMore ? movements.slice(0, pageSize) : movements;
+  const last = items.at(-1);
+  const nextCursor =
+    hasMore && last
+      ? encodePaymentMovementCursor({
+          startsAt: last.starts_at,
+          bookingId: last.booking_id,
+        })
+      : null;
+  return { items, hasMore, nextCursor };
 }
 
 function toPaymentLedgerEntry(row: PaymentLedgerMovementRow): PaymentLedgerEntry {

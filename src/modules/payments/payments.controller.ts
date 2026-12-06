@@ -13,7 +13,7 @@ import { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 import { PaymentsPeriodQueryDto } from './dto/payments-period-query.dto';
 import { PaymentsService } from './payments.service';
 import type {
-  PaymentLedgerEntry,
+  PaginatedPaymentLedger,
   PaymentsRecaudoResponse,
   PaymentsSummary,
 } from './payments.types';
@@ -33,7 +33,7 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Recaudo del establecimiento (movimientos y totales por método)',
     description:
-      `${PERIOD_DESCRIPTION} Una sola llamada devuelve el listado de movimientos (vía \`get_establishment_payment_movements\`) y los totales cobrados por efectivo, transferencia y tarjeta en el mismo rango. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos.`,
+      `${PERIOD_DESCRIPTION} Devuelve totales cobrados del rango completo y movimientos paginados con \`limit\` y \`cursor\`. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos.`,
   })
   @ApiOkResponse({ description: 'Movimientos del rango y totales cobrados por método.' })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
@@ -69,16 +69,16 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Listar las reservas y su método de pago (tenant)',
     description:
-      `${PERIOD_DESCRIPTION} Los movimientos se leen con la función SQL \`get_establishment_payment_movements\` (filtro opcional por \`paymentMethod\`). Incluye las reservas canceladas; en ellas \`cancelledAt\` se deriva de \`updatedAt\` y en el resto es null.`,
+      `${PERIOD_DESCRIPTION} Los movimientos se leen con \`get_establishment_payment_movements\`, paginados por \`limit\` y \`cursor\` (más recientes primero). Incluye canceladas con \`cancelledAt\` derivado de \`updatedAt\`.`,
   })
-  @ApiOkResponse({ description: 'Reservas del rango, ordenadas por inicio.' })
+  @ApiOkResponse({ description: 'Página de movimientos del rango.' })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
   @ApiResponse({ status: 403, description: 'Sin permiso report:read en la sede.' })
   @ApiResponse({ status: 404, description: 'La sede no existe.' })
   list(
     @Param('establishmentId') establishmentId: string,
     @Query() query: ListPaymentsQueryDto,
-  ): Promise<PaymentLedgerEntry[]> {
+  ): Promise<PaginatedPaymentLedger> {
     return this.payments.list(establishmentId, query);
   }
 }

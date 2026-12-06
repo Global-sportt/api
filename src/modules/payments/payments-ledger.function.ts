@@ -28,6 +28,7 @@ export interface PaymentLedgerSqlResult {
   totals_by_payment_method: Partial<
     Record<PaymentMethod, { count: number; total_minor: string }>
   >;
+  cancelled_in_range?: { count: number; total_minor: string };
   movements: PaymentLedgerMovementJson[];
 }
 
@@ -55,6 +56,9 @@ export interface QueryEstablishmentPaymentMovementsInput {
   includeMovements: boolean;
   includeGroups?: boolean;
   includeCollectedTotals?: boolean;
+  movementsLimit?: number | null;
+  cursorStartsAt?: Date;
+  cursorBookingId?: string;
 }
 
 export async function queryEstablishmentPaymentMovements(
@@ -72,7 +76,10 @@ export async function queryEstablishmentPaymentMovements(
         ${uuidSql(input.spaceId)},
         ${input.includeMovements},
         ${input.includeGroups ?? true},
-        ${input.includeCollectedTotals ?? true}
+        ${input.includeCollectedTotals ?? true},
+        ${movementsLimitSql(input.movementsLimit)},
+        ${instantSql(input.cursorStartsAt)},
+        ${uuidSql(input.cursorBookingId)}
       ) AS result
     `,
   );
@@ -85,6 +92,7 @@ export async function queryEstablishmentPaymentMovements(
   return {
     groups: payload.groups ?? [],
     totals_by_payment_method: payload.totals_by_payment_method ?? {},
+    cancelled_in_range: payload.cancelled_in_range,
     movements: payload.movements ?? [],
   };
 }
@@ -162,4 +170,10 @@ function instantSql(instant?: Date): Prisma.Sql {
   return instant
     ? Prisma.sql`${instant}::timestamptz`
     : Prisma.sql`NULL::timestamptz`;
+}
+
+function movementsLimitSql(limit?: number | null): Prisma.Sql {
+  return limit != null
+    ? Prisma.sql`${limit}::int`
+    : Prisma.sql`NULL::int`;
 }

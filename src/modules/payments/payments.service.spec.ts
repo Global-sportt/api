@@ -198,6 +198,7 @@ describe('PaymentsService', () => {
         includeMovements: true,
         includeGroups: false,
         includeCollectedTotals: false,
+        movementsLimit: 51,
       });
     });
 
@@ -230,6 +231,7 @@ describe('PaymentsService', () => {
         includeMovements: true,
         includeGroups: false,
         includeCollectedTotals: false,
+        movementsLimit: 51,
       });
     });
 
@@ -255,13 +257,15 @@ describe('PaymentsService', () => {
         ],
       });
 
-      const rows = await service.list(
+      const page = await service.list(
         'establishment-1',
         { from: '2026-11-01', to: '2026-11-28' },
         NOW,
       );
 
-      expect(rows).toEqual([
+      expect(page.hasMore).toBe(false);
+      expect(page.nextCursor).toBeNull();
+      expect(page.items).toEqual([
         {
           bookingId: 'booking-cancelled',
           publicCode: 'BK-CANCELLED',
@@ -303,6 +307,9 @@ describe('PaymentsService', () => {
       );
 
       expect(response.movements).toEqual([]);
+      expect(response.hasMore).toBe(false);
+      expect(response.nextCursor).toBeNull();
+      expect(response.cancelledInRange).toEqual({ count: 0, totalMinor: '0' });
       expect(response.totalsByPaymentMethod.card).toEqual({
         count: 0,
         totalMinor: '0',
@@ -349,6 +356,9 @@ describe('PaymentsService', () => {
             totalMinor: '25000',
           }),
         ],
+        hasMore: false,
+        nextCursor: null,
+        cancelledInRange: { count: 0, totalMinor: '0' },
       });
       expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     });
