@@ -868,16 +868,26 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get('/api/v1/me/bookings'),
       playerA.token,
     ).expect(200);
-    const idsA = (listA.body as BookingBody[]).map((booking) => booking.id);
+    const idsA = (listA.body as { items: BookingBody[] }).items.map(
+      (booking) => booking.id,
+    );
     expect(idsA).toContain(ownA.id);
     expect(idsA).not.toContain(bookingBId);
-    expect((listA.body as BookingBody[]).every((booking) => booking.playerId === playerA.userId)).toBe(true);
+    expect(
+      (listA.body as { items: BookingBody[] }).items.every(
+        (booking) => booking.playerId === playerA.userId,
+      ),
+    ).toBe(true);
 
     const filtered = await bearer(
       request(server()).get('/api/v1/me/bookings').query({ status: 'confirmed' }),
       playerA.token,
     ).expect(200);
-    expect((filtered.body as BookingBody[]).every((booking) => booking.status === 'confirmed')).toBe(true);
+    expect(
+      (filtered.body as { items: BookingBody[] }).items.every(
+        (booking) => booking.status === 'confirmed',
+      ),
+    ).toBe(true);
 
     // A playerId filter is accepted but only narrows: asking for B yields an
     // empty list, never B's booking.
@@ -885,7 +895,10 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get('/api/v1/me/bookings').query({ playerId: playerB.userId }),
       playerA.token,
     ).expect(200);
-    expect(filteredByOther.body).toEqual([]);
+    expect(filteredByOther.body).toMatchObject({
+      items: [],
+      hasMore: false,
+    });
 
     const readForeign = await bearer(
       request(server()).get(`/api/v1/me/bookings/${bookingBId}`),
@@ -1034,8 +1047,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get(`/api/v1/establishments/${e1.id}/bookings`),
       staff1.token,
     ).expect(200);
-    expect((e1List.body as BookingBody[]).every((booking) => booking.establishmentId === e1.id)).toBe(true);
-    expect((e1List.body as BookingBody[]).length).toBeGreaterThanOrEqual(3);
+    const e1Items = (e1List.body as { items: BookingBody[] }).items;
+    expect(e1Items.every((booking) => booking.establishmentId === e1.id)).toBe(true);
+    expect(e1Items.length).toBeGreaterThanOrEqual(3);
 
     const owner2List = await bearer(
       request(server()).get(`/api/v1/establishments/${e1.id}/bookings`),
@@ -1079,7 +1093,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get(`/api/v1/establishments/${e1.id}/bookings`),
       admin.token,
     ).expect(200);
-    const e1AdminIds = (e1ListAdmin.body as BookingBody[]).map((booking) => booking.id);
+    const e1AdminIds = (e1ListAdmin.body as { items: BookingBody[] }).items.map(
+      (booking) => booking.id,
+    );
     expect(e1AdminIds).not.toContain(e2Booking.body.id as string);
 
     const adminCreate = await createTenantBooking(
@@ -1467,7 +1483,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get('/api/v1/me/bookings'),
       admin.token,
     ).expect(200);
-    const rows = list.body as BookingBody[];
+    const rows = (list.body as { items: BookingBody[] }).items;
     expect(rows.length).toBeGreaterThanOrEqual(1);
     expect(rows.every((booking) => booking.playerId === admin.userId)).toBe(true);
 
@@ -1486,7 +1502,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       request(server()).get(`/api/v1/establishments/${e1.id}/bookings`),
       admin.token,
     ).expect(200);
-    const tenantIds = (tenant.body as BookingBody[]).map((booking) => booking.id);
+    const tenantIds = (tenant.body as { items: BookingBody[] }).items.map(
+      (booking) => booking.id,
+    );
     expect(tenantIds).toContain(foreign.id);
     expect(tenantIds).toContain(ownId);
   });
@@ -2145,7 +2163,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
         owner1.token,
       ).expect(200);
       expect(
-        (bookings.body as BookingBody[]).some((booking) => booking.id === bookingId),
+        (bookings.body as { items: BookingBody[] }).items.some(
+          (booking) => booking.id === bookingId,
+        ),
       ).toBe(true);
     });
 

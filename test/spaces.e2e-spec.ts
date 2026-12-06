@@ -979,7 +979,9 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         'ownerE1',
       ).expect(200);
       expect(
-        bookings.body.map((row: { id: string }) => row.id),
+        (bookings.body as { items: Array<{ id: string }> }).items.map(
+          (row) => row.id,
+        ),
       ).toContain(booking.id);
 
       const persisted = await prisma.space.findUniqueOrThrow({

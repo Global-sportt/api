@@ -5,6 +5,12 @@ import type { BookingStatus, PaymentMethod } from '@prisma/client';
  * it is derived from `updatedAt` for cancelled bookings, because the status
  * change is the only cancellation timestamp the schema keeps.
  */
+export interface PaginatedPaymentLedger {
+  items: PaymentLedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 export interface PaymentLedgerEntry {
   bookingId: string;
   publicCode: string;
@@ -50,7 +56,12 @@ export interface PaymentsRecaudoResponse {
   timezone: string;
   currency: string;
   totalsByPaymentMethod: PaymentMethodTotals;
+  cancelledInRange: PaymentMethodTotal;
   movements: PaymentLedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  /** Presente cuando la petición incluye `includeSummary=true`. */
+  summary?: PaymentsSummary;
 }
 
 export interface PaymentsSummary {

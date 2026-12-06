@@ -2337,7 +2337,7 @@ describe('BookingsService — listados con filtros', () => {
     permissions.resolve.mockResolvedValue(playerPrincipal);
     prisma.booking.findMany.mockResolvedValue([bookingRow()]);
 
-    const rows = await service.listMine(USER_ID, {});
+    const page = await service.listMine(USER_ID, {});
 
     expect(prisma.booking.findMany).toHaveBeenCalledWith({
       where: { AND: [{}, { playerId: USER_ID }] },
@@ -2349,9 +2349,10 @@ describe('BookingsService — listados con filtros', () => {
         totalMinor: true,
       }),
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: 51,
     });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toEqual(
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toEqual(
       expect.objectContaining({ id: BOOKING_ID, playerId: USER_ID }),
     );
   });
@@ -2388,9 +2389,13 @@ describe('BookingsService — listados con filtros', () => {
     authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_DENIED });
     permissions.resolve.mockResolvedValue(playerPrincipal);
 
-    const rows = await service.listMine(USER_ID, {});
+    const page = await service.listMine(USER_ID, {});
 
-    expect(rows).toEqual([]);
+    expect(page).toEqual({
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+    });
     expect(prisma.booking.findMany).not.toHaveBeenCalled();
   });
 
@@ -2416,19 +2421,20 @@ describe('BookingsService — listados con filtros', () => {
         AND: [
           {},
           { establishmentId: ESTABLISHMENT_ID },
-          { playerId: USER_ID },
-          { status: BookingStatus.checked_in },
-          { spaceId: OTHER_SPACE_ID },
           {
             startsAt: {
               gte: wallClockToUtc('2030-01-15', 0, TZ).instant,
               lt: wallClockToUtc('2030-01-16', 0, TZ).instant,
             },
           },
+          { playerId: USER_ID },
+          { status: BookingStatus.checked_in },
+          { spaceId: OTHER_SPACE_ID },
         ],
       },
       select: expect.objectContaining({ id: true, establishmentId: true }),
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      take: 51,
     });
   });
 
@@ -2439,7 +2445,7 @@ describe('BookingsService — listados con filtros', () => {
 
     const rows = await service.listTenant(USER_ID, ESTABLISHMENT_ID, {});
 
-    expect(rows).toEqual([]);
+    expect(rows).toEqual({ items: [], nextCursor: null, hasMore: false });
     expect(prisma.booking.findMany).not.toHaveBeenCalled();
   });
 });

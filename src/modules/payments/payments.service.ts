@@ -16,13 +16,23 @@ import {
   queryEstablishmentPaymentMovements,
   type PaymentLedgerMovementRow,
 } from './payments-ledger.function';
+import {
+  PAYMENTS_MOVEMENTS_DEFAULT_LIMIT,
+  PAYMENTS_MOVEMENTS_MAX_LIMIT,
+} from './payments.constants';
+import {
+  decodePaymentMovementCursor,
+  encodePaymentMovementCursor,
+} from './payments-movement-cursor';
 import type {
+  PaginatedPaymentLedger,
   PaymentGroup,
   PaymentLedgerEntry,
   PaymentMethodTotals,
   PaymentsRecaudoResponse,
   PaymentsSummary,
 } from './payments.types';
+import type { PaymentLedgerMovementJson } from './payments-ledger.function';
 
 /** Inclusive range ceiling, aligned with the platform dashboard. */
 export const PAYMENTS_MAX_RANGE_DAYS = 366;
@@ -90,26 +100,18 @@ type MethodAccumulators = Record<PaymentMethod, MethodAccumulator>;
 export class PaymentsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /** @deprecated Usa {@link recaudo}; se mantiene como alias del ledger paginado. */
   async list(
     establishmentId: string,
     query: ListPaymentsQueryDto,
     now: Date = new Date(),
-  ): Promise<PaymentLedgerEntry[]> {
-    const { period } = await this.resolveContext(establishmentId, query, now);
-
-    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
-      establishmentId,
-      paymentMethod: query.paymentMethod,
-      fromInstant: period.fromInstant,
-      toInstant: period.toInstant,
-      status: query.status,
-      spaceId: query.spaceId,
-      includeMovements: true,
-      includeGroups: false,
-      includeCollectedTotals: false,
-    });
-
-    return movementRowsFromLedgerSql(ledger.movements).map(toPaymentLedgerEntry);
+  ): Promise<PaginatedPaymentLedger> {
+    const recaudo = await this.recaudo(establishmentId, query, now);
+    return {
+      items: recaudo.movements,
+      nextCursor: recaudo.nextCursor,
+      hasMore: recaudo.hasMore,
+    };
   }
 
   /**
@@ -127,6 +129,10 @@ export class PaymentsService {
       now,
     );
 
+    const pageSize = resolveMovementPageSize(query.limit);
+    const cursor = cursorFromQuery(query.cursor);
+    const includeSummary = query.includeSummary === true;
+
     const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
       establishmentId,
       paymentMethod: query.paymentMethod,
@@ -135,15 +141,19 @@ export class PaymentsService {
       status: query.status,
       spaceId: query.spaceId,
       includeMovements: true,
-      includeGroups: false,
+      includeGroups: includeSummary,
       includeCollectedTotals: true,
+      movementsLimit: pageSize + 1,
+      ...cursor,
     });
 
     const totalsByMethod = collectedTotalsByMethodFromSql(
       ledger.totals_by_payment_method,
     );
+    const page = movementPageFromJson(ledger.movements, pageSize);
+    const cancelled = ledger.cancelled_in_range;
 
-    return {
+    const response: PaymentsRecaudoResponse = {
       from: period.from,
       to: period.to,
       timezone: period.timezone,
@@ -153,10 +163,30 @@ export class PaymentsService {
         transfer: totalsByMethod.transfer,
         card: totalsByMethod.card,
       },
-      movements: movementRowsFromLedgerSql(ledger.movements).map(
+      cancelledInRange: {
+        count: cancelled?.count ?? 0,
+        totalMinor: cancelled?.total_minor ?? '0',
+      },
+      movements: movementRowsFromLedgerSql(page.items).map(
         toPaymentLedgerEntry,
       ),
+      nextCursor: page.nextCursor,
+      hasMore: page.hasMore,
     };
+
+    if (includeSummary) {
+      response.summary = summarizePaymentGroups(
+        paymentGroupsFromLedgerSql(ledger.groups),
+        {
+          from: period.from,
+          to: period.to,
+          timezone: period.timezone,
+        },
+        currency,
+      );
+    }
+
+    return response;
   }
 
   async summary(
@@ -164,30 +194,19 @@ export class PaymentsService {
     query: PaymentsPeriodQueryDto,
     now: Date = new Date(),
   ): Promise<PaymentsSummary> {
-    const { period, currency } = await this.resolveContext(
+    const response = await this.recaudo(
       establishmentId,
-      query,
+      { ...query, includeSummary: true, limit: 1 },
       now,
     );
-
-    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
-      establishmentId,
-      fromInstant: period.fromInstant,
-      toInstant: period.toInstant,
-      includeMovements: false,
-      includeGroups: true,
-      includeCollectedTotals: false,
-    });
-
-    return summarizePaymentGroups(
-      paymentGroupsFromLedgerSql(ledger.groups),
-      {
-        from: period.from,
-        to: period.to,
-        timezone: period.timezone,
-      },
-      currency,
-    );
+    if (!response.summary) {
+      throw new AppError(
+        500,
+        'INTERNAL_ERROR',
+        'No se pudo calcular el resumen de pagos.',
+      );
+    }
+    return response.summary;
   }
 
   private async resolveContext(
@@ -327,6 +346,46 @@ export function summarizePaymentGroups(
     pendingPayment: methodAccumulatorToResponse(pendingPayment),
     expired: methodAccumulatorToResponse(expired),
   };
+}
+
+function resolveMovementPageSize(limit?: number): number {
+  const requested = limit ?? PAYMENTS_MOVEMENTS_DEFAULT_LIMIT;
+  return Math.min(Math.max(requested, 1), PAYMENTS_MOVEMENTS_MAX_LIMIT);
+}
+
+function cursorFromQuery(cursor?: string): {
+  cursorStartsAt?: Date;
+  cursorBookingId?: string;
+} {
+  if (!cursor) {
+    return {};
+  }
+  const decoded = decodePaymentMovementCursor(cursor);
+  return {
+    cursorStartsAt: new Date(decoded.startsAt),
+    cursorBookingId: decoded.bookingId,
+  };
+}
+
+function movementPageFromJson(
+  movements: PaymentLedgerMovementJson[],
+  pageSize: number,
+): {
+  items: PaymentLedgerMovementJson[];
+  hasMore: boolean;
+  nextCursor: string | null;
+} {
+  const hasMore = movements.length > pageSize;
+  const items = hasMore ? movements.slice(0, pageSize) : movements;
+  const last = items.at(-1);
+  const nextCursor =
+    hasMore && last
+      ? encodePaymentMovementCursor({
+          startsAt: last.starts_at,
+          bookingId: last.booking_id,
+        })
+      : null;
+  return { items, hasMore, nextCursor };
 }
 
 function toPaymentLedgerEntry(row: PaymentLedgerMovementRow): PaymentLedgerEntry {

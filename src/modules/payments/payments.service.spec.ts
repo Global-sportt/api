@@ -2,6 +2,7 @@ import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import * as ledger from './payments-ledger.function';
+import { encodePaymentMovementCursor } from './payments-movement-cursor';
 import {
   PaymentsService,
   resolvePaymentsPeriod,
@@ -197,7 +198,8 @@ describe('PaymentsService', () => {
         spaceId: undefined,
         includeMovements: true,
         includeGroups: false,
-        includeCollectedTotals: false,
+        includeCollectedTotals: true,
+        movementsLimit: 51,
       });
     });
 
@@ -229,7 +231,8 @@ describe('PaymentsService', () => {
         spaceId: 'space-9',
         includeMovements: true,
         includeGroups: false,
-        includeCollectedTotals: false,
+        includeCollectedTotals: true,
+        movementsLimit: 51,
       });
     });
 
@@ -255,13 +258,15 @@ describe('PaymentsService', () => {
         ],
       });
 
-      const rows = await service.list(
+      const page = await service.list(
         'establishment-1',
         { from: '2026-11-01', to: '2026-11-28' },
         NOW,
       );
 
-      expect(rows).toEqual([
+      expect(page.hasMore).toBe(false);
+      expect(page.nextCursor).toBeNull();
+      expect(page.items).toEqual([
         {
           bookingId: 'booking-cancelled',
           publicCode: 'BK-CANCELLED',
@@ -290,6 +295,61 @@ describe('PaymentsService', () => {
         },
       ]);
     });
+
+    it('pagina con límite y pasa el cursor decodificado al ledger', async () => {
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [
+          sqlMovement({
+            booking_id: '11111111-1111-4111-8111-111111111101',
+          }),
+          sqlMovement({
+            booking_id: '11111111-1111-4111-8111-111111111102',
+          }),
+        ],
+      });
+
+      const page = await service.list(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28', limit: 1 },
+        NOW,
+      );
+
+      expect(page.items).toHaveLength(1);
+      expect(page.hasMore).toBe(true);
+      expect(page.nextCursor).toEqual(expect.any(String));
+
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [],
+      });
+
+      const cursor = encodePaymentMovementCursor({
+        startsAt: '2026-11-10T15:00:00.000Z',
+        bookingId: '11111111-1111-4111-8111-111111111101',
+      });
+
+      await service.list(
+        'establishment-1',
+        {
+          from: '2026-11-01',
+          to: '2026-11-28',
+          cursor,
+        },
+        NOW,
+      );
+
+      expect(querySpy).toHaveBeenLastCalledWith(
+        prisma,
+        expect.objectContaining({
+          cursorStartsAt: new Date('2026-11-10T15:00:00.000Z'),
+          cursorBookingId: '11111111-1111-4111-8111-111111111101',
+          movementsLimit: 51,
+        }),
+      );
+    });
   });
 
   describe('recaudo', () => {
@@ -303,6 +363,9 @@ describe('PaymentsService', () => {
       );
 
       expect(response.movements).toEqual([]);
+      expect(response.hasMore).toBe(false);
+      expect(response.nextCursor).toBeNull();
+      expect(response.cancelledInRange).toEqual({ count: 0, totalMinor: '0' });
       expect(response.totalsByPaymentMethod.card).toEqual({
         count: 0,
         totalMinor: '0',
@@ -349,8 +412,48 @@ describe('PaymentsService', () => {
             totalMinor: '25000',
           }),
         ],
+        hasMore: false,
+        nextCursor: null,
+        cancelledInRange: { count: 0, totalMinor: '0' },
       });
       expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('incluye summary cuando includeSummary es true', async () => {
+      const spy = jest.spyOn(ledger, 'queryEstablishmentPaymentMovements');
+      spy.mockResolvedValue({
+        groups: [
+          {
+            status: BookingStatus.confirmed,
+            payment_method: PaymentMethod.cash,
+            count: 1,
+            total_minor: '25000',
+          },
+        ],
+        totals_by_payment_method: {},
+        movements: [],
+        cancelled_in_range: { count: 0, total_minor: '0' },
+      });
+
+      const response = await service.recaudo(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28', includeSummary: true },
+        NOW,
+      );
+
+      expect(response.summary).toMatchObject({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        totalBookings: 1,
+        collected: {
+          total: { count: 1, totalMinor: '25000' },
+        },
+      });
+      expect(spy).toHaveBeenCalledWith(
+        prisma,
+        expect.objectContaining({ includeGroups: true }),
+      );
+      spy.mockRestore();
     });
   });
 
@@ -455,6 +558,36 @@ describe('PaymentsService', () => {
         expired: { count: 0, totalMinor: '0' },
       });
       expect(prisma.$queryRaw).toHaveBeenCalled();
+    });
+
+    it('falla si el ledger no devolvió summary con includeSummary', async () => {
+      const recaudoSpy = jest.spyOn(service, 'recaudo').mockResolvedValue({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        timezone: TIMEZONE,
+        currency: 'COP',
+        totalsByPaymentMethod: {
+          cash: { count: 0, totalMinor: '0' },
+          transfer: { count: 0, totalMinor: '0' },
+          card: { count: 0, totalMinor: '0' },
+        },
+        cancelledInRange: { count: 0, totalMinor: '0' },
+        movements: [],
+        nextCursor: null,
+        hasMore: false,
+      });
+
+      await expectAppError(
+        service.summary(
+          'establishment-1',
+          { from: '2026-11-01', to: '2026-11-28' },
+          NOW,
+        ),
+        500,
+        'INTERNAL_ERROR',
+      );
+
+      recaudoSpy.mockRestore();
     });
   });
 

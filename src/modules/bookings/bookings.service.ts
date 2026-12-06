@@ -51,6 +51,14 @@ import {
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
 import type { CreateBookingDto } from './dto/create-booking.dto';
 import type { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
+import {
+  findBookingListPage,
+  mapBookingListPage,
+} from './booking-list-page.query';
+import {
+  emptyBookingListPage,
+  type PaginatedBookingList,
+} from './bookings-pagination';
 import type { ListBookingsQueryDto } from './dto/list-bookings-query.dto';
 import type { PaymentLinkEmailResponseDto } from './dto/payment-link-email-response.dto';
 import type { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto';
@@ -451,25 +459,16 @@ export class BookingsService {
   async listMine(
     actorId: string,
     query: ListBookingsQueryDto,
-  ): Promise<BookingResponse[]> {
+  ): Promise<PaginatedBookingList<BookingResponse>> {
     const planFilter = await this.planFilter(actorId, null);
-    if (planFilter === null) return [];
+    if (planFilter === null) return emptyBookingListPage();
 
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        AND: [
-          planFilter,
-          { playerId: actorId },
-          ...(query.playerId ? [{ playerId: query.playerId }] : []),
-          ...(query.status ? [{ status: query.status }] : []),
-          ...(query.spaceId ? [{ spaceId: query.spaceId }] : []),
-        ],
-      },
+    const page = await findBookingListPage(this.prisma, {
+      and: [planFilter, { playerId: actorId }],
+      query,
       select: bookingSelect,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
-
-    return rows.map(toBookingResponse);
+    return mapBookingListPage(page, toBookingResponse);
   }
 
   /**
@@ -625,32 +624,26 @@ export class BookingsService {
     actorId: string,
     establishmentId: string,
     query: ListBookingsQueryDto,
-  ): Promise<BookingResponse[]> {
+  ): Promise<PaginatedBookingList<BookingResponse>> {
     const planFilter = await this.planFilter(actorId, establishmentId);
-    if (planFilter === null) return [];
+    if (planFilter === null) return emptyBookingListPage();
 
     const day = query.date
       ? await this.resolveEstablishmentDay(establishmentId, query.date)
       : null;
 
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        AND: [
-          planFilter,
-          { establishmentId },
-          ...(query.playerId ? [{ playerId: query.playerId }] : []),
-          ...(query.status ? [{ status: query.status }] : []),
-          ...(query.spaceId ? [{ spaceId: query.spaceId }] : []),
-          ...(day
-            ? [{ startsAt: { gte: day.startsAt, lt: day.endsAt } }]
-            : []),
-        ],
-      },
+    const page = await findBookingListPage(this.prisma, {
+      and: [
+        planFilter,
+        { establishmentId },
+        ...(day
+          ? [{ startsAt: { gte: day.startsAt, lt: day.endsAt } }]
+          : []),
+      ],
+      query,
       select: bookingSelect,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
-
-    return rows.map(toBookingResponse);
+    return mapBookingListPage(page, toBookingResponse);
   }
 
   /**

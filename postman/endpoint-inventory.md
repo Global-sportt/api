@@ -2,7 +2,7 @@
 
 **Fuente:** OpenAPI real en `http://127.0.0.1:3000/api/v1/docs-json` + controllers/DTOs del repo.
 **Prefijo:** `/api/v1`. **Health:** fuera del prefijo (`/health/live`, `/health/ready`).
-**Fecha:** 2026-12-01.
+**Fecha:** 2026-12-06.
 
 ## Convenciones
 
@@ -77,11 +77,11 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 | Método | Ruta | Auth / permiso | Cuerpo / query | Respuestas |
 |---|---|---|---|---|
 | POST | `/bookings` | Bearer; `booking:create` own | `spaceId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 409 `SLOT_TAKEN`/`IDEMPOTENCY_KEY_REUSED`; 422 `TRANSFER_KEY_REQUIRED` |
-| GET | `/me/bookings` | Bearer; `booking:read` own | `status?`, `spaceId?`, `playerId?` | 200 |
+| GET | `/me/bookings` | Bearer; `booking:read` own | `status?`, `spaceId?`, `playerId?`, `limit?`, `cursor?` (ignora `date`) | 200 `{ items, nextCursor, hasMore }` |
 | GET | `/me/bookings/:id` | Bearer; `booking:read` own | — | 200; 404 |
 | GET | `/me/bookings/:id/transfer-instructions` | Bearer; `booking:read` own | — | 200; 404 `BOOKING_NOT_FOUND`; 409 `PAYMENT_METHOD_NOT_TRANSFER`/`BOOKING_NOT_PENDING_PAYMENT`/`BOOKING_EXPIRED`/`TRANSFER_KEY_NOT_AVAILABLE` |
 | POST | `/me/bookings/:id/cancel` | Bearer; `booking:cancel` own | — | 200; 404; 409 `INVALID_STATE`/`CANCELLATION_WINDOW_CLOSED`/`BOOKING_EXPIRED` |
-| GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?` | 200; 403 T/P |
+| GET | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:read` establishment | `status?`, `spaceId?`, `playerId?`, `date?`, `limit?`, `cursor?` | 200 `{ items, nextCursor, hasMore }`; 403 T/P |
 | POST | `/establishments/:establishmentId/bookings` | Bearer + Tenant; `booking:create` establishment | `spaceId`, `playerId`, `paymentMethod`, `startsAt`, `endsAt` + `Idempotency-Key?` | 201; 200 replay; 400; 404; 409; 422 `TRANSFER_KEY_REQUIRED` |
 | POST | `/establishments/:establishmentId/bookings/:bookingId/approve` | Bearer + Tenant; `booking:confirm` | — | 200; 403 T/P; 404; 409 `INVALID_STATE`/`BOOKING_EXPIRED` |
 | POST | `/establishments/:establishmentId/bookings/:bookingId/deny` | Bearer + Tenant; `booking:cancel` | — | 200; 403 T/P; 404; 409 `INVALID_STATE` |
@@ -114,10 +114,11 @@ Clientes fieles de la sede para el resumen del dueño. No hay tabla de clientes:
 
 | Método | Ruta | Auth / permiso | Query | Respuestas |
 |---|---|---|---|---|
-| GET | `/establishments/:establishmentId/payments` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?`, `status?`, `paymentMethod?`, `spaceId?` | 200; 400; 403 T/P; 404 |
-| GET | `/establishments/:establishmentId/payments/summary` | Bearer + Tenant; `report:read` establishment | `from=YYYY-MM-DD?`, `to=YYYY-MM-DD?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/payments/recaudo` | Bearer + Tenant; `report:read` establishment | `from?`, `to?`, `status?`, `paymentMethod?`, `spaceId?`, `limit?`, `cursor?`, `includeSummary?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/payments` | Bearer + Tenant; `report:read` establishment | *(mismos filtros que recaudo)* | 200 `{ items, nextCursor, hasMore }`; **deprecado** → usar recaudo |
+| GET | `/establishments/:establishmentId/payments/summary` | Bearer + Tenant; `report:read` establishment | `from?`, `to?` | 200; **deprecado** → `recaudo?includeSummary=true` |
 
-`from`/`to` son días locales del establecimiento e inclusivos, aplicados sobre `startsAt`; por defecto, `to` es el día local actual y `from` el día 1 de ese mes (máximo 366 días). El listado incluye canceladas y cada fila trae `bookingId`, `publicCode`, `espacio {id,name}`, `jugador {id,displayName}`, `startsAt`, `endsAt`, `status`, `paymentMethod`, `totalMinor` (string), `currency` y `cancelledAt` (derivado de `updatedAt` en canceladas; `null` en el resto). El resumen trae `totalBookings`, `collected` por `cash`/`transfer`/`card` (`confirmed`, `checked_in`, `completed`, `no_show`) con `count`/`totalMinor` y su `total`, `cancelled` por método, `pendingPayment` y `expired`; todos los montos son string. `owner`/`staff` solo su sede; `platform-admin` cualquiera; jugador 403.
+`from`/`to` son días locales del establecimiento e inclusivos, aplicados sobre `startsAt`; por defecto, `to` es el día local actual y `from` el día 1 de ese mes (máximo 366 días). **Recaudo** devuelve `movements` (misma fila que el ledger: `bookingId`, `publicCode`, `espacio`, `jugador`, horarios, `status`, `paymentMethod`, `totalMinor`, `currency`, `cancelledAt`), paginación (`nextCursor`, `hasMore`), `totalsByPaymentMethod` (cobrado en el rango por efectivo/transferencia/tarjeta), `cancelledInRange` y metadatos `from`/`to`/`timezone`/`currency`. Los filtros opcionales `status`, `paymentMethod` y `spaceId` solo acotan `movements` (y la paginación); `totalsByPaymentMethod`, `cancelledInRange` y el `summary` de `includeSummary=true` siguen calculándose sobre **todo** el rango local, sin esos filtros. Con `includeSummary=true` añade `summary` (`totalBookings`, `collected`, `cancelled`, `pendingPayment`, `expired`; montos string). `GET .../payments` solo expone `items`/`nextCursor`/`hasMore` como alias deprecado. `owner`/`staff` solo su sede; `platform-admin` cualquiera; jugador 403.
 
 ## Pagos con tarjeta (DaviPay) y liquidación
 

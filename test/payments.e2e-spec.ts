@@ -344,13 +344,22 @@ function getSummary(
   );
 }
 
+interface PaginatedLedgerBody {
+  items: LedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
 interface RecaudoBody {
   from: string;
   to: string;
   timezone: string;
   currency: string;
   totalsByPaymentMethod: Record<PaymentMethod, { count: number; totalMinor: string }>;
+  cancelledInRange: { count: number; totalMinor: string };
   movements: LedgerEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
 }
 
 function getRecaudo(
@@ -607,8 +616,55 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
   }
 
   it('lista todas las reservas del rango, incluidas las canceladas', async () => {
-    const response = await listPayments(owner1.token, e1.id, range).expect(200);
-    assertHarnessMovements(response.body as LedgerEntry[]);
+    const response = await listPayments(owner1.token, e1.id, {
+      ...range,
+      limit: '100',
+    }).expect(200);
+    const listPage = response.body as PaginatedLedgerBody;
+    assertHarnessMovements(listPage.items);
+    expect(listPage.hasMore).toBe(false);
+  });
+
+  it('pagina movimientos con limit y cursor hasta completar el rango', async () => {
+    const collected: LedgerEntry[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+
+    while (pages < 10) {
+      const query: Record<string, string> = { ...range, limit: '3' };
+      if (cursor) query.cursor = cursor;
+      const response = await listPayments(owner1.token, e1.id, query).expect(
+        200,
+      );
+      const page = response.body as PaginatedLedgerBody;
+      collected.push(...page.items);
+      pages += 1;
+      if (!page.hasMore) {
+        expect(page.nextCursor).toBeNull();
+        break;
+      }
+      expect(page.nextCursor).toEqual(expect.any(String));
+      cursor = page.nextCursor!;
+    }
+
+    expect(pages).toBeGreaterThan(1);
+    assertHarnessMovements(collected);
+  });
+
+  it('rechaza un cursor con bookingId inválido con 400', async () => {
+    const badCursor = Buffer.from(
+      JSON.stringify({
+        startsAt: cashSlot.startsAt,
+        bookingId: 'not-a-uuid',
+      }),
+      'utf8',
+    ).toString('base64url');
+
+    const response = await listPayments(owner1.token, e1.id, {
+      ...range,
+      cursor: badCursor,
+    }).expect(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
   });
 
   it('filtra por estado, método de pago y cancha', async () => {
@@ -616,8 +672,9 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       ...range,
       status: 'cancelled',
     }).expect(200);
-    expect(cancelled.body as LedgerEntry[]).toHaveLength(1);
-    expect((cancelled.body as LedgerEntry[])[0]).toMatchObject({
+    const cancelledPage = cancelled.body as PaginatedLedgerBody;
+    expect(cancelledPage.items).toHaveLength(1);
+    expect(cancelledPage.items[0]).toMatchObject({
       bookingId: bCancelled,
       status: BookingStatus.cancelled,
       cancelledAt,
@@ -627,19 +684,24 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       ...range,
       paymentMethod: 'transfer',
     }).expect(200);
-    expect(transfers.body as LedgerEntry[]).toHaveLength(1);
-    expect((transfers.body as LedgerEntry[])[0]?.bookingId).toBe(bTransfer);
+    const transfersPage = transfers.body as PaginatedLedgerBody;
+    expect(transfersPage.items).toHaveLength(1);
+    expect(transfersPage.items[0]?.bookingId).toBe(bTransfer);
 
     const secondSpace = await listPayments(owner1.token, e1.id, {
       ...range,
       spaceId: s2,
     }).expect(200);
-    expect(secondSpace.body as LedgerEntry[]).toHaveLength(1);
-    expect((secondSpace.body as LedgerEntry[])[0]?.bookingId).toBe(bOtherSpace);
+    const spacePage = secondSpace.body as PaginatedLedgerBody;
+    expect(spacePage.items).toHaveLength(1);
+    expect(spacePage.items[0]?.bookingId).toBe(bOtherSpace);
   });
 
   it('exponen recaudo con movimientos y totales cobrados por método en una respuesta', async () => {
-    const response = await getRecaudo(owner1.token, e1.id, range).expect(200);
+    const response = await getRecaudo(owner1.token, e1.id, {
+      ...range,
+      limit: '100',
+    }).expect(200);
     const body = response.body as RecaudoBody;
 
     expect(body.from).toBe(range.from);
@@ -713,7 +775,8 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     await getSummary(staff1.token, e1.id, range).expect(200);
 
     const adminList = await listPayments(admin.token, e1.id, range).expect(200);
-    expect(adminList.body as LedgerEntry[]).toHaveLength(7);
+    const adminPage = adminList.body as PaginatedLedgerBody;
+    expect(adminPage.items).toHaveLength(7);
     await getSummary(admin.token, e1.id, range).expect(200);
 
     const player = await listPayments(playerA.token, e1.id, range).expect(403);
@@ -741,7 +804,11 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
 
     // E2 exists but has no bookings; admin may read its empty ledger.
     const empty = await listPayments(admin.token, e2.id, range).expect(200);
-    expect(empty.body as LedgerEntry[]).toEqual([]);
+    expect(empty.body as PaginatedLedgerBody).toEqual({
+      items: [],
+      nextCursor: null,
+      hasMore: false,
+    });
   });
 
   it('valida el rango de fechas con 400', async () => {

@@ -1,0 +1,2 @@
+export const BOOKINGS_LIST_DEFAULT_LIMIT = 50;
+export const BOOKINGS_LIST_MAX_LIMIT = 100;
