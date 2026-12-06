@@ -158,6 +158,29 @@ function expectProblem(
   expect(response.body.code).toBe(code);
 }
 
+interface PaginatedBookingsBody {
+  items: Array<{ establishmentId: string }>;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+function expectPaginatedBookings(body: unknown): PaginatedBookingsBody['items'] {
+  expect(body).toEqual(
+    expect.objectContaining({
+      items: expect.any(Array),
+      hasMore: expect.any(Boolean),
+      nextCursor: expect.anything(),
+    }),
+  );
+  return (body as PaginatedBookingsBody).items;
+}
+
+const emptyPaginatedBookings = {
+  items: [],
+  hasMore: false,
+  nextCursor: null,
+} as const;
+
 describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
   beforeAll(async () => {
     const builder = Test.createTestingModule({ imports: [AppModule] });
@@ -452,11 +475,10 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
       expect(response.status).toBe(status);
       if (code) expect(response.body.code).toBe(code);
       if (status === 200) {
-        expect(
-          (response.body as Array<{ establishmentId: string }>).every(
-            (booking) => booking.establishmentId === e1,
-          ),
-        ).toBe(true);
+        const items = expectPaginatedBookings(response.body);
+        expect(items.every((booking) => booking.establishmentId === e1)).toBe(
+          true,
+        );
       }
     }
   });
@@ -485,7 +507,7 @@ describe('Bookings routes RT-03..RT-08 (HTTP e2e)', () => {
       request(server()).get(`/api/v1/establishments/${e2}/bookings`),
       'admin',
     ).expect(200);
-    expect(admin.body).toEqual([]);
+    expect(admin.body).toEqual(emptyPaginatedBookings);
   });
 
   it('NEG-03 (token claim): un claim establishmentId=E1 en el token no autoriza E2', async () => {
