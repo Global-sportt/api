@@ -10,6 +10,9 @@ name: Deploy dev
 #   y la API se reconstruye con el mismo commit que trae las migraciones.
 # - La instancia se apaga sola por inactividad, asi que el primer paso la
 #   despierta y espera al SSH.
+# - La Lambda del wake autoriza temporalmente el /32 del runner en el puerto
+#   22. El job revoca la regla al terminar; si se cancela, la Lambda la
+#   reemplaza en el siguiente deploy.
 # - Los nombres reales (host, ruta, URL) viven en secrets: el repo es publico.
 
 on:
@@ -56,6 +59,16 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsS -m 30 "$WAKE_URL" || true
+
+          # La Lambda del wake crea una regla SSH /32 para la IP publica del
+          # runner y elimina las reglas de despliegues anteriores. Sin esto,
+          # el security group solo deja entrar a la IP administrativa.
+          runner_ip=$(curl -4 -fsS -m 10 https://checkip.amazonaws.com | tr -d '[:space:]')
+          sep='?'
+          case "$WAKE_URL" in *\?*) sep='&' ;; esac
+          curl -fsS -m 30 "${WAKE_URL}${sep}action=authorize&ip=${runner_ip}" > /dev/null
+          echo "RUNNER_IP=${runner_ip}" >> "$GITHUB_ENV"
+
           for intento in $(seq 1 36); do
             if ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes -o ConnectTimeout=5 \
               "$DEPLOY_USER@$DEPLOY_HOST" true 2>/dev/null; then
@@ -203,3 +216,17 @@ jobs:
           done
           echo "::error::La reversión no dejó la API sana"
           exit 1
+
+      - name: Revocar acceso SSH del runner
+        if: always()
+        env:
+          WAKE_URL: ${{ secrets.DEPLOY_WAKE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RUNNER_IP:-}" ]; then
+            echo "Sin RUNNER_IP; no hay regla que revocar."
+            exit 0
+          fi
+          sep='?'
+          case "$WAKE_URL" in *\?*) sep='&' ;; esac
+          curl -fsS -m 30 "${WAKE_URL}${sep}action=revoke&ip=${RUNNER_IP}" > /dev/null || true
