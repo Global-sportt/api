@@ -40,6 +40,19 @@ export interface PaymentsStatusGroup {
  * in the range, so `collected.total.count + cancelled.total.count +
  * pendingPayment.count + expired.count` always equals it.
  */
+/**
+ * Vista unificada para el panel de recaudo: movimientos del rango más totales
+ * cobrados (confirmed, checked_in, completed, no_show) por método de pago.
+ */
+export interface PaymentsRecaudoResponse {
+  from: string;
+  to: string;
+  timezone: string;
+  currency: string;
+  totalsByPaymentMethod: PaymentMethodTotals;
+  movements: PaymentLedgerEntry[];
+}
+
 export interface PaymentsSummary {
   from: string;
   to: string;
@@ -52,7 +65,10 @@ export interface PaymentsSummary {
   expired: PaymentMethodTotal;
 }
 
-/** Flat projection of a Prisma `groupBy(status, paymentMethod)` row. */
+/**
+ * Flat `(status, paymentMethod)` bucket. Viene de
+ * `get_establishment_payment_movements` o de agregación en memoria.
+ */
 export interface PaymentGroup {
   status: BookingStatus;
   paymentMethod: PaymentMethod;

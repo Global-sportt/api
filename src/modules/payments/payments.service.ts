@@ -1,9 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import {
-  BookingStatus,
-  PaymentMethod,
-  Prisma,
-} from '@prisma/client';
+import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import {
   getZonedDateTimeParts,
@@ -13,10 +9,18 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import type { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 import type { PaymentsPeriodQueryDto } from './dto/payments-period-query.dto';
+import {
+  collectedTotalsByMethodFromSql,
+  movementRowsFromLedgerSql,
+  paymentGroupsFromLedgerSql,
+  queryEstablishmentPaymentMovements,
+  type PaymentLedgerMovementRow,
+} from './payments-ledger.function';
 import type {
   PaymentGroup,
   PaymentLedgerEntry,
   PaymentMethodTotals,
+  PaymentsRecaudoResponse,
   PaymentsSummary,
 } from './payments.types';
 
@@ -44,29 +48,6 @@ const PAYMENT_METHODS: readonly PaymentMethod[] = [
   PaymentMethod.card,
 ];
 
-const paymentLedgerSelect = {
-  id: true,
-  publicCode: true,
-  startsAt: true,
-  endsAt: true,
-  status: true,
-  paymentMethod: true,
-  totalMinor: true,
-  currency: true,
-  updatedAt: true,
-  space: { select: { id: true, name: true } },
-  player: {
-    select: {
-      id: true,
-      profile: { select: { displayName: true } },
-    },
-  },
-} satisfies Prisma.BookingSelect;
-
-type PaymentLedgerRow = Prisma.BookingGetPayload<{
-  select: typeof paymentLedgerSelect;
-}>;
-
 export interface ResolvedPaymentsPeriod {
   from: string;
   to: string;
@@ -90,7 +71,9 @@ interface MethodAccumulator {
 type MethodAccumulators = Record<PaymentMethod, MethodAccumulator>;
 
 /**
- * Booking payment ledger for a single establishment.
+ * Booking payment ledger for a single establishment. Reads go through the SQL
+ * function `get_establishment_payment_movements`, which joins space and player
+ * in one round trip and returns optional movement rows plus period totals.
  *
  * Date contract: `from` and `to` are local calendar days (`YYYY-MM-DD`) in the
  * establishment timezone and both bounds are inclusive. The query filters on
@@ -114,21 +97,62 @@ export class PaymentsService {
   ): Promise<PaymentLedgerEntry[]> {
     const { period } = await this.resolveContext(establishmentId, query, now);
 
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        establishmentId,
-        startsAt: { gte: period.fromInstant, lt: period.toInstant },
-        ...(query.status ? { status: query.status } : {}),
-        ...(query.paymentMethod
-          ? { paymentMethod: query.paymentMethod }
-          : {}),
-        ...(query.spaceId ? { spaceId: query.spaceId } : {}),
-      },
-      select: paymentLedgerSelect,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
+      establishmentId,
+      paymentMethod: query.paymentMethod,
+      fromInstant: period.fromInstant,
+      toInstant: period.toInstant,
+      status: query.status,
+      spaceId: query.spaceId,
+      includeMovements: true,
     });
 
-    return rows.map(toPaymentLedgerEntry);
+    return movementRowsFromLedgerSql(ledger.movements).map(toPaymentLedgerEntry);
+  }
+
+  /**
+   * Recaudo en una sola respuesta: filas del ledger y totales cobrados por
+   * método (efectivo, transferencia, tarjeta) en el mismo rango local.
+   */
+  async recaudo(
+    establishmentId: string,
+    query: ListPaymentsQueryDto,
+    now: Date = new Date(),
+  ): Promise<PaymentsRecaudoResponse> {
+    const { period, currency } = await this.resolveContext(
+      establishmentId,
+      query,
+      now,
+    );
+
+    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
+      establishmentId,
+      paymentMethod: query.paymentMethod,
+      fromInstant: period.fromInstant,
+      toInstant: period.toInstant,
+      status: query.status,
+      spaceId: query.spaceId,
+      includeMovements: true,
+    });
+
+    const totalsByMethod = collectedTotalsByMethodFromSql(
+      ledger.totals_by_payment_method,
+    );
+
+    return {
+      from: period.from,
+      to: period.to,
+      timezone: period.timezone,
+      currency,
+      totalsByPaymentMethod: {
+        cash: totalsByMethod.cash,
+        transfer: totalsByMethod.transfer,
+        card: totalsByMethod.card,
+      },
+      movements: movementRowsFromLedgerSql(ledger.movements).map(
+        toPaymentLedgerEntry,
+      ),
+    };
   }
 
   async summary(
@@ -142,25 +166,15 @@ export class PaymentsService {
       now,
     );
 
-    const grouped = await this.prisma.booking.groupBy({
-      by: ['status', 'paymentMethod'] as const,
-      where: {
-        establishmentId,
-        startsAt: { gte: period.fromInstant, lt: period.toInstant },
-      },
-      _count: { _all: true },
-      _sum: { totalMinor: true },
+    const ledger = await queryEstablishmentPaymentMovements(this.prisma, {
+      establishmentId,
+      fromInstant: period.fromInstant,
+      toInstant: period.toInstant,
+      includeMovements: false,
     });
 
-    const rows: PaymentGroup[] = grouped.map((row) => ({
-      status: row.status,
-      paymentMethod: row.paymentMethod,
-      count: row._count?._all ?? 0,
-      totalMinor: row._sum?.totalMinor ?? 0n,
-    }));
-
     return summarizePaymentGroups(
-      rows,
+      paymentGroupsFromLedgerSql(ledger.groups),
       {
         from: period.from,
         to: period.to,
@@ -254,7 +268,8 @@ export function resolvePaymentsPeriod(
 
 /**
  * Pure aggregation over the `(status, paymentMethod)` groups returned by
- * PostgreSQL. Money is accumulated as `bigint` and only serialized at the
+ * las agrupaciones devueltas por `get_establishment_payment_movements`.
+ * Money is accumulated as `bigint` and only serialized at the
  * boundary; `collected.total` is derived from the method buckets so the
  * breakdown always reconciles with the total.
  */
@@ -308,7 +323,7 @@ export function summarizePaymentGroups(
   };
 }
 
-function toPaymentLedgerEntry(row: PaymentLedgerRow): PaymentLedgerEntry {
+function toPaymentLedgerEntry(row: PaymentLedgerMovementRow): PaymentLedgerEntry {
   return {
     bookingId: row.id,
     publicCode: row.publicCode,

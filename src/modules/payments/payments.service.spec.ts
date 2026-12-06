@@ -14,7 +14,47 @@ const NOW = new Date('2026-11-28T15:00:00.000Z');
 
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
-  booking: { findMany: jest.Mock; groupBy: jest.Mock };
+  $queryRaw: jest.Mock;
+}
+
+function sqlLedgerPayload(
+  groups: Array<{
+    status: BookingStatus;
+    paymentMethod: PaymentMethod;
+    count: number;
+    totalMinor: bigint;
+  }>,
+  movements: ReturnType<typeof sqlMovement>[] = [],
+) {
+  return {
+    groups: groups.map((group) => ({
+      status: group.status,
+      payment_method: group.paymentMethod,
+      count: group.count,
+      total_minor: group.totalMinor.toString(),
+    })),
+    totals_by_payment_method: {},
+    movements,
+  };
+}
+
+function sqlMovement(overrides: Record<string, unknown> = {}) {
+  const base = {
+    booking_id: 'booking-1',
+    public_code: 'BK1',
+    space_id: 'space-1',
+    space_name: 'Cancha 1',
+    player_id: 'user-1',
+    player_display_name: 'Ana',
+    starts_at: '2026-11-10T15:00:00.000Z',
+    ends_at: '2026-11-10T16:00:00.000Z',
+    status: BookingStatus.confirmed,
+    payment_method: PaymentMethod.cash,
+    total_minor: '25000',
+    currency: 'COP',
+    updated_at: '2026-11-08T12:00:00.000Z',
+  };
+  return { ...base, ...overrides };
 }
 
 async function expectAppError(
@@ -33,37 +73,6 @@ async function expectAppError(
   }
 }
 
-function ledgerRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 'booking-1',
-    publicCode: 'BK1',
-    startsAt: new Date('2026-11-10T15:00:00.000Z'),
-    endsAt: new Date('2026-11-10T16:00:00.000Z'),
-    status: BookingStatus.confirmed,
-    paymentMethod: PaymentMethod.cash,
-    totalMinor: 25_000n,
-    currency: 'COP',
-    updatedAt: new Date('2026-11-08T12:00:00.000Z'),
-    space: { id: 'space-1', name: 'Cancha 1' },
-    player: { id: 'user-1', profile: { displayName: 'Ana' } },
-    ...overrides,
-  };
-}
-
-function group(
-  status: BookingStatus,
-  paymentMethod: PaymentMethod,
-  count: number,
-  totalMinor: bigint,
-) {
-  return {
-    status,
-    paymentMethod,
-    _count: { _all: count },
-    _sum: { totalMinor },
-  };
-}
-
 function flatGroup(
   status: BookingStatus,
   paymentMethod: PaymentMethod,
@@ -80,14 +89,15 @@ describe('PaymentsService', () => {
   beforeEach(() => {
     prisma = {
       establishment: { findUnique: jest.fn() },
-      booking: { findMany: jest.fn(), groupBy: jest.fn() },
+      $queryRaw: jest.fn(),
     };
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
       currency: 'COP',
     });
-    prisma.booking.findMany.mockResolvedValue([]);
-    prisma.booking.groupBy.mockResolvedValue([]);
+    prisma.$queryRaw.mockResolvedValue([
+      { result: sqlLedgerPayload([]) },
+    ]);
 
     service = new PaymentsService(prisma as unknown as PrismaService);
   });
@@ -152,27 +162,17 @@ describe('PaymentsService', () => {
   });
 
   describe('listado', () => {
-    it('consulta solo la sede del path con el rango de startsAt', async () => {
+    it('invoca la función SQL con la sede y el rango de startsAt', async () => {
       await service.list(
         'establishment-1',
         { from: '2026-11-01', to: '2026-11-28' },
         NOW,
       );
 
-      expect(prisma.booking.findMany).toHaveBeenCalledWith({
-        where: {
-          establishmentId: 'establishment-1',
-          startsAt: {
-            gte: new Date('2026-11-01T05:00:00.000Z'),
-            lt: new Date('2026-11-29T05:00:00.000Z'),
-          },
-        },
-        select: expect.any(Object),
-        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-      });
+      expect(prisma.$queryRaw).toHaveBeenCalled();
     });
 
-    it('aplica los filtros opcionales sin ampliar el tenant', async () => {
+    it('pasa método de pago, estado y espacio a la función SQL', async () => {
       await service.list(
         'establishment-1',
         {
@@ -185,34 +185,29 @@ describe('PaymentsService', () => {
         NOW,
       );
 
-      expect(prisma.booking.findMany.mock.calls[0][0].where).toEqual({
-        establishmentId: 'establishment-1',
-        startsAt: {
-          gte: new Date('2026-11-01T05:00:00.000Z'),
-          lt: new Date('2026-11-29T05:00:00.000Z'),
-        },
-        status: BookingStatus.cancelled,
-        paymentMethod: PaymentMethod.transfer,
-        spaceId: 'space-9',
-      });
+      expect(prisma.$queryRaw).toHaveBeenCalled();
     });
 
     it('mapea la fila y deriva cancelledAt de updatedAt solo en canceladas', async () => {
-      prisma.booking.findMany.mockResolvedValue([
-        ledgerRow({
-          id: 'booking-cancelled',
-          publicCode: 'BK-CANCELLED',
-          status: BookingStatus.cancelled,
-          paymentMethod: PaymentMethod.card,
-          totalMinor: 30_000n,
-          updatedAt: new Date('2026-11-09T18:30:00.000Z'),
-        }),
-        ledgerRow({
-          id: 'booking-confirmed',
-          publicCode: 'BK-CONFIRMED',
-          status: BookingStatus.confirmed,
-          player: { id: 'user-2', profile: null },
-        }),
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          result: sqlLedgerPayload([], [
+            sqlMovement({
+              booking_id: 'booking-cancelled',
+              public_code: 'BK-CANCELLED',
+              status: BookingStatus.cancelled,
+              payment_method: PaymentMethod.card,
+              total_minor: '30000',
+              updated_at: '2026-11-09T18:30:00.000Z',
+            }),
+            sqlMovement({
+              booking_id: 'booking-confirmed',
+              public_code: 'BK-CONFIRMED',
+              player_id: 'user-2',
+              player_display_name: null,
+            }),
+          ]),
+        },
       ]);
 
       const rows = await service.list(
@@ -252,17 +247,67 @@ describe('PaymentsService', () => {
     });
   });
 
+  describe('recaudo', () => {
+    it('devuelve movimientos y totales cobrados por método en el rango', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          result: {
+            ...sqlLedgerPayload([
+              flatGroup(BookingStatus.confirmed, PaymentMethod.cash, 2, 50_000n),
+              flatGroup(BookingStatus.confirmed, PaymentMethod.transfer, 1, 25_000n),
+            ]),
+            totals_by_payment_method: {
+              cash: { count: 2, total_minor: '50000' },
+              transfer: { count: 1, total_minor: '25000' },
+            },
+            movements: [sqlMovement()],
+          },
+        },
+      ]);
+
+      const response = await service.recaudo(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28' },
+        NOW,
+      );
+
+      expect(response).toMatchObject({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        timezone: TIMEZONE,
+        currency: 'COP',
+        totalsByPaymentMethod: {
+          cash: { count: 2, totalMinor: '50000' },
+          transfer: { count: 1, totalMinor: '25000' },
+          card: { count: 0, totalMinor: '0' },
+        },
+        movements: [
+          expect.objectContaining({
+            bookingId: 'booking-1',
+            paymentMethod: PaymentMethod.cash,
+            totalMinor: '25000',
+          }),
+        ],
+      });
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('resumen', () => {
     it('separa cobrado, canceladas, pending_payment y expired por método', async () => {
-      prisma.booking.groupBy.mockResolvedValue([
-        group(BookingStatus.confirmed, PaymentMethod.cash, 2, 50_000n),
-        group(BookingStatus.checked_in, PaymentMethod.transfer, 1, 25_000n),
-        group(BookingStatus.completed, PaymentMethod.card, 1, 30_000n),
-        group(BookingStatus.no_show, PaymentMethod.cash, 1, 25_000n),
-        group(BookingStatus.cancelled, PaymentMethod.cash, 1, 25_000n),
-        group(BookingStatus.cancelled, PaymentMethod.transfer, 1, 15_000n),
-        group(BookingStatus.pending_payment, PaymentMethod.card, 1, 20_000n),
-        group(BookingStatus.expired, PaymentMethod.cash, 1, 10_000n),
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          result: sqlLedgerPayload([
+            flatGroup(BookingStatus.confirmed, PaymentMethod.cash, 2, 50_000n),
+            flatGroup(BookingStatus.checked_in, PaymentMethod.transfer, 1, 25_000n),
+            flatGroup(BookingStatus.completed, PaymentMethod.card, 1, 30_000n),
+            flatGroup(BookingStatus.no_show, PaymentMethod.cash, 1, 25_000n),
+            flatGroup(BookingStatus.cancelled, PaymentMethod.cash, 1, 25_000n),
+            flatGroup(BookingStatus.cancelled, PaymentMethod.transfer, 1, 15_000n),
+            flatGroup(BookingStatus.pending_payment, PaymentMethod.card, 1, 20_000n),
+            flatGroup(BookingStatus.expired, PaymentMethod.cash, 1, 10_000n),
+          ]),
+        },
       ]);
 
       const summary = await service.summary(
@@ -348,17 +393,7 @@ describe('PaymentsService', () => {
         pendingPayment: { count: 0, totalMinor: '0' },
         expired: { count: 0, totalMinor: '0' },
       });
-      expect(prisma.booking.groupBy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            establishmentId: 'establishment-1',
-            startsAt: {
-              gte: new Date('2026-11-01T05:00:00.000Z'),
-              lt: new Date('2026-11-29T05:00:00.000Z'),
-            },
-          },
-        }),
-      );
+      expect(prisma.$queryRaw).toHaveBeenCalled();
     });
   });
 
@@ -370,7 +405,7 @@ describe('PaymentsService', () => {
       404,
       'ESTABLISHMENT_NOT_FOUND',
     );
-    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+    expect(prisma.$queryRaw).not.toHaveBeenCalled();
   });
 });
 

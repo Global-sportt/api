@@ -28,6 +28,20 @@ describe('PaymentsController', () => {
     );
   });
 
+  it('declara GET /recaudo con report:read', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.recaudo)).toBe('recaudo');
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.recaudo)).toBe(
+      RequestMethod.GET,
+    );
+    expect(
+      Reflect.getMetadata(AUTHORIZE_METADATA_KEY, SUBJECT.recaudo),
+    ).toEqual<AuthorizeMetadata>({
+      resourceKind: 'report',
+      action: 'read',
+      permission: 'report:read',
+    });
+  });
+
   it('declara GET /summary con report:read', () => {
     expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.summary)).toBe('summary');
     expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.summary)).toBe(
@@ -67,6 +81,21 @@ describe('PaymentsController', () => {
       controller.summary(ESTABLISHMENT_ID, query),
     ).resolves.toEqual({ totalBookings: 0 });
     expect(summary).toHaveBeenCalledWith(ESTABLISHMENT_ID, query);
+  });
+
+  it('delega recaudo en PaymentsService.recaudo con la sede y la query', async () => {
+    const recaudo = jest.fn().mockResolvedValue({ movements: [] });
+    const controller = new PaymentsController({
+      recaudo,
+    } as unknown as PaymentsService);
+    const query: ListPaymentsQueryDto = {
+      paymentMethod: PaymentMethod.cash,
+    };
+
+    await expect(controller.recaudo(ESTABLISHMENT_ID, query)).resolves.toEqual({
+      movements: [],
+    });
+    expect(recaudo).toHaveBeenCalledWith(ESTABLISHMENT_ID, query);
   });
 
   it('delega el listado en PaymentsService.list con la sede y la query', async () => {
