@@ -1,4 +1,12 @@
--- Permite omitir agregaciones cuando el listado solo necesita movimientos.
+-- Evita sobrecargas ambiguas de la migración anterior (7 y 8 argumentos).
+DROP FUNCTION IF EXISTS get_establishment_payment_movements(
+  UUID, "PaymentMethod", TIMESTAMPTZ, TIMESTAMPTZ, "BookingStatus", UUID, BOOLEAN
+);
+DROP FUNCTION IF EXISTS get_establishment_payment_movements(
+  UUID, "PaymentMethod", TIMESTAMPTZ, TIMESTAMPTZ, "BookingStatus", UUID, BOOLEAN, BOOLEAN
+);
+
+-- Flags independientes: listado, resumen y recaudo piden agregaciones distintas.
 CREATE OR REPLACE FUNCTION get_establishment_payment_movements(
   p_establishment_id UUID,
   p_payment_method "PaymentMethod" DEFAULT NULL,
@@ -7,7 +15,8 @@ CREATE OR REPLACE FUNCTION get_establishment_payment_movements(
   p_status "BookingStatus" DEFAULT NULL,
   p_space_id UUID DEFAULT NULL,
   p_include_movements BOOLEAN DEFAULT TRUE,
-  p_include_aggregates BOOLEAN DEFAULT TRUE
+  p_include_groups BOOLEAN DEFAULT TRUE,
+  p_include_collected_totals BOOLEAN DEFAULT TRUE
 )
 RETURNS JSONB
 LANGUAGE sql
@@ -29,7 +38,7 @@ AS $$
       COUNT(*)::int AS count,
       COALESCE(SUM(s.total_minor), 0::bigint) AS total_minor
     FROM scoped s
-    WHERE p_include_aggregates
+    WHERE p_include_groups
     GROUP BY s.status, s.payment_method
   ),
   movement_rows AS (
@@ -61,14 +70,14 @@ AS $$
       COUNT(*)::int AS count,
       COALESCE(SUM(s.total_minor), 0::bigint) AS total_minor
     FROM scoped s
-    WHERE p_include_aggregates
+    WHERE p_include_collected_totals
       AND s.status IN ('confirmed', 'checked_in', 'completed', 'no_show')
     GROUP BY s.payment_method
   )
   SELECT jsonb_build_object(
     'groups',
       CASE
-        WHEN p_include_aggregates THEN COALESCE(
+        WHEN p_include_groups THEN COALESCE(
           (
             SELECT jsonb_agg(
               jsonb_build_object(
@@ -87,7 +96,7 @@ AS $$
       END,
     'totals_by_payment_method',
       CASE
-        WHEN p_include_aggregates THEN COALESCE(
+        WHEN p_include_collected_totals THEN COALESCE(
           (
             SELECT jsonb_object_agg(
               t.payment_method::text,

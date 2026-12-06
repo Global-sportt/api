@@ -196,7 +196,8 @@ describe('PaymentsService', () => {
         status: undefined,
         spaceId: undefined,
         includeMovements: true,
-        includeAggregates: false,
+        includeGroups: false,
+        includeCollectedTotals: false,
       });
     });
 
@@ -227,7 +228,8 @@ describe('PaymentsService', () => {
         status: BookingStatus.cancelled,
         spaceId: 'space-9',
         includeMovements: true,
-        includeAggregates: false,
+        includeGroups: false,
+        includeCollectedTotals: false,
       });
     });
 

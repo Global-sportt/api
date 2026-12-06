@@ -105,7 +105,8 @@ export class PaymentsService {
       status: query.status,
       spaceId: query.spaceId,
       includeMovements: true,
-      includeAggregates: false,
+      includeGroups: false,
+      includeCollectedTotals: false,
     });
 
     return movementRowsFromLedgerSql(ledger.movements).map(toPaymentLedgerEntry);
@@ -134,6 +135,8 @@ export class PaymentsService {
       status: query.status,
       spaceId: query.spaceId,
       includeMovements: true,
+      includeGroups: false,
+      includeCollectedTotals: true,
     });
 
     const totalsByMethod = collectedTotalsByMethodFromSql(
@@ -172,7 +175,8 @@ export class PaymentsService {
       fromInstant: period.fromInstant,
       toInstant: period.toInstant,
       includeMovements: false,
-      includeAggregates: true,
+      includeGroups: true,
+      includeCollectedTotals: false,
     });
 
     return summarizePaymentGroups(
