@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import {
   decodePaymentMovementCursor,
   encodePaymentMovementCursor,
@@ -13,5 +14,11 @@ describe('payments-movement-cursor', () => {
       startsAt: '2026-11-10T15:00:00.000Z',
       bookingId: '00000000-0000-4000-8000-000000000099',
     });
+  });
+
+  it('rechaza cursor malformado', () => {
+    expect(() => decodePaymentMovementCursor('%%%')).toThrow(
+      BadRequestException,
+    );
   });
 });

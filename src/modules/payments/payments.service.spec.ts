@@ -2,6 +2,7 @@ import { BookingStatus, PaymentMethod } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import * as ledger from './payments-ledger.function';
+import { encodePaymentMovementCursor } from './payments-movement-cursor';
 import {
   PaymentsService,
   resolvePaymentsPeriod,
@@ -294,6 +295,57 @@ describe('PaymentsService', () => {
         },
       ]);
     });
+
+    it('pagina con límite y pasa el cursor decodificado al ledger', async () => {
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [
+          sqlMovement({ booking_id: 'booking-page-1' }),
+          sqlMovement({ booking_id: 'booking-page-2' }),
+        ],
+      });
+
+      const page = await service.list(
+        'establishment-1',
+        { from: '2026-11-01', to: '2026-11-28', limit: 1 },
+        NOW,
+      );
+
+      expect(page.items).toHaveLength(1);
+      expect(page.hasMore).toBe(true);
+      expect(page.nextCursor).toEqual(expect.any(String));
+
+      querySpy.mockResolvedValue({
+        groups: [],
+        totals_by_payment_method: {},
+        movements: [],
+      });
+
+      const cursor = encodePaymentMovementCursor({
+        startsAt: '2026-11-10T15:00:00.000Z',
+        bookingId: 'booking-page-1',
+      });
+
+      await service.list(
+        'establishment-1',
+        {
+          from: '2026-11-01',
+          to: '2026-11-28',
+          cursor,
+        },
+        NOW,
+      );
+
+      expect(querySpy).toHaveBeenLastCalledWith(
+        prisma,
+        expect.objectContaining({
+          cursorStartsAt: new Date('2026-11-10T15:00:00.000Z'),
+          cursorBookingId: 'booking-page-1',
+          movementsLimit: 51,
+        }),
+      );
+    });
   });
 
   describe('recaudo', () => {
@@ -502,6 +554,36 @@ describe('PaymentsService', () => {
         expired: { count: 0, totalMinor: '0' },
       });
       expect(prisma.$queryRaw).toHaveBeenCalled();
+    });
+
+    it('falla si el ledger no devolvió summary con includeSummary', async () => {
+      const recaudoSpy = jest.spyOn(service, 'recaudo').mockResolvedValue({
+        from: '2026-11-01',
+        to: '2026-11-28',
+        timezone: TIMEZONE,
+        currency: 'COP',
+        totalsByPaymentMethod: {
+          cash: { count: 0, totalMinor: '0' },
+          transfer: { count: 0, totalMinor: '0' },
+          card: { count: 0, totalMinor: '0' },
+        },
+        cancelledInRange: { count: 0, totalMinor: '0' },
+        movements: [],
+        nextCursor: null,
+        hasMore: false,
+      });
+
+      await expectAppError(
+        service.summary(
+          'establishment-1',
+          { from: '2026-11-01', to: '2026-11-28' },
+          NOW,
+        ),
+        500,
+        'INTERNAL_ERROR',
+      );
+
+      recaudoSpy.mockRestore();
     });
   });
 

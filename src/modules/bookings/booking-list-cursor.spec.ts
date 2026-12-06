@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import {
   decodeBookingListCursor,
   encodeBookingListCursor,
@@ -13,5 +14,23 @@ describe('booking-list-cursor', () => {
       startsAt: '2026-11-10T15:00:00.000Z',
       id: '00000000-0000-4000-8000-000000000099',
     });
+  });
+
+  it('rechaza cursor opaco o payload incompleto', () => {
+    expect(() => decodeBookingListCursor('%%%')).toThrow(BadRequestException);
+
+    const sinId = encodeBookingListCursor({
+      startsAt: '2026-11-10T15:00:00.000Z',
+      id: '',
+    });
+    expect(() => decodeBookingListCursor(sinId)).toThrow(BadRequestException);
+
+    const fechaInvalida = Buffer.from(
+      JSON.stringify({ startsAt: 'x', id: 'id-1' }),
+      'utf8',
+    ).toString('base64url');
+    expect(() => decodeBookingListCursor(fechaInvalida)).toThrow(
+      BadRequestException,
+    );
   });
 });

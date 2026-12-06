@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import {
   decodeOpaqueJsonCursor,
   encodeOpaqueJsonCursor,
+  parseIsoInstant,
 } from './opaque-json-cursor';
 
 describe('opaque-json-cursor', () => {
@@ -22,5 +23,39 @@ describe('opaque-json-cursor', () => {
     expect(() =>
       decodeOpaqueJsonCursor('%%%', () => ({ ok: true }), 'cursor malo'),
     ).toThrow(BadRequestException);
+  });
+
+  it('propaga BadRequestException del parser sin envolverla', () => {
+    const inner = new BadRequestException({
+      code: 'VALIDATION_ERROR',
+      message: 'campo inválido',
+    });
+    try {
+      decodeOpaqueJsonCursor('e30', () => {
+        throw inner;
+      }, 'cursor malo');
+      throw new Error('se esperaba BadRequestException del parser');
+    } catch (error) {
+      expect(error).toBe(inner);
+    }
+  });
+
+  describe('parseIsoInstant', () => {
+    it('normaliza un ISO válido', () => {
+      expect(parseIsoInstant('2026-11-10T15:00:00.000Z')).toBe(
+        '2026-11-10T15:00:00.000Z',
+      );
+    });
+
+    it('rechaza valores vacíos o no string', () => {
+      expect(() => parseIsoInstant('')).toThrow('invalid instant');
+      expect(() => parseIsoInstant(42)).toThrow('invalid instant');
+    });
+
+    it('rechaza fechas inválidas', () => {
+      expect(() => parseIsoInstant('not-a-date')).toThrow(
+        'invalid instant date',
+      );
+    });
   });
 });
