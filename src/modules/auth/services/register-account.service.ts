@@ -6,6 +6,7 @@ import {
   VerificationTokenType,
 } from '@prisma/client';
 import { AppConfigService } from '@/config/app-config.service';
+import { shouldExposeDevAuthTokens } from '@/modules/auth/auth-dev-tokens';
 import type { RequestMetadata } from '@/common/http/request-metadata';
 import { normalizeEmail } from '@/common/utils/crypto.util';
 import { buildRegisterProfileFields } from '@/modules/auth/register-profile-fields';
@@ -109,16 +110,10 @@ export class RegisterAccountService {
   private registerResult(token?: string): RegisterResult {
     return {
       message: GENERIC_REGISTER_MESSAGE,
-      ...(token && this.shouldExposeDevTokens
+      ...(token && shouldExposeDevAuthTokens(this.config)
         ? { dev: { verificationToken: token } }
         : {}),
     };
-  }
-
-  private get shouldExposeDevTokens(): boolean {
-    return (
-      this.config.env.AUTH_DEV_EXPOSE_TOKENS && !this.config.isProduction
-    );
   }
 }
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { AuthEventType, UserStatus, VerificationTokenType } from '@prisma/client';
+import { shouldExposeDevAuthTokens } from '@/modules/auth/auth-dev-tokens';
 import { AppConfigService } from '@/config/app-config.service';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AppError } from '@/common/errors/app-error';
@@ -224,7 +225,9 @@ export class AuthService {
 
     return {
       message: GENERIC_FORGOT_MESSAGE,
-      ...(this.shouldExposeDevTokens ? { dev: { resetToken: token } } : {}),
+      ...(shouldExposeDevAuthTokens(this.config)
+        ? { dev: { resetToken: token } }
+        : {}),
     };
   }
 

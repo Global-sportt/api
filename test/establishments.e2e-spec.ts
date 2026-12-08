@@ -505,6 +505,37 @@ describe('Establishments y membresías (e2e)', () => {
     );
   });
 
+  it('POST /me/establishments ignora ownerUserId ajeno y mantiene al usuario autenticado', async () => {
+    const slug = `e2e-self-owner-guard-${Date.now()}`;
+    const response = await bearer(
+      request(server())
+        .post('/api/v1/me/establishments')
+        .send({
+          ...withE2eEstablishmentOnboarding({
+            name: 'E2E Sede con owner ajeno',
+            slug,
+            transferKey: TRANSFER_KEY,
+          }),
+          ownerUserId: owner2.userId,
+        }),
+      player.token,
+    ).expect(201);
+
+    expect(response.body.owner).toEqual(
+      expect.objectContaining({ userId: player.userId, groups: ['owner'] }),
+    );
+
+    const owner2Venues = await bearer(
+      request(server()).get('/api/v1/me/establishments'),
+      owner2.token,
+    ).expect(200);
+    expect(owner2Venues.body).toEqual(
+      expect.not.arrayContaining([
+        expect.objectContaining({ id: response.body.id }),
+      ]),
+    );
+  });
+
   it('crea E2 con otro owner para probar IDOR vertical', async () => {
     const response = await bearer(
       request(server())
