@@ -145,7 +145,10 @@ export class MyEstablishmentsController {
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateMyEstablishmentDto,
   ) {
-    return this.establishments.createForSelf(user.userId, dto);
+    return this.establishments.create(user.userId, {
+      ...dto,
+      ownerUserId: user.userId,
+    });
   }
 }
 

@@ -475,19 +475,7 @@ export class SpacesService {
       timezone: establishment.timezone,
       currency: establishment.currency,
       spaces,
-      slots: spaces
-        .flatMap((space) =>
-          space.slots.map((slot) => ({
-            ...slot,
-            spaceId: space.id,
-            spaceSlug: space.slug,
-          })),
-        )
-        .sort(
-          (left, right) =>
-            left.startsAt.localeCompare(right.startsAt) ||
-            left.spaceId.localeCompare(right.spaceId),
-        ),
+      slots: flattenPublicSlotList(spaces),
     };
   }
 
@@ -625,4 +613,22 @@ function toSlotException(
     closesAtMinutes: exception.closesAtMinutes,
     reason: exception.reason,
   };
+}
+
+function flattenPublicSlotList(
+  spaces: PublicAvailabilitySpace[],
+): PublicAvailabilitySlot[] {
+  return spaces
+    .flatMap((space) =>
+      space.slots.map((slot) => ({
+        ...slot,
+        spaceId: space.id,
+        spaceSlug: space.slug,
+      })),
+    )
+    .sort(
+      (left, right) =>
+        left.startsAt.localeCompare(right.startsAt) ||
+        left.spaceId.localeCompare(right.spaceId),
+    );
 }

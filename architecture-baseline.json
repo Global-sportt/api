@@ -18,11 +18,6 @@
       "branches": 16,
       "methods": 16
     },
-    "src/modules/auth/services/auth.service.ts#AuthService": {
-      "lines": 444,
-      "branches": 36,
-      "methods": 14
-    },
     "src/modules/auth/services/mailer.service.ts#MailerService": {
       "lines": 316,
       "branches": 11,
@@ -34,8 +29,8 @@
       "methods": 20
     },
     "src/modules/bookings/bookings.service.ts#BookingsService": {
-      "lines": 1448,
-      "branches": 101,
+      "lines": 1433,
+      "branches": 95,
       "methods": 30
     },
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService": {
@@ -44,17 +39,14 @@
       "methods": 16
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
-      "lines": 800,
-      "branches": 71,
+      "lines": 693,
+      "branches": 57,
       "methods": 14
     }
   },
   "methods": {
     "src/common/authz/authorization.guard.ts#AuthorizationGuard.canActivate": {
       "lines": 86
-    },
-    "src/common/authz/permission-resolver.service.ts#PermissionResolver.load": {
-      "lines": 81
     },
     "src/common/authz/route-policy.registry.ts#RoutePolicyRegistry.scan": {
       "lines": 116
@@ -101,17 +93,14 @@
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.addMembership": {
       "lines": 114
     },
-    "src/modules/establishments/establishments.service.ts#EstablishmentsService.create": {
-      "lines": 103
-    },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
-      "lines": 151
+      "lines": 104
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114
     },
     "src/modules/spaces/spaces.service.ts#SpacesService.getPublicAvailability": {
-      "lines": 115
+      "lines": 104
     },
     "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
       "lines": 114

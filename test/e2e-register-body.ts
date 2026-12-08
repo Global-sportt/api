@@ -1,14 +1,16 @@
 import { ProfileSex } from '@prisma/client';
 
 const usedNationalIds = new Set<string>();
+let nationalIdSequence = 0;
 
 export function nextE2eNationalId(seed: string): string {
   let attempt = 0;
   while (attempt < 20) {
+    nationalIdSequence += 1;
     const base =
       Math.abs(
-        Array.from(`${seed}-${attempt}-${Date.now()}`).reduce(
-          (acc, char) => acc * 31 + char.charCodeAt(0),
+        Array.from(`${seed}-${attempt}-${nationalIdSequence}`).reduce(
+          (acc, char) => (acc * 31 + char.charCodeAt(0)) % 9_000_000_000,
           7,
         ),
       ) % 9_000_000_000;

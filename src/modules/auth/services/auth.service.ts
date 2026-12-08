@@ -1,10 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import {
-  AuthEventType,
-  Prisma,
-  UserStatus,
-  VerificationTokenType,
-} from '@prisma/client';
+import { AuthEventType, UserStatus, VerificationTokenType } from '@prisma/client';
 import { AppConfigService } from '@/config/app-config.service';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AppError } from '@/common/errors/app-error';
@@ -12,12 +7,10 @@ import { AppLogger } from '@/common/logging/app-logger.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
 import { normalizeEmail } from '@/common/utils/crypto.util';
 import { UsersService } from '@/modules/users/users.service';
-import { buildDisplayName, PROFILE_FIELD_LIMITS } from '@/modules/users/profile.constants';
 import {
-  normalizeNationalId,
-  parseBirthDate,
-  requireTrimmedText,
-} from '@/modules/users/profile-validation';
+  RegisterAccountService,
+  type RegisterResult,
+} from './register-account.service';
 import { AuthEventsService } from './auth-events.service';
 import { MailerService } from './mailer.service';
 import { PasswordService } from './password.service';
@@ -28,8 +21,6 @@ import type { LoginDto } from '@/modules/auth/dto/login.dto';
 import type { ResetPasswordDto } from '@/modules/auth/dto/reset-password.dto';
 import type { ChangePasswordDto } from '@/modules/auth/dto/change-password.dto';
 
-const GENERIC_REGISTER_MESSAGE =
-  'Si el correo puede registrarse, enviamos un enlace de verificación. Revisa tu bandeja de entrada y spam.';
 const GENERIC_FORGOT_MESSAGE =
   'Si existe una cuenta con ese correo, enviamos un enlace para restablecer la contraseña.';
 
@@ -37,9 +28,7 @@ export interface MessageResult {
   message: string;
 }
 
-export interface RegisterResult extends MessageResult {
-  dev?: { verificationToken: string };
-}
+export type { RegisterResult } from './register-account.service';
 
 export interface ForgotPasswordResult extends MessageResult {
   dev?: { resetToken: string };
@@ -56,100 +45,11 @@ export class AuthService {
     private readonly mailer: MailerService,
     private readonly config: AppConfigService,
     private readonly logger: AppLogger,
+    private readonly registerAccount: RegisterAccountService,
   ) {}
 
-  async register(dto: RegisterDto, meta: RequestMetadata): Promise<RegisterResult> {
-    const email = normalizeEmail(dto.email);
-    const existing = await this.users.findByEmail(email);
-
-    if (existing) {
-      if (
-        existing.status === UserStatus.active &&
-        existing.emailVerifiedAt === null &&
-        existing.passwordHash !== null
-      ) {
-        const token = await this.verification.issue(
-          existing.id,
-          VerificationTokenType.verify_email,
-        );
-        await this.mailer.sendVerificationEmail(email, token);
-        return this.registerResult(token);
-      }
-      return this.registerResult();
-    }
-
-    const firstName = requireTrimmedText(
-      dto.firstName,
-      'firstName',
-      PROFILE_FIELD_LIMITS.firstName,
-    );
-    const lastName = requireTrimmedText(
-      dto.lastName,
-      'lastName',
-      PROFILE_FIELD_LIMITS.lastName,
-    );
-
-    this.passwords.assertPolicy(dto.password, {
-      email,
-      displayName: buildDisplayName(firstName, lastName),
-    });
-    const passwordHash = await this.passwords.hash(dto.password);
-
-    try {
-      const user = await this.users.createLocalUser({
-        email,
-        passwordHash,
-        profile: {
-          firstName,
-          lastName,
-          nationalId: normalizeNationalId(dto.nationalId),
-          residenceAddress: requireTrimmedText(
-            dto.residenceAddress,
-            'residenceAddress',
-            PROFILE_FIELD_LIMITS.residenceAddress,
-          ),
-          residenceCity: requireTrimmedText(
-            dto.residenceCity,
-            'residenceCity',
-            PROFILE_FIELD_LIMITS.residenceCity,
-          ),
-          birthDate: parseBirthDate(dto.birthDate),
-          sex: dto.sex,
-        },
-      });
-      const token = await this.verification.issue(
-        user.id,
-        VerificationTokenType.verify_email,
-      );
-
-      await this.events.record({
-        type: AuthEventType.register,
-        userId: user.id,
-        identifier: email,
-        requestId: meta.requestId,
-        ipHash: meta.ipHash,
-        userAgent: meta.userAgent,
-      });
-      await this.mailer.sendVerificationEmail(email, token);
-      return this.registerResult(token);
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        const target = nationalIdUniqueTarget(error);
-        if (target) {
-          throw new AppError(
-            409,
-            'NATIONAL_ID_TAKEN',
-            'Ya existe una cuenta registrada con esta cédula.',
-            [{ field: 'nationalId', constraints: ['unique'] }],
-          );
-        }
-        return this.registerResult();
-      }
-      throw error;
-    }
+  register(dto: RegisterDto, meta: RequestMetadata): Promise<RegisterResult> {
+    return this.registerAccount.register(dto, meta);
   }
 
   async verifyEmail(token: string, meta: RequestMetadata): Promise<MessageResult> {
@@ -510,36 +410,4 @@ export class AuthService {
     );
   }
 
-  private registerResult(token?: string): RegisterResult {
-    return {
-      message: GENERIC_REGISTER_MESSAGE,
-      ...(token && this.shouldExposeDevTokens
-        ? { dev: { verificationToken: token } }
-        : {}),
-    };
-  }
-
-  private get shouldExposeDevTokens(): boolean {
-    return (
-      this.config.env.AUTH_DEV_EXPOSE_TOKENS && !this.config.isProduction
-    );
-  }
-}
-
-function nationalIdUniqueTarget(
-  error: Prisma.PrismaClientKnownRequestError,
-): boolean {
-  const target = error.meta?.target;
-  if (Array.isArray(target)) {
-    return target.some(
-      (entry) =>
-        entry === 'national_id' ||
-        entry === 'nationalId' ||
-        String(entry).includes('national'),
-    );
-  }
-  if (typeof target === 'string') {
-    return target.includes('national');
-  }
-  return false;
 }

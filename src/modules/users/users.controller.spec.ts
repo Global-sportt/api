@@ -50,10 +50,39 @@ describe('AdminUsersController', () => {
     });
   });
 
-  it('lista usuarios vía AdminUsersService', async () => {
-    adminUsers.list.mockResolvedValue([{ id: 'u-1' }]);
+  it('lista usuarios sin datos de identidad sensibles', async () => {
+    adminUsers.list.mockResolvedValue([
+      {
+        id: 'u-1',
+        email: 'a@example.com',
+        status: 'active',
+        emailVerified: true,
+        displayName: 'A',
+        firstName: 'Secreto',
+        nationalId: '123',
+        lastName: 'X',
+        residenceAddress: 'Oculta',
+        residenceCity: 'Bogotá',
+        birthDate: '1990-01-01',
+        sex: 'masculino',
+        avatarUrl: null,
+        locale: 'es-CO',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
 
-    await expect(controller.list()).resolves.toEqual([{ id: 'u-1' }]);
+    await expect(controller.list()).resolves.toEqual([
+      {
+        id: 'u-1',
+        email: 'a@example.com',
+        status: 'active',
+        emailVerified: true,
+        displayName: 'A',
+        avatarUrl: null,
+        locale: 'es-CO',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
     expect(adminUsers.list).toHaveBeenCalled();
   });
 

@@ -2295,7 +2295,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{owner1UserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA {{uniqueSlug}}\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{owner1UserId}}\",\n  \"address\": \"Calle 100 #10-20\",\n  \"city\": \"Bogotá\",\n  \"contactEmail\": \"postman-qa@example.com\",\n  \"contactPhone\": \"+57 601 555 0101\",\n  \"sport\": \"futbol\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2374,7 +2374,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\"\n}",
+              "raw": "{\n  \"name\": \"Postman QA invalid owner\",\n  \"slug\": \"{{uniqueSlug}}\",\n  \"timezone\": \"America/Bogota\",\n  \"currency\": \"COP\",\n  \"transferKey\": \"llave-demo-postman-2026\",\n  \"ownerUserId\": \"{{nonexistentUserId}}\",\n  \"address\": \"Calle 100 #10-20\",\n  \"city\": \"Bogotá\",\n  \"contactEmail\": \"postman-qa@example.com\",\n  \"contactPhone\": \"+57 601 555 0101\",\n  \"sport\": \"futbol\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
