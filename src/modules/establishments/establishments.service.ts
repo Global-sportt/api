@@ -5,7 +5,6 @@ import {
   MembershipStatus,
   PermissionScope,
   Prisma,
-  SpaceStatus,
   UserStatus,
 } from '@prisma/client';
 import {
@@ -16,7 +15,6 @@ import {
   OWNER_GROUP_SLUG,
   STAFF_GROUP_SLUG,
 } from '@/common/authz/permissions';
-import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { isValidTimeZone } from '@/common/time/zoned-time';
@@ -35,7 +33,6 @@ import {
   parseCreateEstablishmentDto,
 } from './establishment-create.helpers';
 import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
-import { normalizeEstablishmentSport } from './sport-catalog';
 
 const establishmentSelect = {
   id: true,
@@ -1110,24 +1107,6 @@ function normalizeProfileText(
     );
   }
 
-  return text;
-}
-
-function requireProfileField(
-  value: string,
-  field: string,
-  maxLength: number,
-): string {
-  const text = value.trim();
-  if (!text) {
-    throw validationError(field, `${field} es obligatorio.`);
-  }
-  if (text.length > maxLength) {
-    throw validationError(
-      field,
-      `${field} no puede superar ${maxLength} caracteres.`,
-    );
-  }
   return text;
 }
 
