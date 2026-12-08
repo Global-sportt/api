@@ -44,7 +44,7 @@ function activeSpace() {
 describe('SpacesService', () => {
   let prisma: {
     establishment: { findUnique: jest.Mock };
-    space: { findMany: jest.Mock; findFirst: jest.Mock };
+    space: { findMany: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
     scheduleException: { findMany: jest.Mock };
   };
   let service: SpacesService;
@@ -52,7 +52,11 @@ describe('SpacesService', () => {
   beforeEach(() => {
     prisma = {
       establishment: { findUnique: jest.fn() },
-      space: { findMany: jest.fn(), findFirst: jest.fn() },
+      space: {
+        findMany: jest.fn(),
+        findFirst: jest.fn(),
+        update: jest.fn(),
+      },
       scheduleException: { findMany: jest.fn() },
     };
     service = new SpacesService(
@@ -156,6 +160,65 @@ describe('SpacesService', () => {
 
     expect(result.spaces).toHaveLength(1);
     expect(result.spaces[0].slots).toEqual([]);
+  });
+
+  it('actualiza presentationImageUrl, null y blanco en updateSpace', async () => {
+    prisma.establishment.findUnique.mockResolvedValue({
+      id: ESTABLISHMENT_ID,
+      timezone: 'America/Bogota',
+      currency: 'COP',
+    });
+    prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
+    prisma.space.update.mockResolvedValue({
+      ...activeSpace(),
+      presentationImageUrl: '/static/space-covers/padel.jpg',
+      createdAt: new Date('2026-06-01T12:00:00.000Z'),
+      updatedAt: new Date('2026-06-02T12:00:00.000Z'),
+    });
+
+    const updated = await service.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
+      presentationImageUrl: '  /static/space-covers/padel.jpg  ',
+    });
+
+    expect(prisma.space.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { presentationImageUrl: '/static/space-covers/padel.jpg' },
+      }),
+    );
+    expect(updated.presentationImageUrl).toBe('/static/space-covers/padel.jpg');
+
+    prisma.space.update.mockResolvedValue({
+      ...activeSpace(),
+      presentationImageUrl: null,
+      createdAt: new Date('2026-06-01T12:00:00.000Z'),
+      updatedAt: new Date('2026-06-02T12:00:00.000Z'),
+    });
+
+    await service.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
+      presentationImageUrl: '   ',
+    });
+    expect(prisma.space.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: { presentationImageUrl: null },
+      }),
+    );
+  });
+
+  it('rechaza presentationImageUrl demasiado larga', async () => {
+    prisma.establishment.findUnique.mockResolvedValue({
+      id: ESTABLISHMENT_ID,
+      timezone: 'America/Bogota',
+      currency: 'COP',
+    });
+    prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
+
+    await expectAppError(
+      service.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
+        presentationImageUrl: `https://cdn.example.com/${'x'.repeat(501)}`,
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
   });
 
   it('devuelve 400 VALIDATION_ERROR con una fecha imposible', async () => {

@@ -268,6 +268,7 @@ describe('EstablishmentsService', () => {
         }),
       );
       expect(result.defaultSpace.slug).toBe('principal');
+      expect(result.defaultSpace.presentationImageUrl).toBeTruthy();
       expect(result.owner).toEqual({
         membershipId: 'm-owner',
         userId: 'u-owner',
@@ -323,6 +324,26 @@ describe('EstablishmentsService', () => {
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.establishment.create).not.toHaveBeenCalled();
+    });
+
+    it('usa imagen de catálogo si la cancha no devuelve portada', async () => {
+      tx.user.findUnique.mockResolvedValue({
+        id: 'u-owner',
+        status: UserStatus.active,
+      });
+      tx.membership.create.mockResolvedValue({ id: 'm-owner' });
+      tx.space.create.mockResolvedValue({
+        id: 'space-default',
+        name: 'Cancha principal',
+        slug: 'principal',
+        sport: null,
+        presentationImageUrl: null,
+      });
+
+      const result = await service.create('admin-1', dto);
+
+      expect(result.defaultSpace.sport).toBe('futbol');
+      expect(result.defaultSpace.presentationImageUrl).toMatch(/futbol/);
     });
 
     it('rechaza la llave de transferencias vacía o fuera de rango', async () => {
