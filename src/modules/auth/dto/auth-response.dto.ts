@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ProfileSex } from '@prisma/client';
 import type { PublicUser } from '@/modules/users/users.service';
+import { PROFILE_SEX_VALUES } from '@/modules/users/profile.constants';
 
 export class UserResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -17,6 +19,27 @@ export class UserResponseDto {
   @ApiProperty({ nullable: true })
   displayName!: string | null;
 
+  @ApiPropertyOptional({ nullable: true })
+  firstName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  lastName!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  nationalId!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  residenceAddress!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  residenceCity!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, format: 'date' })
+  birthDate!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, enum: PROFILE_SEX_VALUES })
+  sex!: ProfileSex | null;
+
   @ApiProperty({ nullable: true })
   avatarUrl!: string | null;
 
@@ -33,6 +56,13 @@ export class UserResponseDto {
       status: user.status,
       emailVerified: user.emailVerified,
       displayName: user.displayName,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      nationalId: user.nationalId,
+      residenceAddress: user.residenceAddress,
+      residenceCity: user.residenceCity,
+      birthDate: user.birthDate,
+      sex: user.sex,
       avatarUrl: user.avatarUrl,
       locale: user.locale,
       createdAt: user.createdAt,

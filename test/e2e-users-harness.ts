@@ -13,6 +13,7 @@ import {
 } from '../src/common/authz/authorization.types';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { E2E_ORIGIN, E2E_TEST_PASSWORD } from './e2e-fixtures';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 export const E2E_PASSWORD = E2E_TEST_PASSWORD;
 export const E2E_ORIGIN_HEADER = E2E_ORIGIN;
@@ -101,7 +102,9 @@ export async function registerE2eUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', E2E_ORIGIN_HEADER)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: E2E_PASSWORD, displayName: label })
+    .send(
+      buildE2eRegisterBody(email, E2E_PASSWORD, label),
+    )
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as string;

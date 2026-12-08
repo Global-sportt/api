@@ -104,6 +104,13 @@ enum VerificationTokenType {
   reset_password
 }
 
+enum ProfileSex {
+  masculino
+  femenino
+  otro
+  no_especifica
+}
+
 enum AuthEventType {
   register
   email_verified
@@ -151,14 +158,21 @@ model User {
 }
 
 model Profile {
-  id          String   @id @default(uuid()) @db.Uuid
-  userId      String   @unique @map("user_id") @db.Uuid
-  displayName String?  @map("display_name")
-  avatarUrl   String?  @map("avatar_url")
-  phone       String?
-  locale      String   @default("es-CO")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id               String     @id @default(uuid()) @db.Uuid
+  userId           String     @unique @map("user_id") @db.Uuid
+  displayName      String?    @map("display_name")
+  firstName        String?    @map("first_name")
+  lastName         String?    @map("last_name")
+  nationalId       String?    @unique @map("national_id")
+  residenceAddress String?    @map("residence_address")
+  residenceCity    String?    @map("residence_city")
+  birthDate        DateTime?  @map("birth_date") @db.Date
+  sex              ProfileSex?
+  avatarUrl        String?    @map("avatar_url")
+  phone            String?
+  locale           String     @default("es-CO")
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

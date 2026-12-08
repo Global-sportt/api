@@ -23,6 +23,7 @@ import { computeBookingRequestHash } from '@/modules/bookings/booking-idempotenc
 import { pgSqlState } from '@/modules/bookings/booking-errors';
 import { PrismaService } from '@/prisma/prisma.service';
 import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 jest.setTimeout(90_000);
 
@@ -203,7 +204,7 @@ async function registerUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as

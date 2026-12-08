@@ -12,6 +12,12 @@ import { AppLogger } from '@/common/logging/app-logger.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
 import { normalizeEmail } from '@/common/utils/crypto.util';
 import { UsersService } from '@/modules/users/users.service';
+import { buildDisplayName, PROFILE_FIELD_LIMITS } from '@/modules/users/profile.constants';
+import {
+  normalizeNationalId,
+  parseBirthDate,
+  requireTrimmedText,
+} from '@/modules/users/profile-validation';
 import { AuthEventsService } from './auth-events.service';
 import { MailerService } from './mailer.service';
 import { PasswordService } from './password.service';
@@ -72,9 +78,20 @@ export class AuthService {
       return this.registerResult();
     }
 
+    const firstName = requireTrimmedText(
+      dto.firstName,
+      'firstName',
+      PROFILE_FIELD_LIMITS.firstName,
+    );
+    const lastName = requireTrimmedText(
+      dto.lastName,
+      'lastName',
+      PROFILE_FIELD_LIMITS.lastName,
+    );
+
     this.passwords.assertPolicy(dto.password, {
       email,
-      displayName: dto.displayName,
+      displayName: buildDisplayName(firstName, lastName),
     });
     const passwordHash = await this.passwords.hash(dto.password);
 
@@ -82,7 +99,23 @@ export class AuthService {
       const user = await this.users.createLocalUser({
         email,
         passwordHash,
-        displayName: dto.displayName,
+        profile: {
+          firstName,
+          lastName,
+          nationalId: normalizeNationalId(dto.nationalId),
+          residenceAddress: requireTrimmedText(
+            dto.residenceAddress,
+            'residenceAddress',
+            PROFILE_FIELD_LIMITS.residenceAddress,
+          ),
+          residenceCity: requireTrimmedText(
+            dto.residenceCity,
+            'residenceCity',
+            PROFILE_FIELD_LIMITS.residenceCity,
+          ),
+          birthDate: parseBirthDate(dto.birthDate),
+          sex: dto.sex,
+        },
       });
       const token = await this.verification.issue(
         user.id,
@@ -104,6 +137,15 @@ export class AuthService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
+        const target = nationalIdUniqueTarget(error);
+        if (target) {
+          throw new AppError(
+            409,
+            'NATIONAL_ID_TAKEN',
+            'Ya existe una cuenta registrada con esta cédula.',
+            [{ field: 'nationalId', constraints: ['unique'] }],
+          );
+        }
         return this.registerResult();
       }
       throw error;
@@ -482,4 +524,22 @@ export class AuthService {
       this.config.env.AUTH_DEV_EXPOSE_TOKENS && !this.config.isProduction
     );
   }
+}
+
+function nationalIdUniqueTarget(
+  error: Prisma.PrismaClientKnownRequestError,
+): boolean {
+  const target = error.meta?.target;
+  if (Array.isArray(target)) {
+    return target.some(
+      (entry) =>
+        entry === 'national_id' ||
+        entry === 'nationalId' ||
+        String(entry).includes('national'),
+    );
+  }
+  if (typeof target === 'string') {
+    return target.includes('national');
+  }
+  return false;
 }

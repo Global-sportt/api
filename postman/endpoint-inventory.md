@@ -16,7 +16,7 @@
 
 | Método | Ruta | Auth | Cuerpo / query | Respuestas |
 |---|---|---|---|---|
-| POST | `/auth/register` | Pública | `email`, `password` (12–128), `displayName?` | 201 `{message, dev?}`; 422; 429 |
+| POST | `/auth/register` | Pública | `email`, `password` (12–128), `firstName`, `lastName`, `nationalId` (6–10 dígitos), `residenceAddress`, `residenceCity`, `birthDate` (YYYY-MM-DD), `sex` (`masculino`/`femenino`/`otro`/`no_especifica`) | 201 `{message, dev?}`; 400; 409 `NATIONAL_ID_TAKEN`; 422; 429 |
 | POST | `/auth/verify-email` | Pública | `token` | 200 `{message}`; 400 |
 | POST | `/auth/login` | Pública | `email`, `password`, `client?` (`web`/`mobile`) | 200 `AuthResponse`; 401; 403; 429 |
 | POST | `/auth/refresh` | Cookie o body | `refreshToken?`, `client?` | 200 `AuthResponse`; 401 |

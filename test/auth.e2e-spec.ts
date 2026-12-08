@@ -5,6 +5,7 @@ import { AppModule } from '@/app.module';
 import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 const ORIGIN = 'http://localhost:5173';
 const PASSWORD = 'frase-segura-2026';
@@ -57,7 +58,7 @@ async function registerAndVerify(): Promise<{
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: 'Jugador de prueba' })
+    .send(buildE2eRegisterBody(email, PASSWORD, 'Jugador de prueba'))
     .expect(201);
 
   const token = registered.body?.dev?.verificationToken;
@@ -237,7 +238,7 @@ describe('Auth (e2e)', () => {
       .post('/api/v1/auth/register')
       .set('Origin', ORIGIN)
       .set('X-Forwarded-For', ip)
-      .send({ email, password: PASSWORD })
+      .send(buildE2eRegisterBody(email, PASSWORD, 'sin verificar'))
       .expect(201);
 
     const response = await request(server())
@@ -359,10 +360,13 @@ describe('Auth (e2e)', () => {
       .post('/api/v1/auth/register')
       .set('Origin', ORIGIN)
       .set('X-Forwarded-For', nextIp())
-      .send({
-        email: `debil-${Date.now()}@example.com`,
-        password: 'password1234',
-      })
+      .send(
+        buildE2eRegisterBody(
+          `debil-${Date.now()}@example.com`,
+          'password1234',
+          'debil',
+        ),
+      )
       .expect(422);
     expect(weak.body.code).toBe('WEAK_PASSWORD');
 
