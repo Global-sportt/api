@@ -24,6 +24,7 @@ import type { TenantRequestContext } from '@/common/types/express';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
+import type { CreateMyEstablishmentDto } from './dto/create-my-establishment.dto';
 import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 import {
   ESTABLISHMENT_LIFECYCLE_STATUSES,
@@ -204,6 +205,13 @@ export class EstablishmentsService {
    * 6. default active space provisioned (`principal`);
    * 7. audit structured log emitted after commit.
    */
+  createForSelf(
+    actorId: string,
+    dto: CreateMyEstablishmentDto,
+  ): Promise<CreatedEstablishment> {
+    return this.create(actorId, { ...dto, ownerUserId: actorId });
+  }
+
   async create(
     actorId: string,
     dto: CreateEstablishmentDto,

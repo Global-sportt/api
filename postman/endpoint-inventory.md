@@ -41,6 +41,7 @@
 | POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `address`, `city`, `contactEmail`, `contactPhone`, `sport` (catálogo), `transferKey` (4–120), `ownerUserId`, `timezone?`, `currency?` | 201 + `defaultSpace` (`principal`); 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
 | GET | `/admin/establishments` | Bearer; `establishment:read` platform | — | 200 |
 | GET | `/me/establishments` | Bearer (sin Cerbos) | — | 200 |
+| POST | `/me/establishments` | Bearer (sin Cerbos); onboarding portal | Igual que admin sin `ownerUserId` (owner = usuario autenticado) | 201 + `defaultSpace`; 400; 422 `OWNER_NOT_FOUND` |
 | GET | `/establishments/:id` | Bearer + Tenant; `establishment:read` | — | 200; 403 T; 404 |
 | PATCH | `/establishments/:id` | Bearer + Tenant; `establishment:update` | `name?`, `timezone?`, `currency?`, `address?`, `contactPhone?`, `contactEmail?`, políticas, `notifyOwnerOnBooking?` | 200; 400; 403 T/P; 404 |
 | PUT | `/establishments/:id/transfer-key` | Bearer + Tenant; `establishment:transfer-key` (sensible) | `transferKey` (4–120; `null`/vacío la limpia) | 200; 400; 403 T/P; 404 |

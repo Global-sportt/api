@@ -464,6 +464,47 @@ describe('Establishments y membresías (e2e)', () => {
     expect(playerResponse.body).toEqual([]);
   });
 
+  it('POST /me/establishments: el usuario autenticado crea su propia sede', async () => {
+    const slug = `e2e-self-onboard-${Date.now()}`;
+    const response = await bearer(
+      request(server())
+        .post('/api/v1/me/establishments')
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Sede propia',
+            slug,
+            transferKey: TRANSFER_KEY,
+          }),
+        ),
+      player.token,
+    ).expect(201);
+
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        name: 'E2E Sede propia',
+        slug,
+        defaultSpace: expect.objectContaining({
+          slug: 'principal',
+          sport: 'futbol',
+        }),
+        owner: expect.objectContaining({
+          userId: player.userId,
+          groups: ['owner'],
+        }),
+      }),
+    );
+
+    const mine = await bearer(
+      request(server()).get('/api/v1/me/establishments'),
+      player.token,
+    ).expect(200);
+    expect(mine.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: response.body.id, slug, groups: ['owner'] }),
+      ]),
+    );
+  });
+
   it('crea E2 con otro owner para probar IDOR vertical', async () => {
     const response = await bearer(
       request(server())

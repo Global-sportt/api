@@ -33,6 +33,7 @@ import type {
 } from '@/common/types/express';
 import { AddMembershipDto } from './dto/add-membership.dto';
 import { CreateEstablishmentDto } from './dto/create-establishment.dto';
+import { CreateMyEstablishmentDto } from './dto/create-my-establishment.dto';
 import {
   EstablishmentResponseDto,
   PublicEstablishmentResponseDto,
@@ -127,6 +128,24 @@ export class MyEstablishmentsController {
   @ApiOkResponse({ description: 'Membresías del usuario autenticado' })
   listMine(@CurrentUser() user: AuthenticatedPrincipal) {
     return this.establishments.listMine(user.userId);
+  }
+
+  @Post()
+  @AuthenticatedOnly()
+  @HttpCode(201)
+  @ApiOperation({
+    summary: 'Crear un establecimiento propio (onboarding del portal)',
+    description:
+      'El usuario autenticado queda como owner activo. No requiere permiso de plataforma.',
+  })
+  @ApiCreatedResponse({
+    description: 'Establecimiento creado con cancha principal por defecto',
+  })
+  createMine(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Body() dto: CreateMyEstablishmentDto,
+  ) {
+    return this.establishments.createForSelf(user.userId, dto);
   }
 }
 
