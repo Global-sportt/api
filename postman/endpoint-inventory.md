@@ -38,7 +38,7 @@
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
-| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `transferKey` (4–120), `ownerUserId` | 201; 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
+| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `address`, `city`, `contactEmail`, `contactPhone`, `sport` (catálogo), `transferKey` (4–120), `ownerUserId`, `timezone?`, `currency?` | 201 + `defaultSpace` (`principal`); 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
 | GET | `/admin/establishments` | Bearer; `establishment:read` platform | — | 200 |
 | GET | `/me/establishments` | Bearer (sin Cerbos) | — | 200 |
 | GET | `/establishments/:id` | Bearer + Tenant; `establishment:read` | — | 200; 403 T; 404 |

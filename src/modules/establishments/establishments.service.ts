@@ -5,6 +5,7 @@ import {
   MembershipStatus,
   PermissionScope,
   Prisma,
+  SpaceStatus,
   UserStatus,
 } from '@prisma/client';
 import {
@@ -29,6 +30,12 @@ import {
   type EstablishmentLifecycleStatus,
 } from './dto/update-establishment-status.dto';
 import type { UpdateMembershipDto } from './dto/update-membership.dto';
+import {
+  DEFAULT_SPACE_NAME,
+  DEFAULT_SPACE_SLUG,
+  normalizeEstablishmentSport,
+  presentationImageForSport,
+} from './sport-catalog';
 
 const establishmentSelect = {
   id: true,
@@ -37,6 +44,7 @@ const establishmentSelect = {
   timezone: true,
   currency: true,
   address: true,
+  city: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -59,6 +67,7 @@ const publicEstablishmentSelect = {
   timezone: true,
   currency: true,
   address: true,
+  city: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -72,6 +81,7 @@ const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;
 /** Contract limits for the editable profile text fields. */
 const PROFILE_TEXT_LIMITS = {
   address: 300,
+  city: 120,
   contactPhone: 40,
   cancellationPolicy: 4000,
   usagePolicy: 4000,
@@ -132,7 +142,16 @@ export interface MembershipSummary {
   groups: Array<{ slug: string; name: string }>;
 }
 
+export interface CreatedEstablishmentDefaultSpace {
+  id: string;
+  name: string;
+  slug: string;
+  sport: string;
+  presentationImageUrl: string;
+}
+
 export interface CreatedEstablishment extends EstablishmentSummary {
+  defaultSpace: CreatedEstablishmentDefaultSpace;
   owner: {
     membershipId: string;
     userId: string;
@@ -156,6 +175,7 @@ export interface PublicEstablishment {
   timezone: string;
   currency: string;
   address: string | null;
+  city: string | null;
   contactPhone: string | null;
   contactEmail: string | null;
   cancellationPolicy: string | null;
@@ -181,7 +201,8 @@ export class EstablishmentsService {
    * 3. `owner`/`staff` system groups provisioned;
    * 4. owner membership created as `active`;
    * 5. owner group assigned to that membership;
-   * 6. audit structured log emitted after commit.
+   * 6. default active space provisioned (`principal`);
+   * 7. audit structured log emitted after commit.
    */
   async create(
     actorId: string,
@@ -195,6 +216,35 @@ export class EstablishmentsService {
         'El nombre del establecimiento es obligatorio.',
       );
     }
+
+    const address = requireProfileField(
+      dto.address,
+      'address',
+      PROFILE_TEXT_LIMITS.address,
+    );
+    const city = requireProfileField(
+      dto.city,
+      'city',
+      PROFILE_TEXT_LIMITS.city,
+    );
+    const contactPhone = requireProfileField(
+      dto.contactPhone,
+      'contactPhone',
+      PROFILE_TEXT_LIMITS.contactPhone,
+    );
+    const contactEmail = dto.contactEmail.trim().toLowerCase();
+    if (!contactEmail) {
+      throw validationError('contactEmail', 'El correo de la sede es obligatorio.');
+    }
+
+    const sport = normalizeEstablishmentSport(dto.sport);
+    if (!sport) {
+      throw validationError(
+        'sport',
+        'El deporte principal de la sede no es válido.',
+      );
+    }
+    const presentationImageUrl = presentationImageForSport(sport);
 
     // The DTO enforces 4-120 raw characters; the trimmed value is revalidated
     // here so blank strings and direct service callers get the same contract.
@@ -235,6 +285,10 @@ export class EstablishmentsService {
           slug: dto.slug,
           status: EstablishmentStatus.active,
           transferKey,
+          address,
+          city,
+          contactPhone,
+          contactEmail,
           ...(dto.timezone ? { timezone: dto.timezone } : {}),
           ...(dto.currency ? { currency: dto.currency.toUpperCase() } : {}),
         },
@@ -266,7 +320,30 @@ export class EstablishmentsService {
         },
       });
 
-      return { establishment, membershipId: membership.id, ownerId: owner.id };
+      const defaultSpace = await tx.space.create({
+        data: {
+          establishmentId: establishment.id,
+          name: DEFAULT_SPACE_NAME,
+          slug: DEFAULT_SPACE_SLUG,
+          sport,
+          presentationImageUrl,
+          status: SpaceStatus.active,
+        },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          sport: true,
+          presentationImageUrl: true,
+        },
+      });
+
+      return {
+        establishment,
+        membershipId: membership.id,
+        ownerId: owner.id,
+        defaultSpace,
+      };
     });
 
     this.audit('establishment.created', {
@@ -276,8 +353,18 @@ export class EstablishmentsService {
       membershipId: created.membershipId,
     });
 
+    const { defaultSpace } = created;
+
     return {
       ...created.establishment,
+      defaultSpace: {
+        id: defaultSpace.id,
+        name: defaultSpace.name,
+        slug: defaultSpace.slug,
+        sport: defaultSpace.sport ?? sport,
+        presentationImageUrl:
+          defaultSpace.presentationImageUrl ?? presentationImageUrl,
+      },
       owner: {
         membershipId: created.membershipId,
         userId: created.ownerId,
@@ -400,6 +487,15 @@ export class EstablishmentsService {
         PROFILE_TEXT_LIMITS.address,
       );
       changedFields.push('address');
+    }
+
+    if (dto.city !== undefined) {
+      data.city = normalizeProfileText(
+        dto.city,
+        'city',
+        PROFILE_TEXT_LIMITS.city,
+      );
+      changedFields.push('city');
     }
 
     if (dto.contactPhone !== undefined) {
@@ -1197,6 +1293,24 @@ function normalizeProfileText(
     );
   }
 
+  return text;
+}
+
+function requireProfileField(
+  value: string,
+  field: string,
+  maxLength: number,
+): string {
+  const text = value.trim();
+  if (!text) {
+    throw validationError(field, `${field} es obligatorio.`);
+  }
+  if (text.length > maxLength) {
+    throw validationError(
+      field,
+      `${field} no puede superar ${maxLength} caracteres.`,
+    );
+  }
   return text;
 }
 

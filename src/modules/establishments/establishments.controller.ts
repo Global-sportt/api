@@ -64,7 +64,9 @@ export class AdminEstablishmentsController {
   @ApiOperation({
     summary: 'Crear un establecimiento con su primer owner activo',
   })
-  @ApiCreatedResponse({ description: 'Establecimiento creado' })
+  @ApiCreatedResponse({
+    description: 'Establecimiento creado con cancha principal por defecto',
+  })
   create(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateEstablishmentDto,

@@ -7,6 +7,7 @@ import {
   IsString,
   Length,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -27,6 +28,17 @@ export class UpdateSpaceDto {
   @IsString()
   @Length(1, 40)
   sport?: string;
+
+  @ApiPropertyOptional({
+    example: '/static/space-covers/futbol.jpg',
+    maxLength: 500,
+    nullable: true,
+    description: 'URL o ruta de la imagen de portada de la cancha.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  presentationImageUrl?: string | null;
 
   @ApiPropertyOptional({ example: 60, minimum: 15, maximum: 240 })
   @IsOptional()

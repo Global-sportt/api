@@ -22,6 +22,7 @@ import { BookingsExpiryService } from '@/modules/bookings/bookings-expiry.servic
 import { computeBookingRequestHash } from '@/modules/bookings/booking-idempotency';
 import { pgSqlState } from '@/modules/bookings/booking-errors';
 import { PrismaService } from '@/prisma/prisma.service';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 
 jest.setTimeout(90_000);
 
@@ -287,14 +288,16 @@ async function createEstablishment(
   const response = await bearer(
     request(server())
       .post('/api/v1/admin/establishments')
-      .send({
-        name,
-        slug,
-        timezone: TIMEZONE,
-        currency: 'COP',
-        transferKey,
-        ownerUserId,
-      }),
+      .send(
+        withE2eEstablishmentOnboarding({
+          name,
+          slug,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          transferKey,
+          ownerUserId,
+        }),
+      ),
     adminToken,
   ).expect(201);
 

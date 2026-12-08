@@ -18,6 +18,7 @@ import {
 } from '../src/common/authz/authorization.types';
 import { wallClockToUtc } from '../src/common/time/zoned-time';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 
 jest.setTimeout(120_000);
 
@@ -220,14 +221,16 @@ async function createEstablishment(
   const response = await bearer(
     request(server())
       .post('/api/v1/admin/establishments')
-      .send({
-        name,
-        slug,
-        timezone: TIMEZONE,
-        currency: 'COP',
-        transferKey: 'llave-transferencia-payments-e2e',
-        ownerUserId,
-      }),
+      .send(
+        withE2eEstablishmentOnboarding({
+          name,
+          slug,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          transferKey: 'llave-transferencia-payments-e2e',
+          ownerUserId,
+        }),
+      ),
     adminToken,
   ).expect(201);
 

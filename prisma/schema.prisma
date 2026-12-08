@@ -335,6 +335,7 @@ model Establishment {
   timezone           String              @default("America/Bogota")
   currency           String              @default("COP")
   address            String?
+  city               String?
   contactPhone       String?             @map("contact_phone")
   contactEmail       String?             @map("contact_email")
   cancellationPolicy String?             @map("cancellation_policy")
@@ -418,8 +419,9 @@ model Space {
   establishmentId String      @map("establishment_id") @db.Uuid
   name            String
   slug            String
-  sport           String?
-  slotMinutes     Int         @default(60) @map("slot_minutes")
+  sport                 String?
+  presentationImageUrl  String?     @map("presentation_image_url")
+  slotMinutes           Int         @default(60) @map("slot_minutes")
   bufferMinutes   Int         @default(0) @map("buffer_minutes")
   basePriceMinor  BigInt?     @map("base_price_minor")
   status          SpaceStatus @default(active)
