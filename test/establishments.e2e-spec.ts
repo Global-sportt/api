@@ -505,9 +505,9 @@ describe('Establishments y membresías (e2e)', () => {
     );
   });
 
-  it('POST /me/establishments ignora ownerUserId ajeno y mantiene al usuario autenticado', async () => {
+  it('POST /me/establishments rechaza ownerUserId en el body (whitelist estricta)', async () => {
     const slug = `e2e-self-owner-guard-${Date.now()}`;
-    const response = await bearer(
+    const rejected = await bearer(
       request(server())
         .post('/api/v1/me/establishments')
         .send({
@@ -519,20 +519,16 @@ describe('Establishments y membresías (e2e)', () => {
           ownerUserId: owner2.userId,
         }),
       player.token,
-    ).expect(201);
+    ).expect(400);
 
-    expect(response.body.owner).toEqual(
-      expect.objectContaining({ userId: player.userId, groups: ['owner'] }),
-    );
+    expect(rejected.body.code).toBe('VALIDATION_ERROR');
 
-    const owner2Venues = await bearer(
+    const playerVenues = await bearer(
       request(server()).get('/api/v1/me/establishments'),
-      owner2.token,
+      player.token,
     ).expect(200);
-    expect(owner2Venues.body).toEqual(
-      expect.not.arrayContaining([
-        expect.objectContaining({ id: response.body.id }),
-      ]),
+    expect(playerVenues.body).toEqual(
+      expect.not.arrayContaining([expect.objectContaining({ slug })]),
     );
   });
 
