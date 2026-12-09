@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { GroupScope, Prisma, UserStatus } from '@prisma/client';
+import { GroupScope, Prisma, ProfileSex, UserStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   PLAYER_GROUP_SLUG,
   SYSTEM_KEY_PLAYER,
 } from '@/common/authz/permissions';
 import { normalizeEmail } from '@/common/utils/crypto.util';
+import { buildDisplayName } from './profile.constants';
 
 export const userWithProfile = {
   profile: true,
@@ -15,12 +16,29 @@ export type UserWithProfile = Prisma.UserGetPayload<{
   include: typeof userWithProfile;
 }>;
 
+export interface RegisterProfileInput {
+  firstName: string;
+  lastName: string;
+  nationalId: string;
+  residenceAddress: string;
+  residenceCity: string;
+  birthDate: Date;
+  sex: ProfileSex;
+}
+
 export interface PublicUser {
   id: string;
   email: string;
   status: UserStatus;
   emailVerified: boolean;
   displayName: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  nationalId: string | null;
+  residenceAddress: string | null;
+  residenceCity: string | null;
+  birthDate: string | null;
+  sex: ProfileSex | null;
   avatarUrl: string | null;
   locale: string;
   createdAt: string;
@@ -60,8 +78,13 @@ export class UsersService {
   async createLocalUser(input: {
     email: string;
     passwordHash: string;
-    displayName?: string;
+    profile: RegisterProfileInput;
   }): Promise<UserWithProfile> {
+    const displayName = buildDisplayName(
+      input.profile.firstName,
+      input.profile.lastName,
+    );
+
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -69,7 +92,14 @@ export class UsersService {
           passwordHash: input.passwordHash,
           profile: {
             create: {
-              displayName: input.displayName?.trim() || this.defaultName(input.email),
+              displayName,
+              firstName: input.profile.firstName,
+              lastName: input.profile.lastName,
+              nationalId: input.profile.nationalId,
+              residenceAddress: input.profile.residenceAddress,
+              residenceCity: input.profile.residenceCity,
+              birthDate: input.profile.birthDate,
+              sex: input.profile.sex,
             },
           },
         },
@@ -237,6 +267,13 @@ export class UsersService {
       status: user.status,
       emailVerified: user.emailVerifiedAt !== null,
       displayName: user.profile?.displayName ?? null,
+      firstName: user.profile?.firstName ?? null,
+      lastName: user.profile?.lastName ?? null,
+      nationalId: user.profile?.nationalId ?? null,
+      residenceAddress: user.profile?.residenceAddress ?? null,
+      residenceCity: user.profile?.residenceCity ?? null,
+      birthDate: formatBirthDate(user.profile?.birthDate ?? null),
+      sex: user.profile?.sex ?? null,
       avatarUrl: user.profile?.avatarUrl ?? null,
       locale: user.profile?.locale ?? 'es-CO',
       createdAt: user.createdAt.toISOString(),
@@ -280,4 +317,9 @@ export class UsersService {
     const local = normalizeEmail(email).split('@')[0] ?? 'Jugador';
     return local.replace(/[._-]+/g, ' ').trim() || 'Jugador';
   }
+}
+
+function formatBirthDate(value: Date | null): string | null {
+  if (!value) return null;
+  return value.toISOString().slice(0, 10);
 }

@@ -18,6 +18,8 @@ import {
 } from '@/common/authz/authorization.types';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 jest.setTimeout(120_000);
 
@@ -142,7 +144,7 @@ async function registerUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as
@@ -209,14 +211,16 @@ async function createEstablishment(
   const response = await bearer(
     request(server())
       .post('/api/v1/admin/establishments')
-      .send({
-        name,
-        slug,
-        timezone: TIMEZONE,
-        currency: 'COP',
-        transferKey: 'llave-transferencia-e2e',
-        ownerUserId,
-      }),
+      .send(
+        withE2eEstablishmentOnboarding({
+          name,
+          slug,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          transferKey: 'llave-transferencia-e2e',
+          ownerUserId,
+        }),
+      ),
     adminToken,
   ).expect(201);
 

@@ -27,6 +27,28 @@ async function seedAuthorization(): Promise<{
   };
 }
 
+async function linkAdminToGlobalGroups(
+  tx: Pick<PrismaClient, 'userGlobalGroup'>,
+  userId: string,
+  input: { playerGroupId: string; platformAdminGroupId: string },
+): Promise<void> {
+  for (const groupId of [input.playerGroupId, input.platformAdminGroupId]) {
+    await tx.userGlobalGroup.upsert({
+      where: {
+        userId_groupId: { userId, groupId },
+      },
+      create: {
+        userId,
+        groupId,
+        groupScope: GroupScope.global,
+      },
+      update: {
+        groupScope: GroupScope.global,
+      },
+    });
+  }
+}
+
 async function seedAdmin(input: {
   playerGroupId: string;
   platformAdminGroupId: string;
@@ -77,39 +99,7 @@ async function seedAdmin(input: {
     });
 
     // Q11: todo usuario registrado conserva el grupo global player.
-    await tx.userGlobalGroup.upsert({
-      where: {
-        userId_groupId: {
-          userId: admin.id,
-          groupId: input.playerGroupId,
-        },
-      },
-      create: {
-        userId: admin.id,
-        groupId: input.playerGroupId,
-        groupScope: GroupScope.global,
-      },
-      update: {
-        groupScope: GroupScope.global,
-      },
-    });
-
-    await tx.userGlobalGroup.upsert({
-      where: {
-        userId_groupId: {
-          userId: admin.id,
-          groupId: input.platformAdminGroupId,
-        },
-      },
-      create: {
-        userId: admin.id,
-        groupId: input.platformAdminGroupId,
-        groupScope: GroupScope.global,
-      },
-      update: {
-        groupScope: GroupScope.global,
-      },
-    });
+    await linkAdminToGlobalGroups(tx, admin.id, input);
 
     return admin;
   });

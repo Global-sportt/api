@@ -16,7 +16,7 @@
 
 | Método | Ruta | Auth | Cuerpo / query | Respuestas |
 |---|---|---|---|---|
-| POST | `/auth/register` | Pública | `email`, `password` (12–128), `displayName?` | 201 `{message, dev?}`; 422; 429 |
+| POST | `/auth/register` | Pública | `email`, `password` (12–128), `firstName`, `lastName`, `nationalId` (6–10 dígitos), `residenceAddress`, `residenceCity`, `birthDate` (YYYY-MM-DD), `sex` (`masculino`/`femenino`/`otro`/`no_especifica`) | 201 `{message, dev?}` (genérico si correo o cédula ya usados); 400; 422; 429 |
 | POST | `/auth/verify-email` | Pública | `token` | 200 `{message}`; 400 |
 | POST | `/auth/login` | Pública | `email`, `password`, `client?` (`web`/`mobile`) | 200 `AuthResponse`; 401; 403; 429 |
 | POST | `/auth/refresh` | Cookie o body | `refreshToken?`, `client?` | 200 `AuthResponse`; 401 |
@@ -38,9 +38,10 @@
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
-| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `timezone?`, `currency?`, `transferKey` (4–120), `ownerUserId` | 201; 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
+| POST | `/admin/establishments` | Bearer; `establishment:create` platform | `name`, `slug`, `address`, `city`, `contactEmail`, `contactPhone`, `sport` (catálogo), `transferKey` (4–120), `ownerUserId`, `timezone?`, `currency?` | 201 + `defaultSpace` (`principal`); 400 `VALIDATION_ERROR`; 422 `OWNER_NOT_FOUND` |
 | GET | `/admin/establishments` | Bearer; `establishment:read` platform | — | 200 |
 | GET | `/me/establishments` | Bearer (sin Cerbos) | — | 200 |
+| POST | `/me/establishments` | Bearer (sin Cerbos); onboarding portal | Igual que admin sin `ownerUserId` (owner = usuario autenticado) | 201 + `defaultSpace`; 400; 422 `OWNER_NOT_FOUND` |
 | GET | `/establishments/:id` | Bearer + Tenant; `establishment:read` | — | 200; 403 T; 404 |
 | PATCH | `/establishments/:id` | Bearer + Tenant; `establishment:update` | `name?`, `timezone?`, `currency?`, `address?`, `contactPhone?`, `contactEmail?`, políticas, `notifyOwnerOnBooking?` | 200; 400; 403 T/P; 404 |
 | PUT | `/establishments/:id/transfer-key` | Bearer + Tenant; `establishment:transfer-key` (sensible) | `transferKey` (4–120; `null`/vacío la limpia) | 200; 400; 403 T/P; 404 |

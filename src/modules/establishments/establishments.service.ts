@@ -15,7 +15,6 @@ import {
   OWNER_GROUP_SLUG,
   STAFF_GROUP_SLUG,
 } from '@/common/authz/permissions';
-import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { isValidTimeZone } from '@/common/time/zoned-time';
@@ -29,6 +28,11 @@ import {
   type EstablishmentLifecycleStatus,
 } from './dto/update-establishment-status.dto';
 import type { UpdateMembershipDto } from './dto/update-membership.dto';
+import {
+  insertEstablishmentWithOwner,
+  parseCreateEstablishmentDto,
+} from './establishment-create.helpers';
+import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
 
 const establishmentSelect = {
   id: true,
@@ -37,6 +41,7 @@ const establishmentSelect = {
   timezone: true,
   currency: true,
   address: true,
+  city: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -59,6 +64,7 @@ const publicEstablishmentSelect = {
   timezone: true,
   currency: true,
   address: true,
+  city: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -72,6 +78,7 @@ const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;
 /** Contract limits for the editable profile text fields. */
 const PROFILE_TEXT_LIMITS = {
   address: 300,
+  city: 120,
   contactPhone: 40,
   cancellationPolicy: 4000,
   usagePolicy: 4000,
@@ -132,7 +139,16 @@ export interface MembershipSummary {
   groups: Array<{ slug: string; name: string }>;
 }
 
+export interface CreatedEstablishmentDefaultSpace {
+  id: string;
+  name: string;
+  slug: string;
+  sport: string;
+  presentationImageUrl: string;
+}
+
 export interface CreatedEstablishment extends EstablishmentSummary {
+  defaultSpace: CreatedEstablishmentDefaultSpace;
   owner: {
     membershipId: string;
     userId: string;
@@ -156,6 +172,7 @@ export interface PublicEstablishment {
   timezone: string;
   currency: string;
   address: string | null;
+  city: string | null;
   contactPhone: string | null;
   contactEmail: string | null;
   cancellationPolicy: string | null;
@@ -181,93 +198,23 @@ export class EstablishmentsService {
    * 3. `owner`/`staff` system groups provisioned;
    * 4. owner membership created as `active`;
    * 5. owner group assigned to that membership;
-   * 6. audit structured log emitted after commit.
+   * 6. default active space provisioned (`principal`);
+   * 7. audit structured log emitted after commit.
    */
   async create(
     actorId: string,
     dto: CreateEstablishmentDto,
   ): Promise<CreatedEstablishment> {
-    const name = dto.name.trim();
-    if (!name) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'El nombre del establecimiento es obligatorio.',
-      );
-    }
+    const input = parseCreateEstablishmentDto(dto);
 
-    // The DTO enforces 4-120 raw characters; the trimmed value is revalidated
-    // here so blank strings and direct service callers get the same contract.
-    const transferKey = dto.transferKey?.trim();
-    if (!transferKey || transferKey.length < 4 || transferKey.length > 120) {
-      throw validationError(
-        'transferKey',
-        'La llave de transferencias debe tener entre 4 y 120 caracteres.',
-      );
-    }
-
-    if (dto.timezone && !isValidTimeZone(dto.timezone)) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'timezone debe ser una zona IANA válida.',
-        [{ field: 'timezone', constraints: ['isTimeZone'] }],
-      );
-    }
-
-    const created = await this.prisma.$transaction(async (tx) => {
-      const owner = await tx.user.findUnique({
-        where: { id: dto.ownerUserId },
-        select: { id: true, status: true },
-      });
-
-      if (!owner || owner.status !== UserStatus.active) {
-        throw new AppError(
-          422,
-          'OWNER_NOT_FOUND',
-          'El usuario indicado como owner no existe o no está activo.',
-        );
-      }
-
-      const establishment = await tx.establishment.create({
-        data: {
-          name,
-          slug: dto.slug,
-          status: EstablishmentStatus.active,
-          transferKey,
-          ...(dto.timezone ? { timezone: dto.timezone } : {}),
-          ...(dto.currency ? { currency: dto.currency.toUpperCase() } : {}),
-        },
-        select: establishmentSelect,
-      });
-
-      await provisionEstablishmentGroups(tx, establishment.id);
-
-      const membership = await tx.membership.create({
-        data: {
-          userId: owner.id,
-          establishmentId: establishment.id,
-          status: MembershipStatus.active,
-        },
-        select: { id: true },
-      });
-
-      const ownerGroup = await findTenantGroup(
+    const created = await this.prisma.$transaction((tx) =>
+      insertEstablishmentWithOwner(
         tx,
-        establishment.id,
-        OWNER_GROUP_SLUG,
-      );
-
-      await tx.membershipGroup.create({
-        data: {
-          membershipId: membership.id,
-          groupId: ownerGroup.id,
-          establishmentId: establishment.id,
-        },
-      });
-
-      return { establishment, membershipId: membership.id, ownerId: owner.id };
-    });
+        input,
+        establishmentSelect,
+        findTenantGroup,
+      ),
+    );
 
     this.audit('establishment.created', {
       actorId,
@@ -276,8 +223,18 @@ export class EstablishmentsService {
       membershipId: created.membershipId,
     });
 
+    const { defaultSpace, sport, presentationImageUrl } = created;
+
     return {
       ...created.establishment,
+      defaultSpace: {
+        id: defaultSpace.id,
+        name: defaultSpace.name,
+        slug: defaultSpace.slug,
+        sport: defaultSpace.sport ?? sport,
+        presentationImageUrl:
+          defaultSpace.presentationImageUrl ?? presentationImageUrl,
+      },
       owner: {
         membershipId: created.membershipId,
         userId: created.ownerId,
@@ -393,59 +350,12 @@ export class EstablishmentsService {
       changedFields.push('currency');
     }
 
-    if (dto.address !== undefined) {
-      data.address = normalizeProfileText(
-        dto.address,
-        'address',
-        PROFILE_TEXT_LIMITS.address,
-      );
-      changedFields.push('address');
-    }
-
-    if (dto.contactPhone !== undefined) {
-      data.contactPhone = normalizeProfileText(
-        dto.contactPhone,
-        'contactPhone',
-        PROFILE_TEXT_LIMITS.contactPhone,
-      );
-      changedFields.push('contactPhone');
-    }
-
-    if (dto.contactEmail !== undefined) {
-      data.contactEmail = normalizeProfileText(
-        dto.contactEmail,
-        'contactEmail',
-        254,
-      );
-      changedFields.push('contactEmail');
-    }
-
-    if (dto.cancellationPolicy !== undefined) {
-      data.cancellationPolicy = normalizeProfileText(
-        dto.cancellationPolicy,
-        'cancellationPolicy',
-        PROFILE_TEXT_LIMITS.cancellationPolicy,
-      );
-      changedFields.push('cancellationPolicy');
-    }
-
-    if (dto.usagePolicy !== undefined) {
-      data.usagePolicy = normalizeProfileText(
-        dto.usagePolicy,
-        'usagePolicy',
-        PROFILE_TEXT_LIMITS.usagePolicy,
-      );
-      changedFields.push('usagePolicy');
-    }
-
-    if (dto.rules !== undefined) {
-      data.rules = normalizeProfileText(
-        dto.rules,
-        'rules',
-        PROFILE_TEXT_LIMITS.rules,
-      );
-      changedFields.push('rules');
-    }
+    applyEstablishmentTextProfileUpdates(
+      dto,
+      data,
+      changedFields,
+      normalizeProfileText,
+    );
 
     if (dto.notifyOwnerOnBooking !== undefined) {
       // `null` passes @IsOptional but cannot be stored in a boolean column:

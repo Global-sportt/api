@@ -35,9 +35,10 @@ const ESTABLISHMENT = {
   slug: 'cancha-norte',
   timezone: 'America/Bogota',
   currency: 'COP',
-  address: null,
-  contactPhone: null,
-  contactEmail: null,
+  address: 'Calle 1',
+  city: 'Bogotá',
+  contactPhone: '+57 300 000 0000',
+  contactEmail: 'sede@example.com',
   cancellationPolicy: null,
   usagePolicy: null,
   rules: null,
@@ -62,6 +63,7 @@ interface TxMock {
   };
   securityGroup: { findFirst: jest.Mock };
   membershipGroup: { create: jest.Mock; deleteMany: jest.Mock };
+  space: { create: jest.Mock };
 }
 
 function buildTx(): TxMock {
@@ -101,6 +103,15 @@ function buildTx(): TxMock {
     membershipGroup: {
       create: jest.fn().mockResolvedValue({}),
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
+    space: {
+      create: jest.fn().mockResolvedValue({
+        id: 'space-default',
+        name: 'Cancha principal',
+        slug: 'principal',
+        sport: 'futbol',
+        presentationImageUrl: '/static/space-covers/futbol.jpg',
+      }),
     },
   };
 }
@@ -199,6 +210,11 @@ describe('EstablishmentsService', () => {
       timezone: 'America/Bogota',
       currency: 'cop',
       transferKey: TRANSFER_KEY,
+      address: 'Calle 123',
+      city: 'Bogotá',
+      contactEmail: 'contacto@sede.example',
+      contactPhone: '+57 601 555 0101',
+      sport: 'futbol' as const,
     };
 
     it('crea sede, grupos, membresía owner activa y asignación en una transacción', async () => {
@@ -242,6 +258,17 @@ describe('EstablishmentsService', () => {
           establishmentId: ESTABLISHMENT.id,
         },
       });
+      expect(tx.space.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            establishmentId: ESTABLISHMENT.id,
+            slug: 'principal',
+            sport: 'futbol',
+          }),
+        }),
+      );
+      expect(result.defaultSpace.slug).toBe('principal');
+      expect(result.defaultSpace.presentationImageUrl).toBeTruthy();
       expect(result.owner).toEqual({
         membershipId: 'm-owner',
         userId: 'u-owner',
@@ -297,6 +324,26 @@ describe('EstablishmentsService', () => {
 
       expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(tx.establishment.create).not.toHaveBeenCalled();
+    });
+
+    it('usa imagen de catálogo si la cancha no devuelve portada', async () => {
+      tx.user.findUnique.mockResolvedValue({
+        id: 'u-owner',
+        status: UserStatus.active,
+      });
+      tx.membership.create.mockResolvedValue({ id: 'm-owner' });
+      tx.space.create.mockResolvedValue({
+        id: 'space-default',
+        name: 'Cancha principal',
+        slug: 'principal',
+        sport: null,
+        presentationImageUrl: null,
+      });
+
+      const result = await service.create('admin-1', dto);
+
+      expect(result.defaultSpace.sport).toBe('futbol');
+      expect(result.defaultSpace.presentationImageUrl).toMatch(/futbol/);
     });
 
     it('rechaza la llave de transferencias vacía o fuera de rango', async () => {

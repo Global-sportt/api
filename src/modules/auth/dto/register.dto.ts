@@ -1,16 +1,24 @@
 import { Transform } from 'class-transformer';
 import {
+  IsDateString,
   IsEmail,
-  IsOptional,
+  IsEnum,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
+import { ProfileSex } from '@prisma/client';
 import { normalizeEmail } from '@/common/utils/crypto.util';
+import {
+  NATIONAL_ID_PATTERN,
+  PROFILE_FIELD_LIMITS,
+  PROFILE_SEX_VALUES,
+} from '@/modules/users/profile.constants';
 
 export class RegisterDto {
-  @ApiProperty({ example: 'jugador@example.com' })
+  @ApiProperty({ example: 'dueno@example.com' })
   @Transform(({ value }) =>
     typeof value === 'string' ? normalizeEmail(value) : value,
   )
@@ -29,13 +37,58 @@ export class RegisterDto {
   @MaxLength(128, { message: 'La contraseña no puede superar 128 caracteres.' })
   password!: string;
 
-  @ApiPropertyOptional({ example: 'Camila Ríos', maxLength: 80 })
-  @Transform(({ value }) =>
-    typeof value === 'string' && value.trim() ? value.trim() : undefined,
-  )
-  @IsOptional()
+  @ApiProperty({ example: 'Camila', maxLength: 80 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(2)
-  @MaxLength(80)
-  displayName?: string;
+  @MinLength(1)
+  @MaxLength(PROFILE_FIELD_LIMITS.firstName)
+  firstName!: string;
+
+  @ApiProperty({ example: 'Ríos', maxLength: 80 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(PROFILE_FIELD_LIMITS.lastName)
+  lastName!: string;
+
+  @ApiProperty({
+    example: '1012345678',
+    description: 'Cédula de ciudadanía (6 a 10 dígitos, solo números).',
+  })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().replace(/\D/g, '') : value,
+  )
+  @IsString()
+  @Matches(NATIONAL_ID_PATTERN, {
+    message: 'nationalId debe tener entre 6 y 10 dígitos.',
+  })
+  nationalId!: string;
+
+  @ApiProperty({ example: 'Calle 45 #12-34' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(PROFILE_FIELD_LIMITS.residenceAddress)
+  residenceAddress!: string;
+
+  @ApiProperty({ example: 'Bogotá' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(PROFILE_FIELD_LIMITS.residenceCity)
+  residenceCity!: string;
+
+  @ApiProperty({
+    example: '1995-08-20',
+    description: 'Fecha de nacimiento (YYYY-MM-DD).',
+  })
+  @IsDateString({ strict: true })
+  birthDate!: string;
+
+  @ApiProperty({
+    enum: PROFILE_SEX_VALUES,
+    example: 'femenino',
+  })
+  @IsEnum(ProfileSex)
+  sex!: ProfileSex;
 }

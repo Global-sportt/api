@@ -18,6 +18,8 @@ import {
 } from '../src/common/authz/authorization.types';
 import { wallClockToUtc } from '../src/common/time/zoned-time';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 jest.setTimeout(120_000);
 
@@ -153,7 +155,7 @@ async function registerUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as
@@ -220,14 +222,16 @@ async function createEstablishment(
   const response = await bearer(
     request(server())
       .post('/api/v1/admin/establishments')
-      .send({
-        name,
-        slug,
-        timezone: TIMEZONE,
-        currency: 'COP',
-        transferKey: 'llave-transferencia-payments-e2e',
-        ownerUserId,
-      }),
+      .send(
+        withE2eEstablishmentOnboarding({
+          name,
+          slug,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          transferKey: 'llave-transferencia-payments-e2e',
+          ownerUserId,
+        }),
+      ),
     adminToken,
   ).expect(201);
 
@@ -560,7 +564,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       bookingId: bCash,
       publicCode: cashPublicCode,
       espacio: { id: s1, name: 'Cancha 1' },
-      jugador: { id: playerA.userId, displayName: 'playerA' },
+      jugador: { id: playerA.userId, displayName: 'E2E playerA' },
       startsAt: cashSlot.startsAt,
       endsAt: cashSlot.endsAt,
       status: BookingStatus.confirmed,
@@ -584,7 +588,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       bookingId: bCancelled,
       publicCode: cancelledPublicCode,
       espacio: { id: s1, name: 'Cancha 1' },
-      jugador: { id: playerA.userId, displayName: 'playerA' },
+      jugador: { id: playerA.userId, displayName: 'E2E playerA' },
       startsAt: cancelledSlot.startsAt,
       endsAt: cancelledSlot.endsAt,
       status: BookingStatus.cancelled,

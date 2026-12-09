@@ -82,6 +82,7 @@ export interface SpaceListItem {
   name: string;
   slug: string;
   sport: string | null;
+  presentationImageUrl: string | null;
   slotMinutes: number;
   bufferMinutes: number;
   /** Fixed hourly rate in minor units, serialized as a decimal string. */
@@ -105,6 +106,7 @@ export interface PublicAvailabilitySpace {
   name: string;
   slug: string;
   sport: string | null;
+  presentationImageUrl: string | null;
   slotMinutes: number;
   bufferMinutes: number;
   slots: GeneratedSlot[];
@@ -256,6 +258,24 @@ export class SpacesService {
         throw validationError('sport', 'El tipo de deporte es obligatorio.');
       }
       data.sport = sport;
+    }
+
+    if (dto.presentationImageUrl !== undefined) {
+      if (dto.presentationImageUrl === null) {
+        data.presentationImageUrl = null;
+      } else {
+        const url = dto.presentationImageUrl.trim();
+        if (!url) {
+          data.presentationImageUrl = null;
+        } else if (url.length > 500) {
+          throw validationError(
+            'presentationImageUrl',
+            'presentationImageUrl no puede superar 500 caracteres.',
+          );
+        } else {
+          data.presentationImageUrl = url;
+        }
+      }
     }
 
     if (dto.slotMinutes !== undefined) data.slotMinutes = dto.slotMinutes;
@@ -425,6 +445,7 @@ export class SpacesService {
         name: space.name,
         slug: space.slug,
         sport: space.sport,
+        presentationImageUrl: space.presentationImageUrl,
         slotMinutes: space.slotMinutes,
         bufferMinutes: space.bufferMinutes,
         slots: this.slots.generate(
@@ -454,19 +475,7 @@ export class SpacesService {
       timezone: establishment.timezone,
       currency: establishment.currency,
       spaces,
-      slots: spaces
-        .flatMap((space) =>
-          space.slots.map((slot) => ({
-            ...slot,
-            spaceId: space.id,
-            spaceSlug: space.slug,
-          })),
-        )
-        .sort(
-          (left, right) =>
-            left.startsAt.localeCompare(right.startsAt) ||
-            left.spaceId.localeCompare(right.spaceId),
-        ),
+      slots: flattenPublicSlotList(spaces),
     };
   }
 
@@ -515,6 +524,7 @@ function toSpaceListItem(space: SpaceWithOperatingHours): SpaceListItem {
     name: space.name,
     slug: space.slug,
     sport: space.sport,
+    presentationImageUrl: space.presentationImageUrl,
     slotMinutes: space.slotMinutes,
     bufferMinutes: space.bufferMinutes,
     basePriceMinor:
@@ -603,4 +613,22 @@ function toSlotException(
     closesAtMinutes: exception.closesAtMinutes,
     reason: exception.reason,
   };
+}
+
+function flattenPublicSlotList(
+  spaces: PublicAvailabilitySpace[],
+): PublicAvailabilitySlot[] {
+  return spaces
+    .flatMap((space) =>
+      space.slots.map((slot) => ({
+        ...slot,
+        spaceId: space.id,
+        spaceSlug: space.slug,
+      })),
+    )
+    .sort(
+      (left, right) =>
+        left.startsAt.localeCompare(right.startsAt) ||
+        left.spaceId.localeCompare(right.spaceId),
+    );
 }

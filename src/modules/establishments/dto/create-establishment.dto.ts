@@ -1,5 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -8,6 +11,7 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { ESTABLISHMENT_SPORT_SLUGS } from '../sport-catalog';
 
 export class CreateEstablishmentDto {
   @ApiProperty({ example: 'Cancha Norte' })
@@ -25,6 +29,43 @@ export class CreateEstablishmentDto {
       'El slug solo admite minúsculas, números y guiones simples entre palabras.',
   })
   slug!: string;
+
+  @ApiProperty({ example: 'Calle 123 #45-67' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(300)
+  address!: string;
+
+  @ApiProperty({ example: 'Bogotá' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  city!: string;
+
+  @ApiProperty({ example: 'contacto@cancha-norte.example' })
+  @IsEmail()
+  @MaxLength(254)
+  contactEmail!: string;
+
+  @ApiProperty({ example: '+57 601 555 0101' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  contactPhone!: string;
+
+  @ApiProperty({
+    example: 'futbol',
+    enum: ESTABLISHMENT_SPORT_SLUGS,
+    description:
+      'Deporte principal de la sede; define la imagen de la cancha inicial.',
+  })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toLowerCase() : value,
+  )
+  @IsIn([...ESTABLISHMENT_SPORT_SLUGS], {
+    message: `sport debe ser uno de: ${ESTABLISHMENT_SPORT_SLUGS.join(', ')}.`,
+  })
+  sport!: (typeof ESTABLISHMENT_SPORT_SLUGS)[number];
 
   @ApiPropertyOptional({ example: 'America/Bogota' })
   @IsOptional()

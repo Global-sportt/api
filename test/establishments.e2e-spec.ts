@@ -20,6 +20,12 @@ import {
 } from '@/common/authz/authorization.types';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
+import {
+  E2E_ESTABLISHMENT_ONBOARDING,
+  withE2eEstablishmentOnboarding,
+} from './e2e-establishment-body';
+import { buildE2eRegisterBody } from './e2e-register-body';
+import { presentationImageForSport } from '@/modules/establishments/sport-catalog';
 
 jest.setTimeout(60_000);
 
@@ -57,6 +63,17 @@ interface EstablishmentBody {
   slug: string;
   status: string;
   transferKey: string | null;
+  address?: string | null;
+  city?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  defaultSpace?: {
+    id: string;
+    name: string;
+    slug: string;
+    sport: string;
+    presentationImageUrl: string;
+  };
   owner?: {
     membershipId: string;
     userId: string;
@@ -119,7 +136,7 @@ async function registerUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as
@@ -276,20 +293,31 @@ describe('Establishments y membresías (e2e)', () => {
     const response = await bearer(
       request(server())
         .post('/api/v1/admin/establishments')
-        .send({
-          name: 'E2E Cancha Norte',
-          slug: `e2e-norte-${Date.now()}`,
-          timezone: 'America/Bogota',
-          currency: 'COP',
-          transferKey: TRANSFER_KEY,
-          ownerUserId: owner1.userId,
-        }),
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Cancha Norte',
+            slug: `e2e-norte-${Date.now()}`,
+            timezone: 'America/Bogota',
+            currency: 'COP',
+            transferKey: TRANSFER_KEY,
+            ownerUserId: owner1.userId,
+          }),
+        ),
       admin.token,
     ).expect(201);
 
     e1 = response.body as EstablishmentBody;
     expect(e1.status).toBe('active');
     expect(e1.transferKey).toBe(TRANSFER_KEY);
+    expect(e1.address).toBe(E2E_ESTABLISHMENT_ONBOARDING.address);
+    expect(e1.city).toBe(E2E_ESTABLISHMENT_ONBOARDING.city);
+    expect(e1.defaultSpace).toEqual({
+      id: expect.any(String),
+      name: 'Cancha principal',
+      slug: 'principal',
+      sport: 'futbol',
+      presentationImageUrl: presentationImageForSport('futbol'),
+    });
     expect(e1.owner).toEqual({
       membershipId: expect.any(String),
       userId: owner1.userId,
@@ -333,12 +361,14 @@ describe('Establishments y membresías (e2e)', () => {
     const response = await bearer(
       request(server())
         .post('/api/v1/admin/establishments')
-        .send({
-          name: 'Sin owner',
-          slug,
-          transferKey: TRANSFER_KEY,
-          ownerUserId: MISSING_USER,
-        }),
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'Sin owner',
+            slug,
+            transferKey: TRANSFER_KEY,
+            ownerUserId: MISSING_USER,
+          }),
+        ),
       admin.token,
     ).expect(422);
 
@@ -368,12 +398,12 @@ describe('Establishments y membresías (e2e)', () => {
       expect(denied.body.code).toBe('PERMISSION_DENIED');
     }
 
-    const deniedBodies = {
+    const deniedBodies = withE2eEstablishmentOnboarding({
       name: 'No permitido',
       slug: `e2e-denegado-${Date.now()}`,
       transferKey: TRANSFER_KEY,
       ownerUserId: player.userId,
-    };
+    });
 
     const anonymousCreate = await request(server())
       .post('/api/v1/admin/establishments')
@@ -396,12 +426,14 @@ describe('Establishments y membresías (e2e)', () => {
     const adminCreate = await bearer(
       request(server())
         .post('/api/v1/admin/establishments')
-        .send({
-          name: 'E2E Admin Extra',
-          slug: `e2e-admin-${Date.now()}`,
-          transferKey: TRANSFER_KEY,
-          ownerUserId: owner2.userId,
-        }),
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Admin Extra',
+            slug: `e2e-admin-${Date.now()}`,
+            transferKey: TRANSFER_KEY,
+            ownerUserId: owner2.userId,
+          }),
+        ),
       admin.token,
     ).expect(201);
     expect(adminCreate.body.owner).toEqual(
@@ -432,16 +464,86 @@ describe('Establishments y membresías (e2e)', () => {
     expect(playerResponse.body).toEqual([]);
   });
 
+  it('POST /me/establishments: el usuario autenticado crea su propia sede', async () => {
+    const slug = `e2e-self-onboard-${Date.now()}`;
+    const response = await bearer(
+      request(server())
+        .post('/api/v1/me/establishments')
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Sede propia',
+            slug,
+            transferKey: TRANSFER_KEY,
+          }),
+        ),
+      player.token,
+    ).expect(201);
+
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        name: 'E2E Sede propia',
+        slug,
+        defaultSpace: expect.objectContaining({
+          slug: 'principal',
+          sport: 'futbol',
+        }),
+        owner: expect.objectContaining({
+          userId: player.userId,
+          groups: ['owner'],
+        }),
+      }),
+    );
+
+    const mine = await bearer(
+      request(server()).get('/api/v1/me/establishments'),
+      player.token,
+    ).expect(200);
+    expect(mine.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: response.body.id, slug, groups: ['owner'] }),
+      ]),
+    );
+  });
+
+  it('POST /me/establishments rechaza ownerUserId en el body (whitelist estricta)', async () => {
+    const slug = `e2e-self-owner-guard-${Date.now()}`;
+    const rejected = await bearer(
+      request(server())
+        .post('/api/v1/me/establishments')
+        .send({
+          ...withE2eEstablishmentOnboarding({
+            name: 'E2E Sede con owner ajeno',
+            slug,
+            transferKey: TRANSFER_KEY,
+          }),
+          ownerUserId: owner2.userId,
+        }),
+      player.token,
+    ).expect(400);
+
+    expect(rejected.body.code).toBe('VALIDATION_ERROR');
+
+    const playerVenues = await bearer(
+      request(server()).get('/api/v1/me/establishments'),
+      player.token,
+    ).expect(200);
+    expect(playerVenues.body).toEqual(
+      expect.not.arrayContaining([expect.objectContaining({ slug })]),
+    );
+  });
+
   it('crea E2 con otro owner para probar IDOR vertical', async () => {
     const response = await bearer(
       request(server())
         .post('/api/v1/admin/establishments')
-        .send({
-          name: 'E2E Cancha Sur',
-          slug: `e2e-sur-${Date.now()}`,
-          transferKey: TRANSFER_KEY,
-          ownerUserId: owner2.userId,
-        }),
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Cancha Sur',
+            slug: `e2e-sur-${Date.now()}`,
+            transferKey: TRANSFER_KEY,
+            ownerUserId: owner2.userId,
+          }),
+        ),
       admin.token,
     ).expect(201);
 
@@ -1039,14 +1141,16 @@ describe('Establishments y membresías (e2e)', () => {
       const created = await bearer(
         request(server())
           .post('/api/v1/admin/establishments')
-          .send({
-            name: 'E2E Ciclo de Vida',
-            slug: `e2e-ciclo-vida-${Date.now()}-${lifecycleIpBase}`,
-            timezone: TIMEZONE,
-            currency: 'COP',
-            transferKey: TRANSFER_KEY,
-            ownerUserId: lifecycleOwner.userId,
-          }),
+          .send(
+            withE2eEstablishmentOnboarding({
+              name: 'E2E Ciclo de Vida',
+              slug: `e2e-ciclo-vida-${Date.now()}-${lifecycleIpBase}`,
+              timezone: TIMEZONE,
+              currency: 'COP',
+              transferKey: TRANSFER_KEY,
+              ownerUserId: lifecycleOwner.userId,
+            }),
+          ),
         admin.token,
       ).expect(201);
       lifecycle = created.body as EstablishmentBody;
@@ -1332,12 +1436,14 @@ describe('Establishments y membresías (e2e)', () => {
       const response = await bearer(
         request(server())
           .post('/api/v1/admin/establishments')
-          .send({
-            name,
-            slug: `e2e-perfil-${slugCounter}-${Date.now()}`,
-            transferKey: TRANSFER_KEY,
-            ownerUserId,
-          }),
+          .send(
+            withE2eEstablishmentOnboarding({
+              name,
+              slug: `e2e-perfil-${slugCounter}-${Date.now()}`,
+              transferKey: TRANSFER_KEY,
+              ownerUserId,
+            }),
+          ),
         admin.token,
       ).expect(201);
 
@@ -1562,6 +1668,7 @@ describe('Establishments y membresías (e2e)', () => {
           'timezone',
           'currency',
           'address',
+          'city',
           'contactPhone',
           'contactEmail',
           'cancellationPolicy',
@@ -1583,6 +1690,7 @@ describe('Establishments y membresías (e2e)', () => {
         timezone: stored?.timezone,
         currency: stored?.currency,
         address: stored?.address,
+        city: stored?.city,
         contactPhone: stored?.contactPhone,
         contactEmail: stored?.contactEmail,
         cancellationPolicy: stored?.cancellationPolicy,
@@ -1654,12 +1762,15 @@ describe('Establishments y membresías (e2e)', () => {
       keySecondOwner = await registerUser('transfer-owner-2');
       keyStaff = await registerUser('transfer-staff');
 
-      const created = await createEstablishment(admin.token, {
-        name: 'E2E Llave de Transferencias',
-        slug: `e2e-llave-${Date.now()}`,
-        transferKey: TRANSFER_KEY,
-        ownerUserId: keyOwner.userId,
-      }).expect(201);
+      const created = await createEstablishment(
+        admin.token,
+        withE2eEstablishmentOnboarding({
+          name: 'E2E Llave de Transferencias',
+          slug: `e2e-llave-${Date.now()}`,
+          transferKey: TRANSFER_KEY,
+          ownerUserId: keyOwner.userId,
+        }),
+      ).expect(201);
       keyEstablishment = created.body as EstablishmentBody;
 
       const staff = await bearer(
@@ -1694,11 +1805,11 @@ describe('Establishments y membresías (e2e)', () => {
         const slug = `e2e-llave-invalida-${Date.now()}-${Math.random()
           .toString(36)
           .slice(2, 8)}`;
-        const body: Record<string, unknown> = {
+        const body: Record<string, unknown> = withE2eEstablishmentOnboarding({
           name: 'E2E Sin llave',
           slug,
           ownerUserId: keyOwner.userId,
-        };
+        });
         if (transferKey !== undefined) body.transferKey = transferKey;
 
         const rejected = await createEstablishment(admin.token, body).expect(

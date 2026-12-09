@@ -5,6 +5,7 @@ import { AppModule } from '@/app.module';
 import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { buildE2eRegisterBody } from './e2e-register-body';
 
 const ORIGIN = 'http://localhost:5173';
 const PASSWORD = 'frase-segura-2026';
@@ -49,15 +50,17 @@ async function registerAndVerify(): Promise<{
   email: string;
   password: string;
   ip: string;
+  registerBody: Record<string, unknown>;
 }> {
   const ip = nextIp();
   const email = `jugador-${Date.now()}-${ipCounter}@example.com`;
+  const registerBody = buildE2eRegisterBody(email, PASSWORD, 'Jugador de prueba');
 
   const registered = await request(server())
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: 'Jugador de prueba' })
+    .send(registerBody)
     .expect(201);
 
   const token = registered.body?.dev?.verificationToken;
@@ -70,7 +73,7 @@ async function registerAndVerify(): Promise<{
     .send({ token })
     .expect(200);
 
-  return { email, password: PASSWORD, ip };
+  return { email, password: PASSWORD, ip, registerBody };
 }
 
 async function login(
@@ -114,12 +117,15 @@ afterAll(async () => {
 
 describe('Auth (e2e)', () => {
   it('RT-01: registra, verifica el correo, inicia sesión y protege /me', async () => {
-    const { email, password, ip } = await registerAndVerify();
+    const { email, password, ip, registerBody } = await registerAndVerify();
     const { response, agent, csrf } = await login(email, password, ip);
 
     expect(response.body.accessToken).toEqual(expect.any(String));
     expect(response.body.user.email).toBe(email);
     expect(response.body.user.emailVerified).toBe(true);
+    expect(response.body.user.displayName).toBe(
+      `${registerBody.firstName} ${registerBody.lastName}`,
+    );
     expect(response.body.refreshToken).toBeUndefined();
     expect(csrfFrom(response)).toBe(csrf);
     expect(cookiesFrom(response, 'reservas_refresh')).toBeTruthy();
@@ -134,6 +140,16 @@ describe('Auth (e2e)', () => {
 
     expect(me.body.email).toBe(email);
     expect(me.body).not.toHaveProperty('passwordHash');
+    expect(me.body.firstName).toBe(registerBody.firstName);
+    expect(me.body.lastName).toBe(registerBody.lastName);
+    expect(me.body.nationalId).toBe(registerBody.nationalId);
+    expect(me.body.residenceAddress).toBe(registerBody.residenceAddress);
+    expect(me.body.residenceCity).toBe(registerBody.residenceCity);
+    expect(me.body.birthDate).toBe(registerBody.birthDate);
+    expect(me.body.sex).toBe(registerBody.sex);
+    expect(me.body.displayName).toBe(
+      `${registerBody.firstName} ${registerBody.lastName}`,
+    );
   });
 
   it('NEG-04: rechaza /me sin access token con problem+json', async () => {
@@ -237,7 +253,7 @@ describe('Auth (e2e)', () => {
       .post('/api/v1/auth/register')
       .set('Origin', ORIGIN)
       .set('X-Forwarded-For', ip)
-      .send({ email, password: PASSWORD })
+      .send(buildE2eRegisterBody(email, PASSWORD, 'sin verificar'))
       .expect(201);
 
     const response = await request(server())
@@ -359,10 +375,13 @@ describe('Auth (e2e)', () => {
       .post('/api/v1/auth/register')
       .set('Origin', ORIGIN)
       .set('X-Forwarded-For', nextIp())
-      .send({
-        email: `debil-${Date.now()}@example.com`,
-        password: 'password1234',
-      })
+      .send(
+        buildE2eRegisterBody(
+          `debil-${Date.now()}@example.com`,
+          'password1234',
+          'debil',
+        ),
+      )
       .expect(422);
     expect(weak.body.code).toBe('WEAK_PASSWORD');
 

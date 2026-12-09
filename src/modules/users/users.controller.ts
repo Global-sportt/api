@@ -25,7 +25,8 @@ import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { requestMetadata } from '@/common/http/request-metadata';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AdminSetPasswordDto } from '@/modules/auth/dto/admin-set-password.dto';
-import { MessageResponseDto, UserResponseDto } from '@/modules/auth/dto/auth-response.dto';
+import { AdminDirectoryUserDto } from '@/modules/auth/dto/admin-directory-user.dto';
+import { MessageResponseDto } from '@/modules/auth/dto/auth-response.dto';
 import { AdminUsersService } from '@/modules/auth/services/admin-users.service';
 import {
   UpdateUserStatusDto,
@@ -51,10 +52,11 @@ export class AdminUsersController {
     description:
       'Directorio de cuentas para operaciones de plataforma. Requiere `user:read` en alcance platform.',
   })
-  @ApiOkResponse({ type: UserResponseDto, isArray: true })
+  @ApiOkResponse({ type: AdminDirectoryUserDto, isArray: true })
   @ApiResponse({ status: 403, description: 'Sin permiso user:read.' })
-  list() {
-    return this.adminUsers.list();
+  async list(): Promise<AdminDirectoryUserDto[]> {
+    const users = await this.adminUsers.list();
+    return users.map((user) => AdminDirectoryUserDto.from(user));
   }
 
   @Post(':userId/password')

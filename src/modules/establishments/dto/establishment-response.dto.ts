@@ -24,6 +24,9 @@ export class EstablishmentResponseDto {
   @ApiPropertyOptional({ nullable: true, maxLength: 300 })
   address!: string | null;
 
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 })
+  city!: string | null;
+
   @ApiPropertyOptional({ nullable: true, maxLength: 40 })
   contactPhone!: string | null;
 
@@ -82,6 +85,9 @@ export class PublicEstablishmentResponseDto {
 
   @ApiPropertyOptional({ nullable: true, maxLength: 300 })
   address!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 })
+  city!: string | null;
 
   @ApiPropertyOptional({ nullable: true, maxLength: 40 })
   contactPhone!: string | null;

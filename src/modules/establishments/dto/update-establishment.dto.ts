@@ -63,6 +63,16 @@ export class UpdateEstablishmentDto {
   address?: string | null;
 
   @ApiPropertyOptional({
+    example: 'Bogotá',
+    maxLength: 120,
+    nullable: true,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  city?: string | null;
+
+  @ApiPropertyOptional({
     example: '+57 601 555 0101',
     maxLength: 40,
     nullable: true,

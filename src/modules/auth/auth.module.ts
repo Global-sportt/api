@@ -6,6 +6,7 @@ import { UsersModule } from '@/modules/users/users.module';
 import { AuthController } from './auth.controller';
 import { SessionPermissionsController } from './session-permissions.controller';
 import { AuthService } from './services/auth.service';
+import { RegisterAccountService } from './services/register-account.service';
 import { AuthEventsService } from './services/auth-events.service';
 import { AuthCookiesService } from './services/auth-cookies.service';
 import { MailerService } from './services/mailer.service';
@@ -41,6 +42,7 @@ import { VerificationTokenService } from './services/verification-token.service'
   controllers: [AuthController, SessionPermissionsController],
   providers: [
     AuthService,
+    RegisterAccountService,
     AdminUsersService,
     AuthEventsService,
     AuthCookiesService,
