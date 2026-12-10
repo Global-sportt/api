@@ -15,7 +15,7 @@ interface MailInput {
   subject: string;
   text: string;
   html: string;
-  images?: string[];
+  images: string[];
 }
 
 /** Display-ready booking fields; the caller resolves timezone and currency. */
@@ -75,16 +75,12 @@ export class MailerService {
     };
   }
 
-  private inlineAttachments(
-    cids?: string[],
-  ): Array<{
+  private inlineAttachments(cids: string[]): Array<{
     cid: string;
     filename: string;
     content: Buffer;
     contentDisposition: 'inline';
-  }> | undefined {
-    if (!cids?.length) return undefined;
-
+  }> {
     return emailInlineImages(cids).map((image) => ({
       ...image,
       contentDisposition: 'inline' as const,
@@ -111,6 +107,7 @@ export class MailerService {
         '',
         'Comparte este enlace solo contigo; desde ahí completarás el pago seguro.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Pago pendiente',
         'Tu reserva quedó registrada. Completa el pago con tarjeta en el enlace siguiente.',
@@ -139,6 +136,7 @@ export class MailerService {
         '',
         'Conserva este correo como comprobante de tu reserva.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Reserva confirmada',
         'Tu reserva quedó registrada con estos datos.',
@@ -163,6 +161,7 @@ export class MailerService {
         '',
         'Si tienes dudas sobre la cancelación, contacta al establecimiento.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Reserva cancelada',
         'Tu reserva fue cancelada con estos datos.',
