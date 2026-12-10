@@ -29,13 +29,14 @@ const BRAND = {
 
 type HeroIcon = 'lock' | 'mail-check';
 type NoteIcon = 'shield-check' | 'info';
+type CtaIcon = 'lock' | 'check';
 
 interface LayoutInput {
   title: string;
   preheader: string;
   intro: string[];
   ctaLabel: string;
-  ctaIcon: 'lock' | 'check';
+  ctaIcon: CtaIcon;
   url: string;
   expiry: string;
   note: string;
@@ -44,93 +45,78 @@ interface LayoutInput {
   options: EmailBrandOptions;
 }
 
+interface EmailSpec extends Omit<LayoutInput, 'url' | 'options'> {
+  path: string;
+  subject: string;
+}
+
 export function renderVerificationEmail(
   token: string,
   options: EmailBrandOptions,
 ): RenderedEmail {
-  const url = buildUrl(options.webAppUrl, '/verify-email', token);
-  const subject = 'Verifica tu correo electrónico';
-  const expiry = 'Este enlace estará disponible por 24 horas.';
-  const note =
-    'Si no creaste una cuenta en Global Sport, puedes ignorar este correo.';
-  const intro = [
-    'Gracias por registrarte en Global Sport.',
-    'Para activar tu cuenta, por favor confirma tu dirección de correo electrónico haciendo clic en el siguiente botón:',
-  ];
-
-  return {
-    subject,
-    text: [
-      'Hola,',
-      '',
-      intro.join('\n\n'),
-      '',
-      url,
-      '',
-      expiry,
-      '',
-      note,
-      '',
-      `© ${resolveYear(options)} Global Sport. Todos los derechos reservados.`,
-    ].join('\n'),
-    html: renderLayout({
-      title: 'Verifica tu correo electrónico',
-      preheader: 'Confirma tu correo para activar tu cuenta en Global Sport.',
-      intro,
-      ctaLabel: 'Verificar mi correo',
-      ctaIcon: 'check',
-      url,
-      expiry,
-      note,
-      noteIcon: 'info',
-      heroIcon: 'mail-check',
-      options,
-    }),
-  };
+  return renderEmail(token, options, {
+    path: '/verify-email',
+    subject: 'Verifica tu correo electrónico',
+    title: 'Verifica tu correo electrónico',
+    preheader: 'Confirma tu correo para activar tu cuenta en Global Sport.',
+    intro: [
+      'Gracias por registrarte en Global Sport.',
+      'Para activar tu cuenta, por favor confirma tu dirección de correo electrónico haciendo clic en el siguiente botón:',
+    ],
+    ctaLabel: 'Verificar mi correo',
+    ctaIcon: 'check',
+    expiry: 'Este enlace estará disponible por 24 horas.',
+    note: 'Si no creaste una cuenta en Global Sport, puedes ignorar este correo.',
+    noteIcon: 'info',
+    heroIcon: 'mail-check',
+  });
 }
 
 export function renderPasswordResetEmail(
   token: string,
   options: EmailBrandOptions,
 ): RenderedEmail {
-  const url = buildUrl(options.webAppUrl, '/reset-password', token);
-  const subject = 'Recupera tu contraseña';
-  const expiry = 'Este enlace estará disponible por 1 hora.';
-  const note =
-    'Si no solicitaste este cambio, puedes ignorar este correo con total tranquilidad.';
-  const intro = [
-    'Hemos recibido una solicitud para restablecer la contraseña de tu cuenta en Global Sport.',
-    'Haz clic en el siguiente botón para crear una nueva contraseña:',
-  ];
+  return renderEmail(token, options, {
+    path: '/reset-password',
+    subject: 'Recupera tu contraseña',
+    title: 'Recupera tu contraseña',
+    preheader: 'Restablece la contraseña de tu cuenta en Global Sport.',
+    intro: [
+      'Hemos recibido una solicitud para restablecer la contraseña de tu cuenta en Global Sport.',
+      'Haz clic en el siguiente botón para crear una nueva contraseña:',
+    ],
+    ctaLabel: 'Restablecer mi contraseña',
+    ctaIcon: 'lock',
+    expiry: 'Este enlace estará disponible por 1 hora.',
+    note: 'Si no solicitaste este cambio, puedes ignorar este correo con total tranquilidad.',
+    noteIcon: 'shield-check',
+    heroIcon: 'lock',
+  });
+}
+
+function renderEmail(
+  token: string,
+  options: EmailBrandOptions,
+  spec: EmailSpec,
+): RenderedEmail {
+  const url = buildUrl(options.webAppUrl, spec.path, token);
 
   return {
-    subject,
+    subject: spec.subject,
     text: [
       'Hola,',
       '',
-      intro.join('\n\n'),
+      spec.intro.join('\n\n'),
       '',
       url,
       '',
-      expiry,
+      spec.expiry,
       '',
-      note,
+      spec.note,
       '',
       `© ${resolveYear(options)} Global Sport. Todos los derechos reservados.`,
     ].join('\n'),
-    html: renderLayout({
-      title: 'Recupera tu contraseña',
-      preheader: 'Restablece la contraseña de tu cuenta en Global Sport.',
-      intro,
-      ctaLabel: 'Restablecer mi contraseña',
-      ctaIcon: 'lock',
-      url,
-      expiry,
-      note,
-      noteIcon: 'shield-check',
-      heroIcon: 'lock',
-      options,
-    }),
+    html: renderLayout({ ...spec, url, options }),
   };
 }
 
