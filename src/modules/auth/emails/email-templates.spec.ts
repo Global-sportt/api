@@ -35,6 +35,21 @@ describe('email templates', () => {
         'href="https://app.globalsport.com/verify-email?token=token-123"',
       );
       expect(plain).toContain('Verificar mi correo');
+      expect(email.html).toContain('alt="Verifica tu correo electrónico"');
+      expect(email.html).toContain('src="cid:hero-verification"');
+      expect(email.html).toContain('src="cid:brand-logo"');
+      expect(email.html).toContain('src="cid:brand-logo-white"');
+      expect(email.html).toContain('src="cid:brand-social"');
+      expect(email.images).toEqual(
+        expect.arrayContaining([
+          'brand-logo',
+          'hero-verification',
+          'brand-logo-white',
+          'brand-social',
+          'icon-info',
+          'cta-check',
+        ]),
+      );
       expect(plain).toContain('Gracias por registrarte en Global Sport.');
       expect(plain).toContain('Este enlace estará disponible por 24 horas.');
       expect(plain).toContain(
@@ -68,6 +83,18 @@ describe('email templates', () => {
         'Haz clic en el siguiente botón para crear una nueva contraseña:',
       );
       expect(plain).toContain('Restablecer mi contraseña');
+      expect(email.html).toContain('alt="Recupera tu contraseña"');
+      expect(email.html).toContain('src="cid:hero-password-reset"');
+      expect(email.images).toEqual(
+        expect.arrayContaining([
+          'brand-logo',
+          'hero-password-reset',
+          'brand-logo-white',
+          'brand-social',
+          'icon-shield',
+          'cta-lock',
+        ]),
+      );
       expect(plain).toContain('Este enlace estará disponible por 1 hora.');
       expect(plain).toContain(
         'Si no solicitaste este cambio, puedes ignorar este correo con total tranquilidad.',

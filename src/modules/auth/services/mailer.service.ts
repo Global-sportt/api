@@ -8,12 +8,14 @@ import {
   renderPasswordResetEmail,
   renderVerificationEmail,
 } from '@/modules/auth/emails/email-templates';
+import { emailInlineImages } from '@/modules/auth/emails/email-assets';
 
 interface MailInput {
   to: string;
   subject: string;
   text: string;
   html: string;
+  images?: string[];
 }
 
 /** Display-ready booking fields; the caller resolves timezone and currency. */
@@ -71,6 +73,22 @@ export class MailerService {
       logoUrl: this.config.env.MAIL_LOGO_URL,
       heroImageUrl: this.config.env.MAIL_HERO_URL,
     };
+  }
+
+  private inlineAttachments(
+    cids?: string[],
+  ): Array<{
+    cid: string;
+    filename: string;
+    content: Buffer;
+    contentDisposition: 'inline';
+  }> | null {
+    if (!cids?.length) return null;
+
+    return emailInlineImages(cids).map((image) => ({
+      ...image,
+      contentDisposition: 'inline' as const,
+    }));
   }
 
   async sendBookingPaymentLinkEmail(
@@ -206,6 +224,7 @@ export class MailerService {
         subject: input.subject,
         text: input.text,
         html: input.html,
+        attachments: this.inlineAttachments(input.images),
       });
     } catch (error) {
       this.logger.raw.error(

@@ -78,12 +78,14 @@ function sentMessage(sendMail: jest.Mock): {
   text: string;
   html: string;
   subject: string;
+  attachments?: Array<{ cid: string; contentDisposition: string }>;
 } {
   expect(sendMail).toHaveBeenCalledTimes(1);
   return sendMail.mock.calls[0][0] as {
     text: string;
     html: string;
     subject: string;
+    attachments?: Array<{ cid: string; contentDisposition: string }>;
   };
 }
 
@@ -219,8 +221,39 @@ describe('MailerService transactional views', () => {
       'src="https://cdn.globalsport.com/email/logo.png"',
     );
     expect(message.html).toContain(
-      "url('https://cdn.globalsport.com/email/hero.jpg')",
+      'src="https://cdn.globalsport.com/email/hero.jpg"',
     );
+    // El hero y el logo remotos no viajan como adjuntos inline.
+    const cids = (message.attachments ?? []).map((item) => item.cid);
+    expect(cids).not.toContain('brand-logo');
+    expect(cids).not.toContain('hero-verification');
+  });
+
+  it('adjunta las imágenes de marca como inline cuando no hay URLs', async () => {
+    const { service, sendMail } = buildMailer();
+
+    await service.sendVerificationEmail('jugador@example.com', 'tok-7');
+
+    const message = sentMessage(sendMail);
+    expect(message.html).toContain('src="cid:brand-logo"');
+    expect(message.html).toContain('src="cid:hero-verification"');
+    expect(message.html).toContain('src="cid:brand-social"');
+    expect(message.html).toContain('src="cid:brand-logo-white"');
+
+    const attachments = message.attachments ?? [];
+    expect(attachments.map((item) => item.cid)).toEqual(
+      expect.arrayContaining([
+        'brand-logo',
+        'hero-verification',
+        'brand-logo-white',
+        'brand-social',
+        'icon-info',
+        'cta-check',
+      ]),
+    );
+    for (const attachment of attachments) {
+      expect(attachment.contentDisposition).toBe('inline');
+    }
   });
 
   it('registra una vista previa en desarrollo cuando no hay SMTP', async () => {
