@@ -62,4 +62,29 @@ describe('envSchema', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it('rechaza URLs de marca inválidas para los correos', () => {
+    const result = parse({ MAIL_LOGO_URL: 'no-es-una-url' });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(
+        result.error.issues.some((issue) => issue.path[0] === 'MAIL_LOGO_URL'),
+      ).toBe(true);
+    }
+  });
+
+  it('exige https en las imágenes de marca de los correos', () => {
+    for (const key of ['MAIL_LOGO_URL', 'MAIL_HERO_URL'] as const) {
+      const insecure = parse({ [key]: 'http://cdn.example.com/imagen.png' });
+      expect(insecure.success).toBe(false);
+      if (!insecure.success) {
+        expect(
+          insecure.error.issues.some((issue) => issue.path[0] === key),
+        ).toBe(true);
+      }
+
+      const secure = parse({ [key]: 'https://cdn.example.com/imagen.png' });
+      expect(secure.success).toBe(true);
+    }
+  });
 });

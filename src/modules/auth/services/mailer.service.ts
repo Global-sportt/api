@@ -3,12 +3,19 @@ import nodemailer, { Transporter } from 'nodemailer';
 import { AppConfigService } from '@/config/app-config.service';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppError } from '@/common/errors/app-error';
+import {
+  type EmailBrandOptions,
+  renderPasswordResetEmail,
+  renderVerificationEmail,
+} from '@/modules/auth/emails/email-templates';
+import { emailInlineImages } from '@/modules/auth/emails/email-assets';
 
 interface MailInput {
   to: string;
   subject: string;
   text: string;
   html: string;
+  images: string[];
 }
 
 /** Display-ready booking fields; the caller resolves timezone and currency. */
@@ -47,35 +54,37 @@ export class MailerService {
   }
 
   async sendVerificationEmail(to: string, token: string): Promise<void> {
-    const url = this.webUrl('/verify-email', token);
     await this.send({
       to,
-      subject: 'Verifica tu correo',
-      text: `Confirma tu correo en ${url}\n\nEl enlace vence en 24 horas.`,
-      html: this.layout(
-        'Verifica tu correo',
-        'Confirma tu correo para activar tu cuenta.',
-        url,
-        'Verificar correo',
-        'El enlace vence en 24 horas.',
-      ),
+      ...renderVerificationEmail(token, this.brandOptions()),
     });
   }
 
   async sendPasswordResetEmail(to: string, token: string): Promise<void> {
-    const url = this.webUrl('/reset-password', token);
     await this.send({
       to,
-      subject: 'Restablece tu contraseña',
-      text: `Restablece tu contraseña en ${url}\n\nEl enlace vence en 1 hora. Si no lo solicitaste, ignora este mensaje.`,
-      html: this.layout(
-        'Restablece tu contraseña',
-        'Recibimos una solicitud para cambiar la contraseña de tu cuenta.',
-        url,
-        'Cambiar contraseña',
-        'El enlace vence en 1 hora. Si no lo solicitaste, ignora este mensaje.',
-      ),
+      ...renderPasswordResetEmail(token, this.brandOptions()),
     });
+  }
+
+  private brandOptions(): EmailBrandOptions {
+    return {
+      webAppUrl: this.config.env.WEB_APP_URL,
+      logoUrl: this.config.env.MAIL_LOGO_URL,
+      heroImageUrl: this.config.env.MAIL_HERO_URL,
+    };
+  }
+
+  private inlineAttachments(cids: string[]): Array<{
+    cid: string;
+    filename: string;
+    content: Buffer;
+    contentDisposition: 'inline';
+  }> {
+    return emailInlineImages(cids).map((image) => ({
+      ...image,
+      contentDisposition: 'inline' as const,
+    }));
   }
 
   async sendBookingPaymentLinkEmail(
@@ -98,6 +107,7 @@ export class MailerService {
         '',
         'Comparte este enlace solo contigo; desde ahí completarás el pago seguro.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Pago pendiente',
         'Tu reserva quedó registrada. Completa el pago con tarjeta en el enlace siguiente.',
@@ -126,6 +136,7 @@ export class MailerService {
         '',
         'Conserva este correo como comprobante de tu reserva.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Reserva confirmada',
         'Tu reserva quedó registrada con estos datos.',
@@ -150,6 +161,7 @@ export class MailerService {
         '',
         'Si tienes dudas sobre la cancelación, contacta al establecimiento.',
       ].join('\n'),
+      images: [],
       html: this.bookingLayout(
         'Reserva cancelada',
         'Tu reserva fue cancelada con estos datos.',
@@ -211,6 +223,7 @@ export class MailerService {
         subject: input.subject,
         text: input.text,
         html: input.html,
+        attachments: this.inlineAttachments(input.images),
       });
     } catch (error) {
       this.logger.raw.error(
@@ -230,12 +243,6 @@ export class MailerService {
     }
   }
 
-  private webUrl(path: string, token: string): string {
-    const url = new URL(path, this.config.env.WEB_APP_URL);
-    url.searchParams.set('token', token);
-    return url.toString();
-  }
-
   private bookingPaymentUrl(bookingId: string): string {
     return new URL(
       `/pagar/reserva/${encodeURIComponent(bookingId)}`,
@@ -248,23 +255,6 @@ export class MailerService {
     if (!domain) return '***';
     const visible = local.slice(0, 1);
     return `${visible}***@${domain}`;
-  }
-
-  private layout(
-    title: string,
-    intro: string,
-    url: string,
-    button: string,
-    footer: string,
-  ): string {
-    const safeUrl = this.escapeHtml(url);
-    return this.shell(
-      title,
-      intro,
-      `            <a href="${safeUrl}" style="display:inline-block;background:#14532d;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold">${this.escapeHtml(button)}</a>
-            <p style="font-size:11px;line-height:1.6;color:#7b8a80;margin:16px 0 0;word-break:break-all">${safeUrl}</p>`,
-      footer,
-    );
   }
 
   private bookingLayout(

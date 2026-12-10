@@ -27,6 +27,21 @@ const optionalUrl = z.preprocess(
   z.string().url().optional(),
 );
 
+/**
+ * Recursos que se incrustan en correos de autenticación: solo https, para que
+ * un intermediario no pueda observar ni sustituir la imagen.
+ */
+const optionalHttpsUrl = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z
+    .string()
+    .url()
+    .refine((value) => /^https:\/\//i.test(value), {
+      message: 'debe servirse por https',
+    })
+    .optional(),
+);
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -70,6 +85,8 @@ export const envSchema = z
     SMTP_USER: optionalString,
     SMTP_PASS: optionalString,
     MAIL_FROM: optionalString,
+    MAIL_LOGO_URL: optionalHttpsUrl,
+    MAIL_HERO_URL: optionalHttpsUrl,
 
     // Card payments. The hold is generous on purpose: the customer has to go
     // through the gateway checkout before the slot is released.
