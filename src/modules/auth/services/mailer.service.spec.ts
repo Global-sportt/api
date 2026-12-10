@@ -6,6 +6,7 @@ jest.mock('nodemailer', () => ({
 import nodemailer from 'nodemailer';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AppConfigService } from '@/config/app-config.service';
+import { AppError } from '@/common/errors/app-error';
 import { MailerService, type BookingEmailDetails } from './mailer.service';
 
 const createTransport = nodemailer.createTransport as unknown as jest.Mock;
@@ -18,7 +19,7 @@ const details: BookingEmailDetails = {
   amount: '$\u00a025.000',
 };
 
-function buildMailer() {
+function buildMailer(envOverrides: Record<string, string | undefined> = {}) {
   const sendMail = jest.fn().mockResolvedValue(undefined);
   createTransport.mockReturnValue({ sendMail });
 
@@ -32,6 +33,9 @@ function buildMailer() {
     env: {
       MAIL_FROM: 'no-reply@example.com',
       WEB_APP_URL: 'http://localhost:5173',
+      MAIL_LOGO_URL: undefined,
+      MAIL_HERO_URL: undefined,
+      ...envOverrides,
     },
     isProduction: false,
   };
@@ -45,7 +49,29 @@ function buildMailer() {
     logger as unknown as AppLogger,
   );
 
-  return { service, sendMail };
+  return { service, sendMail, logger };
+}
+
+function buildMailerWithoutTransport(isProduction = false) {
+  const config = {
+    smtp: null,
+    env: {
+      MAIL_FROM: 'no-reply@example.com',
+      WEB_APP_URL: 'http://localhost:5173',
+    },
+    isProduction,
+  };
+  const logger = {
+    raw: { info: jest.fn(), error: jest.fn() },
+    error: jest.fn(),
+  };
+
+  const service = new MailerService(
+    config as unknown as AppConfigService,
+    logger as unknown as AppLogger,
+  );
+
+  return { service, logger };
 }
 
 function sentMessage(sendMail: jest.Mock): {
@@ -70,7 +96,11 @@ describe('MailerService booking emails', () => {
     const { service, sendMail } = buildMailer();
     const bookingId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 
-    await service.sendBookingPaymentLinkEmail('jugador@example.com', bookingId, details);
+    await service.sendBookingPaymentLinkEmail(
+      'jugador@example.com',
+      bookingId,
+      details,
+    );
 
     const message = sentMessage(sendMail);
     expect(message.subject).toBe(
@@ -137,5 +167,105 @@ describe('MailerService booking emails', () => {
     expect(message.html).not.toContain('<script>alert(1)</script>');
     expect(message.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(message.html).toContain('Sin reembolso &amp; sin cambios');
+  });
+});
+
+describe('MailerService transactional views', () => {
+  beforeEach(() => {
+    createTransport.mockReset();
+  });
+
+  it('envía la vista de verificación con el enlace del token', async () => {
+    const { service, sendMail } = buildMailer();
+
+    await service.sendVerificationEmail('jugador@example.com', 'tok-1');
+
+    const message = sentMessage(sendMail);
+    expect(message.subject).toBe('Verifica tu correo electrónico');
+    expect(message.text).toContain(
+      'http://localhost:5173/verify-email?token=tok-1',
+    );
+    expect(message.text).toContain('24 horas');
+    expect(message.html).toContain('Verificar mi correo');
+    expect(message.html).toContain(
+      'Deporte, diversión y bienestar en un solo lugar',
+    );
+  });
+
+  it('envía la vista de restablecimiento con el enlace del token', async () => {
+    const { service, sendMail } = buildMailer();
+
+    await service.sendPasswordResetEmail('jugador@example.com', 'tok-2');
+
+    const message = sentMessage(sendMail);
+    expect(message.subject).toBe('Recupera tu contraseña');
+    expect(message.text).toContain(
+      'http://localhost:5173/reset-password?token=tok-2',
+    );
+    expect(message.text).toContain('1 hora');
+    expect(message.html).toContain('Restablecer mi contraseña');
+  });
+
+  it('usa el logo y el hero configurados por entorno', async () => {
+    const { service, sendMail } = buildMailer({
+      MAIL_LOGO_URL: 'https://cdn.globalsport.com/email/logo.png',
+      MAIL_HERO_URL: 'https://cdn.globalsport.com/email/hero.jpg',
+    });
+
+    await service.sendVerificationEmail('jugador@example.com', 'tok-3');
+
+    const message = sentMessage(sendMail);
+    expect(message.html).toContain(
+      'src="https://cdn.globalsport.com/email/logo.png"',
+    );
+    expect(message.html).toContain(
+      "url('https://cdn.globalsport.com/email/hero.jpg')",
+    );
+  });
+
+  it('registra una vista previa en desarrollo cuando no hay SMTP', async () => {
+    const { service, logger } = buildMailerWithoutTransport();
+
+    await service.sendVerificationEmail('jugador@example.com', 'tok-4');
+
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'email_preview',
+        to: 'j***@example.com',
+      }),
+      'email_preview',
+    );
+  });
+
+  it('rechaza el envío en producción cuando no hay SMTP configurado', async () => {
+    const { service, logger } = buildMailerWithoutTransport(true);
+
+    const error = await service
+      .sendVerificationEmail('jugador@example.com', 'tok-5')
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('EMAIL_NOT_CONFIGURED');
+    expect((error as AppError).getStatus()).toBe(503);
+    expect(logger.raw.info).not.toHaveBeenCalled();
+  });
+
+  it('mapea un fallo del transporte a EMAIL_DELIVERY_FAILED', async () => {
+    const { service, sendMail, logger } = buildMailer();
+    sendMail.mockRejectedValueOnce(new Error('smtp caído'));
+
+    const error = await service
+      .sendPasswordResetEmail('jugador@example.com', 'tok-6')
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).code).toBe('EMAIL_DELIVERY_FAILED');
+    expect(logger.raw.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'email_delivery_failed',
+        to: 'j***@example.com',
+      }),
+      'email_delivery_failed',
+    );
   });
 });

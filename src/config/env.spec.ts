@@ -62,4 +62,14 @@ describe('envSchema', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  it('rechaza URLs de marca inválidas para los correos', () => {
+    const result = parse({ MAIL_LOGO_URL: 'no-es-una-url' });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(
+        result.error.issues.some((issue) => issue.path[0] === 'MAIL_LOGO_URL'),
+      ).toBe(true);
+    }
+  });
 });
