@@ -72,4 +72,19 @@ describe('envSchema', () => {
       ).toBe(true);
     }
   });
+
+  it('exige https en las imágenes de marca de los correos', () => {
+    for (const key of ['MAIL_LOGO_URL', 'MAIL_HERO_URL'] as const) {
+      const insecure = parse({ [key]: 'http://cdn.example.com/imagen.png' });
+      expect(insecure.success).toBe(false);
+      if (!insecure.success) {
+        expect(
+          insecure.error.issues.some((issue) => issue.path[0] === key),
+        ).toBe(true);
+      }
+
+      const secure = parse({ [key]: 'https://cdn.example.com/imagen.png' });
+      expect(secure.success).toBe(true);
+    }
+  });
 });
