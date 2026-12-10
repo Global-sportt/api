@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
-import { Prisma, type EstablishmentCreationRequest, type PrismaClient } from '@prisma/client';
+import { Prisma, UserStatus, type EstablishmentCreationRequest, type PrismaClient } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { normalizeIdempotencyKey } from '@/common/http/idempotency-key';
-import type { ParsedCreateEstablishment } from './establishment-create.helpers';
+import {
+  establishmentOwnerUnavailable,
+  type ParsedCreateEstablishment,
+} from './establishment-create.helpers';
 import type { CreatedEstablishment } from './establishments.service';
 
 type StoredCreation = Omit<CreatedEstablishment, 'createdAt' | 'transferKey'> & {
@@ -44,7 +47,10 @@ export async function executeEstablishmentCreation({
       skipDuplicates: true,
     });
     if (claim.count === 0) {
-      const receipt = await tx.establishmentCreationRequest.findUniqueOrThrow({ where });
+      const receipt = await tx.establishmentCreationRequest.findUnique({
+        where: { ...where, user: { status: UserStatus.active } },
+      });
+      if (!receipt) throw establishmentOwnerUnavailable();
       return {
         result: readEstablishmentCreation(receipt, requestHash, input.transferKey),
         replay: true,

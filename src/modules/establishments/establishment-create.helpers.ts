@@ -101,6 +101,14 @@ export function parseCreateEstablishmentDto(
   };
 }
 
+export function establishmentOwnerUnavailable(): AppError {
+  return new AppError(
+    422,
+    'OWNER_NOT_FOUND',
+    'El usuario indicado como owner no existe o no está activo.',
+  );
+}
+
 export async function insertEstablishmentWithOwner(
   tx: Prisma.TransactionClient,
   input: ParsedCreateEstablishment,
@@ -117,11 +125,7 @@ export async function insertEstablishmentWithOwner(
   });
 
   if (!owner || owner.status !== UserStatus.active) {
-    throw new AppError(
-      422,
-      'OWNER_NOT_FOUND',
-      'El usuario indicado como owner no existe o no está activo.',
-    );
+    throw establishmentOwnerUnavailable();
   }
 
   const establishment = await tx.establishment.create({

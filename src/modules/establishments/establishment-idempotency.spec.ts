@@ -52,7 +52,7 @@ const created: CreatedEstablishment = {
 function fixture() {
   const repository = {
     createMany: jest.fn().mockResolvedValue({ count: 1 }),
-    findUniqueOrThrow: jest.fn(),
+    findUnique: jest.fn(),
     update: jest.fn(),
   };
   const prisma = {
@@ -90,13 +90,15 @@ describe('executeEstablishmentCreation', () => {
     expect(response).not.toHaveProperty('transferKey');
     expect(response.createdAt).toBe(created.createdAt.toISOString());
     repository.createMany.mockResolvedValue({ count: 0 });
-    repository.findUniqueOrThrow.mockResolvedValue({ requestHash, response });
+    repository.findUnique.mockResolvedValue({ requestHash, response });
 
     await expect(executeEstablishmentCreation({
       ...options,
       input: { ...input, timezone: created.timezone, currency: created.currency },
     })).resolves.toEqual(created);
-    expect(repository.findUniqueOrThrow).toHaveBeenCalledWith({ where });
+    expect(repository.findUnique).toHaveBeenCalledWith({
+      where: { ...where, user: { status: 'active' } },
+    });
     expect(options.write).toHaveBeenCalledTimes(1);
     expect(repository.update).toHaveBeenCalledTimes(1);
     expect(options.onCreated).toHaveBeenCalledTimes(1);
@@ -106,6 +108,25 @@ describe('executeEstablishmentCreation', () => {
       input: { ...input, transferKey: 'otra referencia' },
     })).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
     expect(options.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechaza recuperar el recibo si la cuenta dejó de estar activa', async () => {
+    const { options, repository } = fixture();
+    repository.createMany.mockResolvedValue({ count: 0 });
+    repository.findUnique.mockResolvedValue(null);
+
+    await expect(executeEstablishmentCreation(options)).rejects.toMatchObject({
+      status: 422,
+      code: 'OWNER_NOT_FOUND',
+    });
+    expect(repository.findUnique).toHaveBeenCalledWith({
+      where: {
+        userId_key: { userId: options.actorId, key: options.idempotencyHeader },
+        user: { status: 'active' },
+      },
+    });
+    expect(options.write).not.toHaveBeenCalled();
+    expect(options.onCreated).not.toHaveBeenCalled();
   });
 
   it('mantiene el alta sin clave y no genera un recibo', async () => {
