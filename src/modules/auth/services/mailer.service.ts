@@ -82,8 +82,8 @@ export class MailerService {
     filename: string;
     content: Buffer;
     contentDisposition: 'inline';
-  }> | null {
-    if (!cids?.length) return null;
+  }> | undefined {
+    if (!cids?.length) return undefined;
 
     return emailInlineImages(cids).map((image) => ({
       ...image,
