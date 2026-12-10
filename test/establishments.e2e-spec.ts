@@ -505,6 +505,67 @@ describe('Establishments y membresías (e2e)', () => {
     );
   });
 
+  it('POST /me/establishments devuelve una sola alta ante reintentos concurrentes y protege el ámbito de la clave', async () => {
+    const slug = `e2e-self-idempotent-${Date.now()}`;
+    const key = `onboarding:${slug}`;
+    const payload = withE2eEstablishmentOnboarding({
+      name: 'E2E Alta idempotente',
+      slug,
+      transferKey: TRANSFER_KEY,
+    });
+    const submit = (token: string, body = payload, idempotencyKey = key) =>
+      bearer(
+        request(server())
+          .post('/api/v1/me/establishments')
+          .set('Idempotency-Key', idempotencyKey)
+          .send(body),
+        token,
+      );
+
+    const [first, concurrent] = await Promise.all([
+      submit(player.token).expect(201),
+      submit(player.token).expect(201),
+    ]);
+    expect(concurrent.body).toEqual(first.body);
+    await submit(player.token)
+      .expect(201)
+      .expect(({ body }) => expect(body).toEqual(first.body));
+
+    await submit(player.token, { ...payload, name: 'Otro nombre' })
+      .expect(409)
+      .expect(({ body }) => expect(body.code).toBe('IDEMPOTENCY_KEY_REUSED'));
+    await submit(player.token, payload, 'x'.repeat(201))
+      .expect(400)
+      .expect(({ body }) => expect(body.code).toBe('VALIDATION_ERROR'));
+    await submit(player.token, payload, key + '-new-operation').expect(409);
+    await submit(owner2.token).expect(409);
+
+    // El intento que chocó con el slug de otra cuenta no reserva la clave.
+    const other = await submit(owner2.token, { ...payload, slug: `${slug}-other` }).expect(201);
+    expect(other.body.owner.userId).toBe(owner2.userId);
+    expect(other.body.id).not.toBe(first.body.id);
+
+    expect(await prisma.establishment.count({ where: { slug } })).toBe(1);
+    expect(await prisma.membership.count({ where: { establishmentId: first.body.id } })).toBe(1);
+    expect(await prisma.space.count({ where: { establishmentId: first.body.id } })).toBe(1);
+
+    const receipt = await prisma.establishmentCreationRequest.findUniqueOrThrow({
+      where: { userId_key: { userId: player.userId, key } },
+    });
+    expect(receipt.response).toMatchObject({ id: first.body.id });
+    expect(receipt.response).not.toHaveProperty('transferKey');
+  });
+
+  it('permite el encabezado Idempotency-Key en el preflight del portal', async () => {
+    const response = await request(server())
+      .options('/api/v1/me/establishments')
+      .set('Origin', ORIGIN)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'idempotency-key')
+      .expect(204);
+    expect(response.headers['access-control-allow-headers']).toMatch(/idempotency-key/i);
+  });
+
   it('POST /me/establishments rechaza ownerUserId en el body (whitelist estricta)', async () => {
     const slug = `e2e-self-owner-guard-${Date.now()}`;
     const rejected = await bearer(

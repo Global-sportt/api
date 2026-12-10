@@ -32,6 +32,7 @@ import {
   insertEstablishmentWithOwner,
   parseCreateEstablishmentDto,
 } from './establishment-create.helpers';
+import { executeEstablishmentCreation } from './establishment-idempotency';
 import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
 
 const establishmentSelect = {
@@ -189,59 +190,26 @@ export class EstablishmentsService {
     private readonly permissions: PermissionResolver,
   ) {}
 
-  /**
-   * Creates an establishment and its first active owner atomically.
-   *
-   * Steps (all inside one transaction):
-   * 1. owner user exists and is active;
-   * 2. establishment created as `active`;
-   * 3. `owner`/`staff` system groups provisioned;
-   * 4. owner membership created as `active`;
-   * 5. owner group assigned to that membership;
-   * 6. default active space provisioned (`principal`);
-   * 7. audit structured log emitted after commit.
-   */
+  /** Creates the establishment, first owner and default space atomically. */
   async create(
     actorId: string,
     dto: CreateEstablishmentDto,
+    idempotencyHeader?: string,
   ): Promise<CreatedEstablishment> {
     const input = parseCreateEstablishmentDto(dto);
-
-    const created = await this.prisma.$transaction((tx) =>
-      insertEstablishmentWithOwner(
-        tx,
-        input,
-        establishmentSelect,
-        findTenantGroup,
-      ),
-    );
-
-    this.audit('establishment.created', {
+    return executeEstablishmentCreation({
+      prisma: this.prisma,
       actorId,
-      establishmentId: created.establishment.id,
-      ownerUserId: created.ownerId,
-      membershipId: created.membershipId,
+      idempotencyHeader,
+      input,
+      write: (tx) => insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
+      onCreated: ({ id, owner }) => this.audit('establishment.created', {
+        actorId,
+        establishmentId: id,
+        ownerUserId: owner.userId,
+        membershipId: owner.membershipId,
+      }),
     });
-
-    const { defaultSpace, sport, presentationImageUrl } = created;
-
-    return {
-      ...created.establishment,
-      defaultSpace: {
-        id: defaultSpace.id,
-        name: defaultSpace.name,
-        slug: defaultSpace.slug,
-        sport: defaultSpace.sport ?? sport,
-        presentationImageUrl:
-          defaultSpace.presentationImageUrl ?? presentationImageUrl,
-      },
-      owner: {
-        membershipId: created.membershipId,
-        userId: created.ownerId,
-        status: MembershipStatus.active,
-        groups: [OWNER_GROUP_SLUG],
-      },
-    };
   }
 
   /** Platform listing. Read permission is enforced by `AuthorizationGuard`. */

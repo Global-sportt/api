@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   Param,
   Patch,
@@ -13,7 +14,9 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
+  ApiHeader,
   ApiOkResponse,
   ApiOperation,
   ApiResponse,
@@ -27,6 +30,7 @@ import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { AppError } from '@/common/errors/app-error';
 import { TenantGuard } from '@/common/guards/tenant.guard';
+import { IDEMPOTENCY_HEADER } from '@/common/http/idempotency-key';
 import type {
   AuthenticatedPrincipal,
   TenantRequestContext,
@@ -136,19 +140,29 @@ export class MyEstablishmentsController {
   @ApiOperation({
     summary: 'Crear un establecimiento propio (onboarding del portal)',
     description:
-      'El usuario autenticado queda como owner activo. No requiere permiso de plataforma.',
+      'El usuario autenticado queda como owner activo. Una misma Idempotency-Key y los mismos datos devuelven el resultado original.',
+  })
+  @ApiHeader({
+    name: IDEMPOTENCY_HEADER,
+    required: false,
+    description: 'Clave de hasta 200 caracteres para reintentar un alta de la misma cuenta.',
   })
   @ApiCreatedResponse({
-    description: 'Establecimiento creado con cancha principal por defecto',
+    description: 'Establecimiento creado con cancha principal o resultado del alta original.',
+  })
+  @ApiConflictResponse({
+    description: 'La clave ya se usó con otros datos o el slug ya está ocupado.',
   })
   createMine(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateMyEstablishmentDto,
+    @Headers(IDEMPOTENCY_HEADER) idempotencyKey?: string,
   ) {
-    return this.establishments.create(user.userId, {
-      ...dto,
-      ownerUserId: user.userId,
-    });
+    return this.establishments.create(
+      user.userId,
+      { ...dto, ownerUserId: user.userId },
+      idempotencyKey,
+    );
   }
 }
 
