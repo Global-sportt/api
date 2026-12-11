@@ -3,6 +3,7 @@ import cookieParser from 'cookie-parser';
 import type { INestApplication } from '@nestjs/common';
 import { AppConfigService } from './config/app-config.service';
 import { setupSwagger } from './docs/swagger';
+import { IDEMPOTENCY_HEADER } from './common/http/idempotency-key';
 
 export interface ConfigureAppOptions {
   swagger?: boolean;
@@ -35,6 +36,7 @@ export function configureApp(
       'x-request-id',
       'accept',
       'if-none-match',
+      IDEMPOTENCY_HEADER,
     ],
     exposedHeaders: ['x-request-id', 'ETag', 'X-Permissions-Version'],
     maxAge: 600,

@@ -10,6 +10,7 @@ import { provisionEstablishmentGroups } from '@/common/authz/establishment-group
 import { AppError } from '@/common/errors/app-error';
 import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
+import type { CreatedEstablishment } from './establishments.service';
 import {
   DEFAULT_SPACE_NAME,
   DEFAULT_SPACE_SLUG,
@@ -100,6 +101,14 @@ export function parseCreateEstablishmentDto(
   };
 }
 
+export function establishmentOwnerUnavailable(): AppError {
+  return new AppError(
+    422,
+    'OWNER_NOT_FOUND',
+    'El usuario indicado como owner no existe o no está activo.',
+  );
+}
+
 export async function insertEstablishmentWithOwner(
   tx: Prisma.TransactionClient,
   input: ParsedCreateEstablishment,
@@ -109,18 +118,14 @@ export async function insertEstablishmentWithOwner(
     establishmentId: string,
     slug: string,
   ) => Promise<{ id: string }>,
-) {
+): Promise<CreatedEstablishment> {
   const owner = await tx.user.findUnique({
     where: { id: input.ownerUserId },
     select: { id: true, status: true },
   });
 
   if (!owner || owner.status !== UserStatus.active) {
-    throw new AppError(
-      422,
-      'OWNER_NOT_FOUND',
-      'El usuario indicado como owner no existe o no está activo.',
-    );
+    throw establishmentOwnerUnavailable();
   }
 
   const establishment = await tx.establishment.create({
@@ -179,12 +184,18 @@ export async function insertEstablishmentWithOwner(
   });
 
   return {
-    establishment,
-    membershipId: membership.id,
-    ownerId: owner.id,
-    defaultSpace,
-    sport: input.sport,
-    presentationImageUrl: input.presentationImageUrl,
+    ...establishment,
+    defaultSpace: {
+      ...defaultSpace,
+      sport: defaultSpace.sport ?? input.sport,
+      presentationImageUrl: defaultSpace.presentationImageUrl ?? input.presentationImageUrl,
+    },
+    owner: {
+      membershipId: membership.id,
+      userId: owner.id,
+      status: MembershipStatus.active,
+      groups: [OWNER_GROUP_SLUG],
+    },
   };
 }
 

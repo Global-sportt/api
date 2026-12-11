@@ -6,7 +6,7 @@ export const PAYMENT_LINK_EMAIL_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
 export const DEFAULT_BOOKING_HOLD_MINUTES = 15;
 export const BOOKINGS_EXPIRY_INTERVAL_MS = 60_000;
-export const IDEMPOTENCY_HEADER = 'idempotency-key';
+export { IDEMPOTENCY_HEADER } from '@/common/http/idempotency-key';
 export const IDEMPOTENT_REPLAY_HEADER = 'idempotent-replay';
 
 /** Hold TTL in minutes (Q7: BOOKING_HOLD_MINUTES=15). */

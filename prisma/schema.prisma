@@ -152,6 +152,7 @@ model User {
   dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
   bookingNoticeDeliveries BookingNoticeDelivery[]
   settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
+  establishmentCreations EstablishmentCreationRequest[]
 
   @@index([status])
   @@map("users")
@@ -340,6 +341,18 @@ model SecurityGroupPermission {
   @@id([groupId, permissionId])
   @@index([permissionId])
   @@map("security_group_permissions")
+}
+
+model EstablishmentCreationRequest {
+  userId      String @map("user_id") @db.Uuid
+  key         String @db.VarChar(200)
+  requestHash String @map("request_hash") @db.Char(64)
+  response    Json?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
+  @@map("establishment_creation_requests")
 }
 
 model Establishment {
