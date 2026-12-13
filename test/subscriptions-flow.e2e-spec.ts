@@ -557,6 +557,69 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     });
   });
 
+  it('si la fila que cierra la página vence, el cron no salta la siguiente', async () => {
+    const due = new Date('2026-11-01T00:00:00.000Z');
+    const now = new Date('2026-11-01T06:00:00.000Z');
+
+    // 99 sedes bloqueadas y, cerrando la primera página, la sede que el propio
+    // job expira (`next_charge_at` pasa a NULL). Con el `cursor` de Prisma la
+    // segunda página se resolvería contra NULL y la sede siguiente —la única
+    // cobrable— no se facturaría nunca.
+    const blocked = await Promise.all(
+      Array.from({ length: 99 }, () =>
+        createFixture({
+          currentPeriodStart: new Date('2026-10-01T00:00:00.000Z'),
+          currentPeriodEnd: due,
+          nextChargeAt: due,
+          autoChargeConsentAt: null,
+        }),
+      ),
+    );
+    expect(blocked).toHaveLength(99);
+
+    const expiringAt = new Date(due.getTime() + 1_000);
+    await createFixture({
+      planId: 'basic',
+      currentPeriodStart: new Date('2026-10-01T00:00:00.000Z'),
+      currentPeriodEnd: expiringAt,
+      nextChargeAt: expiringAt,
+      cancelAtPeriodEnd: true,
+    });
+
+    const targetAt = new Date(due.getTime() + 2_000);
+    const target = await createFixture({
+      planId: 'basic',
+      currentPeriodStart: new Date('2026-10-01T00:00:00.000Z'),
+      currentPeriodEnd: targetAt,
+      nextChargeAt: targetAt,
+      autoChargeConsentAt: new Date('2026-10-01T00:00:00.000Z'),
+    });
+
+    const summary = await billing.runDailyBilling(now);
+
+    expect(summary).toMatchObject({ charged: 1, expired: 1 });
+
+    const period = await prisma.subscriptionPeriod.findUnique({
+      where: {
+        subscriptionId_startsAt: {
+          subscriptionId: target.subscriptionId,
+          startsAt: targetAt,
+        },
+      },
+      select: { id: true, amountMinor: true },
+    });
+    expect(period).toMatchObject({ amountMinor: 49_900n });
+
+    const charge = await prisma.subscriptionCharge.findFirst({
+      where: { periodId: period!.id, attempt: 1 },
+      select: { amountMinor: true, status: true },
+    });
+    expect(charge).toMatchObject({
+      amountMinor: 49_900n,
+      status: SubscriptionChargeStatus.pending,
+    });
+  });
+
   it('cobra exactamente una vez con dos ejecuciones simultáneas del cron', async () => {
     const due = new Date('2027-01-01T00:00:00.000Z');
     const now = new Date('2027-01-01T00:10:00.000Z');

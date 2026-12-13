@@ -1228,6 +1228,7 @@ describe('SubscriptionsService — proceso diario', () => {
       periodicity: 'monthly',
       priceMinor: 49_900n,
       currency: 'COP',
+      nextChargeAt: PERIOD_END,
       currentPeriodEnd: PERIOD_END,
       pendingPlanId: null,
       pendingPlanEffectiveAt: null,
@@ -1345,10 +1346,64 @@ describe('SubscriptionsService — proceso diario', () => {
     expect(prisma.subscription.findMany).toHaveBeenCalledTimes(2);
     expect(prisma.subscription.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        cursor: { id: 'sub-99' },
-        skip: 1,
+        where: {
+          status: SubscriptionStatus.active,
+          nextChargeAt: { lte: NOW },
+          OR: [
+            { nextChargeAt: { gt: PERIOD_END } },
+            { nextChargeAt: PERIOD_END, id: { gt: 'sub-99' } },
+          ],
+        },
         take: 100,
       }),
+    );
+    expect(prisma.subscription.findMany.mock.calls[1][0]).not.toHaveProperty(
+      'cursor',
+    );
+  });
+
+  it('una fila que vence como última de la página no deja el cursor en NULL', async () => {
+    const { service, prisma } = buildService();
+    const dueAt = new Date('2026-12-01T00:00:00.000Z');
+    // La primera página la cierra la sede que el propio job expira: al terminar
+    // la tanda su `next_charge_at` es NULL. La frontera de la página siguiente
+    // tiene que ser el par leído (dueAt, id), no la fila actual.
+    const page = Array.from({ length: 100 }, (_, index) =>
+      dueRow({
+        id: `sub-${String(index).padStart(3, '0')}`,
+        autoChargeConsentAt: null,
+        nextChargeAt: dueAt,
+        currentPeriodEnd: dueAt,
+        cancelAtPeriodEnd: index === 99,
+      }),
+    );
+    const target = dueRow({
+      id: 'sub-100',
+      autoChargeConsentAt: null,
+      nextChargeAt: new Date(dueAt.getTime() + 1),
+      currentPeriodEnd: new Date(dueAt.getTime() + 1),
+    });
+    prisma.subscription.findMany
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce([target]);
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({
+      evaluated: 101,
+      expired: 1,
+      withoutSession: 100,
+    });
+    expect(prisma.subscription.findMany.mock.calls[1][0]).toMatchObject({
+      where: {
+        OR: [
+          { nextChargeAt: { gt: dueAt } },
+          { nextChargeAt: dueAt, id: { gt: 'sub-099' } },
+        ],
+      },
+    });
+    expect(prisma.subscription.findMany.mock.calls[1][0]).not.toHaveProperty(
+      'cursor',
     );
   });
 
