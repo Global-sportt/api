@@ -16,6 +16,9 @@ build/
 coverage/
 .nyc_output/
 
+# Entorno PostgreSQL efímero local (scripts/cu-test-env.sh): credenciales
+.cu-test/
+
 # Registros y cachés
 *.log
 npm-debug.log*

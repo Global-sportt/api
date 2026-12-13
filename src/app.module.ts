@@ -13,6 +13,7 @@ import { LoggingModule } from './common/logging/logging.module';
 import { ProblemDetailsFilter } from './common/filters/problem-details.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { AuthenticationMiddleware } from './common/middleware/authentication.middleware';
+import { BrowserRequestMiddleware } from './common/middleware/browser-request.middleware';
 import { RequestContextMiddleware } from './common/middleware/request-context.middleware';
 import { SecurityMiddleware } from './common/middleware/security.middleware';
 import { createValidationPipe } from './common/validation/validation';
@@ -26,8 +27,11 @@ import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
+import { CreditsModule } from './modules/credits/credits.module';
+import { DiscountsModule } from './modules/discounts/discounts.module';
 
 @Module({
   imports: [
@@ -60,8 +64,11 @@ import { CardPaymentsModule } from './modules/card-payments/card-payments.module
     BookingsModule,
     DashboardModule,
     CustomersModule,
+    ReportsModule,
     PaymentsModule,
     CardPaymentsModule,
+    CreditsModule,
+    DiscountsModule,
   ],
   providers: [
     {
@@ -87,6 +94,9 @@ export class AppModule implements NestModule {
     consumer
       .apply(
         RequestContextMiddleware,
+        // Antes del controlador: origen exacto del portal y procedencia del
+        // navegador, sin exigir cabeceras a la app móvil ni a los webhooks.
+        BrowserRequestMiddleware,
         SecurityMiddleware,
         AuthenticationMiddleware,
       )

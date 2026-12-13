@@ -74,6 +74,11 @@
     "permission": "report:read"
   },
   {
+    "key": "GET /establishments/:establishmentId/reports/monthly",
+    "policy": "authorize",
+    "permission": "report:read"
+  },
+  {
     "key": "POST /establishments/:id/spaces",
     "policy": "authorize",
     "permission": "space:create"

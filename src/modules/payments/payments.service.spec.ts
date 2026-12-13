@@ -53,6 +53,7 @@ function sqlMovement(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.confirmed,
     payment_method: PaymentMethod.cash,
     total_minor: '25000',
+    discount_minor: '0',
     currency: 'COP',
     updated_at: '2026-11-08T12:00:00.000Z',
   };
@@ -247,6 +248,7 @@ describe('PaymentsService', () => {
             status: BookingStatus.cancelled,
             payment_method: PaymentMethod.card,
             total_minor: '30000',
+            discount_minor: '5000',
             updated_at: '2026-11-09T18:30:00.000Z',
           }),
           sqlMovement({
@@ -277,6 +279,7 @@ describe('PaymentsService', () => {
           status: BookingStatus.cancelled,
           paymentMethod: PaymentMethod.card,
           totalMinor: '30000',
+          discountMinor: '5000',
           currency: 'COP',
           cancelledAt: '2026-11-09T18:30:00.000Z',
         },
@@ -290,6 +293,7 @@ describe('PaymentsService', () => {
           status: BookingStatus.confirmed,
           paymentMethod: PaymentMethod.cash,
           totalMinor: '25000',
+          discountMinor: '0',
           currency: 'COP',
           cancelledAt: null,
         },

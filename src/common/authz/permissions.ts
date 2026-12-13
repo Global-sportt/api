@@ -229,6 +229,29 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  {
+    /**
+     * Consultar las cuentas por cobrar de la sede y su historial de abonos.
+     * Reutiliza la audiencia de recaudo: quien ya ve el ledger de pagos puede
+     * ver los saldos pendientes.
+     */
+    code: 'credit:read',
+    resource: 'credit',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Abrir un crédito, registrar abonos y cerrarlo. Es sensible porque crea
+     * asientos de dinero: no se concede a `own`.
+     */
+    code: 'credit:manage',
+    resource: 'credit',
+    action: 'manage',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
   platformUserPermission('read', 'user:read', false),
   platformUserPermission('reset-password', 'user:reset-password', true),
   {
@@ -292,6 +315,8 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'credit:read',
+  'credit:manage',
   'user:block',
 ];
 
@@ -308,4 +333,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'credit:read',
+  'credit:manage',
 ];

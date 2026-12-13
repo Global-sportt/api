@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AppConfigService } from '@/config/app-config.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
 import { AppError } from '@/common/errors/app-error';
+import type { ClientType } from '@/common/types/client';
 import {
   randomToken,
   sha256,
@@ -45,6 +46,8 @@ export class SessionService {
   async createSession(
     user: UserWithProfile,
     meta: RequestMetadata,
+    /** Cliente que inicia la sesión; decide la audiencia del access token. */
+    client: ClientType = 'web',
   ): Promise<IssuedSession> {
     const sessionId = randomUUID();
     const now = Date.now();
@@ -79,6 +82,7 @@ export class SessionService {
     const access = await this.tokens.signAccessToken({
       userId: user.id,
       sessionId,
+      client,
     });
 
     return {
@@ -95,6 +99,11 @@ export class SessionService {
   async refresh(
     rawRefreshToken: string,
     meta: RequestMetadata,
+    /**
+     * Cliente derivado del transporte de la petición (cookie del portal o
+     * refresh token en el body de la app), nunca de un campo autodeclarado.
+     */
+    client: ClientType = 'web',
   ): Promise<IssuedSession> {
     const parsed = this.parseRefreshToken(rawRefreshToken);
     if (!parsed) {
@@ -210,6 +219,7 @@ export class SessionService {
     const access = await this.tokens.signAccessToken({
       userId: session.userId,
       sessionId: session.id,
+      client,
     });
 
     await this.events.record({

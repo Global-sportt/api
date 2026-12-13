@@ -1,11 +1,17 @@
 import type { MembershipStatus } from '@prisma/client';
 import type { AuthorizationDecision } from '@/common/authz/authorization.types';
+import type { ClientType } from '@/common/types/client';
 
 export type AuthErrorCode = 'invalid_token' | 'expired_token';
 
 export interface AuthenticatedPrincipal {
   userId: string;
   sessionId: string;
+  /**
+   * Cliente verificado a partir de la audiencia firmada del token, no de una
+   * cabecera ni de un campo del body.
+   */
+  client: ClientType;
 }
 
 /**

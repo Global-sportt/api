@@ -23,7 +23,7 @@ import {
 } from './dto/permissions-snapshot.dto';
 import { SessionPermissionsService } from './services/session-permissions.service';
 
-@ApiTags('auth')
+@ApiTags('auth', 'Portal web', 'App móvil')
 @Controller('auth')
 export class SessionPermissionsController {
   constructor(private readonly permissions: SessionPermissionsService) {}

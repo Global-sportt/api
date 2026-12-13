@@ -17,6 +17,7 @@ import { AuthorizationGuard } from '../../common/authz/authorization.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { TenantGuard } from '../../common/guards/tenant.guard';
 import type { AuthenticatedPrincipal } from '../../common/types/express';
+import { BOOKING_NOTICES_EXAMPLE } from '../../docs/swagger-examples';
 import { BookingNoticesService } from './booking-notices.service';
 import { ListBookingNoticesQueryDto } from './dto/list-booking-notices-query.dto';
 
@@ -29,7 +30,7 @@ import { ListBookingNoticesQueryDto } from './dto/list-booking-notices-query.dto
  * new grant that every current owner/staff group would need to receive before
  * the endpoint works.
  */
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/booking-notices')
 @UseGuards(TenantGuard, AuthorizationGuard)
@@ -41,9 +42,12 @@ export class EstablishmentBookingNoticesController {
   @ApiOperation({
     summary: 'Listar mis avisos internos de reservas',
     description:
-      'Devuelve los avisos del establecimiento dirigidos al usuario autenticado (Administrador siempre; Dueño solo con notifyOwnerOnBooking). Cada aviso incluye bookingId para abrir la reserva y aprobarla o denegarla.',
+      'Devuelve los avisos del establecimiento dirigidos al usuario autenticado (Administrador siempre; Dueño solo con notifyOwnerOnBooking). El aviso se genera al crear la reserva (reserva.creada) y guarda el método de pago original, el importe y la franja. `bookingId` es el enlace para abrir la reserva y aprobarla o denegarla; una cancelación posterior no reescribe el aviso ya entregado.',
   })
-  @ApiOkResponse({ description: 'Avisos internos del usuario en la sede.' })
+  @ApiOkResponse({
+    description: 'Avisos internos del usuario en la sede.',
+    schema: { example: BOOKING_NOTICES_EXAMPLE },
+  })
   list(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,

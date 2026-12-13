@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { BookingStatus } from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
 import { maskPhoneForReport } from '@/common/privacy/mask-phone';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -12,18 +14,21 @@ import type { ListCustomersQueryDto } from './dto/list-customers-query.dto';
  * Customer summary of one establishment (owner dashboard, "Clientes fieles").
  *
  * The list is computed from `bookings` — there is no customers table and no
- * migration. Every distinct `playerId` with at least one booking in the
- * establishment is a customer:
+ * migration. Every distinct `playerId` with at least one non-cancelled booking
+ * in the establishment is a customer:
  *
- * - `bookingsCount`: all bookings of that player in the establishment,
- *   regardless of status.
+ * - `bookingsCount`: non-cancelled bookings of that player in the
+ *   establishment.
+ * - `totalSpentMinor`: sum of `totalMinor` of those non-cancelled bookings,
+ *   i.e. the accumulated final value stored on the booking.
  * - `lastBookingAt`: the maximum `startsAt` of those bookings.
- * - Order: `playerId` ascending, so the response is stable while the
- *   booking-count ranking (CU-17tj301jmkj) is not implemented yet.
+ * - Order: booking count desc, accumulated amount desc, last booking desc and
+ *   finally `playerId` asc; the database does the ordering so the bounded
+ *   `take` returns the real ranking instead of a page sorted afterwards.
  * - `limit`: bounded page size (default 50, max 100).
  *
  * Isolation is the `establishmentId` filter on the aggregate query: a booking
- * of another establishment can never contribute to this list.
+ * of another establishment can never contribute to this list or its totals.
  */
 @Injectable()
 export class CustomersService {
@@ -38,14 +43,37 @@ export class CustomersService {
     const requestedLimit = query.limit ?? CUSTOMERS_DEFAULT_LIMIT;
     const limit = Math.min(Math.max(requestedLimit, 1), CUSTOMERS_MAX_LIMIT);
 
-    const groups = await this.prisma.booking.groupBy({
-      by: ['playerId'],
-      where: { establishmentId },
-      _count: { _all: true },
-      _max: { startsAt: true },
-      orderBy: { playerId: 'asc' },
-      take: limit,
-    });
+    const [establishment, groups] = await Promise.all([
+      this.prisma.establishment.findUnique({
+        where: { id: establishmentId },
+        select: { currency: true },
+      }),
+      this.prisma.booking.groupBy({
+        by: ['playerId'],
+        where: {
+          establishmentId,
+          status: { not: BookingStatus.cancelled },
+        },
+        _count: { _all: true },
+        _sum: { totalMinor: true },
+        _max: { startsAt: true },
+        orderBy: [
+          { _count: { playerId: 'desc' } },
+          { _sum: { totalMinor: 'desc' } },
+          { _max: { startsAt: 'desc' } },
+          { playerId: 'asc' },
+        ],
+        take: limit,
+      }),
+    ]);
+
+    if (!establishment) {
+      throw new AppError(
+        404,
+        'ESTABLISHMENT_NOT_FOUND',
+        'El establecimiento no existe.',
+      );
+    }
 
     if (groups.length === 0) return [];
 
@@ -59,8 +87,8 @@ export class CustomersService {
     });
     const userById = new Map(users.map((user) => [user.id, user]));
 
-    // Preserve the aggregate order (playerId asc) instead of the users query
-    // order, which Prisma does not guarantee.
+    // Preserve the aggregate ranking instead of the users query order, which
+    // Prisma does not guarantee.
     return groups.flatMap((group) => {
       const user = userById.get(group.playerId);
       const lastBookingAt = group._max.startsAt;
@@ -73,6 +101,8 @@ export class CustomersService {
           email: user.email,
           phone: maskPhoneForReport(user.profile?.phone),
           bookingsCount: group._count._all,
+          totalSpentMinor: (group._sum.totalMinor ?? 0n).toString(),
+          currency: establishment.currency,
           lastBookingAt: lastBookingAt.toISOString(),
         },
       ];

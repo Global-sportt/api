@@ -1,4 +1,5 @@
-import { SetMetadata } from '@nestjs/common';
+import { applyDecorators, SetMetadata } from '@nestjs/common';
+import { ApiExtension } from '@nestjs/swagger';
 
 export const AUTHORIZE_METADATA_KEY = 'authz:authorize';
 
@@ -37,5 +38,10 @@ export const Authorize = (
     permission: `${kind}:${verb}`,
   };
 
-  return SetMetadata(AUTHORIZE_METADATA_KEY, metadata);
+  return applyDecorators(
+    SetMetadata(AUTHORIZE_METADATA_KEY, metadata),
+    // Publish the enforced catalogue code in the OpenAPI operation so the
+    // contract states the permission and the 403 it can return.
+    ApiExtension('x-permission', metadata.permission),
+  );
 };

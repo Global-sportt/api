@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseOriginList } from '@/common/http/request-origin';
 
 const booleanFromEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -62,7 +63,14 @@ export const envSchema = z
       .string()
       .min(32, 'JWT_ACCESS_SECRET debe tener al menos 32 caracteres'),
     JWT_ISSUER: z.string().min(1).default('reservas-api'),
+    /** Audiencia de los tokens del portal web. */
     JWT_AUDIENCE: z.string().min(1).default('reservas-web'),
+    /**
+     * Audiencia propia de la app móvil. Separada a propósito: un token del
+     * portal no es un token de la app ni al revés, y la identidad del cliente
+     * se verifica con la firma, nunca con una cabecera que el llamante declare.
+     */
+    JWT_AUDIENCE_MOBILE: z.string().min(1).default('reservas-mobile'),
     ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
     SESSION_ABSOLUTE_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(90),
@@ -180,6 +188,33 @@ export const envSchema = z
         code: 'custom',
         path: ['REFRESH_TOKEN_TTL_DAYS'],
         message: 'no puede superar SESSION_ABSOLUTE_TTL_DAYS',
+      });
+    }
+
+    // CORS: solo orígenes exactos del front. Un comodín, un patrón de
+    // subdominio, una ruta o un `Origin: null` dejan de ser configuración
+    // válida aquí, no en tiempo de petición.
+    const cors = parseOriginList(env.CORS_ORIGINS);
+    if (cors.invalid.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ORIGINS'],
+        message: `solo admite orígenes exactos (https://host[:puerto]); no válidos: ${cors.invalid.join(', ')}`,
+      });
+    }
+    if (cors.origins.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ORIGINS'],
+        message: 'debe declarar al menos un origen exacto del front',
+      });
+    }
+
+    if (env.JWT_AUDIENCE_MOBILE === env.JWT_AUDIENCE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_AUDIENCE_MOBILE'],
+        message: 'debe ser distinta de JWT_AUDIENCE (portal y móvil separados)',
       });
     }
 

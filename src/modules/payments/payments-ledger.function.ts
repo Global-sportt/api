@@ -14,6 +14,7 @@ export interface PaymentLedgerMovementJson {
   status: BookingStatus;
   payment_method: PaymentMethod;
   total_minor: string;
+  discount_minor: string;
   currency: string;
   updated_at: string;
 }
@@ -40,6 +41,7 @@ export interface PaymentLedgerMovementRow {
   status: BookingStatus;
   paymentMethod: PaymentMethod;
   totalMinor: bigint;
+  discountMinor: bigint;
   currency: string;
   updatedAt: Date;
   space: { id: string; name: string };
@@ -131,6 +133,7 @@ export function movementRowsFromLedgerSql(
     status: movement.status,
     paymentMethod: movement.payment_method,
     totalMinor: BigInt(movement.total_minor),
+    discountMinor: BigInt(movement.discount_minor),
     currency: movement.currency,
     updatedAt: new Date(movement.updated_at),
     space: { id: movement.space_id, name: movement.space_name },

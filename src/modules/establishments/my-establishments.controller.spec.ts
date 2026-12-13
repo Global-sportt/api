@@ -21,7 +21,11 @@ describe('MyEstablishmentsController', () => {
     };
 
     await expect(
-      controller.createMine({ userId: 'user-1', sessionId: 's-1' }, dto, 'request-1'),
+      controller.createMine(
+        { userId: 'user-1', sessionId: 's-1', client: 'web' },
+        dto,
+        'request-1',
+      ),
     ).resolves.toEqual({ id: 'e1' });
 
     expect(create).toHaveBeenCalledWith('user-1', {

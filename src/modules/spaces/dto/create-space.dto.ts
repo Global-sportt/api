@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { SpaceStatus } from '@prisma/client';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEnum,
   IsInt,
   IsOptional,
@@ -9,7 +12,12 @@ import {
   Matches,
   Max,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import {
+  MAX_OPERATING_HOURS,
+  OperatingHourDto,
+} from './schedule.dto';
 
 export const SPACE_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -77,4 +85,17 @@ export class CreateSpaceDto {
   @IsOptional()
   @IsEnum(SpaceStatus)
   status?: SpaceStatus;
+
+  @ApiPropertyOptional({
+    type: [OperatingHourDto],
+    maxItems: MAX_OPERATING_HOURS,
+    description:
+      'Grilla semanal inicial: días y franjas de reserva. Cada franja debe terminar después de iniciar y no puede cruzarse con otra del mismo día dentro de la cancha (los extremos que se tocan sí son válidos).',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_OPERATING_HOURS)
+  @ValidateNested({ each: true })
+  @Type(() => OperatingHourDto)
+  operatingHours?: OperatingHourDto[];
 }
