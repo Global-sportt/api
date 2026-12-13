@@ -154,38 +154,46 @@ export class SubscriptionConfirmationsService {
         },
         'subscription_amount_mismatch',
       );
-      return this.markUnmatched(tx, charge, confirmation, now, touch, 'amount_mismatch');
+      return reconcilePayment(
+        tx,
+        charge,
+        confirmation,
+        now,
+        touch,
+        'amount_mismatch',
+        this.logger,
+      );
     }
 
     if (charge.period_id && charge.period_starts_at && charge.period_ends_at) {
-      // Un período `skipped` pertenece al contrato que la sede ya reemplazó:
-      // el dinero llegó, pero aplicarlo devolvería la sede a un ciclo y a un
-      // plan que dejó de estar vigente. Se registra para conciliación.
-      if (charge.period_status === SubscriptionPeriodStatus.skipped) {
-        return this.markUnmatched(
+      const outcome = await approvePaidPeriod(tx, charge, now, touch);
+      if (outcome.reason !== null) {
+        return reconcilePayment(
           tx,
           charge,
           confirmation,
           now,
           touch,
-          'period_superseded',
+          outcome.reason,
+          this.logger,
         );
       }
-      const appliedPlanId = await applyPaidPeriod(tx, charge, now, touch);
-      return paidResult(confirmation.reference, appliedPlanId);
+      return paidResult(confirmation.reference, outcome.planId);
     }
 
     if (charge.quote_id && charge.to_plan_id) {
       // La cotización vale para el ciclo que la sede está pagando: si ya renovó
-      // a otro, el ascenso prorrateado dejó de existir aunque su TTL siga vivo.
-      if (quoteCycleMoved(charge)) {
-        return this.markUnmatched(
+      // a otro — o si falta el ciclo con el que compararla — el ascenso
+      // prorrateado dejó de existir aunque su TTL siga vivo.
+      if (quoteCycleUnproven(charge)) {
+        return reconcilePayment(
           tx,
           charge,
           confirmation,
           now,
           touch,
           'quote_cycle_moved',
+          this.logger,
         );
       }
       await applyPaidQuote(tx, charge, now, touch);
@@ -197,61 +205,6 @@ export class SubscriptionConfirmationsService {
       'SUBSCRIPTION_CHARGE_UNLINKED',
       'El cobro no está ligado a un período ni a una cotización.',
     );
-  }
-
-  /**
-   * Money the provider approved that must not move the plan: the charge is kept
-   * as `paid_unmatched` (with its transaction) plus an event, so support can
-   * refund or reconcile it. Silence would lose the payment; applying it would
-   * grant a contract the venue did not pay for.
-   */
-  private async markUnmatched(
-    tx: Prisma.TransactionClient,
-    charge: WebhookRow,
-    confirmation: GatewayConfirmation,
-    now: Date,
-    touch: ChargeTouch,
-    reason: string,
-  ): Promise<SubscriptionConfirmationResult> {
-    await tx.subscriptionCharge.update({
-      where: { id: charge.charge_id },
-      data: {
-        ...touch,
-        status: SubscriptionChargeStatus.paid_unmatched,
-        confirmedAt: now,
-      },
-    });
-    this.logger.raw.warn(
-      {
-        event: 'subscription_payment_requires_reconciliation',
-        reference: confirmation.reference,
-        reason,
-        subscriptionId: charge.subscription_id,
-      },
-      'subscription_payment_requires_reconciliation',
-    );
-    await tx.subscriptionEvent.create({
-      data: {
-        subscriptionId: charge.subscription_id,
-        type: 'payment_requires_reconciliation',
-        actorUserId: null,
-        metadata: {
-          reference: confirmation.reference,
-          reason,
-          providerStatus: confirmation.rawStatus,
-        },
-      },
-    });
-    return {
-      reference: confirmation.reference,
-      chargeStatus: SubscriptionChargeStatus.paid_unmatched,
-      subscriptionStatus: charge.subscription_status,
-      appliedPlanId: effectivePlanId(
-        charge.subscription_status,
-        charge.plan_id,
-      ),
-      alreadyProcessed: false,
-    };
   }
 
   /** `pending`: the provider has not decided; the plan does not move. */
@@ -337,6 +290,10 @@ export class SubscriptionConfirmationsService {
           status: SubscriptionStatus.paused,
           pausedAt: charge.paused_at ?? now,
           lastFailureAt: now,
+          // Un intento rechazado cierra también la reclamación de un contrato
+          // nuevo que nunca se pagó: no queda un sello de recontratación vivo
+          // sobre una suscripción en pausa.
+          recontractClaimedAt: null,
         },
       });
       await tx.subscriptionEvent.create({
@@ -447,8 +404,8 @@ export class SubscriptionConfirmationsService {
  * Plan that the paid period was priced for, or `null` when there is no
  * evidence. The column is authoritative; for periods created before it existed
  * the persisted amount still identifies the plan (it was computed from that
- * plan's price), and when even that fails nothing is guessed — the subscription
- * keeps what it has instead of being promoted to whatever it holds today.
+ * plan's price), and when even that fails nothing is guessed: the payment goes
+ * to reconciliation instead of promoting the venue to whatever it holds today.
  */
 function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
   if (charge.period_plan_id !== null) {
@@ -460,12 +417,18 @@ function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
   return planForPersistedPrice(charge.amount_minor, charge.periodicity as Periodicity);
 }
 
-/** The quote was priced for an earlier cycle than the one now being paid. */
-function quoteCycleMoved(charge: WebhookRow): boolean {
-  if (charge.quote_period_start === null || charge.quote_period_end === null) {
-    return false;
-  }
+/**
+ * The upgrade quote cannot be tied to the cycle being paid: the venue already
+ * renewed into another cycle, or the subscription has no current cycle at all
+ * (an expired/never-paid row). Either way the pro-rated amount was priced for a
+ * contract that is no longer the live one, and applying it would reopen a cycle
+ * the venue is not paying for.
+ */
+function quoteCycleUnproven(charge: WebhookRow): boolean {
   if (charge.current_period_start === null || charge.current_period_end === null) {
+    return true;
+  }
+  if (charge.quote_period_start === null || charge.quote_period_end === null) {
     return false;
   }
   return (
@@ -474,17 +437,111 @@ function quoteCycleMoved(charge: WebhookRow): boolean {
   );
 }
 
+/** Estado del período y del contrato, releídos con la fila bloqueada. */
+interface LockedPeriod {
+  period_status: SubscriptionPeriodStatus;
+  subscription_status: SubscriptionStatus;
+  /// Sello de la recontratación en vuelo (`subscriptions.recontract_claimed_at`).
+  recontract_claimed_at: Date | null;
+}
+
 /**
- * Approved period: the period is paid, the subscription moves to the plan of
- * that period (a scheduled change applies if it was due) and the venue's plan
- * follows in the same transaction.
+ * Locks the period and its subscription before deciding anything about them.
+ *
+ * The recontract marks the periods of the superseded contract `skipped` inside
+ * its own transaction, and the confirmation is the other writer of those rows:
+ * without a shared lock both read the same `pending` period, one writes `paid`
+ * and the other `skipped`, and whichever commits last wins. With `FOR UPDATE`
+ * the two serialize — the confirmation re-reads the status once it holds the
+ * row, so a period the recontract already closed is reconciled instead of
+ * overwritten (and its skip never rewrites a paid one).
  */
-async function applyPaidPeriod(
+async function lockPayablePeriod(
+  tx: Prisma.TransactionClient,
+  periodId: string,
+): Promise<LockedPeriod | null> {
+  const rows = await tx.$queryRaw<LockedPeriod[]>`
+    SELECT
+      p.status AS period_status,
+      s.status AS subscription_status,
+      s.recontract_claimed_at
+    FROM "subscription_periods" p
+    JOIN "subscriptions" s ON s.id = p."subscription_id"
+    WHERE p.id = ${periodId}
+    FOR UPDATE OF p, s
+  `;
+
+  return rows[0] ?? null;
+}
+
+/**
+ * A period that cannot be applied any more: the recontract of the venue closed
+ * it (`skipped`) or another attempt already settled it (`paid`). Both are
+ * terminal and neither is overwritten.
+ */
+function periodNotApplicable(charge: WebhookRow, locked: LockedPeriod | null): boolean {
+  const status = locked?.period_status ?? charge.period_status;
+  return (
+    status === SubscriptionPeriodStatus.skipped ||
+    status === SubscriptionPeriodStatus.paid
+  );
+}
+
+/**
+ * The period belongs to the contract the venue replaced: it started before the
+ * recontract claimed the row and the venue is paying the new one. Applying it
+ * would move the subscription back to a cycle the new contract superseded.
+ */
+function belongsToSupersededContract(
+  charge: WebhookRow,
+  locked: LockedPeriod,
+): boolean {
+  const claimedAt = locked.recontract_claimed_at;
+  if (!(claimedAt instanceof Date)) return false;
+  if (locked.subscription_status !== SubscriptionStatus.pending_payment) return false;
+  if (charge.period_starts_at === null) return false;
+  return charge.period_starts_at.getTime() < claimedAt.getTime();
+}
+
+/** Resultado de aprobar un período: aplicado, o el motivo de la conciliación. */
+type PeriodApproval =
+  | { reason: null; planId: string }
+  | { reason: string; planId: null };
+
+/**
+ * Approved period, or the reason it must not be applied.
+ *
+ * The period is re-read with its row locked, so the decision is taken against
+ * the state that exists when the payment is written and not against the
+ * snapshot read before the lock. A period that is superseded, already settled,
+ * of a contract the venue replaced, or whose plan cannot be resolved leaves the
+ * subscription and the venue's plan untouched and goes to reconciliation: the
+ * money is real, the contract it would buy is not.
+ */
+async function approvePaidPeriod(
   tx: Prisma.TransactionClient,
   charge: WebhookRow,
   now: Date,
   touch: ChargeTouch,
-): Promise<string> {
+): Promise<PeriodApproval> {
+  const locked = await lockPayablePeriod(tx, charge.period_id!);
+
+  if (periodNotApplicable(charge, locked)) {
+    return { reason: 'period_superseded', planId: null };
+  }
+  if (locked !== null && belongsToSupersededContract(charge, locked)) {
+    return { reason: 'contract_superseded', planId: null };
+  }
+
+  const resolvedPlanId = resolvePeriodPlan(charge);
+  if (resolvedPlanId === null) {
+    // Un período histórico cuyo plan no se puede resolver no activa nada: se
+    // cierra el período (el dinero llegó y no se vuelve a cobrar) y se deja el
+    // evento para que soporte decida el plan o la devolución.
+    await closeUnresolvedPeriod(tx, charge, now);
+    return { reason: 'period_plan_unresolved', planId: null };
+  }
+
   await tx.subscriptionPeriod.update({
     where: { id: charge.period_id! },
     data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
@@ -500,35 +557,28 @@ async function applyPaidPeriod(
 
   const startsAt = charge.period_starts_at!;
   const endsAt = charge.period_ends_at!;
-  const resolvedPlanId = resolvePeriodPlan(charge);
-  const appliedPlanId = resolvedPlanId ?? charge.plan_id;
   const appliedFree = resolvedPlanId === FREE_PLAN_ID;
   const pendingConsumed =
     charge.pending_plan_id !== null &&
     charge.pending_plan_effective_at !== null &&
     charge.pending_plan_effective_at.getTime() <= startsAt.getTime() &&
-    appliedPlanId === charge.pending_plan_id;
+    resolvedPlanId === charge.pending_plan_id;
 
   await tx.subscription.update({
     where: { id: charge.subscription_id },
     data: {
-      // Without evidence the plan is left untouched: a Básico period of a venue
-      // that has since upgraded to Premium must not be read as Premium.
-      ...(resolvedPlanId === null
-        ? {}
-        : {
-            planId: appliedPlanId,
-            priceMinor: appliedFree
-              ? 0n
-              : priceFor(appliedPlanId, charge.periodicity as Periodicity),
-          }),
-      status: appliedFree
-        ? SubscriptionStatus.expired
-        : SubscriptionStatus.active,
+      planId: resolvedPlanId,
+      priceMinor: appliedFree
+        ? 0n
+        : priceFor(resolvedPlanId, charge.periodicity as Periodicity),
+      status: appliedFree ? SubscriptionStatus.expired : SubscriptionStatus.active,
       currentPeriodStart: startsAt,
       currentPeriodEnd: endsAt,
       nextChargeAt: appliedFree ? null : endsAt,
       pausedAt: null,
+      // El período pagado consume la reclamación de recontratación: ya hay
+      // contrato y su período.
+      recontractClaimedAt: null,
       ...(pendingConsumed
         ? {
             pendingPlanId: null,
@@ -547,31 +597,98 @@ async function applyPaidPeriod(
       metadata: {
         reference: charge.reference,
         periodId: charge.period_id,
-        planId: appliedPlanId,
+        planId: resolvedPlanId,
         amountMinor: charge.amount_minor.toString(),
       },
     },
   });
 
-  if (resolvedPlanId === null) {
-    await tx.subscriptionEvent.create({
-      data: {
-        subscriptionId: charge.subscription_id,
-        type: 'period_plan_unresolved',
-        actorUserId: null,
-        metadata: {
-          reference: charge.reference,
-          periodId: charge.period_id,
-          amountMinor: charge.amount_minor.toString(),
-        },
+  await syncEstablishmentPlan(tx, charge.establishment_id, resolvedPlanId);
+
+  return { reason: null, planId: resolvedPlanId };
+}
+
+/**
+ * Closes a period whose plan cannot be resolved without moving the contract:
+ * the period is `paid` (the money arrived and the venue must not be charged for
+ * it again) and the event leaves the decision to support. The subscription, its
+ * cycle and `establishments.plan_id` are untouched.
+ */
+async function closeUnresolvedPeriod(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  now: Date,
+): Promise<void> {
+  await tx.subscriptionPeriod.update({
+    where: { id: charge.period_id! },
+    data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
+  });
+  await tx.subscriptionEvent.create({
+    data: {
+      subscriptionId: charge.subscription_id,
+      type: 'period_plan_unresolved',
+      actorUserId: null,
+      metadata: {
+        reference: charge.reference,
+        periodId: charge.period_id,
+        amountMinor: charge.amount_minor.toString(),
       },
-    });
-    return appliedPlanId;
-  }
+    },
+  });
+}
 
-  await syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
+/**
+ * Money the provider approved that must not move the plan: the charge is kept
+ * as `paid_unmatched` (with its transaction) plus an event, so support can
+ * refund or reconcile it. Silence would lose the payment; applying it would
+ * grant a contract the venue did not pay for.
+ */
+async function reconcilePayment(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  confirmation: GatewayConfirmation,
+  now: Date,
+  touch: ChargeTouch,
+  reason: string,
+  logger: AppLogger,
+): Promise<SubscriptionConfirmationResult> {
+  await tx.subscriptionCharge.update({
+    where: { id: charge.charge_id },
+    data: {
+      ...touch,
+      status: SubscriptionChargeStatus.paid_unmatched,
+      confirmedAt: now,
+    },
+  });
+  logger.raw.warn(
+    {
+      event: 'subscription_payment_requires_reconciliation',
+      reference: confirmation.reference,
+      reason,
+      subscriptionId: charge.subscription_id,
+    },
+    'subscription_payment_requires_reconciliation',
+  );
+  await tx.subscriptionEvent.create({
+    data: {
+      subscriptionId: charge.subscription_id,
+      type: 'payment_requires_reconciliation',
+      actorUserId: null,
+      metadata: {
+        reference: confirmation.reference,
+        reason,
+        providerStatus: confirmation.rawStatus,
+      },
+    },
+  });
 
-  return appliedPlanId;
+  return {
+    reference: confirmation.reference,
+    chargeStatus: SubscriptionChargeStatus.paid_unmatched,
+    subscriptionStatus: charge.subscription_status,
+    appliedPlanId: effectivePlanId(charge.subscription_status, charge.plan_id),
+    alreadyProcessed: false,
+  };
 }
 
 /** Approved upgrade: the quote is confirmed and the plan applies now. */
@@ -582,6 +699,16 @@ async function applyPaidQuote(
   touch: ChargeTouch,
 ): Promise<void> {
   const toPlanId = charge.to_plan_id!;
+  const cycleStart = charge.current_period_start!;
+  // Un descenso programado *después* de cotizar sigue siendo la decisión de la
+  // sede para el fin de su ciclo: el ascenso se paga para lo que queda de éste
+  // y no puede borrar la baja ni la no renovación que se agendó para el
+  // siguiente. Solo se consume el cambio que ya estaba vencido al empezar el
+  // ciclo (una fila heredada, no un descenso futuro).
+  const pendingConsumed =
+    charge.pending_plan_id !== null &&
+    charge.pending_plan_effective_at !== null &&
+    charge.pending_plan_effective_at.getTime() <= cycleStart.getTime();
 
   await tx.subscriptionCharge.update({
     where: { id: charge.charge_id },
@@ -602,13 +729,16 @@ async function applyPaidQuote(
       priceMinor: priceFor(toPlanId, charge.periodicity as Periodicity),
       status: SubscriptionStatus.active,
       pausedAt: null,
-      pendingPlanId: null,
-      pendingPlanEffectiveAt: null,
-      cancelAtPeriodEnd: false,
-      // A late approval (the cycle already ended, or a subscription with no
-      // period at all) still has to be billed: anchoring the next charge at
-      // the confirmation instant avoids an active plan that never charges.
+      // La cotización se pagó para el ciclo vigente: el siguiente cobro sigue
+      // siendo el fin de ese ciclo, no el instante de la confirmación.
       nextChargeAt: charge.current_period_end ?? now,
+      ...(pendingConsumed
+        ? {
+            pendingPlanId: null,
+            pendingPlanEffectiveAt: null,
+            cancelAtPeriodEnd: false,
+          }
+        : {}),
     },
   });
 

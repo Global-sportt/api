@@ -1411,17 +1411,22 @@ describe('SubscriptionsService — proceso diario', () => {
     const summary = await service.runDailyBilling(NOW);
 
     // Vencimiento, evento y vuelta a Free en la misma transacción. El cambio de
-    // estado es condicional a `active`: dos ejecuciones solapadas no duplican
-    // ni el evento ni la vuelta a Free.
+    // estado es condicional a `active`, a la baja programada y al ciclo que se
+    // leyó en el lote: dos ejecuciones solapadas no duplican ni el evento ni la
+    // vuelta a Free, y una fila que ya no está en ese ciclo no se vence aquí.
     expect(tx.subscription.updateMany).toHaveBeenCalledWith({
-      where: { id: SUBSCRIPTION_ID, status: 'active' },
-      data: {
+      where: expect.objectContaining({
+        id: SUBSCRIPTION_ID,
+        status: 'active',
+        cancelAtPeriodEnd: true,
+      }),
+      data: expect.objectContaining({
         status: 'expired',
         nextChargeAt: null,
         pendingPlanId: null,
         pendingPlanEffectiveAt: null,
         autoRenew: false,
-      },
+      }),
     });
     expect(tx.establishment.update).toHaveBeenCalledWith({
       where: { id: ESTABLISHMENT_ID },

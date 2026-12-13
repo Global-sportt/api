@@ -497,7 +497,7 @@ describe('Webhook — ascenso rechazado o tardío', () => {
     expect(result).toMatchObject({ chargeStatus: 'declined', subscriptionStatus: 'paused' });
   });
 
-  it('un ascenso aprobado sin ciclo vigente deja el próximo cobro en el acto', async () => {
+  it('un ascenso aprobado sin ciclo vigente va a conciliación', async () => {
     const { confirmations, tx, gateway } = buildHarness();
     gateway.parseConfirmation.mockReturnValue(confirmation());
     tx.$queryRaw.mockResolvedValue([
@@ -506,12 +506,21 @@ describe('Webhook — ascenso rechazado o tardío', () => {
 
     const result = await confirmations.handleConfirmation({}, PRICED_AT);
 
-    expect(tx.subscription.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ planId: 'premium', nextChargeAt: PRICED_AT }),
+    // Sin el ciclo con el que comparar la cotización no hay forma de probar que
+    // el importe prorrateado corresponde al contrato vigente: el dinero queda
+    // registrado y no se activa ni se mueve el plan.
+    expect(result).toMatchObject({
+      chargeStatus: 'paid_unmatched',
+      appliedPlanId: 'basic',
+    });
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'payment_requires_reconciliation',
+        metadata: expect.objectContaining({ reason: 'quote_cycle_moved' }),
       }),
-    );
-    expect(result).toMatchObject({ appliedPlanId: 'premium', subscriptionStatus: 'active' });
+    });
   });
 
   it('un ascenso aprobado conserva el ciclo ya cobrado', async () => {
@@ -787,7 +796,11 @@ describe('Vencimiento — atómico e idempotente', () => {
 
     expect(tx.subscription.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: SUBSCRIPTION_ID, status: 'active' },
+        where: expect.objectContaining({
+          id: SUBSCRIPTION_ID,
+          status: 'active',
+          cancelAtPeriodEnd: true,
+        }),
       }),
     );
     expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
@@ -927,7 +940,7 @@ describe('Plan del período — lo persistido, nunca el plan vigente', () => {
     expect(result).toMatchObject({ appliedPlanId: 'basic' });
   });
 
-  it('sin evidencia no toca el plan: deja el evento para conciliar', async () => {
+  it('sin evidencia no activa ni toca el plan: deja el período para conciliar', async () => {
     const { confirmations, tx, gateway } = buildHarness(
       subscriptionRow({ planId: 'premium', priceMinor: 99_900n }),
     );
@@ -948,14 +961,22 @@ describe('Plan del período — lo persistido, nunca el plan vigente', () => {
 
     const result = await confirmations.handleConfirmation({}, PRICED_AT);
 
-    const data = (tx.subscription.update as jest.Mock).mock.calls[0][0].data as Row;
-    expect(data).not.toHaveProperty('planId');
-    expect(data).not.toHaveProperty('priceMinor');
+    // Un período histórico cuyo plan no se puede resolver no activa la
+    // suscripción ni cambia la sede: el período se cierra (el dinero llegó y no
+    // se vuelve a cobrar) y soporte decide el plan o la devolución.
+    expect(tx.subscriptionPeriod.update).toHaveBeenCalledWith({
+      where: { id: 'period-legacy' },
+      data: { status: 'paid', paidAt: PRICED_AT },
+    });
+    expect(tx.subscription.update).not.toHaveBeenCalled();
     expect(tx.establishment.update).not.toHaveBeenCalled();
     expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'period_plan_unresolved' }),
     });
-    expect(result).toMatchObject({ appliedPlanId: 'premium' });
+    expect(result).toMatchObject({
+      chargeStatus: 'paid_unmatched',
+      appliedPlanId: 'premium',
+    });
   });
 });
 

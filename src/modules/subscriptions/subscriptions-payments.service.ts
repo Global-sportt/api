@@ -54,12 +54,16 @@ type ContractSnapshot = {
   pendingPlanEffectiveAt: Date | null;
   pausedAt: Date | null;
   lastFailureAt: Date | null;
+  recontractClaimedAt: Date | null;
 };
 /**
  * Expired subscription already claimed by this start, before its checkout.
  * `claimedUpdatedAt` is the row's version right after the claim: the release
  * only overwrites a row nobody else touched (a confirmed payment moves the
  * status away from `pending_payment` and any concurrent write moves this).
+ *
+ * The snapshot of a taken-over claim is the dead claim's row, so it restores
+ * the fields that claim overwrote — never the `pending_payment` it left.
  */
 type ExpiredClaim = {
   subscriptionId: string;
@@ -131,7 +135,12 @@ export class SubscriptionPaymentsService {
       priceMinor,
       periodEnd,
     };
-    const claim = await claimExpiredContract(this.prisma, establishmentId, opening);
+    const claim = await claimExpiredContract(
+      this.prisma,
+      establishmentId,
+      opening,
+      now,
+    );
     const reference = `sub_${randomUUID()}`;
     const session = await this.openContractCheckout(claim, {
       reference,
@@ -231,6 +240,7 @@ export class SubscriptionPaymentsService {
     }
 
     const period = await this.findPayablePeriod(subscription.id);
+    assertPeriodOfCurrentContract(subscription, period);
     const latest = await this.findLatestCharge(period.id);
 
     if (latest?.status === SubscriptionChargeStatus.paid) {
@@ -510,6 +520,14 @@ async function createPeriodAndCharge(
   });
 }
 
+/**
+ * Margen durante el cual una reclamación sin período pertenece a la petición
+ * que la tomó. El arranque hace una sola llamada al proveedor (10 s de
+ * `REQUEST_TIMEOUT_MS`) más escrituras locales, así que pasado este margen la
+ * reclamación es de un proceso que murió y otra petición puede retomarla.
+ */
+export const RECONTRACT_CLAIM_LEASE_MS = 2 * 60 * 1000;
+
 /** Columns of an expired contract needed to claim it and to give it back. */
 const EXPIRED_CONTRACT_SELECT = {
   id: true,
@@ -527,6 +545,8 @@ const EXPIRED_CONTRACT_SELECT = {
   pendingPlanEffectiveAt: true,
   pausedAt: true,
   lastFailureAt: true,
+  recontractClaimedAt: true,
+  updatedAt: true,
 } satisfies Prisma.SubscriptionSelect;
 
 type ExpiredContractRow = Prisma.SubscriptionGetPayload<{
@@ -549,6 +569,35 @@ function contractSnapshot(row: ExpiredContractRow): ContractSnapshot {
     pendingPlanEffectiveAt: row.pendingPlanEffectiveAt,
     pausedAt: row.pausedAt,
     lastFailureAt: row.lastFailureAt,
+    recontractClaimedAt: row.recontractClaimedAt,
+  };
+}
+
+/**
+ * State the claim writes on the row. `recontractClaimedAt` is the claim's own
+ * mark: with it a start knows whether what it finds is its own claim, the
+ * claim of a live request or the one a dead process left behind.
+ */
+function contractClaimData(
+  opening: ContractTerms,
+  now: Date,
+): Prisma.SubscriptionUpdateManyMutationInput {
+  return {
+    planId: opening.planId,
+    status: SubscriptionStatus.pending_payment,
+    periodicity: opening.periodicity,
+    priceMinor: opening.priceMinor,
+    currency: DEFAULT_CURRENCY,
+    currentPeriodStart: null,
+    currentPeriodEnd: null,
+    nextChargeAt: opening.periodEnd,
+    autoRenew: true,
+    cancelAtPeriodEnd: false,
+    pendingPlanId: null,
+    pendingPlanEffectiveAt: null,
+    pausedAt: null,
+    lastFailureAt: null,
+    recontractClaimedAt: now,
   };
 }
 
@@ -560,11 +609,17 @@ function contractSnapshot(row: ExpiredContractRow): ContractSnapshot {
  * only one gets a row back, and the loser is refused *before* it can open a
  * second checkout session. Returning `null` means the venue has no subscription
  * yet and the start has to create it.
+ *
+ * A row left in `pending_payment` by a claim whose process died before
+ * writing the period is taken over instead of refused: without that, the venue
+ * could neither pay (no period) nor contract again (`SUBSCRIPTION_ALREADY_EXISTS`)
+ * and would need manual repair.
  */
 async function claimExpiredContract(
   prisma: PrismaService,
   establishmentId: string,
   opening: ContractTerms,
+  now: Date,
 ): Promise<ExpiredClaim | null> {
   const existing = await prisma.subscription.findUnique({
     where: { establishmentId },
@@ -572,42 +627,74 @@ async function claimExpiredContract(
   });
   if (existing === null) return null;
 
+  if (existing.status === SubscriptionStatus.pending_payment) {
+    return claimAbandonedStart(prisma, existing, opening, now);
+  }
   if (existing.status !== SubscriptionStatus.expired) {
-    throw new AppError(
-      409,
-      'SUBSCRIPTION_ALREADY_EXISTS',
-      'La sede ya tiene una suscripción. Usa la sesión de pago o el cambio de plan.',
-    );
+    throw alreadyContracted();
   }
 
   const [claimed] = await prisma.subscription.updateManyAndReturn({
     where: { id: existing.id, status: SubscriptionStatus.expired },
-    data: {
-      planId: opening.planId,
-      status: SubscriptionStatus.pending_payment,
-      periodicity: opening.periodicity,
-      priceMinor: opening.priceMinor,
-      currency: DEFAULT_CURRENCY,
-      currentPeriodStart: null,
-      currentPeriodEnd: null,
-      nextChargeAt: opening.periodEnd,
-      autoRenew: true,
-      cancelAtPeriodEnd: false,
-      pendingPlanId: null,
-      pendingPlanEffectiveAt: null,
-      pausedAt: null,
-      lastFailureAt: null,
-    },
+    data: contractClaimData(opening, now),
     select: { updatedAt: true },
   });
   if (claimed === undefined) {
     // Another start claimed the row between the read and the update.
-    throw new AppError(
-      409,
-      'SUBSCRIPTION_ALREADY_EXISTS',
-      'La sede ya tiene una suscripción.',
-    );
+    throw alreadyContracted();
   }
+
+  return {
+    subscriptionId: existing.id,
+    claimedUpdatedAt: claimed.updatedAt,
+    snapshot: contractSnapshot(existing),
+  };
+}
+
+/**
+ * Takes over a claim whose process died between the claim and the period.
+ *
+ * Three things have to hold, and all three are checked against the row and the
+ * periods instead of trusting timing alone: the claim is older than the lease
+ * (a live request is still inside its gateway call), no period of *this* claim
+ * exists (the period is the contract — with one, the venue must pay it, not
+ * open a second one), and the conditional update still finds the same version
+ * (a concurrent confirmation moves it). The loser of that update is refused.
+ */
+async function claimAbandonedStart(
+  prisma: PrismaService,
+  existing: ExpiredContractRow,
+  opening: ContractTerms,
+  now: Date,
+): Promise<ExpiredClaim> {
+  const claimedAt = existing.recontractClaimedAt;
+  if (
+    claimedAt === null ||
+    now.getTime() - claimedAt.getTime() < RECONTRACT_CLAIM_LEASE_MS
+  ) {
+    throw alreadyContracted();
+  }
+
+  const live = await prisma.subscriptionPeriod.findFirst({
+    where: {
+      subscriptionId: existing.id,
+      startsAt: { gte: claimedAt },
+      status: { in: [SubscriptionPeriodStatus.pending, SubscriptionPeriodStatus.failed] },
+    },
+    select: { id: true },
+  });
+  if (live) throw alreadyContracted();
+
+  const [claimed] = await prisma.subscription.updateManyAndReturn({
+    where: {
+      id: existing.id,
+      status: SubscriptionStatus.pending_payment,
+      updatedAt: existing.updatedAt,
+    },
+    data: contractClaimData(opening, now),
+    select: { updatedAt: true },
+  });
+  if (claimed === undefined) throw alreadyContracted();
 
   return {
     subscriptionId: existing.id,
@@ -623,11 +710,20 @@ async function claimExpiredContract(
  * (`pending_payment` at `claimedUpdatedAt`), so a concurrent change or an
  * already confirmed payment is never overwritten. Best effort — the start's
  * own error is what the caller sees.
+ *
+ * The claim's own mark is cleared only when the row carried one: a taken-over
+ * claim has to lose it, while the expired row of the ordinary path never had
+ * it and its restore must stay exactly the snapshot it read.
  */
 async function releaseExpiredClaim(
   prisma: PrismaService,
   claim: ExpiredClaim,
 ): Promise<void> {
+  const { recontractClaimedAt, ...snapshot } = claim.snapshot;
+  // El sello se borra solo si la fila lo tenía: la reclamación retomada tiene
+  // que perderlo, y la fila vencida del camino normal nunca lo llevó, así que
+  // su devolución sigue siendo exactamente la instantánea que leyó.
+  const hadClaim = recontractClaimedAt instanceof Date;
   try {
     await prisma.subscription.updateMany({
       where: {
@@ -635,9 +731,42 @@ async function releaseExpiredClaim(
         status: SubscriptionStatus.pending_payment,
         updatedAt: claim.claimedUpdatedAt,
       },
-      data: { ...claim.snapshot, status: SubscriptionStatus.expired },
+      data: {
+        ...snapshot,
+        ...(hadClaim ? { recontractClaimedAt: null } : {}),
+        status: SubscriptionStatus.expired,
+      },
     });
   } catch {
     // Nothing else to do: support can reopen a row that stayed claimed.
   }
 }
+
+/** `POST .../payment-session` never charges a period of a superseded contract. */
+function assertPeriodOfCurrentContract(
+  subscription: SubscriptionRecord,
+  period: PayablePeriod,
+): void {
+  const claimedAt = subscription.recontractClaimedAt;
+  if (subscription.status !== SubscriptionStatus.pending_payment) return;
+  if (claimedAt === null) return;
+  // Mientras la recontratación está en vuelo el período que sigue en pie es el
+  // del contrato anterior: cobrarlo dejaría a la sede pagando dos contratos.
+  // El contrato nuevo empieza en el instante reclamado.
+  if (period.startsAt.getTime() >= claimedAt.getTime()) return;
+
+  throw new AppError(
+    409,
+    'SUBSCRIPTION_START_IN_PROGRESS',
+    'La sede está abriendo un contrato nuevo: el período anterior ya no se cobra.',
+  );
+}
+
+function alreadyContracted(): AppError {
+  return new AppError(
+    409,
+    'SUBSCRIPTION_ALREADY_EXISTS',
+    'La sede ya tiene una suscripción. Usa la sesión de pago o el cambio de plan.',
+  );
+}
+
