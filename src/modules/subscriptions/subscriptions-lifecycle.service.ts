@@ -220,10 +220,15 @@ export class SubscriptionLifecycleService {
 
     const subscription = await requireSubscription(this.prisma, establishmentId);
     const gatewayConfig = requireGateway(this.config);
-    const quote = await this.requireQuote(quoteId, subscription.id);
+    const quote = await requireQuote(this.prisma, quoteId, subscription.id);
 
     if (quote.status === SubscriptionQuoteStatus.confirmed) {
-      return this.replayConfirmedQuote(subscription.id, quote, gatewayConfig);
+      return replayConfirmedQuote(
+        this.prisma,
+        subscription.id,
+        quote,
+        gatewayConfig,
+      );
     }
 
     await this.assertQuoteUsable(quote, now);
@@ -302,53 +307,6 @@ export class SubscriptionLifecycleService {
       );
     }
     return { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd };
-  }
-
-  private async requireQuote(
-    quoteId: string,
-    subscriptionId: string,
-  ): Promise<SubscriptionQuote> {
-    const quote = await this.prisma.subscriptionQuote.findFirst({
-      where: { id: quoteId, subscriptionId },
-    });
-    if (!quote) {
-      throw new AppError(404, 'QUOTE_NOT_FOUND', 'La cotización no existe.');
-    }
-    return quote;
-  }
-
-  /**
-   * Repeating a confirmation returns the session already opened for the quote
-   * instead of charging twice.
-   */
-  private async replayConfirmedQuote(
-    subscriptionId: string,
-    quote: SubscriptionQuote,
-    gatewayConfig: DavipayConfig,
-  ): Promise<SubscriptionCheckoutView> {
-    const charge = await this.prisma.subscriptionCharge.findUnique({
-      where: { quoteId: quote.id },
-      select: { id: true, reference: true, checkoutSessionId: true },
-    });
-
-    if (charge?.checkoutSessionId) {
-      return checkoutView(
-        subscriptionId,
-        charge,
-        {
-          sessionId: charge.checkoutSessionId,
-          checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
-          testMode: gatewayConfig.testMode,
-        },
-        quote.amountMinor,
-      );
-    }
-
-    throw new AppError(
-      409,
-      'QUOTE_ALREADY_CONFIRMED',
-      'La cotización ya fue confirmada.',
-    );
   }
 
   /** A quote past its TTL is marked expired before answering 409. */
@@ -443,4 +401,54 @@ export class SubscriptionLifecycleService {
       return created;
     });
   }
+}
+
+/** Quote of this subscription or 404. */
+async function requireQuote(
+  prisma: PrismaService,
+  quoteId: string,
+  subscriptionId: string,
+): Promise<SubscriptionQuote> {
+  const quote = await prisma.subscriptionQuote.findFirst({
+    where: { id: quoteId, subscriptionId },
+  });
+  if (!quote) {
+    throw new AppError(404, 'QUOTE_NOT_FOUND', 'La cotización no existe.');
+  }
+  return quote;
+}
+
+/**
+ * Repeating a confirmation returns the session already opened for the quote
+ * instead of charging twice.
+ */
+async function replayConfirmedQuote(
+  prisma: PrismaService,
+  subscriptionId: string,
+  quote: SubscriptionQuote,
+  gatewayConfig: DavipayConfig,
+): Promise<SubscriptionCheckoutView> {
+  const charge = await prisma.subscriptionCharge.findUnique({
+    where: { quoteId: quote.id },
+    select: { id: true, reference: true, checkoutSessionId: true },
+  });
+
+  if (charge?.checkoutSessionId) {
+    return checkoutView(
+      subscriptionId,
+      charge,
+      {
+        sessionId: charge.checkoutSessionId,
+        checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
+        testMode: gatewayConfig.testMode,
+      },
+      quote.amountMinor,
+    );
+  }
+
+  throw new AppError(
+    409,
+    'QUOTE_ALREADY_CONFIRMED',
+    'La cotización ya fue confirmada.',
+  );
 }
