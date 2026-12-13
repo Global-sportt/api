@@ -8,7 +8,10 @@ function buildConfig(): AppConfigService {
   return {
     corsOrigins: [ORIGIN],
     jwtAudience: 'reservas-web-test',
-    env: { API_PREFIX: 'api/v1' },
+    env: {
+      API_PREFIX: 'api/v1',
+      API_PUBLIC_URL: 'http://localhost:3000',
+    },
   } as unknown as AppConfigService;
 }
 
@@ -75,6 +78,15 @@ describe('BrowserRequestMiddleware', () => {
 
   it('deja pasar la petición del portal con su origen exacto', () => {
     const res = run(buildRequest());
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('deja pasar el origen público de la API para probar Swagger', () => {
+    const res = run(
+      buildRequest({ headers: { origin: 'http://localhost:3000' } }),
+    );
 
     expect(next).toHaveBeenCalledTimes(1);
     expect(res.status).not.toHaveBeenCalled();
