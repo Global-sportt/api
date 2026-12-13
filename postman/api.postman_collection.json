@@ -8625,6 +8625,139 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Captación",
+      "item": [
+        {
+          "name": "Create join lead (public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// 202 cuando el servidor tiene LEADS_NOTIFY_TO y SMTP; 503 declarado",
+                  "// cuando la configuración de correo falta (no hay entrega silenciosa).",
+                  "pm.test(\"status is 202 or a declared 503\", function () {",
+                  "  pm.expect([202, 503]).to.include(pm.response.code);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "if (pm.response.code === 202) {",
+                  "  pm.test(\"generic accepted message\", function () {",
+                  "    pm.expect(body.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(JSON.stringify(body)).to.not.include(\"ana@sede.co\");",
+                  "  });",
+                  "} else {",
+                  "  pm.test(\"declared configuration failure\", function () {",
+                  "    pm.expect([",
+                  "      \"LEAD_NOTIFICATIONS_NOT_CONFIGURED\",",
+                  "      \"LEAD_NOTIFICATION_FAILED\",",
+                  "    ]).to.include(body.code);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"businessName\": \"Canchas El Estadio\",\n  \"city\": \"Medellín\",\n  \"sports\": [\n    \"futbol\",\n    \"padel\"\n  ],\n  \"contactName\": \"Ana Pérez\",\n  \"contactEmail\": \"ana@sede.co\",\n  \"contactPhone\": \"+57 300 111 2233\",\n  \"consent\": true,\n  \"consentVersion\": \"0.1\",\n  \"source\": \"web:/unete\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/public/join-leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "join-leads"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Join lead with unknown field (validation)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status is 400\", function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "pm.test(\"validation error, not a silent accept\", function () {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql(\"VALIDATION_ERROR\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Origin",
+                "value": "{{origin}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"businessName\": \"Canchas El Estadio\",\n  \"city\": \"Medellín\",\n  \"sports\": [\n    \"futbol\",\n    \"padel\"\n  ],\n  \"contactName\": \"Ana Pérez\",\n  \"contactEmail\": \"ana@sede.co\",\n  \"contactPhone\": \"+57 300 111 2233\",\n  \"consent\": true,\n  \"consentVersion\": \"0.1\",\n  \"source\": \"web:/unete\",\n  \"notifyTo\": \"atacante@ejemplo.com\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/public/join-leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "public",
+                "join-leads"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }
