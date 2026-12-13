@@ -1,8 +1,10 @@
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AUTHORIZE_METADATA_KEY } from '@/common/authz/authorize.decorator';
+import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { EstablishmentEventosController } from './eventos-tenant.controller';
+import { EventRegistrationWebhookController } from './davipay-eventos-webhook.controller';
 import {
   EventosPlayerController,
   MyEventosController,
@@ -127,15 +129,16 @@ describe('EstablishmentEventosController', () => {
     expect(competitions.create).toHaveBeenCalledWith('user-1', 'e1', dto);
   });
 
-  it('delega el cambio de estado con solo el valor del DTO', async () => {
+  it('delega el cambio de estado con el actor y solo el valor del DTO', async () => {
     const { controller, registrations } = buildTenantController();
     registrations.updateStatus.mockResolvedValue({ id: 'r1' });
 
     await controller.updateRegistrationStatus('e1', 'c1', 'r1', {
       status: 'confirmed',
-    });
+    }, USER);
 
     expect(registrations.updateStatus).toHaveBeenCalledWith(
+      'user-1',
       'e1',
       'c1',
       'r1',
@@ -159,24 +162,52 @@ describe('EstablishmentEventosController', () => {
     );
   });
 
-  it('delega la tabla con el filtro de la query', async () => {
+  it('delega la tabla con el actor y el filtro de la query', async () => {
     const { controller, standings } = buildTenantController();
     standings.get.mockResolvedValue({ rows: [] });
 
-    await controller.getStandings('e1', 'c1', { phase: 'grupos' });
+    await controller.getStandings('e1', 'c1', { phase: 'grupos' }, USER);
 
-    expect(standings.get).toHaveBeenCalledWith('e1', 'c1', { phase: 'grupos' });
+    expect(standings.get).toHaveBeenCalledWith(
+      'user-1',
+      'e1',
+      'c1',
+      { phase: 'grupos' },
+    );
   });
 
-  it('delega el pago manual', async () => {
+  it('delega el pago manual con el actor', async () => {
     const { controller, registrations } = buildTenantController();
     registrations.payManual.mockResolvedValue({});
 
-    await controller.payRegistration('e1', 'c1', 'r1', { method: 'cash' });
+    await controller.payRegistration('e1', 'c1', 'r1', { method: 'cash' }, USER);
 
-    expect(registrations.payManual).toHaveBeenCalledWith('e1', 'c1', 'r1', {
-      method: 'cash',
-    });
+    expect(registrations.payManual).toHaveBeenCalledWith(
+      'user-1',
+      'e1',
+      'c1',
+      'r1',
+      { method: 'cash' },
+    );
+  });
+
+  it('delega listar y consultar con el actor autenticado', async () => {
+    const { controller, competitions, schedule } = buildTenantController();
+    competitions.list.mockResolvedValue([]);
+    competitions.get.mockResolvedValue({ id: 'c1' });
+    schedule.listForEstablishment.mockResolvedValue([]);
+
+    await controller.listCompetitions('e1', {}, USER);
+    await controller.getCompetition('e1', 'c1', USER);
+    await controller.listEstablishmentCalendar('e1', {}, USER);
+
+    expect(competitions.list).toHaveBeenCalledWith('user-1', 'e1', {});
+    expect(competitions.get).toHaveBeenCalledWith('user-1', 'e1', 'c1');
+    expect(schedule.listForEstablishment).toHaveBeenCalledWith(
+      'user-1',
+      'e1',
+      {},
+    );
   });
 });
 
@@ -369,5 +400,49 @@ describe('MyEventosController', () => {
       action: 'read',
       permission: 'eventos:read',
     });
+  });
+});
+
+describe('EventRegistrationWebhookController', () => {
+  const build = () => {
+    const payments = { handleConfirmation: jest.fn().mockResolvedValue({}) };
+
+    return {
+      controller: new EventRegistrationWebhookController(
+        payments as unknown as EventRegistrationPaymentsService,
+      ),
+      payments,
+    };
+  };
+
+  it('declara la ruta propia de DaviPay para inscripciones', () => {
+    expect(
+      Reflect.getMetadata(PATH_METADATA, EventRegistrationWebhookController),
+    ).toBe('webhooks/davipay/eventos');
+  });
+
+  it.each([
+    ['confirmPost', RequestMethod.POST],
+    ['confirmGet', RequestMethod.GET],
+  ] as const)('%s es pública y responde a su verbo', (method, verb) => {
+    const handler = EventRegistrationWebhookController.prototype[method];
+
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBe(true);
+    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(verb);
+    expect(
+      Reflect.getMetadata(AUTHORIZE_METADATA_KEY, handler),
+    ).toBeUndefined();
+  });
+
+  it('delega la confirmación del cuerpo y de la query al servicio', async () => {
+    const { controller, payments } = build();
+    const body = { x_id_invoice: 'evt_1' };
+    const query = { x_id_invoice: 'evt_1' };
+
+    await controller.confirmPost(body);
+    await controller.confirmGet(query);
+
+    expect(payments.handleConfirmation).toHaveBeenNthCalledWith(1, body);
+    expect(payments.handleConfirmation).toHaveBeenNthCalledWith(2, query);
   });
 });

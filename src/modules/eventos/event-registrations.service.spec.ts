@@ -6,12 +6,15 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { EventRegistrationsService } from './event-registrations.service';
+import type { EventVenueAccessService } from './event-venue-access.service';
+import { AppError } from '@/common/errors/app-error';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
 const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
 const REGISTRATION_ID = '33333333-3333-4333-8333-333333333333';
 const TEAM_ID = '44444444-4444-4444-8444-444444444444';
 const USER_ID = '55555555-5555-4555-8555-555555555555';
+const STAFF_ID = '77777777-7777-4777-8777-777777777777';
 const LEADER_ID = '66666666-6666-4666-8666-666666666666';
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
@@ -76,11 +79,18 @@ function buildService() {
     },
   };
 
+  const venues = {
+    assertManages: jest.fn(),
+    assertCapability: jest.fn(),
+  };
+
   return {
     service: new EventRegistrationsService(
       prisma as unknown as PrismaService,
+      venues as unknown as EventVenueAccessService,
     ),
     prisma,
+    venues,
   };
 }
 
@@ -230,7 +240,7 @@ describe('EventRegistrationsService', () => {
           team: { id: TEAM_ID, name: 'Los Cóndores', leaderId: LEADER_ID } }),
       ]);
 
-      const result = await service.list(ESTABLISHMENT_ID, COMPETITION_ID, {
+      const result = await service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
         status: RegistrationStatus.confirmed,
         limit: 25,
       });
@@ -255,8 +265,8 @@ describe('EventRegistrationsService', () => {
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.registration.findMany.mockResolvedValue([]);
 
-      await service.list(ESTABLISHMENT_ID, COMPETITION_ID, {});
-      await service.list(ESTABLISHMENT_ID, COMPETITION_ID, { limit: 500 });
+      await service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
+      await service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, { limit: 500 });
 
       expect(prisma.registration.findMany).toHaveBeenNthCalledWith(
         1,
@@ -273,7 +283,7 @@ describe('EventRegistrationsService', () => {
       prisma.competition.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.list(ESTABLISHMENT_ID, COMPETITION_ID, {}),
+        service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, {}),
       ).rejects.toMatchObject({ code: 'COMPETITION_NOT_FOUND' });
     });
   });
@@ -328,6 +338,7 @@ describe('EventRegistrationsService', () => {
       );
 
       const result = await service.updateStatus(
+        STAFF_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
         REGISTRATION_ID,
@@ -349,6 +360,7 @@ describe('EventRegistrationsService', () => {
 
       await expect(
         service.updateStatus(
+          STAFF_ID,
           ESTABLISHMENT_ID,
           COMPETITION_ID,
           REGISTRATION_ID,
@@ -368,6 +380,7 @@ describe('EventRegistrationsService', () => {
 
       await expect(
         service.updateStatus(
+          STAFF_ID,
           ESTABLISHMENT_ID,
           COMPETITION_ID,
           REGISTRATION_ID,
@@ -389,6 +402,7 @@ describe('EventRegistrationsService', () => {
       );
 
       const result = await service.updateStatus(
+        STAFF_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
         REGISTRATION_ID,
@@ -414,6 +428,7 @@ describe('EventRegistrationsService', () => {
       });
 
       const result = await service.payManual(
+        STAFF_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
         REGISTRATION_ID,
@@ -438,7 +453,7 @@ describe('EventRegistrationsService', () => {
       const { service } = buildService();
 
       await expect(
-        service.payManual(ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
           method: PaymentMethod.card,
         }),
       ).rejects.toMatchObject({
@@ -457,7 +472,7 @@ describe('EventRegistrationsService', () => {
       });
 
       await expect(
-        service.payManual(ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
           method: PaymentMethod.transfer,
         }),
       ).rejects.toMatchObject({ code: 'REGISTRATION_CLOSED' });
@@ -473,7 +488,7 @@ describe('EventRegistrationsService', () => {
       });
 
       await expect(
-        service.payManual(ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
           method: PaymentMethod.cash,
         }),
       ).rejects.toMatchObject({ code: 'ALREADY_PAID' });
@@ -489,7 +504,7 @@ describe('EventRegistrationsService', () => {
       });
 
       await expect(
-        service.payManual(ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
           method: PaymentMethod.cash,
         }),
       ).rejects.toMatchObject({ code: 'REGISTRATION_FREE' });
@@ -573,7 +588,7 @@ describe('EventRegistrationsService', () => {
       ).not.toThrow();
     });
 
-    it('rechaza una competencia que no está publicada ni dentro del plazo', () => {
+    it('rechaza una competencia que no está publicada ni dentro del plazo', async () => {
       const { service } = buildService();
 
       expect(() =>
@@ -582,6 +597,93 @@ describe('EventRegistrationsService', () => {
           registrationClosesAt: null,
         }),
       ).toThrow('La competencia no está abierta para inscripciones.');
+    });
+  });
+
+  describe('gestión de la sede', () => {
+    it('rechaza cambiar el estado sin la capacidad del plan, sin escribir nada', async () => {
+      const { service, prisma, venues } = buildService();
+      venues.assertManages.mockRejectedValue(
+        new AppError(403, 'CAPABILITY_DENIED', 'El plan no incluye eventos.'),
+      );
+
+      await expect(
+        service.updateStatus(
+          STAFF_ID,
+          ESTABLISHMENT_ID,
+          COMPETITION_ID,
+          REGISTRATION_ID,
+          RegistrationStatus.confirmed,
+        ),
+      ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
+
+      expect(venues.assertManages).toHaveBeenCalledWith(
+        STAFF_ID,
+        ESTABLISHMENT_ID,
+      );
+      expect(prisma.registration.findFirst).not.toHaveBeenCalled();
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza el pago manual sin la capacidad del plan, sin escribir nada', async () => {
+      const { service, prisma, venues } = buildService();
+      venues.assertManages.mockRejectedValue(
+        new AppError(403, 'CAPABILITY_DENIED', 'El plan no incluye eventos.'),
+      );
+
+      await expect(
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+          method: PaymentMethod.cash,
+        }),
+      ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
+
+      expect(prisma.registration.findFirst).not.toHaveBeenCalled();
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza listar inscripciones sin gestión de la sede', async () => {
+      const { service, prisma, venues } = buildService();
+      venues.assertManages.mockRejectedValue(
+        new AppError(403, 'VENUE_FORBIDDEN', 'No gestionas la sede.'),
+      );
+
+      await expect(
+        service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, {}),
+      ).rejects.toMatchObject({ code: 'VENUE_FORBIDDEN', status: 403 });
+
+      expect(prisma.registration.findMany).not.toHaveBeenCalled();
+    });
+
+    it('registra el pago manual con gestión de la sede y el plan contratado', async () => {
+      const { service, prisma, venues } = buildService();
+      prisma.registration.findFirst.mockResolvedValue({
+        id: REGISTRATION_ID,
+        status: RegistrationStatus.pending_payment,
+        amountMinor: 50000n,
+        paidAt: null,
+      });
+
+      const result = await service.payManual(
+        STAFF_ID,
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        REGISTRATION_ID,
+        { method: PaymentMethod.cash },
+      );
+
+      expect(venues.assertManages).toHaveBeenCalledWith(
+        STAFF_ID,
+        ESTABLISHMENT_ID,
+      );
+      expect(prisma.registration.update).toHaveBeenCalledWith({
+        where: { id: REGISTRATION_ID },
+        data: {
+          status: RegistrationStatus.confirmed,
+          paymentMethod: PaymentMethod.cash,
+          paidAt: expect.any(Date),
+        },
+      });
+      expect(result.status).toBe(RegistrationStatus.confirmed);
     });
   });
 });

@@ -73,8 +73,11 @@ import { EventStandingsService } from './event-standings.service';
  *
  * `TenantGuard` resuelve la sede y exige membresía activa (o platform-admin);
  * Cerbos decide la acción `eventos:*` contra el mismo id de la ruta y el
- * servicio filtra siempre por `establishmentId`. Una competencia de otra sede
- * responde 404.
+ * servicio repite la comprobación de gestión antes de ejecutar: permiso de
+ * grupo `eventos:manage` (o platform) y capacidad `eventos.gestionar` del plan
+ * de la sede, resueltas por `EventVenueAccessService`. Una competencia de otra
+ * sede responde 404 y un actor sin gestión responde 403 `VENUE_FORBIDDEN` o
+ * `CAPABILITY_DENIED`. El servicio filtra siempre por `establishmentId`.
  */
 @ApiTags('eventos')
 @ApiBearerAuth()
@@ -104,7 +107,7 @@ export class EstablishmentEventosController {
   @ApiOperation({ summary: 'Crear una competencia' })
   @ApiCreatedResponse({ type: CompetitionDto })
   @ApiResponse({ status: 400, description: 'Fechas o datos inválidos.' })
-  @ApiResponse({ status: 403, description: 'Sin permiso eventos:create.' })
+  @ApiResponse({ status: 403, description: 'Sin eventos:create, gestión de la sede o capacidad del plan.' })
   @ApiResponse({ status: 404, description: 'Deporte no encontrado.' })
   @ApiResponse({ status: 409, description: 'Nombre de competencia repetido.' })
   createCompetition(
@@ -119,28 +122,29 @@ export class EstablishmentEventosController {
   @Authorize('eventos', 'read')
   @ApiOperation({ summary: 'Listar las competencias de la sede' })
   @ApiOkResponse({ type: [CompetitionDto] })
-  @ApiResponse({ status: 403, description: 'Sin permiso eventos:read.' })
+  @ApiResponse({ status: 403, description: 'Sin eventos:read, gestión de la sede o capacidad del plan.' })
   listCompetitions(
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Query() query: ListCompetitionsQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionDto[]> {
-    return this.competitions.list(establishmentId, query);
+    return this.competitions.list(user.userId, establishmentId, query);
   }
 
   @Get('calendario')
   @Authorize('eventos', 'read')
   @ApiOperation({
     summary: 'Calendario de la sede',
-    description:
-      'Bloques de partidos que se juegan en la sede, de cualquier competencia, con filtro opcional por rango y cancha.',
+    description: 'Bloques que se juegan en la sede, con filtro opcional por rango y cancha.',
   })
   @ApiOkResponse({ type: [ScheduleBlockDto] })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
   listEstablishmentCalendar(
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Query() query: ListCalendarQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<ScheduleBlockDto[]> {
-    return this.schedule.listForEstablishment(establishmentId, query);
+    return this.schedule.listForEstablishment(user.userId, establishmentId, query);
   }
 
   @Get('competencias/:competitionId')
@@ -154,8 +158,9 @@ export class EstablishmentEventosController {
   getCompetition(
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionSummaryDto> {
-    return this.competitions.get(establishmentId, competitionId);
+    return this.competitions.get(user.userId, establishmentId, competitionId);
   }
 
   @Patch('competencias/:competitionId')
@@ -191,20 +196,16 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Query() query: ListGroupsQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto[]> {
-    return this.competitions.listGroups(
-      establishmentId,
-      competitionId,
-      query.phase,
-    );
+    return this.competitions.listGroups(user.userId, establishmentId, competitionId, query.phase);
   }
 
   @Post('competencias/:competitionId/grupos')
   @Authorize('eventos', 'manage')
   @ApiOperation({
     summary: 'Crear un grupo de competencia',
-    description:
-      'El deporte se hereda de la competencia; `phase` separa la fase regular de una final.',
+    description: 'El deporte se hereda de la competencia; `phase` separa la fase regular de una final.',
   })
   @ApiCreatedResponse({ type: CompetitionGroupDto })
   @ApiResponse({ status: 403, description: 'Sin permiso eventos:manage.' })
@@ -213,16 +214,14 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Body() dto: CreateCompetitionGroupDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.createGroup(establishmentId, competitionId, dto);
+    return this.competitions.createGroup(user.userId, establishmentId, competitionId, dto);
   }
 
   @Patch('competencias/:competitionId/grupos/:groupId')
   @Authorize('eventos', 'manage')
-  @ApiOperation({
-    summary: 'Editar un grupo de competencia',
-    description: 'Cambia el nombre o la fase del grupo; ambos son opcionales.',
-  })
+  @ApiOperation({ summary: 'Editar un grupo de competencia', description: 'Cambia el nombre o la fase del grupo; ambos son opcionales.' })
   @ApiOkResponse({ type: CompetitionGroupDto })
   @ApiResponse({ status: 400, description: 'Sin campos para actualizar.' })
   @ApiResponse({ status: 404, description: 'Grupo no encontrado.' })
@@ -232,13 +231,9 @@ export class EstablishmentEventosController {
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Param('groupId', new ParseUUIDPipe()) groupId: string,
     @Body() dto: UpdateCompetitionGroupDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.updateGroup(
-      establishmentId,
-      competitionId,
-      groupId,
-      dto,
-    );
+    return this.competitions.updateGroup(user.userId, establishmentId, competitionId, groupId, dto);
   }
 
   @Delete('competencias/:competitionId/grupos/:groupId')
@@ -246,8 +241,7 @@ export class EstablishmentEventosController {
   @HttpCode(204)
   @ApiOperation({
     summary: 'Borrar un grupo vacío',
-    description:
-      'Solo se borra si no tiene equipos, inscripciones ni partidos; si no, responde 409.',
+    description: 'Solo se borra si no tiene equipos, inscripciones ni partidos; si no, responde 409.',
   })
   @ApiNoContentResponse({ description: 'Grupo borrado.' })
   @ApiResponse({ status: 404, description: 'Grupo no encontrado.' })
@@ -256,20 +250,16 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Param('groupId', new ParseUUIDPipe()) groupId: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<void> {
-    await this.competitions.deleteGroup(
-      establishmentId,
-      competitionId,
-      groupId,
-    );
+    await this.competitions.deleteGroup(user.userId, establishmentId, competitionId, groupId);
   }
 
   @Patch('competencias/:competitionId/grupos/:groupId/asignaciones')
   @Authorize('eventos', 'manage')
   @ApiOperation({
     summary: 'Asignar equipos o jugadores a un grupo',
-    description:
-      'Mueve los equipos (y su inscripción) o las inscripciones individuales indicadas al grupo.',
+    description: 'Mueve los equipos (y su inscripción) o las inscripciones individuales indicadas al grupo.',
   })
   @ApiOkResponse({ type: CompetitionGroupDto })
   @ApiResponse({ status: 400, description: 'Asignación vacía.' })
@@ -279,13 +269,9 @@ export class EstablishmentEventosController {
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Param('groupId', new ParseUUIDPipe()) groupId: string,
     @Body() dto: AssignGroupDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.assignGroup(
-      establishmentId,
-      competitionId,
-      groupId,
-      dto,
-    );
+    return this.competitions.assignGroup(user.userId, establishmentId, competitionId, groupId, dto);
   }
 
   @Get('competencias/:competitionId/inscripciones')
@@ -296,16 +282,16 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Query() query: ListRegistrationsQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<RegistrationWithCompetitorDto[]> {
-    return this.registrations.list(establishmentId, competitionId, query);
+    return this.registrations.list(user.userId, establishmentId, competitionId, query);
   }
 
   @Patch('competencias/:competitionId/inscripciones/:registrationId/estado')
   @Authorize('eventos', 'manage')
   @ApiOperation({
     summary: 'Cambiar el estado de una inscripción',
-    description:
-      'Confirmar una inscripción con costo exige un pago registrado (409 PAYMENT_REQUIRED).',
+    description: 'Confirmar una inscripción con costo exige un pago registrado (409 PAYMENT_REQUIRED).',
   })
   @ApiOkResponse({ type: RegistrationDto })
   @ApiResponse({ status: 403, description: 'Sin permiso eventos:manage.' })
@@ -315,21 +301,16 @@ export class EstablishmentEventosController {
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Param('registrationId', new ParseUUIDPipe()) registrationId: string,
     @Body() dto: UpdateRegistrationStatusDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<RegistrationDto> {
-    return this.registrations.updateStatus(
-      establishmentId,
-      competitionId,
-      registrationId,
-      dto.status,
-    );
+    return this.registrations.updateStatus(user.userId, establishmentId, competitionId, registrationId, dto.status);
   }
 
   @Post('competencias/:competitionId/inscripciones/:registrationId/pago')
   @Authorize('eventos', 'manage')
   @ApiOperation({
     summary: 'Registrar el pago de una inscripción en efectivo o transferencia',
-    description:
-      'El pago manual confirma la inscripción. `card` se rechaza aquí: usa el endpoint de DaviPay.',
+    description: 'El pago manual confirma la inscripción. `card` se rechaza aquí: usa el endpoint de DaviPay.',
   })
   @ApiCreatedResponse({ type: RegistrationPaymentResponseDto })
   @ApiResponse({ status: 400, description: 'Método de pago inválido.' })
@@ -339,13 +320,9 @@ export class EstablishmentEventosController {
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Param('registrationId', new ParseUUIDPipe()) registrationId: string,
     @Body() dto: RegisterRegistrationPaymentDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<RegistrationPaymentResponseDto> {
-    return this.registrations.payManual(
-      establishmentId,
-      competitionId,
-      registrationId,
-      dto,
-    );
+    return this.registrations.payManual(user.userId, establishmentId, competitionId, registrationId, dto);
   }
 
   @Get('competencias/:competitionId/partidos')
@@ -356,16 +333,16 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Query() query: ListMatchesQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<MatchDto[]> {
-    return this.matches.list(establishmentId, competitionId, query);
+    return this.matches.list(user.userId, establishmentId, competitionId, query);
   }
 
   @Post('competencias/:competitionId/partidos')
   @Authorize('eventos', 'manage')
   @ApiOperation({
     summary: 'Programar un partido',
-    description:
-      'Solo entre inscripciones confirmadas de la misma competencia y modalidad.',
+    description: 'Solo entre inscripciones confirmadas de la misma competencia y modalidad.',
   })
   @ApiCreatedResponse({ type: MatchDto })
   @ApiResponse({ status: 400, description: 'Inscripciones iguales.' })
@@ -374,16 +351,16 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Body() dto: CreateMatchDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<MatchDto> {
-    return this.matches.create(establishmentId, competitionId, dto);
+    return this.matches.create(user.userId, establishmentId, competitionId, dto);
   }
 
   @Get('competencias/:competitionId/calendario')
   @Authorize('eventos', 'read')
   @ApiOperation({
     summary: 'Calendario de la competencia',
-    description:
-      'Bloques de todas las sedes participantes, con filtro opcional por rango y cancha.',
+    description: 'Bloques de todas las sedes participantes, con filtro opcional por rango y cancha.',
   })
   @ApiOkResponse({ type: [ScheduleBlockDto] })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
@@ -392,12 +369,9 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Query() query: ListCalendarQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<ScheduleBlockDto[]> {
-    return this.schedule.listForCompetition(
-      establishmentId,
-      competitionId,
-      query,
-    );
+    return this.schedule.listForCompetition(user.userId, establishmentId, competitionId, query);
   }
 
   @Post('competencias/:competitionId/partidos/:matchId/bloque')
@@ -522,7 +496,8 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Query() query: StandingsQueryDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<StandingsDto> {
-    return this.standings.get(establishmentId, competitionId, query);
+    return this.standings.get(user.userId, establishmentId, competitionId, query);
   }
 }

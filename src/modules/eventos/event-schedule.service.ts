@@ -108,11 +108,7 @@ export class EventScheduleService {
   ): Promise<ScheduleBlockDto> {
     const competition = await this.loadCompetition(establishmentId, competitionId);
 
-    if (
-      !competition.venues.some(
-        (venue) => venue.establishmentId === dto.establishmentId,
-      )
-    ) {
+    if (!competition.venues.some((venue) => venue.establishmentId === dto.establishmentId)) {
       throw new AppError(
         400,
         'VENUE_NOT_IN_COMPETITION',
@@ -189,11 +185,7 @@ export class EventScheduleService {
     const block = await this.loadBlock(establishmentId, competitionId, blockId);
     await this.venues.assertManages(actorId, block.establishmentId);
 
-    if (
-      dto.spaceId === undefined &&
-      dto.startsAt === undefined &&
-      dto.endsAt === undefined
-    ) {
+    if (dto.spaceId === undefined && dto.startsAt === undefined && dto.endsAt === undefined) {
       throw new AppError(
         400,
         'EMPTY_SCHEDULE_UPDATE',
@@ -264,10 +256,12 @@ export class EventScheduleService {
 
   /** Calendario de una competencia (todas sus sedes). */
   async listForCompetition(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     query: ListCalendarQueryDto,
   ): Promise<ScheduleBlockDto[]> {
+    await this.venues.assertManages(actorId, establishmentId);
     await this.loadCompetition(establishmentId, competitionId);
 
     return this.list({ match: { is: { competitionId } } }, query);
@@ -275,9 +269,12 @@ export class EventScheduleService {
 
   /** Calendario de la sede: todos los bloques que se juegan en ella. */
   async listForEstablishment(
+    actorId: string,
     establishmentId: string,
     query: ListCalendarQueryDto,
   ): Promise<ScheduleBlockDto[]> {
+    await this.venues.assertManages(actorId, establishmentId);
+
     return this.list({ establishmentId }, query);
   }
 

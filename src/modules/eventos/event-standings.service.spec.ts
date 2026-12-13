@@ -1,8 +1,10 @@
 import type { PrismaService } from '@/prisma/prisma.service';
 import { EventStandingsService } from './event-standings.service';
+import type { EventVenueAccessService } from './event-venue-access.service';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
 const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
+const ACTOR_ID = '77777777-7777-4777-8777-777777777777';
 const GROUP_ID = '33333333-3333-4333-8333-333333333333';
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -59,9 +61,17 @@ function buildService() {
     match: { findMany: jest.fn() },
   };
 
+  const venues = {
+    assertManages: jest.fn(),
+  };
+
   return {
-    service: new EventStandingsService(prisma as unknown as PrismaService),
+    service: new EventStandingsService(
+      prisma as unknown as PrismaService,
+      venues as unknown as EventVenueAccessService,
+    ),
     prisma,
+    venues,
   };
 }
 
@@ -84,7 +94,7 @@ describe('EventStandingsService', () => {
       match(B, C, result(3, 2, { homeRedCards: 1 })),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     expect(table.sportCode).toBe('futbol');
     expect(table.rows.map((row) => row.competitorName)).toEqual([
@@ -132,7 +142,7 @@ describe('EventStandingsService', () => {
       match(A, B, result(0, 0, { homeYellowCards: 1, awayYellowCards: 4 })),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     expect(table.rows.map((row) => row.competitorName)).toEqual([
       'Alfa',
@@ -159,7 +169,7 @@ describe('EventStandingsService', () => {
       match(B, C, result(3, 0)),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     // Alfa: 3 pts, GF 5, GC 4 (dif +1). Beta: 3 pts, GF 3, GC 0 (dif +3).
     // La cadena exige GF antes que diferencia, así que Alfa va primero.
@@ -202,7 +212,7 @@ describe('EventStandingsService', () => {
       })),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     // Alfa total 2; Beta total 3. El orden viejo (amarillas primero) ponía a
     // Beta arriba; la cadena nueva usa el total.
@@ -232,7 +242,7 @@ describe('EventStandingsService', () => {
       match(B, C, result(2, 1, { homeSets: 2, awaySets: 1, homeGames: 10, awayGames: 9 })),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     expect(table.rows.map((row) => row.competitorName)).toEqual([
       'Alfa',
@@ -279,7 +289,7 @@ describe('EventStandingsService', () => {
     prisma.registration.findMany.mockResolvedValue([registration(A, 'Alfa')]);
     prisma.match.findMany.mockResolvedValue([]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
       groupId: GROUP_ID,
     });
 
@@ -314,7 +324,7 @@ describe('EventStandingsService', () => {
     prisma.registration.findMany.mockResolvedValue([]);
     prisma.match.findMany.mockResolvedValue([]);
 
-    await service.get(ESTABLISHMENT_ID, COMPETITION_ID, { phase: 'final' });
+    await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, { phase: 'final' });
 
     expect(prisma.registration.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -341,7 +351,7 @@ describe('EventStandingsService', () => {
     });
 
     await expect(
-      service.get(ESTABLISHMENT_ID, COMPETITION_ID, {
+      service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
         groupId: GROUP_ID,
         phase: 'grupos',
       }),
@@ -363,7 +373,7 @@ describe('EventStandingsService', () => {
       match(A, 'fantasma', result(5, 0)),
     ]);
 
-    const table = await service.get(ESTABLISHMENT_ID, COMPETITION_ID, {});
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
 
     expect(table.rows[0].played).toBe(0);
     expect(table.rows[0].goalsFor).toBe(0);
@@ -410,7 +420,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue(null);
 
     await expect(
-      service.get(ESTABLISHMENT_ID, COMPETITION_ID, {}),
+      service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {}),
     ).rejects.toMatchObject({ code: 'COMPETITION_NOT_FOUND', status: 404 });
   });
 });
