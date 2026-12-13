@@ -1724,8 +1724,10 @@ describe('Establishments y membresías (e2e)', () => {
 
       expect(Object.keys(response.body).sort()).toEqual(
         [
+          'id',
           'name',
           'slug',
+          'description',
           'timezone',
           'currency',
           'address',
@@ -1735,9 +1737,19 @@ describe('Establishments y membresías (e2e)', () => {
           'cancellationPolicy',
           'usagePolicy',
           'rules',
+          'latitude',
+          'longitude',
+          'distanceKm',
+          'sports',
+          'photos',
+          'imageUrl',
+          'logoUrl',
+          'primaryColor',
+          'secondaryColor',
+          'bannerUrl',
+          'spaces',
         ].sort(),
       );
-      expect(response.body).not.toHaveProperty('id');
       expect(response.body).not.toHaveProperty('status');
       expect(response.body).not.toHaveProperty('transferKey');
       expect(JSON.stringify(response.body)).not.toContain(TRANSFER_KEY);
@@ -1746,8 +1758,10 @@ describe('Establishments y membresías (e2e)', () => {
         where: { id: own.id },
       });
       expect(response.body).toEqual({
+        id: stored?.id,
         name: stored?.name,
         slug: stored?.slug,
+        description: stored?.description,
         timezone: stored?.timezone,
         currency: stored?.currency,
         address: stored?.address,
@@ -1757,6 +1771,24 @@ describe('Establishments y membresías (e2e)', () => {
         cancellationPolicy: stored?.cancellationPolicy,
         usagePolicy: stored?.usagePolicy,
         rules: stored?.rules,
+        // Branding y ubicación que publica el catálogo de sedes.
+        imageUrl: stored?.imageUrl,
+        logoUrl: stored?.logoUrl,
+        bannerUrl: stored?.bannerUrl,
+        primaryColor: stored?.primaryColor,
+        secondaryColor: stored?.secondaryColor,
+        latitude: null,
+        longitude: null,
+        distanceKm: null,
+        sports: ['futbol'],
+        photos: ['/static/space-covers/futbol.jpg'],
+        spaces: [
+          expect.objectContaining({
+            name: 'Cancha principal',
+            sport: 'futbol',
+            photoUrl: '/static/space-covers/futbol.jpg',
+          }),
+        ],
       });
     });
 
