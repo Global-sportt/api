@@ -1,10 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 /**
- * A player with at least one booking at the establishment.
+ * A player with at least one non-cancelled booking at the establishment.
  *
- * `bookingsCount` counts every booking of that player at the establishment,
- * regardless of status; `lastBookingAt` is the latest booking start.
+ * `bookingsCount` and `totalSpentMinor` exclude cancelled bookings;
+ * `lastBookingAt` is the latest booking start among them.
  */
 export class EstablishmentCustomerDto {
   @ApiProperty({
@@ -32,9 +32,23 @@ export class EstablishmentCustomerDto {
 
   @ApiProperty({
     example: 4,
-    description: 'Cantidad de reservas del cliente en el establecimiento.',
+    description:
+      'Cantidad de reservas no canceladas del cliente en el establecimiento.',
   })
   bookingsCount!: number;
+
+  @ApiProperty({
+    example: '200000',
+    description:
+      'Acumulado (valor final guardado, en minor units) de las reservas no canceladas del cliente en la sede.',
+  })
+  totalSpentMinor!: string;
+
+  @ApiProperty({
+    example: 'COP',
+    description: 'Moneda del establecimiento para `totalSpentMinor`.',
+  })
+  currency!: string;
 
   @ApiProperty({
     format: 'date-time',
