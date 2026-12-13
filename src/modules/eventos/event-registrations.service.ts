@@ -207,25 +207,7 @@ export class EventRegistrationsService {
       return this.loadRegistration(registrationId);
     }
 
-    if (isClosed(registration.status)) {
-      throw new AppError(
-        409,
-        'REGISTRATION_CLOSED',
-        'La inscripción está cancelada y no admite cambios.',
-      );
-    }
-
-    if (
-      status === RegistrationStatus.confirmed &&
-      registration.amountMinor > 0n &&
-      registration.paidAt === null
-    ) {
-      throw new AppError(
-        409,
-        'PAYMENT_REQUIRED',
-        'La inscripción tiene costo y aún no registra el pago.',
-      );
-    }
+    assertStatusChange(registration, status);
 
     // Escritura condicional sobre el estado leído: dos cambios simultáneos
     // (por ejemplo cancelar y confirmar) no se pisan. El que pierde recibe 409
@@ -609,6 +591,53 @@ function isClosed(status: RegistrationStatus): boolean {
     status === RegistrationStatus.rejected ||
     status === RegistrationStatus.cancelled
   );
+}
+
+/**
+ * Reglas de un cambio de estado pedido por la sede: no revive lo cerrado, no
+ * devuelve a pendiente de pago lo ya pagado y no confirma lo que tiene costo
+ * sin pago registrado.
+ */
+function assertStatusChange(
+  registration: {
+    status: RegistrationStatus;
+    amountMinor: bigint;
+    paidAt: Date | null;
+  },
+  status: RegistrationStatus,
+): void {
+  if (isClosed(registration.status)) {
+    throw new AppError(
+      409,
+      'REGISTRATION_CLOSED',
+      'La inscripción está cancelada y no admite cambios.',
+    );
+  }
+
+  // `confirmed` es terminal en el sentido del dinero: una inscripción pagada
+  // no vuelve a `pending_payment` (quedaría pagada y pendiente a la vez).
+  if (
+    registration.status === RegistrationStatus.confirmed &&
+    status === RegistrationStatus.pending_payment
+  ) {
+    throw new AppError(
+      409,
+      'REGISTRATION_ALREADY_CONFIRMED',
+      'Una inscripción confirmada no vuelve a pendiente de pago.',
+    );
+  }
+
+  if (
+    status === RegistrationStatus.confirmed &&
+    registration.amountMinor > 0n &&
+    registration.paidAt === null
+  ) {
+    throw new AppError(
+      409,
+      'PAYMENT_REQUIRED',
+      'La inscripción tiene costo y aún no registra el pago.',
+    );
+  }
 }
 
 /** Los mismos estados finales, para el `where` de una escritura condicional. */

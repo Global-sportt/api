@@ -184,6 +184,27 @@ export function uniqueIds(values?: string[]): string[] {
   return [...new Set(values ?? [])];
 }
 
+/**
+ * Un `null` explícito no es "campo ausente": `@IsOptional` deja pasar `null` y
+ * la escritura llegaría a Prisma con una columna obligatoria en nulo (500). El
+ * grupo se rechaza con 400 nombrando el campo.
+ */
+export function assertGroupField(
+  value: string | null | undefined,
+  field: 'name' | 'phase',
+): void {
+  if (value === undefined) return;
+  if (value !== null && value.trim() !== '') return;
+
+  throw new AppError(
+    400,
+    field === 'name' ? 'INVALID_GROUP_NAME' : 'INVALID_GROUP_PHASE',
+    field === 'name'
+      ? 'El nombre del grupo no puede ser nulo ni vacío.'
+      : 'La fase del grupo no puede ser nula ni vacía.',
+  );
+}
+
 export function competitionNotFound(): AppError {
   return new AppError(
     404,

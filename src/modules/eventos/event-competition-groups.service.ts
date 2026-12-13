@@ -12,6 +12,7 @@ import { EventVenueAccessService } from './event-venue-access.service';
 import { competitionScope } from './event-venue-scope';
 import {
   GROUP_INCLUDE,
+  assertGroupField,
   competitionNotFound,
   groupNotFound,
   toGroupDto,
@@ -40,6 +41,8 @@ export class EventCompetitionGroupsService {
     dto: CreateCompetitionGroupDto,
   ): Promise<CompetitionGroupDto> {
     await this.requireCompetition(actorId, establishmentId, competitionId);
+    assertGroupField(dto.name, 'name');
+    assertGroupField(dto.phase, 'phase');
     const phase = dto.phase ?? 'grupos';
 
     try {
@@ -82,6 +85,8 @@ export class EventCompetitionGroupsService {
     dto: UpdateCompetitionGroupDto,
   ): Promise<CompetitionGroupDto> {
     await this.requireCompetition(actorId, establishmentId, competitionId);
+    assertGroupField(dto.name, 'name');
+    assertGroupField(dto.phase, 'phase');
 
     const group = await this.prisma.competitionGroup.findFirst({
       where: { id: groupId, competitionId },
@@ -124,30 +129,39 @@ export class EventCompetitionGroupsService {
   ): Promise<void> {
     await this.requireCompetition(actorId, establishmentId, competitionId);
 
-    const group = await this.prisma.competitionGroup.findFirst({
-      where: { id: groupId, competitionId },
-      select: {
-        id: true,
-        _count: {
-          select: { teams: true, registrations: true, matches: true },
+    // Conteo y borrado en la MISMA transacción y con la fila del grupo
+    // bloqueada: una asignación que entre entre el conteo y el borrado espera
+    // al bloqueo. Cuando el borrado gana, la asignación que esperaba ya no
+    // encuentra el grupo (404); cuando gana la asignación, el conteo la ve y
+    // responde 409 en vez de borrar el grupo con participantes dentro.
+    await this.prisma.$transaction(async (tx) => {
+      await lockGroup(tx, competitionId, groupId);
+
+      const group = await tx.competitionGroup.findFirst({
+        where: { id: groupId, competitionId },
+        select: {
+          id: true,
+          _count: {
+            select: { teams: true, registrations: true, matches: true },
+          },
         },
-      },
+      });
+      if (!group) throw groupNotFound();
+
+      if (
+        group._count.teams > 0 ||
+        group._count.registrations > 0 ||
+        group._count.matches > 0
+      ) {
+        throw new AppError(
+          409,
+          'GROUP_NOT_EMPTY',
+          'El grupo tiene equipos, inscripciones o partidos; reasígnalos antes de borrarlo.',
+        );
+      }
+
+      await tx.competitionGroup.delete({ where: { id: groupId } });
     });
-    if (!group) throw groupNotFound();
-
-    if (
-      group._count.teams > 0 ||
-      group._count.registrations > 0 ||
-      group._count.matches > 0
-    ) {
-      throw new AppError(
-        409,
-        'GROUP_NOT_EMPTY',
-        'El grupo tiene equipos, inscripciones o partidos; reasígnalos antes de borrarlo.',
-      );
-    }
-
-    await this.prisma.competitionGroup.delete({ where: { id: groupId } });
   }
 
   async assignGroup(
@@ -175,16 +189,30 @@ export class EventCompetitionGroupsService {
       );
     }
 
-    // Validación y escrituras en la MISMA transacción: si un equipo o una
-    // inscripción no pertenecen a la competencia, la asignación no movió nada
-    // (antes se escribía primero y luego se respondía 404 con cambios ya
-    // aplicados).
-    await this.prisma.$transaction(async (tx) => {
+    // Todo en UNA transacción: se bloquean el grupo destino y los
+    // participantes, se valida contra las filas ya bloqueadas y se lee la
+    // respuesta dentro de la misma. Así dos asignaciones simultáneas del mismo
+    // participante a dos grupos de la fase se serializan (una sola gana, la
+    // otra ve la pertenencia recién escrita y recibe 409), un borrado
+    // concurrente no puede colarse entre el conteo y el DELETE, y un fallo deja
+    // intacta cualquier pertenencia anterior.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockGroup(tx, competitionId, groupId);
+
+      const group = await tx.competitionGroup.findFirst({
+        where: { id: groupId, competitionId },
+        select: { id: true, phase: true },
+      });
+      if (!group) throw groupNotFound();
+
       const siblingGroups = await tx.competitionGroup.findMany({
         where: { competitionId, phase: group.phase, id: { not: groupId } },
         select: { id: true },
       });
       const siblingIds = new Set(siblingGroups.map((sibling) => sibling.id));
+
+      await lockParticipants(tx, 'teams', competitionId, teamIds);
+      await lockParticipants(tx, 'registrations', competitionId, registrationIds);
 
       await this.assertTeamsAssignable(
         tx,
@@ -201,11 +229,11 @@ export class EventCompetitionGroupsService {
         siblingIds,
       );
       await assignToGroup(tx, { competitionId, groupId }, teamIds, registrationIds);
-    });
 
-    const updated = await this.prisma.competitionGroup.findUniqueOrThrow({
-      where: { id: groupId },
-      include: GROUP_INCLUDE,
+      return tx.competitionGroup.findUniqueOrThrow({
+        where: { id: groupId },
+        include: GROUP_INCLUDE,
+      });
     });
 
     return toGroupDto(updated);
@@ -257,13 +285,23 @@ export class EventCompetitionGroupsService {
 
     const registrations = await tx.registration.findMany({
       where: { id: { in: registrationIds }, competitionId },
-      select: { id: true, groupId: true },
+      select: { id: true, groupId: true, teamId: true },
     });
     if (registrations.length !== registrationIds.length) {
       throw new AppError(
         404,
         'REGISTRATION_NOT_FOUND',
         'Una o más inscripciones no existen en la competencia.',
+      );
+    }
+
+    // Una inscripción de equipo se mueve con su equipo, no por su cuenta: la
+    // lista explícita es solo para inscripciones individuales.
+    if (registrations.some((registration) => registration.teamId !== null)) {
+      throw new AppError(
+        409,
+        'REGISTRATION_IS_TEAM',
+        'Una de las inscripciones pertenece a un equipo; asigna el equipo en vez de la inscripción.',
       );
     }
 
@@ -296,6 +334,52 @@ export class EventCompetitionGroupsService {
     });
     if (!competition) throw competitionNotFound();
   }
+}
+
+/**
+ * Bloquea la fila del grupo (`SELECT … FOR UPDATE`) hasta el final de la
+ * transacción. Es el punto de serialización entre asignar y borrar: el
+ * `DELETE` de un grupo necesita ese mismo bloqueo, y toda referencia nueva al
+ * grupo (`UPDATE registrations/teams SET group_id`) necesita `FOR KEY SHARE`
+ * sobre la fila, que no convive con `FOR UPDATE` en otra transacción.
+ */
+async function lockGroup(
+  tx: Prisma.TransactionClient,
+  competitionId: string,
+  groupId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT id
+    FROM "competition_groups"
+    WHERE id = ${groupId}::uuid
+      AND competition_id = ${competitionId}::uuid
+    FOR UPDATE
+  `;
+}
+
+/**
+ * Bloquea las filas de participantes en el orden del identificador para que dos
+ * asignaciones que comparten participantes no puedan quedar en interbloqueo:
+ * la segunda espera a que la primera confirme y después relee la pertenencia ya
+ * escrita (READ COMMITTED vuelve a evaluar la fila al soltar el bloqueo).
+ */
+async function lockParticipants(
+  tx: Prisma.TransactionClient,
+  table: 'teams' | 'registrations',
+  competitionId: string,
+  ids: string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+
+  const idList = Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`));
+  await tx.$queryRaw`
+    SELECT id
+    FROM ${Prisma.raw(`"${table}"`)}
+    WHERE competition_id = ${competitionId}::uuid
+      AND id IN (${idList})
+    ORDER BY id
+    FOR UPDATE
+  `;
 }
 
 /**

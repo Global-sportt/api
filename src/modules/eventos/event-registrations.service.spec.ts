@@ -392,6 +392,31 @@ describe('EventRegistrationsService', () => {
       ).rejects.toMatchObject({ code: 'REGISTRATION_CLOSED' });
     });
 
+    it('no devuelve a pendiente de pago una inscripción confirmada', async () => {
+      // Una inscripción pagada quedaría pagada y pendiente a la vez.
+      const { service, prisma } = buildService();
+      prisma.registration.findFirst.mockResolvedValue({
+        id: REGISTRATION_ID,
+        status: RegistrationStatus.confirmed,
+        amountMinor: 50000n,
+        paidAt: new Date('2026-12-01T15:30:00.000Z'),
+      });
+
+      await expect(
+        service.updateStatus(
+          STAFF_ID,
+          ESTABLISHMENT_ID,
+          COMPETITION_ID,
+          REGISTRATION_ID,
+          RegistrationStatus.pending_payment,
+        ),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_ALREADY_CONFIRMED',
+        status: 409,
+      });
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
+    });
+
     it('rechaza una inscripción sin escribir un pago', async () => {
       const { service, prisma } = buildService();
       prisma.registration.findFirst.mockResolvedValue({

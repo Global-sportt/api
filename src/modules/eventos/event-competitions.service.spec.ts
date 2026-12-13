@@ -158,7 +158,9 @@ function buildService() {
     establishment: { findMany: jest.fn() },
     matchSchedule: { count: jest.fn() },
     competitionVenue: { deleteMany: jest.fn(), createMany: jest.fn() },
-    $queryRaw: jest.fn(),
+    // Bloqueos `SELECT … FOR UPDATE` de grupos y participantes: en unitario la
+    // transacción es el propio mock y el bloqueo no cambia el resultado.
+    $queryRaw: jest.fn(async () => []),
     $executeRaw: jest.fn(),
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
@@ -641,6 +643,47 @@ describe('EventCompetitionsService', () => {
   });
 
   describe('grupos', () => {
+    it('rechaza nombre o fase nulos en el alta', async () => {
+      // `@IsOptional` deja pasar `null`: sin esta validación la escritura
+      // llegaba a Prisma con una columna obligatoria en nulo (500).
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+
+      await expect(
+        groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          name: null,
+        } as unknown as { name: string }),
+      ).rejects.toMatchObject({ code: 'INVALID_GROUP_NAME', status: 400 });
+
+      await expect(
+        groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          name: 'Grupo A',
+          phase: null,
+        } as unknown as { name: string }),
+      ).rejects.toMatchObject({ code: 'INVALID_GROUP_PHASE', status: 400 });
+
+      expect(prisma.competitionGroup.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza nombre o fase nulos en la edición', async () => {
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+
+      await expect(
+        groups.updateGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          name: null,
+        } as unknown as { name?: string }),
+      ).rejects.toMatchObject({ code: 'INVALID_GROUP_NAME', status: 400 });
+
+      await expect(
+        groups.updateGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          phase: null,
+        } as unknown as { phase?: string }),
+      ).rejects.toMatchObject({ code: 'INVALID_GROUP_PHASE', status: 400 });
+
+      expect(prisma.competitionGroup.update).not.toHaveBeenCalled();
+    });
+
     it('crea un grupo con fase por defecto y conteos', async () => {
       const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
@@ -801,6 +844,30 @@ describe('EventCompetitionsService', () => {
       ).rejects.toMatchObject({ code: 'GROUP_NOT_EMPTY', status: 409 });
       expect(prisma.competitionGroup.delete).not.toHaveBeenCalled();
     });
+    it('cuenta y borra dentro de la misma transacción, con el grupo bloqueado', async () => {
+      // El hallazgo: entre el conteo y el DELETE cabía una asignación, y el
+      // grupo se borraba con participantes dentro. Ahora la fila se bloquea y
+      // el conteo ocurre bajo ese bloqueo.
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        _count: { teams: 0, registrations: 0, matches: 0 },
+      });
+      prisma.competitionGroup.delete.mockResolvedValue({});
+
+      await groups.deleteGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      const lockedSql = (
+        prisma.$queryRaw.mock.calls[0][0] as unknown as string[]
+      ).join('?');
+      expect(lockedSql).toContain('FOR UPDATE');
+      expect(prisma.competitionGroup.delete).toHaveBeenCalledWith({
+        where: { id: GROUP_ID },
+      });
+    });
   });
 
   describe('assignGroup', () => {
@@ -829,7 +896,7 @@ describe('EventCompetitionsService', () => {
         { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
       ]);
       prisma.registration.findMany.mockResolvedValue([
-        { id: REGISTRATION_ID, groupId: null },
+        { id: REGISTRATION_ID, groupId: null, teamId: null },
       ]);
       prisma.competitionGroup.findUniqueOrThrow.mockResolvedValue(
         groupRow({
@@ -962,7 +1029,7 @@ describe('EventCompetitionsService', () => {
         { id: 'other-group' },
       ]);
       prisma.registration.findMany.mockResolvedValue([
-        { id: REGISTRATION_ID, groupId: 'other-group' },
+        { id: REGISTRATION_ID, groupId: 'other-group', teamId: null },
       ]);
 
       await expect(
@@ -974,6 +1041,121 @@ describe('EventCompetitionsService', () => {
         status: 409,
       });
       expect(prisma.registration.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('bloquea grupo y participantes y lee la respuesta dentro de la transacción', async () => {
+      // El bloqueo serializa dos asignaciones del mismo participante a dos
+      // grupos de la fase; la lectura del DTO ocurre bajo ese mismo bloqueo,
+      // así lo que se responde es lo que quedó escrito.
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
+      prisma.registration.findMany.mockResolvedValue([
+        { id: REGISTRATION_ID, groupId: null, teamId: null },
+      ]);
+      prisma.registration.updateMany.mockResolvedValue({ count: 1 });
+      prisma.competitionGroup.findUniqueOrThrow.mockResolvedValue(
+        groupRow({
+          registrations: [
+            {
+              id: REGISTRATION_ID,
+              teamId: null,
+              team: null,
+              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+            },
+          ],
+        }),
+      );
+
+      const result = await groups.assignGroup(
+        ACTOR_ID,
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        GROUP_ID,
+        { registrationIds: [REGISTRATION_ID] },
+      );
+
+      // Bloqueo del grupo + bloqueo de la inscripción, ambos `FOR UPDATE`.
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+      for (const call of prisma.$queryRaw.mock.calls) {
+        expect((call[0] as unknown as string[]).join('?')).toContain(
+          'FOR UPDATE',
+        );
+      }
+
+      // La lectura con participantes ocurre dentro de la transacción: el
+      // callback de `$transaction` devuelve el grupo y no hay lectura fuera.
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      const callback = prisma.$transaction.mock.calls[0][0] as (
+        tx: unknown,
+      ) => Promise<unknown>;
+      expect(typeof callback).toBe('function');
+      expect(prisma.competitionGroup.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: GROUP_ID },
+        include: GROUP_INCLUDE_EXPECTED,
+      });
+      expect(result.participants).toEqual([
+        { type: 'player', id: REGISTRATION_ID, name: 'Ana' },
+      ]);
+    });
+
+    it('rechaza inscripciones de equipo: el equipo se mueve por teamIds', async () => {
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
+      prisma.registration.findMany.mockResolvedValue([
+        { id: REGISTRATION_ID, groupId: null, teamId: TEAM_ID },
+      ]);
+
+      await expect(
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          registrationIds: [REGISTRATION_ID],
+        }),
+      ).rejects.toMatchObject({ code: 'REGISTRATION_IS_TEAM', status: 409 });
+
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('un rechazo no toca la pertenencia anterior de los participantes válidos', async () => {
+      // La asignación es una sola transacción: si una inscripción ya está en
+      // otro grupo de la fase, el equipo que sí podía moverse conserva su grupo.
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([
+        { id: 'other-group' },
+      ]);
+      prisma.team.findMany.mockResolvedValue([
+        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+      ]);
+      prisma.registration.findMany.mockResolvedValue([
+        { id: REGISTRATION_ID, groupId: 'other-group', teamId: null },
+      ]);
+
+      await expect(
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          teamIds: [TEAM_ID],
+          registrationIds: [REGISTRATION_ID],
+        }),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_ALREADY_IN_PHASE',
+        status: 409,
+      });
+
+      expect(prisma.team.updateMany).not.toHaveBeenCalled();
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
+      expect(prisma.competitionGroup.findUniqueOrThrow).not.toHaveBeenCalled();
     });
   });
 

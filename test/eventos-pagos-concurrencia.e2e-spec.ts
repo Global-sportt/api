@@ -20,6 +20,7 @@ import {
   type AuthorizationService,
 } from '../src/common/authz/authorization.types';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { AppLogger } from '../src/common/logging/app-logger.service';
 import {
   PAYMENT_GATEWAY,
   type PaymentGateway,
@@ -566,5 +567,182 @@ describe('Concurrencia real de pagos e inscripciones (e2e)', () => {
     });
     expect(registration.status).toBe(RegistrationStatus.pending_payment);
     expect(registration.paidAt).toBeNull();
+  });
+
+  it('dos asignaciones simultáneas del mismo participante a grupos de la fase: una sola gana', async () => {
+    // Sin el bloqueo las dos transacciones leen `group_id` en nulo, validan y
+    // escriben: el participante termina en el último grupo que confirma y las
+    // dos peticiones responden éxito.
+    const competitionId = await createCompetition('dos-grupos');
+    const groupA = await prisma.competitionGroup.create({
+      data: { competitionId, name: 'Grupo A', phase: 'grupos' },
+      select: { id: true },
+    });
+    const groupB = await prisma.competitionGroup.create({
+      data: { competitionId, name: 'Grupo B', phase: 'grupos' },
+      select: { id: true },
+    });
+    const registrationId = await pendingRegistration(competitionId);
+
+    const settled = await Promise.allSettled([
+      groups.assignGroup(admin.userId, establishmentId, competitionId, groupA.id, {
+        registrationIds: [registrationId],
+      }),
+      groups.assignGroup(admin.userId, establishmentId, competitionId, groupB.id, {
+        registrationIds: [registrationId],
+      }),
+    ]);
+
+    const fulfilled = settled.filter(
+      (result) => result.status === 'fulfilled',
+    ) as PromiseFulfilledResult<{ participants: unknown[] }>[];
+    const rejected = settled.filter(
+      (result) => result.status === 'rejected',
+    ) as PromiseRejectedResult[];
+
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0].reason as { code?: string }).code).toBe(
+      'REGISTRATION_ALREADY_IN_PHASE',
+    );
+
+    // El ganador se lleva al participante y lo devuelve ya dentro del grupo.
+    const winner = settled[0].status === 'fulfilled' ? groupA : groupB;
+    expect(fulfilled[0].value.participants).toHaveLength(1);
+
+    const row = await prisma.registration.findUniqueOrThrow({
+      where: { id: registrationId },
+      select: { groupId: true },
+    });
+    expect(row.groupId).toBe(winner.id);
+  });
+
+  it('no borra un grupo que recibe participantes entre el conteo y el borrado', async () => {
+    // Sin el bloqueo, el conteo ve el grupo vacío y el `DELETE` corre después
+    // de que la asignación escriba: el FK es `ON DELETE SET NULL` y la
+    // pertenencia recién creada se pierde en silencio.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const competitionId = await createCompetition(`borrado-${attempt}`);
+      const group = await prisma.competitionGroup.create({
+        data: { competitionId, name: 'Grupo X', phase: 'grupos' },
+        select: { id: true },
+      });
+      const registrationId = await pendingRegistration(competitionId);
+
+      const [assigned, deleted] = await Promise.allSettled([
+        groups.assignGroup(
+          admin.userId,
+          establishmentId,
+          competitionId,
+          group.id,
+          { registrationIds: [registrationId] },
+        ),
+        groups.deleteGroup(
+          admin.userId,
+          establishmentId,
+          competitionId,
+          group.id,
+        ),
+      ]);
+
+      const row = await prisma.registration.findUniqueOrThrow({
+        where: { id: registrationId },
+        select: { groupId: true },
+      });
+      const exists = await prisma.competitionGroup.findUnique({
+        where: { id: group.id },
+        select: { id: true },
+      });
+
+      if (assigned.status === 'fulfilled') {
+        // Ganó la asignación: el grupo sigue vivo y el participante dentro.
+        expect(exists).not.toBeNull();
+        expect(row.groupId).toBe(group.id);
+        expect(deleted.status).toBe('rejected');
+        expect((deleted as PromiseRejectedResult).reason).toMatchObject({
+          code: 'GROUP_NOT_EMPTY',
+        });
+      } else {
+        // Ganó el borrado: la asignación recibió 404 y no quedó pertenencia
+        // apuntando a un grupo inexistente.
+        expect((assigned as PromiseRejectedResult).reason).toMatchObject({
+          code: 'GROUP_NOT_FOUND',
+        });
+        expect(exists).toBeNull();
+        expect(row.groupId).toBeNull();
+        expect(deleted.status).toBe('fulfilled');
+      }
+    }
+  });
+
+  it('un aviso aprobado tardío sobre una inscripción pagada a mano no concilia y avisa una sola vez', async () => {
+    const competitionId = await createCompetition('tardio');
+    const registrationId = await pendingRegistration(competitionId);
+    const started = await payments.startCard(admin.userId, registrationId);
+
+    await registrations.payManual(
+      admin.userId,
+      establishmentId,
+      competitionId,
+      registrationId,
+      { method: PaymentMethod.cash },
+    );
+    const before = await prisma.registration.findUniqueOrThrow({
+      where: { id: registrationId },
+      select: { status: true, paymentMethod: true, paidAt: true, amountMinor: true },
+    });
+
+    const logger = app.get(AppLogger);
+    const warn = jest.spyOn(logger.raw, 'warn');
+
+    const first = await request(server())
+      .post(WEBHOOK)
+      .send(confirmation(started.reference))
+      .expect(200);
+    expect(first.body).toMatchObject({
+      reference: started.reference,
+      paymentStatus: 'pending',
+      registrationStatus: 'confirmed',
+      alreadyProcessed: false,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatchObject({
+      event: 'registration_payment_unmatched',
+      registrationPaymentMethod: PaymentMethod.cash,
+      registrationPaidAt: before.paidAt?.toISOString(),
+    });
+
+    // El reintento del proveedor no vuelve a avisar ni reescribe el cobro.
+    const retry = await request(server())
+      .post(WEBHOOK)
+      .send(confirmation(started.reference))
+      .expect(200);
+    expect(retry.body).toMatchObject({
+      paymentStatus: 'pending',
+      alreadyProcessed: true,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+
+    // La inscripción conserva método, importe y fecha del pago manual.
+    const after = await prisma.registration.findUniqueOrThrow({
+      where: { id: registrationId },
+      select: { status: true, paymentMethod: true, paidAt: true, amountMinor: true },
+    });
+    expect(after).toEqual(before);
+
+    // El cobro guarda la traza de la transacción y sigue pendiente para
+    // soporte y devolución.
+    const paymentRow = await prisma.registrationPayment.findUniqueOrThrow({
+      where: { reference: started.reference },
+      select: {
+        status: true,
+        providerRef: true,
+        providerTransactionId: true,
+      },
+    });
+    expect(paymentRow.status).toBe('pending');
+    expect(paymentRow.providerRef).toBe(`payco-${started.reference}`);
+    expect(paymentRow.providerTransactionId).toBe(`tx-${started.reference}`);
   });
 });
