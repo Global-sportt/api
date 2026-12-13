@@ -379,36 +379,36 @@ model EstablishmentCreationRequest {
 }
 
 model Establishment {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String
-  slug               String              @unique
-  timezone           String              @default("America/Bogota")
-  currency           String              @default("COP")
-  address            String?
-  city               String?
+  id                             String              @id @default(uuid()) @db.Uuid
+  name                           String
+  slug                           String              @unique
+  timezone                       String              @default("America/Bogota")
+  currency                       String              @default("COP")
+  address                        String?
+  city                           String?
   /// Public branding. All optional: the portal falls back to Global Sport
   /// colors and the venue photo when a value is missing.
-  description        String?
-  logoUrl            String?             @map("logo_url")
-  primaryColor       String?             @map("primary_color")
-  secondaryColor     String?             @map("secondary_color")
-  bannerUrl          String?             @map("banner_url")
+  description                    String?
+  logoUrl                        String?             @map("logo_url")
+  primaryColor                   String?             @map("primary_color")
+  secondaryColor                 String?             @map("secondary_color")
+  bannerUrl                      String?             @map("banner_url")
   /// Coordinates of the venue. They are an enrichment of the authoritative
   /// address; null means "no location" and stale values are never exposed.
-  latitude           Decimal?            @db.Decimal(9, 6)
-  longitude          Decimal?            @db.Decimal(9, 6)
-  geocodingStatus    GeocodingStatus     @default(pending) @map("geocoding_status")
+  latitude                       Decimal?            @db.Decimal(9, 6)
+  longitude                      Decimal?            @db.Decimal(9, 6)
+  geocodingStatus                GeocodingStatus     @default(pending) @map("geocoding_status")
   /// SHA-256 of the normalized address + city used for the coordinates.
-  geocodingQueryHash String?             @map("geocoding_query_hash") @db.Char(64)
-  geocodedAt         DateTime?           @map("geocoded_at") @db.Timestamptz(6)
-  contactPhone       String?             @map("contact_phone")
-  contactEmail       String?             @map("contact_email")
-  cancellationPolicy String?             @map("cancellation_policy")
-  usagePolicy        String?             @map("usage_policy")
-  rules              String?
-  transferKey        String?             @map("transfer_key")
+  geocodingQueryHash             String?             @map("geocoding_query_hash") @db.Char(64)
+  geocodedAt                     DateTime?           @map("geocoded_at") @db.Timestamptz(6)
+  contactPhone                   String?             @map("contact_phone")
+  contactEmail                   String?             @map("contact_email")
+  cancellationPolicy             String?             @map("cancellation_policy")
+  usagePolicy                    String?             @map("usage_policy")
+  rules                          String?
+  transferKey                    String?             @map("transfer_key")
   /// Foto principal de la sede. URL publicada por el almacenamiento configurado.
-  imageUrl           String?             @map("image_url")
+  imageUrl                       String?             @map("image_url")
   /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
   paymentReminderMessageTemplate String?             @map("payment_reminder_message_template")
   status                         EstablishmentStatus @default(pending)

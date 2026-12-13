@@ -267,7 +267,9 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     const { service, prisma } = buildService();
     const lastAt = new Date('2026-11-22T13:00:00.000Z');
     const avatarUrl = 'https://cdn.example.test/users/ana/avatar/a1.jpg';
-    prisma.booking.groupBy.mockResolvedValue([group(USER_A, 2, lastAt)]);
+    prisma.booking.groupBy.mockResolvedValue([
+      group(USER_A, 2, 100_000n, lastAt),
+    ]);
     prisma.user.findMany.mockResolvedValue([
       user(USER_A, 'ana@example.test', 'Ana', null, avatarUrl),
     ]);
@@ -282,6 +284,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         phone: null,
         avatarUrl,
         bookingsCount: 2,
+        totalSpentMinor: '100000',
+        currency: 'COP',
         lastBookingAt: lastAt.toISOString(),
       },
     ]);

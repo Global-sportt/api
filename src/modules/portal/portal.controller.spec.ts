@@ -22,6 +22,9 @@ const SUBJECT = PortalController.prototype as unknown as Record<
 const user: AuthenticatedPrincipal = {
   userId: 'user-1',
   sessionId: 'session-1',
+  // El alta del portal solo se sirve a la sesión web; el principal lo declara
+  // explícitamente para que el contrato de procedencia siga tipado.
+  client: 'web',
 };
 
 const meta = { requestId: 'req-1', headers: {} };
