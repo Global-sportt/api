@@ -10,7 +10,11 @@ import { AuthEventsService } from '@/modules/auth/services/auth-events.service';
 import { MailerService } from '@/modules/auth/services/mailer.service';
 import { PasswordService } from '@/modules/auth/services/password.service';
 import { VerificationTokenService } from '@/modules/auth/services/verification-token.service';
-import { EstablishmentsService } from '@/modules/establishments/establishments.service';
+import {
+  EstablishmentsService,
+  type CreatedEstablishment,
+} from '@/modules/establishments/establishments.service';
+import type { ParsedCreateEstablishment } from '@/modules/establishments/establishment-create.helpers';
 import { NATIONAL_ID_PATTERN } from '@/modules/users/profile.constants';
 import {
   createActiveUserWithPlayerGroup,
@@ -22,6 +26,19 @@ import type { OwnerOnboardingResponseDto } from './dto/owner-onboarding-response
 import { parsePortalEstablishment } from './portal-establishment.helpers';
 
 const DISPLAY_NAME_MAX_LENGTH = 120;
+
+interface OnboardingAccountInput {
+  email: string;
+  displayName: string;
+  nationalId: string;
+  passwordHash: string;
+  parsed: Omit<ParsedCreateEstablishment, 'ownerUserId'>;
+}
+
+interface OnboardingOutcome {
+  user: CreatedUserWithProfile;
+  establishment: CreatedEstablishment;
+}
 
 @Injectable()
 export class OwnerOnboardingService {
@@ -50,73 +67,22 @@ export class OwnerOnboardingService {
   ): Promise<OwnerOnboardingResponseDto> {
     const email = normalizeEmail(dto.user.email);
     const displayName = requireDisplayName(dto.user.displayName);
-    const nationalId = dto.user.nationalId.trim();
-    if (!NATIONAL_ID_PATTERN.test(nationalId)) {
-      throw fieldError(
-        'user.nationalId',
-        'nationalId debe tener entre 6 y 10 dígitos.',
-      );
-    }
+    const nationalId = requireNationalId(dto.user.nationalId);
 
     this.passwords.assertPolicy(dto.user.password, { email, displayName });
     const passwordHash = await this.passwords.hash(dto.user.password);
     const parsed = parsePortalEstablishment(dto.establishment, email);
 
-    const outcome = await this.prisma.$transaction(async (tx) => {
-      const slugTaken = await tx.establishment.findUnique({
-        where: { slug: parsed.slug },
-        select: { id: true },
-      });
-      if (slugTaken) {
-        throw new AppError(
-          409,
-          'ESTABLISHMENT_SLUG_TAKEN',
-          'El slug de la sede ya está en uso.',
-        );
-      }
-
-      // Generic message: the response must not reveal which personal datum is
-      // already registered (account enumeration).
-      const existingAccount = await tx.user.findFirst({
-        where: { OR: [{ email }, { profile: { nationalId } }] },
-        select: { id: true },
-      });
-      if (existingAccount) {
-        throw new AppError(
-          409,
-          'ACCOUNT_ALREADY_EXISTS',
-          'Ya existe una cuenta con esos datos.',
-        );
-      }
-
-      const user = await createActiveUserWithPlayerGroup(tx, {
-        email,
-        passwordHash,
-        profile: { displayName, nationalId },
-      });
-
-      const establishment = await this.establishments.createForNewOwner(tx, {
-        ...parsed,
-        ownerUserId: user.id,
-      });
-
-      return { user, establishment };
+    const outcome = await this.createAccount({
+      email,
+      displayName,
+      nationalId,
+      passwordHash,
+      parsed,
     });
-
     const token = await this.issueVerification(outcome.user, email, meta);
 
-    this.logger.raw.info(
-      {
-        event: 'establishment.created',
-        via: 'portal.owner-onboarding',
-        actorId: outcome.user.id,
-        establishmentId: outcome.establishment.id,
-        ownerUserId: outcome.user.id,
-        membershipId: outcome.establishment.owner.membershipId,
-        decision: 'allow',
-      },
-      'establishment.created',
-    );
+    this.logCreated(outcome);
 
     const exposeToken = shouldExposeDevAuthTokens(this.config);
     return {
@@ -134,6 +100,76 @@ export class OwnerOnboardingService {
       verification: { required: true },
       ...(exposeToken ? { dev: { verificationToken: token } } : {}),
     };
+  }
+
+  /**
+   * Account + venue inside one transaction. Split out from `onboardOwner` so
+   * the orchestration reads as validation, creation, verification and audit.
+   */
+  private async createAccount(
+    input: OnboardingAccountInput,
+  ): Promise<OnboardingOutcome> {
+    return this.prisma.$transaction(async (tx) => {
+      const slugTaken = await tx.establishment.findUnique({
+        where: { slug: input.parsed.slug },
+        select: { id: true },
+      });
+      if (slugTaken) {
+        throw new AppError(
+          409,
+          'ESTABLISHMENT_SLUG_TAKEN',
+          'El slug de la sede ya está en uso.',
+        );
+      }
+
+      // Generic message: the response must not reveal which personal datum is
+      // already registered (account enumeration).
+      const existingAccount = await tx.user.findFirst({
+        where: {
+          OR: [{ email: input.email }, { profile: { nationalId: input.nationalId } }],
+        },
+        select: { id: true },
+      });
+      if (existingAccount) {
+        throw new AppError(
+          409,
+          'ACCOUNT_ALREADY_EXISTS',
+          'Ya existe una cuenta con esos datos.',
+        );
+      }
+
+      const user = await createActiveUserWithPlayerGroup(tx, {
+        email: input.email,
+        passwordHash: input.passwordHash,
+        profile: {
+          displayName: input.displayName,
+          nationalId: input.nationalId,
+        },
+      });
+
+      const establishment = await this.establishments.createForNewOwner(tx, {
+        ...input.parsed,
+        ownerUserId: user.id,
+      });
+
+      return { user, establishment };
+    });
+  }
+
+  /** Audit trail for the created venue: ids only, never personal data. */
+  private logCreated(outcome: OnboardingOutcome): void {
+    this.logger.raw.info(
+      {
+        event: 'establishment.created',
+        via: 'portal.owner-onboarding',
+        actorId: outcome.user.id,
+        establishmentId: outcome.establishment.id,
+        ownerUserId: outcome.user.id,
+        membershipId: outcome.establishment.owner.membershipId,
+        decision: 'allow',
+      },
+      'establishment.created',
+    );
   }
 
   /**
@@ -162,6 +198,17 @@ export class OwnerOnboardingService {
 
     return token;
   }
+}
+
+function requireNationalId(value: string): string {
+  const nationalId = value.trim();
+  if (!NATIONAL_ID_PATTERN.test(nationalId)) {
+    throw fieldError(
+      'user.nationalId',
+      'nationalId debe tener entre 6 y 10 dígitos.',
+    );
+  }
+  return nationalId;
 }
 
 function requireDisplayName(value: string): string {

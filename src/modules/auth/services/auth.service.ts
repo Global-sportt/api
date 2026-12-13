@@ -14,6 +14,7 @@ import {
   type RegisterResult,
 } from './register-account.service';
 import { AuthEventsService } from './auth-events.service';
+import { loginEventInput } from './login-event';
 import { MailerService } from './mailer.service';
 import { PasswordService } from './password.service';
 import { SessionService, type IssuedSession } from './session.service';
@@ -93,13 +94,9 @@ export class AuthService {
     const email = normalizeEmail(dto.email);
     const lockout = await this.events.getLockout(email);
     if (lockout.locked) {
-      await this.events.record({
-        type: AuthEventType.login_locked,
-        identifier: email,
-        requestId: meta.requestId,
-        ipHash: meta.ipHash,
-        userAgent: meta.userAgent,
-      });
+      await this.events.record(
+        loginEventInput(AuthEventType.login_locked, email, meta),
+      );
       throw new AppError(
         429,
         'ACCOUNT_LOCKED',
@@ -135,15 +132,12 @@ export class AuthService {
     }
 
     if (user.status !== UserStatus.active) {
-      await this.events.record({
-        type: AuthEventType.login_blocked,
-        userId: user.id,
-        identifier: email,
-        requestId: meta.requestId,
-        ipHash: meta.ipHash,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'account_not_active' },
-      });
+      await this.events.record(
+        loginEventInput(AuthEventType.login_blocked, email, meta, {
+          userId: user.id,
+          metadata: { reason: 'account_not_active' },
+        }),
+      );
       throw new AppError(
         403,
         'ACCOUNT_SUSPENDED',
@@ -152,15 +146,12 @@ export class AuthService {
     }
 
     if (user.emailVerifiedAt === null) {
-      await this.events.record({
-        type: AuthEventType.login_blocked,
-        userId: user.id,
-        identifier: email,
-        requestId: meta.requestId,
-        ipHash: meta.ipHash,
-        userAgent: meta.userAgent,
-        metadata: { reason: 'email_not_verified' },
-      });
+      await this.events.record(
+        loginEventInput(AuthEventType.login_blocked, email, meta, {
+          userId: user.id,
+          metadata: { reason: 'email_not_verified' },
+        }),
+      );
       throw new AppError(
         403,
         'EMAIL_NOT_VERIFIED',
@@ -170,14 +161,11 @@ export class AuthService {
 
     const session = await this.sessions.createSession(user, meta, client);
     await this.users.touchLastLogin(user.id);
-    await this.events.record({
-      type: AuthEventType.login_succeeded,
-      userId: user.id,
-      identifier: email,
-      requestId: meta.requestId,
-      ipHash: meta.ipHash,
-      userAgent: meta.userAgent,
-    });
+    await this.events.record(
+      loginEventInput(AuthEventType.login_succeeded, email, meta, {
+        userId: user.id,
+      }),
+    );
 
     return session;
   }

@@ -8,14 +8,9 @@
     "methods": 15
   },
   "classes": {
-    "src/config/app-config.service.ts#AppConfigService": {
-      "lines": 225,
-      "branches": 20,
-      "methods": 23
-    },
     "src/modules/auth/auth.controller.ts#AuthController": {
-      "lines": 354,
-      "branches": 13,
+      "lines": 335,
+      "branches": 9,
       "methods": 16
     },
     "src/modules/auth/services/oauth.service.ts#OAuthService": {
@@ -34,9 +29,9 @@
       "methods": 16
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
-      "lines": 706,
-      "branches": 56,
-      "methods": 15
+      "lines": 595,
+      "branches": 39,
+      "methods": 14
     }
   },
   "methods": {
@@ -50,10 +45,10 @@
       "lines": 86
     },
     "src/modules/auth/services/auth.service.ts#AuthService.login": {
-      "lines": 100
+      "lines": 87
     },
     "src/modules/auth/services/session.service.ts#SessionService.refresh": {
-      "lines": 144
+      "lines": 116
     },
     "src/modules/bookings/bookings.service.ts#BookingsService.resolveBookableSlot": {
       "lines": 128
@@ -79,32 +74,17 @@
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.start": {
       "lines": 109
     },
-    "src/modules/customers/customers.service.ts#CustomersService.listForEstablishment": {
-      "lines": 85
-    },
     "src/modules/dashboard/dashboard.service.ts#DashboardService.getPlatformDashboard": {
       "lines": 100
-    },
-    "src/modules/discounts/promotions.service.ts#PromotionsService.update": {
-      "lines": 92
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.addMembership": {
       "lines": 114
     },
-    "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
-      "lines": 133
-    },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114
     },
-    "src/modules/portal/owner-onboarding.service.ts#OwnerOnboardingService.onboardOwner": {
-      "lines": 91
-    },
     "src/modules/spaces/spaces.service.ts#SpacesService.getPublicAvailability": {
       "lines": 104
-    },
-    "src/modules/users/my-profile.service.ts#MyProfileService.update": {
-      "lines": 102
     },
     "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
       "lines": 114

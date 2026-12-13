@@ -147,10 +147,15 @@ export class PromotionsService {
     }
 
     if (dto.spaceId !== undefined) {
-      await this.assertSpaceOfEstablishment(establishmentId, dto.spaceId);
+      await assertSpaceOfEstablishment(
+        this.prisma,
+        establishmentId,
+        dto.spaceId,
+      );
     }
     if (dto.discountCodeId !== undefined) {
-      await this.assertDiscountCodeOfEstablishment(
+      await assertDiscountCodeOfEstablishment(
+        this.prisma,
         establishmentId,
         dto.discountCodeId,
       );
@@ -203,61 +208,12 @@ export class PromotionsService {
     });
     if (!current) throw promotionNotFound();
 
-    const data: Prisma.PromotionUpdateInput = {};
-
-    if (dto.name !== undefined) {
-      const name = dto.name.trim();
-      if (!name) {
-        throw validationError('name', 'El nombre de la promoción es obligatorio.');
-      }
-      data.name = name;
-    }
-
-    if (dto.description !== undefined) {
-      data.description = dto.description ? dto.description.trim() : null;
-    }
-
-    if (dto.active !== undefined) {
-      data.active = dto.active;
-    }
-
-    if (dto.spaceId !== undefined && dto.spaceId !== null) {
-      await this.assertSpaceOfEstablishment(establishmentId, dto.spaceId);
-    }
-    if (dto.spaceId !== undefined) {
-      data.space = dto.spaceId
-        ? { connect: { id: dto.spaceId } }
-        : { disconnect: true };
-    }
-
-    if (dto.discountCodeId !== undefined && dto.discountCodeId !== null) {
-      await this.assertDiscountCodeOfEstablishment(
-        establishmentId,
-        dto.discountCodeId,
-      );
-    }
-    if (dto.discountCodeId !== undefined) {
-      data.discountCode = dto.discountCodeId
-        ? { connect: { id: dto.discountCodeId } }
-        : { disconnect: true };
-    }
-
-    const startsAt =
-      dto.startsAt === undefined
-        ? current.startsAt
-        : dto.startsAt === null
-          ? null
-          : parseInstant(dto.startsAt, 'startsAt');
-    const endsAt =
-      dto.endsAt === undefined
-        ? current.endsAt
-        : dto.endsAt === null
-          ? null
-          : parseInstant(dto.endsAt, 'endsAt');
-    assertWindow(startsAt, endsAt);
-
-    if (dto.startsAt !== undefined) data.startsAt = startsAt;
-    if (dto.endsAt !== undefined) data.endsAt = endsAt;
+    const data = await buildPromotionUpdate(
+      this.prisma,
+      establishmentId,
+      current,
+      dto,
+    );
 
     try {
       const row = await this.prisma.promotion.update({
@@ -274,32 +230,6 @@ export class PromotionsService {
       }
       throw error;
     }
-  }
-
-  /**
-   * El código debe existir en la misma sede. Mismo error si no existe o es de
-   * otra sede, para no revelar códigos ajenos.
-   */
-  private async assertDiscountCodeOfEstablishment(
-    establishmentId: string,
-    discountCodeId: string,
-  ): Promise<void> {
-    const code = await this.prisma.discountCode.findFirst({
-      where: { id: discountCodeId, establishmentId },
-      select: { id: true },
-    });
-    if (!code) throw invalidDiscountCode();
-  }
-
-  private async assertSpaceOfEstablishment(
-    establishmentId: string,
-    spaceId: string,
-  ): Promise<void> {
-    const space = await this.prisma.space.findFirst({
-      where: { id: spaceId, establishmentId },
-      select: { id: true },
-    });
-    if (!space) throw invalidSpace();
   }
 
   private async requireEstablishment(establishmentId: string): Promise<void> {
@@ -331,4 +261,106 @@ function isUniqueConstraintViolation(error: unknown): boolean {
     error !== null &&
     (error as { code?: unknown }).code === 'P2002'
   );
+}
+
+/**
+ * Traduce el PATCH de la promoción a `data` de Prisma.
+ *
+ * Sólo escribe los campos presentes en el DTO; `spaceId`/`discountCodeId`
+ * aceptan `null` para desasociar, y la ventana resultante se valida contra el
+ * valor vigente para que un cambio de una sola fecha no invierta el rango.
+ * Las referencias se comprueban contra la misma sede antes de conectarlas.
+ */
+async function buildPromotionUpdate(
+  prisma: PrismaService,
+  establishmentId: string,
+  current: { startsAt: Date | null; endsAt: Date | null },
+  dto: UpdatePromotionDto,
+): Promise<Prisma.PromotionUpdateInput> {
+  const data: Prisma.PromotionUpdateInput = {};
+
+  if (dto.name !== undefined) {
+    const name = dto.name.trim();
+    if (!name) {
+      throw validationError('name', 'El nombre de la promoción es obligatorio.');
+    }
+    data.name = name;
+  }
+
+  if (dto.description !== undefined) {
+    data.description = dto.description ? dto.description.trim() : null;
+  }
+
+  if (dto.active !== undefined) {
+    data.active = dto.active;
+  }
+
+  if (dto.spaceId !== undefined && dto.spaceId !== null) {
+    await assertSpaceOfEstablishment(prisma, establishmentId, dto.spaceId);
+  }
+  if (dto.spaceId !== undefined) {
+    data.space = dto.spaceId
+      ? { connect: { id: dto.spaceId } }
+      : { disconnect: true };
+  }
+
+  if (dto.discountCodeId !== undefined && dto.discountCodeId !== null) {
+    await assertDiscountCodeOfEstablishment(
+      prisma,
+      establishmentId,
+      dto.discountCodeId,
+    );
+  }
+  if (dto.discountCodeId !== undefined) {
+    data.discountCode = dto.discountCodeId
+      ? { connect: { id: dto.discountCodeId } }
+      : { disconnect: true };
+  }
+
+  const startsAt =
+    dto.startsAt === undefined
+      ? current.startsAt
+      : dto.startsAt === null
+        ? null
+        : parseInstant(dto.startsAt, 'startsAt');
+  const endsAt =
+    dto.endsAt === undefined
+      ? current.endsAt
+      : dto.endsAt === null
+        ? null
+        : parseInstant(dto.endsAt, 'endsAt');
+  assertWindow(startsAt, endsAt);
+
+  if (dto.startsAt !== undefined) data.startsAt = startsAt;
+  if (dto.endsAt !== undefined) data.endsAt = endsAt;
+
+  return data;
+}
+
+async function assertSpaceOfEstablishment(
+  prisma: PrismaService,
+  establishmentId: string,
+  spaceId: string,
+): Promise<void> {
+  const space = await prisma.space.findFirst({
+    where: { id: spaceId, establishmentId },
+    select: { id: true },
+  });
+  if (!space) throw invalidSpace();
+}
+
+/**
+ * El código debe existir en la misma sede. Mismo error si no existe o es de
+ * otra sede, para no revelar códigos ajenos.
+ */
+async function assertDiscountCodeOfEstablishment(
+  prisma: PrismaService,
+  establishmentId: string,
+  discountCodeId: string,
+): Promise<void> {
+  const code = await prisma.discountCode.findFirst({
+    where: { id: discountCodeId, establishmentId },
+    select: { id: true },
+  });
+  if (!code) throw invalidDiscountCode();
 }

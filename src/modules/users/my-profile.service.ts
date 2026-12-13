@@ -62,49 +62,11 @@ export class MyProfileService {
     }
 
     if (dto.avatarUrl !== undefined) {
-      const avatarUrl = normalizeMediaUrlInput(dto.avatarUrl);
-      if (avatarUrl !== null && avatarUrl.length > MEDIA_URL_MAX_LENGTH) {
-        throw new AppError(
-          400,
-          'VALIDATION_ERROR',
-          `avatarUrl no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
-          [{ field: 'avatarUrl', constraints: ['maxLength'] }],
-        );
-      }
-      if (avatarUrl !== null && !MEDIA_URL_PATTERN.test(avatarUrl)) {
-        throw new AppError(
-          400,
-          'VALIDATION_ERROR',
-          'avatarUrl debe ser una URL https o un asset empaquetado que empieza por /.',
-          [{ field: 'avatarUrl', constraints: ['matches'] }],
-        );
-      }
-      if (
-        avatarUrl !== null &&
-        !isStoredMediaUrl(avatarUrl, this.config.r2Config?.publicBaseUrl)
-      ) {
-        throw new AppError(
-          400,
-          'VALIDATION_ERROR',
-          'avatarUrl debe ser una URL https del dominio de imágenes configurado.',
-          [{ field: 'avatarUrl', constraints: ['isConfiguredDomain'] }],
-        );
-      }
-      if (
-        avatarUrl !== null &&
-        !isOwnUserAvatarUrl(
-          avatarUrl,
-          this.config.r2Config?.publicBaseUrl,
-          userId,
-        )
-      ) {
-        throw new AppError(
-          400,
-          'VALIDATION_ERROR',
-          'avatarUrl debe ser una foto subida por este usuario.',
-          [{ field: 'avatarUrl', constraints: ['isOwnAvatar'] }],
-        );
-      }
+      const avatarUrl = normalizeOwnAvatarUrl(
+        dto.avatarUrl,
+        userId,
+        this.config.r2Config?.publicBaseUrl,
+      );
       data.avatarUrl = avatarUrl;
       create.avatarUrl = avatarUrl;
       changedFields.push('avatarUrl');
@@ -147,3 +109,56 @@ export class MyProfileService {
     };
   }
 }
+
+/**
+ * La foto no se sube aquí: el cliente pide una URL firmada, sube el archivo y
+ * guarda la URL. Sólo se aceptan URLs del dominio configurado y de su propia
+ * carpeta, para que nadie pueda apuntar a la foto de otra persona.
+ */
+function normalizeOwnAvatarUrl(
+  value: string | null,
+  userId: string,
+  base: string | null | undefined,
+): string | null {
+  const avatarUrl = normalizeMediaUrlInput(value);
+  if (avatarUrl === null) return null;
+
+  if (avatarUrl.length > MEDIA_URL_MAX_LENGTH) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `avatarUrl no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
+      [{ field: 'avatarUrl', constraints: ['maxLength'] }],
+    );
+  }
+
+  if (!MEDIA_URL_PATTERN.test(avatarUrl)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'avatarUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+      [{ field: 'avatarUrl', constraints: ['matches'] }],
+    );
+  }
+
+  if (!isStoredMediaUrl(avatarUrl, base)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'avatarUrl debe ser una URL https del dominio de imágenes configurado.',
+      [{ field: 'avatarUrl', constraints: ['isConfiguredDomain'] }],
+    );
+  }
+
+  if (!isOwnUserAvatarUrl(avatarUrl, base, userId)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'avatarUrl debe ser una foto subida por este usuario.',
+      [{ field: 'avatarUrl', constraints: ['isOwnAvatar'] }],
+    );
+  }
+
+  return avatarUrl;
+}
+
