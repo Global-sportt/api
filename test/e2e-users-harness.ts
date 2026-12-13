@@ -57,6 +57,11 @@ export function e2ePrisma(): PrismaService {
   return prisma;
 }
 
+/** Contenedor compilado, para resolver servicios de la app en un spec. */
+export function e2eApp(): INestApplication {
+  return app;
+}
+
 /** Invalida la caché del resolver tras una mutación directa en la base. */
 export function invalidateE2ePermissions(): void {
   app.get(PermissionResolver).invalidate();
