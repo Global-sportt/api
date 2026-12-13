@@ -43,6 +43,8 @@ const CONTRACT_CODES = [
   'booking:cancel',
   'booking:confirm',
   'booking:manage',
+  'chat:read',
+  'chat:send',
   'report:read',
   'payment:read',
   'payment:settle',
@@ -111,6 +113,16 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
     PermissionScope.establishment,
     PermissionScope.platform,
   ],
+  'chat:read': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'chat:send': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
   'report:read': [PermissionScope.establishment, PermissionScope.platform],
   'payment:read': [PermissionScope.establishment, PermissionScope.platform],
   'payment:settle': [PermissionScope.platform],
@@ -142,25 +154,25 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLAYER_GROUP_SLUG,
     codes: PLAYER_GRANT_CODES,
     seedScope: PermissionScope.own,
-    expectedGrants: 3,
+    expectedGrants: 5,
   },
   {
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 32,
+    expectedGrants: 34,
   },
   {
     slug: OWNER_GROUP_SLUG,
     codes: OWNER_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 27,
+    expectedGrants: 29,
   },
   {
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 13,
+    expectedGrants: 15,
   },
 ];
 
@@ -174,13 +186,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 32 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(32);
-    expect(PERMISSION_CODES).toHaveLength(32);
+  it('contiene exactamente 34 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(34);
+    expect(PERMISSION_CODES).toHaveLength(34);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      32,
+      34,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(32);
+    expect(new Set(PERMISSION_CODES).size).toBe(34);
   });
 
   it('coincide con los códigos del contrato congelado', () => {

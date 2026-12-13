@@ -1,0 +1,50 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "chat"
+  rules:
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "chat:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["chat:read"] == "platform" ||
+              (
+                request.principal.attr.permissions["chat:read"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              ) ||
+              (
+                request.principal.attr.permissions["chat:read"] == "own" &&
+                has(request.resource.attr.playerId) &&
+                request.principal.id == request.resource.attr.playerId
+              )
+            )
+    - actions: ["send"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "chat:send" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["chat:send"] == "platform" ||
+              (
+                request.principal.attr.permissions["chat:send"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              ) ||
+              (
+                request.principal.attr.permissions["chat:send"] == "own" &&
+                has(request.resource.attr.playerId) &&
+                request.principal.id == request.resource.attr.playerId
+              )
+            )

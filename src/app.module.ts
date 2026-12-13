@@ -29,6 +29,7 @@ import { ShiftsModule } from './modules/shifts/shifts.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
+import { ChatModule } from './modules/chat/chat.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { CardPaymentsModule } from './modules/card-payments/card-payments.module
     CustomersModule,
     PaymentsModule,
     CardPaymentsModule,
+    ChatModule,
   ],
   providers: [
     {

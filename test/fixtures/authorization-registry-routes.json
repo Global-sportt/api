@@ -208,5 +208,70 @@
     "key": "PATCH /establishments/:establishmentId/shifts/:shiftId/responsible",
     "policy": "authorize",
     "permission": "shift:reassign"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/thread",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/thread/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/thread/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /me/bookings/:bookingId/chat",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/chat/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/chat/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/threads",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/threads/:threadId",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/threads/:threadId/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/threads/:threadId/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/bookings/:bookingId/chat",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/bookings/:bookingId/chat/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/bookings/:bookingId/chat/read",
+    "policy": "authorize",
+    "permission": "chat:read"
   }
 ]

@@ -192,6 +192,37 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    /**
+     * Leer el chat cliente ↔ sede. El cliente solo su propio hilo (`own`); el
+     * personal y el dueño, la bandeja de su sede (`establishment`).
+     */
+    code: 'chat:read',
+    resource: 'chat',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Enviar mensajes de chat. El alcance `establishment` autoriza a responder
+     * en la sede; la regla de objeto del servicio limita los hilos de reserva
+     * al responsable de la reserva o al dueño.
+     */
+    code: 'chat:send',
+    resource: 'chat',
+    action: 'send',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
     code: 'report:read',
     resource: 'report',
     action: 'read',
@@ -306,6 +337,8 @@ export const PLAYER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'chat:read',
+  'chat:send',
 ];
 
 export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES];
@@ -338,6 +371,8 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'shift:reopen',
   'shift:reassign',
   'user:block',
+  'chat:read',
+  'chat:send',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -354,4 +389,6 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'payment:read',
   'day:close',
   'shift:read',
+  'chat:read',
+  'chat:send',
 ];

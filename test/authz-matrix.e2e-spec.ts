@@ -52,10 +52,17 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'own',
   'booking:confirm': null,
   'booking:manage': null,
+  'chat:read': 'own',
+  'chat:send': 'own',
   'report:read': null,
   'payment:read': null,
   'payment:settle': null,
   'day:close': null,
+  'shift:read': null,
+  'shift:open': null,
+  'shift:close': null,
+  'shift:reopen': null,
+  'shift:reassign': null,
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
@@ -86,10 +93,17 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'establishment',
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
+  'chat:read': 'establishment',
+  'chat:send': 'establishment',
   'report:read': 'establishment',
   'payment:read': 'establishment',
   'payment:settle': null,
   'day:close': 'establishment',
+  'shift:read': 'establishment',
+  'shift:open': 'establishment',
+  'shift:close': 'establishment',
+  'shift:reopen': 'establishment',
+  'shift:reassign': 'establishment',
   'user:read': null,
   'user:reset-password': null,
   'user:block': 'establishment',
@@ -116,10 +130,17 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'establishment',
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
+  'chat:read': 'establishment',
+  'chat:send': 'establishment',
   'report:read': 'establishment',
   'payment:read': 'establishment',
   'payment:settle': null,
   'day:close': 'establishment',
+  'shift:read': 'establishment',
+  'shift:open': null,
+  'shift:close': null,
+  'shift:reopen': null,
+  'shift:reassign': null,
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
@@ -205,7 +226,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (116 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -376,15 +397,15 @@ describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 108 IDs M-* únicos (27 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(108);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(108);
+  it('genera exactamente 136 IDs M-* únicos (34 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(136);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(136);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(44); // 44 celdas DENY del contrato
+    ).toHaveLength(53); // 53 celdas DENY del contrato
   });
 
   it.each(CELLS)(

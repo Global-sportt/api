@@ -4,6 +4,9 @@ import { AppError } from '@/common/errors/app-error';
 // This deliberately does not match Prisma's `P2002` style codes.
 const SQLSTATE_PATTERN = /^[0-9]{2}[0-9A-Z]{3}$/;
 const MAX_CAUSE_DEPTH = 6;
+// `PrismaClientUnknownRequestError` imprime el `PostgresError` del conector en
+// el mensaje: `... PostgresError { code: "23P01", message: ... }`.
+const SQLSTATE_IN_MESSAGE = /code["']?\s*[:=]\s*["']?([0-9]{2}[0-9A-Z]{3})\b/;
 
 /**
  * Extracts a PostgreSQL SQLSTATE from Prisma native errors, raw-query errors
@@ -44,6 +47,15 @@ export function pgSqlState(error: unknown): string | undefined {
     ]) {
       const nested = visit(record[key], depth - 1);
       if (nested) return nested;
+    }
+
+    // Una escritura de modelo (`prisma.x.create()`) llega como
+    // `PrismaClientUnknownRequestError`: no expone `code`, pero su mensaje
+    // incluye el `PostgresError` del conector. Sin este barrido, la violación
+    // 23P01 de las exclusiones GiST se responde como 500 en lugar de 409.
+    if (typeof record.message === 'string') {
+      const embedded = SQLSTATE_IN_MESSAGE.exec(record.message);
+      if (embedded && SQLSTATE_PATTERN.test(embedded[1])) return embedded[1];
     }
 
     return undefined;

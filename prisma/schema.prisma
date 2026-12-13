@@ -146,6 +146,27 @@ enum EstablishmentNoticeKind {
   day_closed
 }
 
+/// Two kinds of chat thread: one general conversation per (establishment,
+/// client) and exactly one thread per booking. The partial unique index in the
+/// migration (`chat_threads_general_key`) is what makes the general thread
+/// unique; Prisma cannot express it, so it is not declared here.
+enum ChatThreadKind {
+  general
+  booking
+}
+
+/// Transport of a chat notice. `in_app` is the inbox row the portal reads;
+/// `push` is the handoff to the (mock) mobile connector.
+enum ChatNoticeChannel {
+  in_app
+  push
+}
+
+enum ChatNoticeStatus {
+  delivered
+  failed
+}
+
 enum UserStatus {
   active
   suspended
@@ -220,6 +241,10 @@ model User {
   establishmentNotices     EstablishmentNotice[]
   settlementsCreated       Settlement[]                   @relation("SettlementCreatedBy")
   establishmentCreations   EstablishmentCreationRequest[]
+  chatThreadsAsClient      ChatThread[]                   @relation("ChatThreadClient")
+  chatMessagesAuthored     ChatMessage[]                  @relation("ChatMessageAuthor")
+  chatMessagesRead         ChatMessageRead[]              @relation("ChatMessageReadUser")
+  chatNoticesReceived      ChatMessageNotice[]            @relation("ChatNoticeRecipient")
 
   @@index([status])
   @@map("users")
@@ -458,6 +483,9 @@ model Establishment {
   shifts               Shift[]
   cardPayments   BookingPayment[]
   settlements    Settlement[]
+  chatThreads    ChatThread[]
+  chatMessages   ChatMessage[]
+  chatNotices    ChatMessageNotice[]
 
   @@map("establishments")
 }
@@ -634,6 +662,7 @@ model Booking {
   notices   BookingNotice[]
   reminders BookingReminder[]
   cardPayments BookingPayment[]
+  chatThread   ChatThread?
 
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
@@ -1059,4 +1088,102 @@ model EstablishmentNotice {
   @@index([recipientUserId, establishmentId, createdAt], map: "establishment_notices_recipient_idx")
   @@index([recipientUserId, readAt], map: "establishment_notices_unread_idx")
   @@map("establishment_notices")
+}
+/// One conversation between a client and an establishment.
+///
+/// Two kinds share the table because they share every read/write rule:
+///
+/// - `general`: the standing conversation of the establishment with one client,
+///   unique per (establishment, player). Prisma cannot express the partial
+///   unique index, so the migration creates `chat_threads_general_key` by hand.
+/// - `booking`: exactly one thread per booking (`bookingId` is unique).
+///
+/// `establishmentId` is duplicated on every row that belongs to the thread so a
+/// query can always filter by tenant without joining; the composite unique
+/// (`id`, `establishmentId`) lets children carry a tenant-safe foreign key.
+model ChatThread {
+  id              String          @id @default(uuid()) @db.Uuid
+  establishmentId String          @map("establishment_id") @db.Uuid
+  /// Client of the conversation. Booking threads always reuse the booking player.
+  playerId        String          @map("player_id") @db.Uuid
+  kind            ChatThreadKind
+  /// Null for `general`. Unique, so a booking never gets a second thread.
+  bookingId       String?         @unique @map("booking_id") @db.Uuid
+  /// Denormalised ordering key: the timestamp of the newest message.
+  lastMessageAt   DateTime?       @map("last_message_at") @db.Timestamptz(6)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  player        User                @relation("ChatThreadClient", fields: [playerId], references: [id], onDelete: Cascade)
+  booking       Booking?            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  messages      ChatMessage[]
+
+  @@unique([id, establishmentId])
+  @@index([establishmentId, lastMessageAt])
+  @@index([playerId, lastMessageAt])
+  @@map("chat_threads")
+}
+
+/// One message of a thread. The body is plain text: the API stores what the
+/// user typed, capped at 2000 characters, and never interprets markup.
+model ChatMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  threadId        String   @map("thread_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  authorUserId    String   @map("author_user_id") @db.Uuid
+  body            String   @db.VarChar(1000)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  thread        ChatThread          @relation(fields: [threadId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  establishment Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  author        User                @relation("ChatMessageAuthor", fields: [authorUserId], references: [id], onDelete: Cascade)
+  reads         ChatMessageRead[]
+  notices       ChatMessageNotice[]
+
+  @@unique([id, establishmentId])
+  @@index([threadId, createdAt])
+  @@map("chat_messages")
+}
+
+/// Read receipt: one row per (message, reader). `read` in the API means "the
+/// other side read it", which is why the read is stored per user instead of a
+/// single mutable flag that several staff members would overwrite.
+model ChatMessageRead {
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  readAt    DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User        @relation("ChatMessageReadUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId, readAt])
+  @@map("chat_message_reads")
+}
+
+/// In-app and push delivery of a chat message. The in-app row is what the
+/// portal inbox reads; the push row is the handoff recorded by the connector
+/// adapter, which is a no-op in this delivery (no FCM/APNs). `link` is the
+/// stable deep link the client uses to open the thread.
+model ChatMessageNotice {
+  id              String            @id @default(uuid()) @db.Uuid
+  messageId       String            @map("message_id") @db.Uuid
+  establishmentId String            @map("establishment_id") @db.Uuid
+  recipientUserId String            @map("recipient_user_id") @db.Uuid
+  link            String            @db.VarChar(200)
+  channel         ChatNoticeChannel @default(in_app)
+  status          ChatNoticeStatus  @default(delivered)
+  failureReason   String?           @map("failure_reason")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message   ChatMessage   @relation(fields: [messageId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient User          @relation("ChatNoticeRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  // One notice per recipient and transport; a retry updates the row instead of
+  // duplicating the inbox. Short names keep within PostgreSQL's 63 bytes.
+  @@unique([messageId, recipientUserId, channel], map: "chat_message_notices_message_recipient_channel_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "chat_message_notices_recipient_scope_idx")
+  @@map("chat_message_notices")
 }

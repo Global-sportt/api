@@ -34,6 +34,23 @@ describe('booking conflict mapping', () => {
     expect(isForeignKeyViolation(error)).toBe(true);
   });
 
+  it('extracts SQLSTATE embedded in PrismaClientUnknownRequestError text', () => {
+    // Forma real de `prisma.shift.create()` al violar una exclusión GiST:
+    // el error no expone `code`, solo el PostgresError serializado.
+    const error = {
+      name: 'PrismaClientUnknownRequestError',
+      message:
+        'Invalid `prisma.shift.create()` invocation:\n\n' +
+        'Error occurred during query execution:\n' +
+        'ConnectorError(ConnectorError { user_facing_error: None, kind: ' +
+        'QueryError(PostgresError { code: "23P01", message: "conflicting key ' +
+        'value violates exclusion constraint \\"shifts_no_establishment_overlap\\"" ' +
+        '}), transient: false })',
+    };
+    expect(pgSqlState(error)).toBe('23P01');
+    expect(isExclusionViolation(error)).toBe(true);
+  });
+
   it('classifies exclusion, unique and other errors', () => {
     expect(isExclusionViolation({ meta: { code: '23P01' } })).toBe(true);
     expect(isExclusionViolation({ meta: { code: '23505' } })).toBe(false);

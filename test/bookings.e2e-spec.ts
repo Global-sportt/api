@@ -2276,7 +2276,8 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
     });
 
     it('crear y cancelar dejan avisos distintos con el mismo contenido de push', async () => {
-      const slot = slotAt(day6, 20);
+      // Día y hora libres dentro del horario operativo (8:00-20:00) de la cancha.
+      const slot = slotAt(localDate(7), 9);
       const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
       const bookingId = created.body.id as string;
 
@@ -2338,7 +2339,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
     });
 
     it('el destinatario marca leído su aviso y deja de listarse como no leído', async () => {
-      const slot = slotAt(day6, 21);
+      const slot = slotAt(localDate(7), 10);
       const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
       const bookingId = created.body.id as string;
 

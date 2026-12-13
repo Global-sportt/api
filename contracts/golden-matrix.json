@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pdp": "cerbos",
-  "policiesHash": "sha256:a4f8e1505b4170689b4bc5d8c0ec1ba4c86fb2d255675880d756b48c54bc4528",
+  "policiesHash": "sha256:737dded6aeb5dd45fce0b95afea5b946d70b0328c8c4187567a6607b50be6342",
   "roles": [
     "player",
     "staff",
@@ -2075,27 +2075,27 @@
       "action": "shift.read",
       "permission": "shift:read",
       "state": "none",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "owner",
       "action": "shift.read",
       "permission": "shift:read",
       "state": "none",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "platform-admin",
       "action": "shift.read",
       "permission": "shift:read",
       "state": "none",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "player",
@@ -2120,18 +2120,18 @@
       "action": "shift.open",
       "permission": "shift:open",
       "state": "shift-none",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "platform-admin",
       "action": "shift.open",
       "permission": "shift:open",
       "state": "shift-none",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "player",
@@ -2156,18 +2156,18 @@
       "action": "shift.close",
       "permission": "shift:close",
       "state": "shift-open",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "platform-admin",
       "action": "shift.close",
       "permission": "shift:close",
       "state": "shift-open",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "player",
@@ -2192,18 +2192,18 @@
       "action": "shift.reopen",
       "permission": "shift:reopen",
       "state": "shift-closed",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "platform-admin",
       "action": "shift.reopen",
       "permission": "shift:reopen",
       "state": "shift-closed",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "player",
@@ -2228,18 +2228,18 @@
       "action": "shift.reassign",
       "permission": "shift:reassign",
       "state": "shift-open",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "platform-admin",
       "action": "shift.reassign",
       "permission": "shift:reassign",
       "state": "shift-open",
-      "policyAllowed": true,
+      "policyAllowed": false,
       "transitionAllowed": true,
-      "allowed": true
+      "allowed": false
     },
     {
       "role": "player",

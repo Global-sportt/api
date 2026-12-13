@@ -55,6 +55,28 @@
       "sensitive": false
     },
     {
+      "code": "chat:read",
+      "resource": "chat",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "chat:send",
+      "resource": "chat",
+      "action": "send",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "day:close",
       "resource": "day",
       "action": "close",
@@ -324,7 +346,9 @@
     "player": [
       "booking:cancel",
       "booking:create",
-      "booking:read"
+      "booking:read",
+      "chat:read",
+      "chat:send"
     ],
     "staff": [
       "booking:cancel",
@@ -332,6 +356,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "chat:read",
+      "chat:send",
       "day:close",
       "establishment:read",
       "payment:read",
@@ -347,6 +373,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "chat:read",
+      "chat:send",
       "day:close",
       "establishment:read",
       "establishment:transfer-key",
@@ -376,6 +404,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "chat:read",
+      "chat:send",
       "day:close",
       "establishment:create",
       "establishment:read",
