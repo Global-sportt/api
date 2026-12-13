@@ -13,6 +13,7 @@ import { LoggingModule } from './common/logging/logging.module';
 import { ProblemDetailsFilter } from './common/filters/problem-details.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { AuthenticationMiddleware } from './common/middleware/authentication.middleware';
+import { EventsAccessMiddleware } from './common/middleware/events-access.middleware';
 import { RequestContextMiddleware } from './common/middleware/request-context.middleware';
 import { SecurityMiddleware } from './common/middleware/security.middleware';
 import { createValidationPipe } from './common/validation/validation';
@@ -28,6 +29,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
+import { EventosModule } from './modules/eventos/eventos.module';
 
 @Module({
   imports: [
@@ -62,8 +64,10 @@ import { CardPaymentsModule } from './modules/card-payments/card-payments.module
     CustomersModule,
     PaymentsModule,
     CardPaymentsModule,
+    EventosModule,
   ],
   providers: [
+    EventsAccessMiddleware,
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
@@ -91,5 +95,16 @@ export class AppModule implements NestModule {
         AuthenticationMiddleware,
       )
       .forRoutes({ path: '{*splat}', method: RequestMethod.ALL });
+
+    // Después de autenticar: la puerta de grupo de eventos solo mira el
+    // principal ya resuelto. La acción concreta la decide Cerbos.
+    consumer.apply(EventsAccessMiddleware).forRoutes(
+      {
+        path: 'establishments/:establishmentId/eventos/{*path}',
+        method: RequestMethod.ALL,
+      },
+      { path: 'eventos/{*path}', method: RequestMethod.ALL },
+      { path: 'me/eventos/{*path}', method: RequestMethod.ALL },
+    );
   }
 }

@@ -112,10 +112,10 @@ describe('PERMISSION_CATALOG ↔ Cerbos policies', () => {
     });
   });
 
-  it('mantiene 27 códigos únicos en el catálogo y 10 políticas', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(27);
+  it('mantiene 31 códigos únicos en el catálogo y 11 políticas', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(31);
     expect(catalogCodes.size).toBe(PERMISSION_CATALOG.length);
-    expect(policies).toHaveLength(10);
+    expect(policies).toHaveLength(11);
     expect(new Set(policies.map((policy) => policy.resource)).size).toBe(
       policies.length,
     );
