@@ -7,7 +7,17 @@ import {
   CALL_SLOTS_MAX,
   CALL_SLOTS_MIN,
 } from './dto/create-call.dto';
-import type { CallResponse } from './calls.types';
+import {
+  CALLS_LIST_DEFAULT_LIMIT,
+  CALLS_LIST_MAX_LIMIT,
+} from './dto/list-calls-query.dto';
+import type { ListCallsQueryDto } from './dto/list-calls-query.dto';
+import { decodeCallsListCursor, encodeCallsListCursor } from './calls-list-cursor';
+import type {
+  CallResponse,
+  CallSummaryPageResponse,
+  CallSummaryResponse,
+} from './calls.types';
 
 const CALL_SELECT = {
   id: true,
@@ -24,7 +34,25 @@ const CALL_SELECT = {
   },
 } satisfies Prisma.CallSelect;
 
+/**
+ * Proyección del listado: conteo de adhesiones, nunca sus identidades.
+ *
+ * `createdByUserId` se selecciona para calcular `organizedByMe` y no se
+ * serializa; `bookingId` no se selecciona siquiera.
+ */
+const CALL_SUMMARY_SELECT = {
+  id: true,
+  establishmentId: true,
+  createdByUserId: true,
+  description: true,
+  slots: true,
+  status: true,
+  createdAt: true,
+  _count: { select: { participants: true } },
+} satisfies Prisma.CallSelect;
+
 type CallRow = Prisma.CallGetPayload<{ select: typeof CALL_SELECT }>;
+type CallSummaryRow = Prisma.CallGetPayload<{ select: typeof CALL_SUMMARY_SELECT }>;
 
 /**
  * Convocatorias sobre reservas.
@@ -151,6 +179,79 @@ export class CallsService {
   }
 
   /**
+   * Listado de convocatorias abiertas para el jugador autenticado.
+   *
+   * Solo `status = open`: una convocatoria cerrada o cancelada deja de
+   * aparecer aunque tenga cupos. Los cupos ya llenos siguen listados (el
+   * cliente ve `remainingSlots: 0` y no ofrece adherirse); filtrar por cupo
+   * exigiría comparar un agregado en SQL y rompería la página por cursor.
+   *
+   * Sin datos personales: el retorno no lleva `createdByUserId`, `bookingId`
+   * ni la identidad de los participantes. Las banderas `joinedByMe` y
+   * `organizedByMe` se calculan para el solicitante con una sola consulta
+   * sobre la página.
+   */
+  async listOpen(
+    userId: string,
+    query: ListCallsQueryDto,
+  ): Promise<CallSummaryPageResponse> {
+    const limit = clampCallsLimit(query.limit);
+    const cursor = query.cursor ? decodeCallsListCursor(query.cursor) : undefined;
+
+    const where: Prisma.CallWhereInput = {
+      AND: [
+        { status: CallStatus.open },
+        ...(query.establishmentId
+          ? [{ establishmentId: query.establishmentId }]
+          : []),
+        ...cursorFilters(cursor),
+      ],
+    };
+
+    const rows = await this.prisma.call.findMany({
+      where,
+      select: CALL_SUMMARY_SELECT,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+    });
+
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const joined = await this.joinedCallIds(
+      userId,
+      page.map((row) => row.id),
+    );
+    const last = page[page.length - 1];
+
+    return {
+      items: page.map((row) => toCallSummaryResponse(row, joined, userId)),
+      nextCursor:
+        hasMore && last
+          ? encodeCallsListCursor({
+              createdAt: last.createdAt.toISOString(),
+              id: last.id,
+            })
+          : null,
+      hasMore,
+    };
+  }
+
+  /** Ids de la página a los que el solicitante ya está adherido. */
+  private async joinedCallIds(
+    userId: string,
+    callIds: string[],
+  ): Promise<Set<string>> {
+    if (callIds.length === 0) return new Set();
+
+    const rows = await this.prisma.callParticipant.findMany({
+      where: { userId, callId: { in: callIds } },
+      select: { callId: true },
+    });
+
+    return new Set(rows.map((row) => row.callId));
+  }
+
+  /**
    * Adhesión con bloqueo de fila.
    *
    * La transacción bloquea la convocatoria (`FOR UPDATE`), verifica estado,
@@ -265,4 +366,46 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: [message] },
   ]);
+}
+
+function clampCallsLimit(value: number | undefined): number {
+  if (!value || Number.isNaN(value)) return CALLS_LIST_DEFAULT_LIMIT;
+  return Math.min(Math.max(Math.trunc(value), 1), CALLS_LIST_MAX_LIMIT);
+}
+
+/** Condición de la página siguiente sobre `(createdAt, id)` descendente. */
+function cursorFilters(
+  cursor: { createdAt: string; id: string } | undefined,
+): Prisma.CallWhereInput[] {
+  if (!cursor) return [];
+
+  return [
+    {
+      OR: [
+        { createdAt: { lt: new Date(cursor.createdAt) } },
+        { createdAt: new Date(cursor.createdAt), id: { lt: cursor.id } },
+      ],
+    },
+  ];
+}
+
+function toCallSummaryResponse(
+  call: CallSummaryRow,
+  joinedCallIds: Set<string>,
+  userId: string,
+): CallSummaryResponse {
+  const joinedCount = call._count.participants;
+
+  return {
+    id: call.id,
+    establishmentId: call.establishmentId,
+    description: call.description,
+    slots: call.slots,
+    status: call.status,
+    joinedCount,
+    remainingSlots: Math.max(call.slots - joinedCount, 0),
+    createdAt: call.createdAt.toISOString(),
+    joinedByMe: joinedCallIds.has(call.id),
+    organizedByMe: call.createdByUserId === userId,
+  };
 }
