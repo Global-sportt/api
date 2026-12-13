@@ -95,6 +95,18 @@ function scopedPdp(): AuthorizationService {
       }
       return false;
     },
+    // Espejo del contrato real (`CerbosAuthorizationService.decide`): el guard
+    // lo usa cuando existe para correlacionar la decisión.
+    async decide(principal, resourceKind, action, resource, requestId) {
+      const allowed = await this.can(
+        principal,
+        resourceKind,
+        action,
+        resource,
+        requestId,
+      );
+      return { allowed, requestId };
+    },
     async plan(principal, resourceKind, action): Promise<QueryPlan> {
       const scope = principal.permissions[`${resourceKind}:${action}`];
       if (!scope) return { kind: PLAN_KIND.ALWAYS_DENIED };
