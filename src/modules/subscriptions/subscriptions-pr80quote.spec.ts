@@ -816,6 +816,7 @@ describe('Cola diaria — más de un lote', () => {
       priceMinor: 49_900n,
       currency: 'COP',
       currentPeriodEnd: CYCLE_END,
+      nextChargeAt: CYCLE_END,
       pendingPlanId: null,
       pendingPlanEffectiveAt: null,
       cancelAtPeriodEnd: false,
@@ -832,10 +833,19 @@ describe('Cola diaria — más de un lote', () => {
     expect(summary).toMatchObject({ evaluated: 101, withoutSession: 101 });
     expect(prisma.subscription.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        cursor: { id: 'sub-099' },
-        skip: 1,
+        where: {
+          status: 'active',
+          nextChargeAt: { lte: CYCLE_END },
+          OR: [
+            { nextChargeAt: { gt: CYCLE_END } },
+            { nextChargeAt: CYCLE_END, id: { gt: 'sub-099' } },
+          ],
+        },
         take: 100,
       }),
+    );
+    expect(prisma.subscription.findMany.mock.calls[1][0]).not.toHaveProperty(
+      'cursor',
     );
   });
 });

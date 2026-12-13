@@ -22,6 +22,7 @@ const DUE_SELECT = {
   periodicity: true,
   priceMinor: true,
   currency: true,
+  nextChargeAt: true,
   currentPeriodEnd: true,
   pendingPlanId: true,
   pendingPlanEffectiveAt: true,
@@ -84,20 +85,34 @@ export class SubscriptionBillingService {
     };
     const dryRun = options.dryRun === true;
 
-    // Keyset pagination on `(next_charge_at, id)`: a first page of venues that
-    // are waiting on an external action (no automatic-charge consent, a live
-    // session) keeps its `next_charge_at`, so a bare `take: 100` would return
-    // exactly the same rows every day and never reach the rest.
-    let cursor: { id: string } | null = null;
+    // Keyset pagination on the values **as read** `(nextChargeAt, id)`: a first
+    // page of venues that are waiting on an external action (no
+    // automatic-charge consent, a live session) keeps its `next_charge_at`, so a
+    // bare `take: 100` would return exactly the same rows every day and never
+    // reach the rest.
+    //
+    // The boundary is the literal pair of the last row of the previous page, not
+    // Prisma's `cursor`: this run mutates the rows it visits (expiring one sets
+    // `next_charge_at = NULL`), and `cursor` re-reads the row's current sort
+    // values. A row that expires while being the last of a full page would make
+    // the next page resolve against NULL and silently skip everything after it.
+    let after: { nextChargeAt: Date; id: string } | null = null;
     for (;;) {
       const due: DueSubscription[] = await this.prisma.subscription.findMany({
         where: {
           status: SubscriptionStatus.active,
           nextChargeAt: { lte: now },
+          ...(after === null
+            ? {}
+            : {
+                OR: [
+                  { nextChargeAt: { gt: after.nextChargeAt } },
+                  { nextChargeAt: after.nextChargeAt, id: { gt: after.id } },
+                ],
+              }),
         },
         orderBy: [{ nextChargeAt: 'asc' }, { id: 'asc' }],
         take: DUE_BATCH_SIZE,
-        ...(cursor === null ? {} : { cursor, skip: 1 }),
         select: DUE_SELECT,
       });
 
@@ -107,7 +122,9 @@ export class SubscriptionBillingService {
       }
 
       if (due.length < DUE_BATCH_SIZE) break;
-      cursor = { id: due[due.length - 1].id };
+      const last = due[due.length - 1];
+      // `nextChargeAt: { lte: now }` already excludes NULL rows.
+      after = { nextChargeAt: last.nextChargeAt!, id: last.id };
     }
 
     return summary;
