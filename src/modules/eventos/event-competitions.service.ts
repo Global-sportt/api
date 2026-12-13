@@ -145,35 +145,17 @@ export class EventCompetitionsService {
     await this.venues.assertManages(actorId, current.establishmentId);
     if (dto.sportId) await this.requireSport(dto.sportId);
 
-    if (dto.venueEstablishmentIds !== undefined) {
-      return this.updateWithVenues(actorId, establishmentId, competitionId, dto);
-    }
-
-    this.assertCurrentDates(dto, current);
-
-    try {
-      const competition = await this.prisma.competition.update({
-        where: { id: competitionId },
-        data: competitionUpdateData(dto),
-        include: COMPETITION_INCLUDE,
-      });
-
-      return toCompetitionDto(competition);
-    } catch (error) {
-      throw translateUnique(error, {
-        code: 'COMPETITION_NAME_TAKEN',
-        message: 'Ya existe una competencia con ese nombre en la sede.',
-      });
-    }
+    return this.updateLocked(actorId, establishmentId, competitionId, dto);
   }
 
   /**
-   * Edición con sedes participantes: se ejecuta bajo el candado de la
-   * competencia, que también toma el alta de bloques del calendario. Así la
-   * participación y el conteo de bloques se leen y se escriben en la misma
-   * sección crítica y no queda un bloque en una sede recién quitada.
+   * Aplica el `PATCH` bajo el candado de la competencia: la ventana de fechas,
+   * las sedes participantes y el conteo de bloques se leen de nuevo dentro de
+   * la misma sección crítica. Dos ediciones concurrentes no pueden dejar
+   * `startsAt > endsAt` (cada una comparaba contra el valor viejo) ni quitar
+   * una sede que acaba de recibir un bloque.
    */
-  private async updateWithVenues(
+  private async updateLocked(
     actorId: string,
     establishmentId: string,
     competitionId: string,
@@ -187,14 +169,16 @@ export class EventCompetitionsService {
         if (!current) throw competitionNotFound();
         this.assertCurrentDates(dto, current);
 
-        await this.competitionVenues.syncVenues(
-          tx,
-          actorId,
-          current.establishmentId,
-          competitionId,
-          current.venues,
-          dto.venueEstablishmentIds ?? [],
-        );
+        if (dto.venueEstablishmentIds !== undefined) {
+          await this.competitionVenues.syncVenues(
+            tx,
+            actorId,
+            current.establishmentId,
+            competitionId,
+            current.venues,
+            dto.venueEstablishmentIds,
+          );
+        }
 
         return tx.competition.update({
           where: { id: competitionId },

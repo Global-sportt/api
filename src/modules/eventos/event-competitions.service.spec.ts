@@ -83,6 +83,7 @@ interface CompetitionsPrismaMock {
   competitionVenue: { deleteMany: jest.Mock; createMany: jest.Mock };
   $transaction: jest.Mock;
   $queryRaw: jest.Mock;
+  $executeRaw: jest.Mock;
 }
 
 function groupRow(overrides: Record<string, unknown> = {}) {
@@ -158,6 +159,7 @@ function buildService() {
     matchSchedule: { count: jest.fn() },
     competitionVenue: { deleteMany: jest.fn(), createMany: jest.fn() },
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
         return (operations as (tx: unknown) => unknown)(prisma);
@@ -466,6 +468,45 @@ describe('EventCompetitionsService', () => {
       expect(result.name).toBe('Copa renombrada');
     });
 
+    it('valida las fechas contra la competencia releída dentro del candado', async () => {
+      const { service, prisma } = buildService();
+      // Lectura previa al candado: la competencia todavía no tenía fin.
+      prisma.competition.findFirst
+        .mockResolvedValueOnce({
+          establishmentId: ESTABLISHMENT_ID,
+          startsAt: null,
+          endsAt: null,
+          registrationClosesAt: null,
+          venues: [],
+        })
+        // Dentro del candado: otra edición ya fijó un fin anterior al inicio
+        // que envía esta petición, así que la ventana quedaría invertida.
+        .mockResolvedValueOnce({
+          establishmentId: ESTABLISHMENT_ID,
+          startsAt: new Date('2027-06-01T10:00:00.000Z'),
+          endsAt: new Date('2027-06-10T10:00:00.000Z'),
+          registrationClosesAt: null,
+          venues: [],
+        });
+
+      await expect(
+        service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          startsAt: '2027-06-20T10:00:00.000Z',
+        }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_COMPETITION_DATES',
+        status: 400,
+      });
+
+      // El candado se toma antes de releer la competencia y no se escribe nada.
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.competition.findFirst).toHaveBeenCalledTimes(2);
+      expect(prisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        prisma.competition.findFirst.mock.invocationCallOrder[1],
+      );
+      expect(prisma.competition.update).not.toHaveBeenCalled();
+    });
+
     it('valida el deporte cuando se cambia', async () => {
       const { service, prisma } = buildService();
       prisma.competition.findFirst.mockResolvedValue({
@@ -506,6 +547,10 @@ describe('EventCompetitionsService', () => {
         data: { visibility: CompetitionVisibility.private },
         include: COMPETITION_INCLUDE_EXPECTED,
       });
+      // El PATCH sin sedes también pasa por el candado: la ventana de fechas
+      // se valida contra la fila bloqueada, no contra la lectura previa.
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(result.visibility).toBe(CompetitionVisibility.private);
     });
 
@@ -539,7 +584,7 @@ describe('EventCompetitionsService', () => {
       // La edición de sedes corre bajo el candado de la competencia, el mismo
       // que toma el alta de bloques del calendario.
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       // El conteo de bloques se limita a la competencia editada: los bloques
       // de otra competencia en esa sede no impiden quitarla.
       expect(prisma.matchSchedule.count).toHaveBeenCalledWith({

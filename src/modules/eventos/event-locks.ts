@@ -19,7 +19,9 @@ export async function lockCompetition(
   tx: Prisma.TransactionClient,
   competitionId: string,
 ): Promise<void> {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${competitionId}))`;
+  // `$executeRaw`: la función devuelve `void`, que `$queryRaw` no sabe
+  // deserializar; el `SELECT` basta para tomar el candado de la transacción.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${competitionId}))`;
 }
 
 /**

@@ -84,6 +84,7 @@ interface SchedulePrismaMock {
   };
   $transaction: jest.Mock;
   $queryRaw: jest.Mock;
+  $executeRaw: jest.Mock;
 }
 
 function buildService() {
@@ -93,6 +94,7 @@ function buildService() {
     space: { findFirst: jest.fn() },
     competitionVenue: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
     booking: {
       create: jest.fn(),
       update: jest.fn(),
@@ -213,7 +215,7 @@ describe('EventScheduleService', () => {
       });
 
       // El candado de la competencia se toma antes de volver a comprobar.
-      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(prisma.booking.create).not.toHaveBeenCalled();
       expect(prisma.matchSchedule.create).not.toHaveBeenCalled();
     });
