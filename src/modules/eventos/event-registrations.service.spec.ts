@@ -348,6 +348,7 @@ describe('EventRegistrationsService', () => {
       );
 
       expect(prisma.registration.update).not.toHaveBeenCalled();
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
       expect(result.id).toBe(REGISTRATION_ID);
     });
 
@@ -411,11 +412,69 @@ describe('EventRegistrationsService', () => {
         RegistrationStatus.rejected,
       );
 
-      expect(prisma.registration.update).toHaveBeenCalledWith({
-        where: { id: REGISTRATION_ID },
+      expect(prisma.registration.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: REGISTRATION_ID,
+          competitionId: COMPETITION_ID,
+          competition: { establishmentId: ESTABLISHMENT_ID },
+          status: RegistrationStatus.pending_payment,
+        },
         data: { status: RegistrationStatus.rejected },
       });
+      expect(prisma.registration.update).not.toHaveBeenCalled();
       expect(result.status).toBe(RegistrationStatus.rejected);
+    });
+
+    it('responde 409 al que pierde la carrera de un cambio de estado', async () => {
+      const { service, prisma } = buildService();
+      // Leyó `pending_payment`, pero otra petición ya la canceló.
+      prisma.registration.findFirst
+        .mockResolvedValueOnce({
+          id: REGISTRATION_ID,
+          status: RegistrationStatus.pending_payment,
+          amountMinor: 50000n,
+          paidAt: null,
+        })
+        .mockResolvedValueOnce({ status: RegistrationStatus.cancelled });
+      prisma.registration.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.updateStatus(
+          STAFF_ID,
+          ESTABLISHMENT_ID,
+          COMPETITION_ID,
+          REGISTRATION_ID,
+          RegistrationStatus.rejected,
+        ),
+      ).rejects.toMatchObject({ code: 'REGISTRATION_CHANGED', status: 409 });
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('es idempotente si el estado buscado ya se alcanzó en la carrera', async () => {
+      const { service, prisma } = buildService();
+      prisma.registration.findFirst
+        .mockResolvedValueOnce({
+          id: REGISTRATION_ID,
+          status: RegistrationStatus.pending_payment,
+          amountMinor: 50000n,
+          paidAt: null,
+        })
+        .mockResolvedValueOnce({ status: RegistrationStatus.rejected });
+      prisma.registration.updateMany.mockResolvedValue({ count: 0 });
+      prisma.registration.findUniqueOrThrow.mockResolvedValue(
+        registrationRow({ status: RegistrationStatus.rejected }),
+      );
+
+      const result = await service.updateStatus(
+        STAFF_ID,
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        REGISTRATION_ID,
+        RegistrationStatus.rejected,
+      );
+
+      expect(result.status).toBe(RegistrationStatus.rejected);
+      expect(prisma.registration.update).not.toHaveBeenCalled();
     });
   });
 

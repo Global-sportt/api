@@ -434,7 +434,9 @@ export class EventRegistrationPaymentsService {
 
   private requireGatewayConfig(): DavipayConfig {
     const gatewayConfig = this.config.davipayConfig;
-    if (!gatewayConfig) {
+    // Las llaves pueden estar completas con el interruptor apagado: el pago con
+    // tarjeta se habilita con `DAVIPAY_ENABLED`, igual que en card-payments.
+    if (!this.config.cardPaymentsEnabled || !gatewayConfig) {
       throw new AppError(
         503,
         'CARD_PAYMENTS_DISABLED',
@@ -491,10 +493,12 @@ async function claimPaymentAttempt(
   input: ClaimInput,
 ): Promise<PaymentAttempt> {
   return prisma.$transaction(async (tx) => {
+    // `pg_advisory_xact_lock` devuelve `void`: sin el cast, Prisma no puede
+    // deserializar la columna y toda petición de cobro falla en Postgres real.
     await tx.$queryRaw`
       SELECT pg_advisory_xact_lock(
         hashtext(${`${PAYMENT_LOCK_NAMESPACE}:${input.registrationId}`})
-      )
+      )::text
     `;
 
     const open = await tx.registrationPayment.findFirst({

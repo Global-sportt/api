@@ -227,10 +227,32 @@ export class EventRegistrationsService {
       );
     }
 
-    await this.prisma.registration.update({
-      where: { id: registrationId },
+    // Escritura condicional sobre el estado leído: dos cambios simultáneos
+    // (por ejemplo cancelar y confirmar) no se pisan. El que pierde recibe 409
+    // con el estado real; si el estado buscado ya se alcanzó, es idempotente.
+    const written = await this.prisma.registration.updateMany({
+      where: {
+        id: registrationId,
+        competitionId,
+        competition: { establishmentId },
+        status: registration.status,
+        ...(status === RegistrationStatus.confirmed && registration.amountMinor > 0n
+          ? { paidAt: { not: null } }
+          : {}),
+      },
       data: { status },
     });
+
+    if (written.count === 0) {
+      const current = await this.prisma.registration.findFirst({
+        where: { id: registrationId, competitionId, competition: { establishmentId } },
+        select: { status: true },
+      });
+      if (!current) throw registrationNotFound();
+      if (current.status === status) return this.loadRegistration(registrationId);
+
+      throw registrationChanged();
+    }
 
     return this.loadRegistration(registrationId);
   }
@@ -569,6 +591,15 @@ function cardPaymentRequiresGateway(): AppError {
     400,
     'CARD_PAYMENT_REQUIRES_DAVIPAY',
     'El pago con tarjeta se inicia con el endpoint de DaviPay.',
+  );
+}
+
+/** Otro cambio (o un pago) ganó la carrera sobre el estado leído. */
+function registrationChanged(): AppError {
+  return new AppError(
+    409,
+    'REGISTRATION_CHANGED',
+    'La inscripción cambió de estado mientras se actualizaba; vuelve a intentarlo.',
   );
 }
 
