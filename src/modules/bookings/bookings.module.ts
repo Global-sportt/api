@@ -11,6 +11,7 @@ import { SpacesModule } from '@/modules/spaces/spaces.module';
 import { BookingInsertService } from './booking-insert.service';
 import { BookingNotificationsService } from './booking-notifications.service';
 import { EstablishmentBookingNoticesController } from './booking-notices.controller';
+import { BookingNoticeRetryService } from './booking-notice-retry.service';
 import { BookingNoticesService } from './booking-notices.service';
 import { EstablishmentDayCloseNoticesController } from './day-close-notices.controller';
 import { BookingRemindersService } from './booking-reminders.service';
@@ -47,6 +48,7 @@ import {
     BookingInsertService,
     BookingNotificationsService,
     BookingNoticesService,
+    BookingNoticeRetryService,
     BookingRemindersService,
     BookingsExpiryService,
     DayCloseService,

@@ -1,6 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  BookingNoticeKind,
   BookingStatus,
   EstablishmentStatus,
   PaymentMethod,
@@ -34,10 +33,9 @@ import { BookingNotificationsService } from './booking-notifications.service';
 import { BookingNoticesService } from './booking-notices.service';
 import { BookingRemindersService } from './booking-reminders.service';
 import { assertBookingTransition } from './booking-state';
+import { applyStatusTransition } from './booking-status-transaction';
 import { establishmentNotFound, spaceNotFound } from './booking-errors';
-import {
-  findRequestedRange,
-} from './booking-slot';
+import { findRequestedRange } from './booking-slot';
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
 import type { CreateBookingDto } from './dto/create-booking.dto';
 import type { CreateTenantBookingDto } from './dto/create-tenant-booking.dto';
@@ -528,8 +526,9 @@ export class BookingsService {
     await this.assertBookingDayOpen(row);
     assertCancellableByPlayer(row);
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const changed = await tx.booking.updateMany({
+    const updated = await this.prisma.$transaction((tx) =>
+      applyStatusTransition(tx, {
+        bookingId: row.id,
         where: {
           id: row.id,
           playerId: actorId,
@@ -537,22 +536,11 @@ export class BookingsService {
             in: [BookingStatus.pending_payment, BookingStatus.confirmed],
           },
         },
-        data: { status: BookingStatus.cancelled },
-      });
-
-      if (changed.count === 0) {
-        throw new AppError(
-          409,
-          'INVALID_STATE',
-          'La reserva cambió de estado; no se puede cancelar.',
-        );
-      }
-
-      return tx.booking.findUniqueOrThrow({
-        where: { id: row.id },
-        select: bookingSelect,
-      });
-    });
+        status: BookingStatus.cancelled,
+        conflictMessage: 'La reserva cambió de estado; no se puede cancelar.',
+        notices: this.bookingNotices,
+      }),
+    );
 
     logBookingAudit(this.logger, 'booking.cancelled', {
       actorId,
@@ -563,12 +551,6 @@ export class BookingsService {
     });
 
     void this.notifications.notifyCancelled(updated.id);
-    // La cancelación es un hecho distinto de la creación: genera su propio
-    // aviso persistente (kind = cancelled) con el mismo contenido de push.
-    await this.bookingNotices.createForBooking(
-      updated.id,
-      BookingNoticeKind.cancelled,
-    );
 
     return toBookingResponse(updated);
   }
@@ -1092,29 +1074,16 @@ export class BookingsService {
       );
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const changed = await tx.booking.updateMany({
-        where: {
-          id: row.id,
-          establishmentId,
-          status: row.status,
-        },
-        data: { status: targetStatus },
-      });
-
-      if (changed.count === 0) {
-        throw new AppError(
-          409,
-          'INVALID_STATE',
+    const updated = await this.prisma.$transaction((tx) =>
+      applyStatusTransition(tx, {
+        bookingId: row.id,
+        where: { id: row.id, establishmentId, status: row.status },
+        status: targetStatus,
+        conflictMessage:
           'La reserva cambió de estado; recarga e intenta de nuevo.',
-        );
-      }
-
-      return tx.booking.findUniqueOrThrow({
-        where: { id: row.id },
-        select: bookingSelect,
-      });
-    });
+        notices: this.bookingNotices,
+      }),
+    );
 
     logBookingAudit(this.logger, auditEvent, {
       actorId,
@@ -1127,12 +1096,6 @@ export class BookingsService {
 
     if (updated.status === BookingStatus.cancelled) {
       void this.notifications.notifyCancelled(updated.id);
-      // Aviso interno propio de la cancelación (incluye la denegación, que es
-      // la misma transición a `cancelled`).
-      await this.bookingNotices.createForBooking(
-        updated.id,
-        BookingNoticeKind.cancelled,
-      );
     }
 
     if (updated.status === BookingStatus.confirmed) {

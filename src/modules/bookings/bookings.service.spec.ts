@@ -1,6 +1,5 @@
 import { AppConfigService } from '@/config/app-config.service';
 import {
-  BookingNoticeKind,
   BookingStatus,
   EstablishmentStatus,
   PaymentMethod,
@@ -99,7 +98,10 @@ interface ServiceMocks {
     deliverPaymentLinkEmail: jest.Mock;
     notifyPaymentReminder: jest.Mock;
   };
-  notices: { createForBooking: jest.Mock };
+  notices: {
+    createForBooking: jest.Mock;
+    createForStatusChange: jest.Mock;
+  };
   reminders: { scheduleForBooking: jest.Mock };
   logger: { raw: { info: jest.Mock }; error: jest.Mock };
   discountCodes: {
@@ -136,7 +138,10 @@ function buildService(): ServiceMocks {
     deliverPaymentLinkEmail: jest.fn().mockResolvedValue(undefined),
     notifyPaymentReminder: jest.fn().mockResolvedValue(undefined),
   };
-  const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
+  const notices = {
+    createForBooking: jest.fn().mockResolvedValue(undefined),
+    createForStatusChange: jest.fn().mockResolvedValue(undefined),
+  };
   const discountCodes = {
     resolveForBooking: jest.fn(),
     claimForBooking: jest.fn().mockResolvedValue(undefined),
@@ -1336,7 +1341,10 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
       const row = bookingRow({ status: BookingStatus.confirmed });
       openDay(prisma);
       prisma.booking.findFirst.mockResolvedValue(row);
-      installTransition(prisma, { ...row, status: BookingStatus.cancelled });
+      const tx = installTransition(prisma, {
+        ...row,
+        status: BookingStatus.cancelled,
+      });
 
       const result = await service.deny(USER_ID, ESTABLISHMENT_ID, BOOKING_ID);
 
@@ -1346,9 +1354,11 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         'booking.denied',
       );
       expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
-      expect(notices.createForBooking).toHaveBeenCalledWith(
+      // La denegación persiste su aviso dentro de la misma transacción.
+      expect(notices.createForStatusChange).toHaveBeenCalledWith(
+        tx,
         BOOKING_ID,
-        BookingNoticeKind.cancelled,
+        BookingStatus.cancelled,
       );
     });
   });
@@ -1933,6 +1943,55 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
         ),
       ).toBe(true);
     });
+
+    it('rechaza con validación un rango cuyo total desborda BIGINT antes de insertar', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      // Dos franjas de importe válido por separado pero cuya suma supera
+      // 9223372036854775807: PostgreSQL responde un error interno al insertar.
+      const huge = '9223372036854775807';
+      const first = slotAt(startsAt, huge);
+      const second = slotAt(new Date(startsAt.getTime() + 60 * 60_000), huge);
+      openOwnAgenda(prisma, slots, [first, second]);
+
+      const error = await expectAppError(
+        service.createForPlayer(USER_ID, {
+          spaceId: SPACE_ID,
+          paymentMethod: PaymentMethod.cash,
+          startsAt: first.startsAt,
+          endsAt: second.endsAt,
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(error.details).toEqual([
+        { field: 'endsAt', constraints: ['maxTotalMinor'] },
+      ]);
+      // La validación ocurre antes de abrir la transacción del alta.
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('mantiene el total cero con tarjeta rechazado aunque el rango sea válido', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const first = slotAt(startsAt, '0');
+      const second = slotAt(new Date(startsAt.getTime() + 60 * 60_000), '0');
+      openOwnAgenda(prisma, slots, [first, second]);
+
+      await expectAppError(
+        service.createForPlayer(USER_ID, {
+          spaceId: SPACE_ID,
+          paymentMethod: PaymentMethod.card,
+          startsAt: first.startsAt,
+          endsAt: second.endsAt,
+        }),
+        422,
+        'CARD_PAYMENT_TOTAL_REQUIRED',
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
   });
 
   describe('insertBooking', () => {
@@ -2217,9 +2276,12 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
         'booking.cancelled',
       );
       expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
-      expect(notices.createForBooking).toHaveBeenCalledWith(
+      // El aviso se escribe con el cliente de la transacción, no después del
+      // commit: una parada del proceso no puede dejar la cancelación sin aviso.
+      expect(notices.createForStatusChange).toHaveBeenCalledWith(
+        tx,
         BOOKING_ID,
-        BookingNoticeKind.cancelled,
+        BookingStatus.cancelled,
       );
     });
 

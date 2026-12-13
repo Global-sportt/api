@@ -3,11 +3,13 @@ import {
   BookingNoticeKind,
   BookingNoticeRecipientRole,
   BookingNoticeStatus,
+  BookingStatus,
   PaymentMethod,
 } from '@prisma/client';
 import type { AppLogger } from '../../common/logging/app-logger.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { BookingNoticesService } from './booking-notices.service';
+import { NOTICE_NO_RECIPIENTS, NOTICE_RETRY_DELAY_MS } from './booking-notice-persistence';
 import type { ListBookingNoticesQueryDto } from './dto/list-booking-notices-query.dto';
 import type { NotificationOutboxService } from './notification-outbox.service';
 
@@ -20,10 +22,17 @@ const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
 const STAFF_ID = '22222222-2222-4222-8222-222222222222';
 const OWNER_ID = '77777777-7777-4777-8777-777777777777';
 
+type NoticeDelegate = {
+  createMany: jest.Mock;
+  findUniqueOrThrow: jest.Mock;
+  findMany: jest.Mock;
+  updateMany: jest.Mock;
+};
+
 interface PrismaMock {
   booking: { findUnique: jest.Mock };
   membership: { findMany: jest.Mock };
-  bookingNotice: { create: jest.Mock; findMany: jest.Mock };
+  bookingNotice: NoticeDelegate;
   bookingNoticeDelivery: {
     createMany: jest.Mock;
     findFirst: jest.Mock;
@@ -67,8 +76,12 @@ function buildService() {
     booking: { findUnique: jest.fn() },
     membership: { findMany: jest.fn().mockResolvedValue([]) },
     bookingNotice: {
-      create: jest.fn().mockResolvedValue({ id: NOTICE_ID }),
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: jest
+        .fn()
+        .mockResolvedValue({ id: NOTICE_ID, status: BookingNoticeStatus.delivered }),
       findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     bookingNoticeDelivery: {
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -81,16 +94,19 @@ function buildService() {
     $transaction: jest.fn(),
   };
 
+  // La `tx` comparte los mismos dobles: así una escritura dentro de la
+  // transacción es observable desde el test.
+  const tx = {
+    booking: { findUnique: prisma.booking.findUnique },
+    membership: { findMany: prisma.membership.findMany },
+    bookingNotice: prisma.bookingNotice,
+    bookingNoticeDelivery: prisma.bookingNoticeDelivery,
+    notificationDevice: prisma.notificationDevice,
+    notificationPush: prisma.notificationPush,
+  };
+
   prisma.$transaction.mockImplementation(
-    async (callback: (tx: unknown) => Promise<unknown>) =>
-      callback({
-        bookingNotice: { create: prisma.bookingNotice.create },
-        bookingNoticeDelivery: {
-          createMany: prisma.bookingNoticeDelivery.createMany,
-        },
-        notificationDevice: { count: prisma.notificationDevice.count },
-        notificationPush: { create: prisma.notificationPush.create },
-      }),
+    async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
   );
 
   const outbox = { enqueue: jest.fn().mockResolvedValue('pending') };
@@ -103,9 +119,18 @@ function buildService() {
       outbox as unknown as NotificationOutboxService,
     ),
     prisma,
+    tx,
     outbox,
     logger,
   };
+}
+
+function deliveredDeliveryData(prisma: PrismaMock) {
+  return prisma.bookingNoticeDelivery.createMany.mock.calls[0][0].data as Array<{
+    noticeId: string;
+    recipientUserId: string;
+    recipientRole: string;
+  }>;
 }
 
 function enqueuedPush(outbox: { enqueue: jest.Mock }, index = 0) {
@@ -135,29 +160,29 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    expect(prisma.bookingNotice.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        establishmentId: ESTABLISHMENT_ID,
-        bookingId: BOOKING_ID,
-        kind: BookingNoticeKind.created,
-        status: BookingNoticeStatus.delivered,
-        attempts: 1,
-      }),
-      select: { id: true },
-    });
-    expect(prisma.bookingNoticeDelivery.createMany).toHaveBeenCalledWith({
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
-          noticeId: NOTICE_ID,
-          recipientUserId: STAFF_ID,
-          recipientRole: BookingNoticeRecipientRole.staff,
-        }),
-        expect.objectContaining({
-          recipientUserId: OWNER_ID,
-          recipientRole: BookingNoticeRecipientRole.owner,
+          establishmentId: ESTABLISHMENT_ID,
+          bookingId: BOOKING_ID,
+          kind: BookingNoticeKind.created,
+          status: BookingNoticeStatus.delivered,
+          attempts: 1,
         }),
       ],
+      skipDuplicates: true,
     });
+    expect(deliveredDeliveryData(prisma)).toEqual([
+      expect.objectContaining({
+        noticeId: NOTICE_ID,
+        recipientUserId: STAFF_ID,
+        recipientRole: BookingNoticeRecipientRole.staff,
+      }),
+      expect.objectContaining({
+        recipientUserId: OWNER_ID,
+        recipientRole: BookingNoticeRecipientRole.owner,
+      }),
+    ]);
     expect(logger.raw.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'booking_notice.created',
@@ -178,17 +203,14 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0].data as Array<{
-      recipientUserId: string;
-    }>;
-    expect(data.map((delivery) => delivery.recipientUserId)).toEqual([STAFF_ID]);
+    expect(
+      deliveredDeliveryData(prisma).map((delivery) => delivery.recipientUserId),
+    ).toEqual([STAFF_ID]);
   });
 
   it('nunca usa al cliente que reservó como destinatario', async () => {
     const { service, prisma } = buildService();
-    prisma.booking.findUnique.mockResolvedValue(
-      booking({ playerId: STAFF_ID }),
-    );
+    prisma.booking.findUnique.mockResolvedValue(booking({ playerId: STAFF_ID }));
     prisma.membership.findMany.mockResolvedValue([
       membership(STAFF_ID, 'establishment:staff'),
       membership(OWNER_ID, 'establishment:owner'),
@@ -196,13 +218,15 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(prisma.bookingNotice.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        status: BookingNoticeStatus.failed,
-        failureReason: 'NO_RECIPIENTS',
-        kind: BookingNoticeKind.created,
-      }),
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          status: BookingNoticeStatus.failed,
+          failureReason: NOTICE_NO_RECIPIENTS,
+          kind: BookingNoticeKind.created,
+        }),
+      ],
+      skipDuplicates: true,
     });
   });
 
@@ -215,13 +239,15 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
 
     await service.createForBooking(BOOKING_ID, BookingNoticeKind.cancelled);
 
-    expect(prisma.bookingNotice.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        bookingId: BOOKING_ID,
-        kind: BookingNoticeKind.cancelled,
-        status: BookingNoticeStatus.delivered,
-      }),
-      select: { id: true },
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          bookingId: BOOKING_ID,
+          kind: BookingNoticeKind.cancelled,
+          status: BookingNoticeStatus.delivered,
+        }),
+      ],
+      skipDuplicates: true,
     });
   });
 
@@ -287,7 +313,7 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    expect(prisma.bookingNotice.create).toHaveBeenCalled();
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalled();
     expect(prisma.bookingNoticeDelivery.createMany).toHaveBeenCalled();
     expect(outbox.enqueue).toHaveBeenCalledWith(
       expect.anything(),
@@ -298,29 +324,58 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
     );
   });
 
-  it('sin destinatarios registra el fallo para reintento', async () => {
+  it('sin destinatarios registra el fallo con su próximo intento', async () => {
     const { service, prisma, logger } = buildService();
     prisma.booking.findUnique.mockResolvedValue(booking());
     prisma.membership.findMany.mockResolvedValue([]);
 
     await service.createForBooking(BOOKING_ID);
 
-    expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(prisma.bookingNotice.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
+    const data = prisma.bookingNotice.createMany.mock.calls[0][0].data[0];
+    expect(data).toEqual(
+      expect.objectContaining({
         status: BookingNoticeStatus.failed,
-        failureReason: 'NO_RECIPIENTS',
-        nextAttemptAt: expect.any(Date),
+        failureReason: NOTICE_NO_RECIPIENTS,
       }),
-    });
+    );
+    expect((data.nextAttemptAt as Date).getTime()).toBeGreaterThan(Date.now());
     expect(logger.raw.error).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'booking_notice.failed',
-        reason: 'NO_RECIPIENTS',
+        reason: NOTICE_NO_RECIPIENTS,
         retry: true,
       }),
       'booking_notice_failed',
     );
+  });
+
+  it('reprograma el aviso `failed` existente en lugar de insertar otro', async () => {
+    const now = Date.now();
+    jest.useFakeTimers({ now });
+    try {
+      const { service, prisma } = buildService();
+      prisma.booking.findUnique.mockResolvedValue(booking());
+      prisma.membership.findMany.mockResolvedValue([]);
+      // La fila ya existe (unicidad `(bookingId, kind)`): el INSERT no escribe.
+      prisma.bookingNotice.createMany.mockResolvedValue({ count: 0 });
+
+      await service.createForBooking(BOOKING_ID);
+
+      expect(prisma.bookingNotice.updateMany).toHaveBeenCalledWith({
+        where: {
+          bookingId: BOOKING_ID,
+          kind: BookingNoticeKind.created,
+          status: BookingNoticeStatus.failed,
+        },
+        data: {
+          attempts: { increment: 1 },
+          failureReason: NOTICE_NO_RECIPIENTS,
+          nextAttemptAt: new Date(now + NOTICE_RETRY_DELAY_MS),
+        },
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('aísla los destinatarios por establishmentId', async () => {
@@ -340,18 +395,51 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
     );
   });
 
-  it('un aviso duplicado (23505) no se propaga ni se registra', async () => {
-    const { service, prisma, logger } = buildService();
+  it('un aviso ya entregado no se reescribe ni se reencola', async () => {
+    const { service, prisma, outbox } = buildService();
     prisma.booking.findUnique.mockResolvedValue(booking());
     prisma.membership.findMany.mockResolvedValue([
       membership(STAFF_ID, 'establishment:staff'),
     ]);
-    prisma.bookingNotice.create.mockRejectedValue({ code: '23505' });
+    // La fila ya existía y estaba entregada: un reenvío no duplica nada.
+    prisma.bookingNotice.createMany.mockResolvedValue({ count: 0 });
+    prisma.bookingNotice.findUniqueOrThrow.mockResolvedValue({
+      id: NOTICE_ID,
+      status: BookingNoticeStatus.delivered,
+    });
 
-    await expect(service.createForBooking(BOOKING_ID)).resolves.toBeUndefined();
+    await service.createForBooking(BOOKING_ID);
 
-    expect(logger.raw.error).not.toHaveBeenCalled();
+    expect(prisma.bookingNotice.updateMany).not.toHaveBeenCalled();
     expect(prisma.bookingNoticeDelivery.createMany).not.toHaveBeenCalled();
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('recupera una fila `failed` y escribe sus entregas y su push', async () => {
+    const { service, prisma, outbox } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([
+      membership(STAFF_ID, 'establishment:staff'),
+    ]);
+    prisma.bookingNotice.createMany.mockResolvedValue({ count: 0 });
+    prisma.bookingNotice.findUniqueOrThrow.mockResolvedValue({
+      id: NOTICE_ID,
+      status: BookingNoticeStatus.failed,
+    });
+
+    await service.createForBooking(BOOKING_ID);
+
+    expect(prisma.bookingNotice.updateMany).toHaveBeenCalledWith({
+      where: { id: NOTICE_ID, status: BookingNoticeStatus.failed },
+      data: {
+        status: BookingNoticeStatus.delivered,
+        attempts: { increment: 1 },
+        failureReason: null,
+        nextAttemptAt: null,
+      },
+    });
+    expect(prisma.bookingNoticeDelivery.createMany).toHaveBeenCalled();
+    expect(outbox.enqueue).toHaveBeenCalled();
   });
 
   it('un fallo inesperado se registra y no se propaga', async () => {
@@ -360,7 +448,7 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
     prisma.membership.findMany.mockResolvedValue([
       membership(STAFF_ID, 'establishment:staff'),
     ]);
-    prisma.bookingNotice.create.mockRejectedValue(new Error('base no disponible'));
+    prisma.$transaction.mockRejectedValue(new Error('base no disponible'));
 
     await expect(service.createForBooking(BOOKING_ID)).resolves.toBeUndefined();
 
@@ -371,6 +459,99 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
       }),
       'booking_notice_failed',
     );
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          status: BookingNoticeStatus.failed,
+          failureReason: 'Error',
+        }),
+      ],
+      skipDuplicates: true,
+    });
+  });
+});
+
+describe('BookingNoticesService — aviso dentro de la transacción del estado', () => {
+  it('escribe el aviso de cancelación con el cliente de la transacción', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([
+      membership(STAFF_ID, 'establishment:staff'),
+    ]);
+
+    await service.createForStatusChange(
+      tx as never,
+      BOOKING_ID,
+      BookingStatus.cancelled,
+    );
+
+    // El llamador es dueño de la transacción: el aviso no abre otra.
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          bookingId: BOOKING_ID,
+          kind: BookingNoticeKind.cancelled,
+          status: BookingNoticeStatus.delivered,
+        }),
+      ],
+      skipDuplicates: true,
+    });
+    expect(prisma.bookingNoticeDelivery.createMany).toHaveBeenCalled();
+  });
+
+  it('un estado que no es cancelación no genera aviso', async () => {
+    const { service, prisma, tx } = buildService();
+
+    await service.createForStatusChange(
+      tx as never,
+      BOOKING_ID,
+      BookingStatus.confirmed,
+    );
+
+    expect(prisma.booking.findUnique).not.toHaveBeenCalled();
+    expect(prisma.bookingNotice.createMany).not.toHaveBeenCalled();
+  });
+
+  it('deja el aviso `failed` si la sede no tiene destinatarios', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([]);
+
+    await service.createForStatusChange(
+      tx as never,
+      BOOKING_ID,
+      BookingStatus.cancelled,
+    );
+
+    expect(prisma.bookingNotice.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          kind: BookingNoticeKind.cancelled,
+          status: BookingNoticeStatus.failed,
+          failureReason: NOTICE_NO_RECIPIENTS,
+        }),
+      ],
+      skipDuplicates: true,
+    });
+    expect(prisma.bookingNoticeDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it('propaga el error: la transición se revierte con el aviso', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([
+      membership(STAFF_ID, 'establishment:staff'),
+    ]);
+    prisma.bookingNotice.createMany.mockRejectedValue(new Error('sin disco'));
+
+    await expect(
+      service.createForStatusChange(
+        tx as never,
+        BOOKING_ID,
+        BookingStatus.cancelled,
+      ),
+    ).rejects.toThrow('sin disco');
   });
 });
 
@@ -547,8 +728,7 @@ describe('BookingNoticesService — orden de destinatarios', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
-      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    const data = deliveredDeliveryData(prisma);
     expect(data.map((delivery) => delivery.recipientUserId)).toEqual([
       staffA,
       staffB,
@@ -582,8 +762,7 @@ describe('BookingNoticesService — orden de destinatarios', () => {
 
     await service.createForBooking(BOOKING_ID);
 
-    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
-      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    const data = deliveredDeliveryData(prisma);
     expect(data.map((delivery) => delivery.recipientUserId)).toEqual([
       lateStaff,
       earlyOwner,
