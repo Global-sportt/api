@@ -9,6 +9,11 @@ import {
   EventosPlayerController,
   MyEventosController,
 } from './eventos-player.controller';
+import type { EventCompetitionCatalogService } from './event-competition-catalog.service';
+import { EstablishmentEventosGroupsController } from './eventos-groups.controller';
+import { EstablishmentEventosRegistrationsController } from './eventos-registrations.controller';
+import { EstablishmentEventosScheduleController } from './eventos-schedule.controller';
+import type { EventCompetitionGroupsService } from './event-competition-groups.service';
 import type { EventCompetitionsService } from './event-competitions.service';
 import type { EventMatchesService } from './event-matches.service';
 import type { EventNotificationsService } from './event-notifications.service';
@@ -20,47 +25,65 @@ import type { EventStandingsService } from './event-standings.service';
 import type { EventTeamsService } from './event-teams.service';
 const USER = { userId: 'user-1', sessionId: 'session-1' } as AuthenticatedPrincipal;
 
+type EventosTenantController =
+  | typeof EstablishmentEventosController
+  | typeof EstablishmentEventosGroupsController
+  | typeof EstablishmentEventosRegistrationsController
+  | typeof EstablishmentEventosScheduleController;
+
+const TENANT_CONTROLLERS: EventosTenantController[] = [
+  EstablishmentEventosController,
+  EstablishmentEventosGroupsController,
+  EstablishmentEventosRegistrationsController,
+  EstablishmentEventosScheduleController,
+];
+
 interface TenantPolicyCase {
-  method: keyof EstablishmentEventosController;
+  controller: EventosTenantController;
+  method: string;
   action: 'read' | 'create' | 'manage';
   verb: RequestMethod;
   path: string;
 }
 
 const TENANT_POLICIES: TenantPolicyCase[] = [
-  { method: 'listSports', action: 'read', verb: RequestMethod.GET, path: 'deportes' },
-  { method: 'createCompetition', action: 'create', verb: RequestMethod.POST, path: 'competencias' },
-  { method: 'listCompetitions', action: 'read', verb: RequestMethod.GET, path: 'competencias' },
-  { method: 'listEstablishmentCalendar', action: 'read', verb: RequestMethod.GET, path: 'calendario' },
-  { method: 'getCompetition', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId' },
-  { method: 'updateCompetition', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId' },
-  { method: 'listGroups', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/grupos' },
-  { method: 'createGroup', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/grupos' },
-  { method: 'updateGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId' },
-  { method: 'deleteGroup', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/grupos/:groupId' },
-  { method: 'assignGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId/asignaciones' },
-  { method: 'listRegistrations', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/inscripciones' },
-  { method: 'updateRegistrationStatus', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/inscripciones/:registrationId/estado' },
-  { method: 'payRegistration', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/inscripciones/:registrationId/pago' },
-  { method: 'listMatches', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/partidos' },
-  { method: 'createMatch', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos' },
-  { method: 'listCalendar', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/calendario' },
-  { method: 'createBlock', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/bloque' },
-  { method: 'updateBlock', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/calendario/:blockId' },
-  { method: 'deleteBlock', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/calendario/:blockId' },
-  { method: 'registerResult', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/resultado' },
-  { method: 'getStandings', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/tabla' },
+  { controller: EstablishmentEventosController, method: 'listSports', action: 'read', verb: RequestMethod.GET, path: 'deportes' },
+  { controller: EstablishmentEventosController, method: 'createCompetition', action: 'create', verb: RequestMethod.POST, path: 'competencias' },
+  { controller: EstablishmentEventosController, method: 'listCompetitions', action: 'read', verb: RequestMethod.GET, path: 'competencias' },
+  { controller: EstablishmentEventosScheduleController, method: 'listEstablishmentCalendar', action: 'read', verb: RequestMethod.GET, path: 'calendario' },
+  { controller: EstablishmentEventosController, method: 'getCompetition', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId' },
+  { controller: EstablishmentEventosController, method: 'updateCompetition', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId' },
+  { controller: EstablishmentEventosGroupsController, method: 'listGroups', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/grupos' },
+  { controller: EstablishmentEventosGroupsController, method: 'createGroup', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/grupos' },
+  { controller: EstablishmentEventosGroupsController, method: 'updateGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId' },
+  { controller: EstablishmentEventosGroupsController, method: 'deleteGroup', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/grupos/:groupId' },
+  { controller: EstablishmentEventosGroupsController, method: 'assignGroup', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/grupos/:groupId/asignaciones' },
+  { controller: EstablishmentEventosRegistrationsController, method: 'listRegistrations', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/inscripciones' },
+  { controller: EstablishmentEventosRegistrationsController, method: 'updateRegistrationStatus', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/inscripciones/:registrationId/estado' },
+  { controller: EstablishmentEventosRegistrationsController, method: 'payRegistration', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/inscripciones/:registrationId/pago' },
+  { controller: EstablishmentEventosScheduleController, method: 'listMatches', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/partidos' },
+  { controller: EstablishmentEventosScheduleController, method: 'createMatch', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos' },
+  { controller: EstablishmentEventosScheduleController, method: 'listCalendar', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/calendario' },
+  { controller: EstablishmentEventosScheduleController, method: 'createBlock', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/bloque' },
+  { controller: EstablishmentEventosScheduleController, method: 'updateBlock', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/calendario/:blockId' },
+  { controller: EstablishmentEventosScheduleController, method: 'deleteBlock', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/calendario/:blockId' },
+  { controller: EstablishmentEventosScheduleController, method: 'registerResult', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/resultado' },
+  { controller: EstablishmentEventosController, method: 'getStandings', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/tabla' },
 ];
 
-function buildTenantController() {
+function buildTenantControllers() {
   const sports = { list: jest.fn() };
   const competitions = {
     create: jest.fn(),
     list: jest.fn(),
     get: jest.fn(),
     update: jest.fn(),
+  };
+  const competitionGroups = {
     listGroups: jest.fn(),
     createGroup: jest.fn(),
+    updateGroup: jest.fn(),
+    deleteGroup: jest.fn(),
     assignGroup: jest.fn(),
   };
   const registrations = {
@@ -79,16 +102,24 @@ function buildTenantController() {
   const standings = { get: jest.fn() };
 
   return {
-    controller: new EstablishmentEventosController(
+    competitionsController: new EstablishmentEventosController(
       sports as unknown as EventSportsService,
       competitions as unknown as EventCompetitionsService,
+      standings as unknown as EventStandingsService,
+    ),
+    groupsController: new EstablishmentEventosGroupsController(
+      competitionGroups as unknown as EventCompetitionGroupsService,
+    ),
+    registrationsController: new EstablishmentEventosRegistrationsController(
       registrations as unknown as EventRegistrationsService,
+    ),
+    scheduleController: new EstablishmentEventosScheduleController(
       matches as unknown as EventMatchesService,
       schedule as unknown as EventScheduleService,
-      standings as unknown as EventStandingsService,
     ),
     sports,
     competitions,
+    competitionGroups,
     registrations,
     matches,
     schedule,
@@ -97,16 +128,19 @@ function buildTenantController() {
 }
 
 describe('EstablishmentEventosController', () => {
-  it('declara el prefijo de ruta y los guards de sede', () => {
-    expect(Reflect.getMetadata(PATH_METADATA, EstablishmentEventosController)).toBe(
-      'establishments/:establishmentId/eventos',
-    );
-  });
+  it.each(TENANT_CONTROLLERS)(
+    '%p declara el prefijo de ruta y los guards de sede',
+    (controller) => {
+      expect(Reflect.getMetadata(PATH_METADATA, controller)).toBe(
+        'establishments/:establishmentId/eventos',
+      );
+    },
+  );
 
   it.each(TENANT_POLICIES)(
-    '$method exige eventos:$action y el verbo/ruta correctos',
-    ({ method, action, verb, path }) => {
-      const handler = EstablishmentEventosController.prototype[method];
+    '$controller.name.$method exige eventos:$action y el verbo/ruta correctos',
+    ({ controller, method, action, verb, path }) => {
+      const handler = (controller.prototype as unknown as Record<string, object>)[method];
 
       expect(Reflect.getMetadata(AUTHORIZE_METADATA_KEY, handler)).toEqual({
         resourceKind: 'eventos',
@@ -119,21 +153,21 @@ describe('EstablishmentEventosController', () => {
   );
 
   it('delega la creación con el actor, la sede y el DTO', async () => {
-    const { controller, competitions } = buildTenantController();
+    const { competitionsController, competitions } = buildTenantControllers();
     const dto = { name: 'Copa', sportId: 'sport-1', modality: 'teams' as const };
     competitions.create.mockResolvedValue({ id: 'c1' });
 
     await expect(
-      controller.createCompetition('e1', dto, USER),
+      competitionsController.createCompetition('e1', dto, USER),
     ).resolves.toEqual({ id: 'c1' });
     expect(competitions.create).toHaveBeenCalledWith('user-1', 'e1', dto);
   });
 
   it('delega el cambio de estado con el actor y solo el valor del DTO', async () => {
-    const { controller, registrations } = buildTenantController();
+    const { registrationsController, registrations } = buildTenantControllers();
     registrations.updateStatus.mockResolvedValue({ id: 'r1' });
 
-    await controller.updateRegistrationStatus('e1', 'c1', 'r1', {
+    await registrationsController.updateRegistrationStatus('e1', 'c1', 'r1', {
       status: 'confirmed',
     }, USER);
 
@@ -147,11 +181,11 @@ describe('EstablishmentEventosController', () => {
   });
 
   it('delega el resultado con el actor autenticado', async () => {
-    const { controller, matches } = buildTenantController();
+    const { scheduleController, matches } = buildTenantControllers();
     const dto = { homeScore: 2, awayScore: 1 };
     matches.registerResult.mockResolvedValue({ id: 'm1' });
 
-    await controller.registerResult('e1', 'c1', 'm1', dto, USER);
+    await scheduleController.registerResult('e1', 'c1', 'm1', dto, USER);
 
     expect(matches.registerResult).toHaveBeenCalledWith(
       'e1',
@@ -163,10 +197,10 @@ describe('EstablishmentEventosController', () => {
   });
 
   it('delega la tabla con el actor y el filtro de la query', async () => {
-    const { controller, standings } = buildTenantController();
+    const { competitionsController, standings } = buildTenantControllers();
     standings.get.mockResolvedValue({ rows: [] });
 
-    await controller.getStandings('e1', 'c1', { phase: 'grupos' }, USER);
+    await competitionsController.getStandings('e1', 'c1', { phase: 'grupos' }, USER);
 
     expect(standings.get).toHaveBeenCalledWith(
       'user-1',
@@ -177,10 +211,10 @@ describe('EstablishmentEventosController', () => {
   });
 
   it('delega el pago manual con el actor', async () => {
-    const { controller, registrations } = buildTenantController();
+    const { registrationsController, registrations } = buildTenantControllers();
     registrations.payManual.mockResolvedValue({});
 
-    await controller.payRegistration('e1', 'c1', 'r1', { method: 'cash' }, USER);
+    await registrationsController.payRegistration('e1', 'c1', 'r1', { method: 'cash' }, USER);
 
     expect(registrations.payManual).toHaveBeenCalledWith(
       'user-1',
@@ -192,14 +226,19 @@ describe('EstablishmentEventosController', () => {
   });
 
   it('delega listar y consultar con el actor autenticado', async () => {
-    const { controller, competitions, schedule } = buildTenantController();
+    const {
+      competitionsController,
+      scheduleController,
+      competitions,
+      schedule,
+    } = buildTenantControllers();
     competitions.list.mockResolvedValue([]);
     competitions.get.mockResolvedValue({ id: 'c1' });
     schedule.listForEstablishment.mockResolvedValue([]);
 
-    await controller.listCompetitions('e1', {}, USER);
-    await controller.getCompetition('e1', 'c1', USER);
-    await controller.listEstablishmentCalendar('e1', {}, USER);
+    await competitionsController.listCompetitions('e1', {}, USER);
+    await competitionsController.getCompetition('e1', 'c1', USER);
+    await scheduleController.listEstablishmentCalendar('e1', {}, USER);
 
     expect(competitions.list).toHaveBeenCalledWith('user-1', 'e1', {});
     expect(competitions.get).toHaveBeenCalledWith('user-1', 'e1', 'c1');
@@ -246,7 +285,7 @@ function buildPlayerController() {
 
   return {
     controller: new EventosPlayerController(
-      competitions as unknown as EventCompetitionsService,
+      competitions as unknown as EventCompetitionCatalogService,
       teams as unknown as EventTeamsService,
       registrations as unknown as EventRegistrationsService,
       payments as unknown as EventRegistrationPaymentsService,

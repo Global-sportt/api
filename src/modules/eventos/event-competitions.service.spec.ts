@@ -6,6 +6,9 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { AppError } from '@/common/errors/app-error';
+import { EventCompetitionCatalogService } from './event-competition-catalog.service';
+import { EventCompetitionGroupsService } from './event-competition-groups.service';
+import { EventCompetitionVenuesService } from './event-competition-venues.service';
 import { EventCompetitionsService } from './event-competitions.service';
 import type { EventVenueAccessService } from './event-venue-access.service';
 
@@ -165,11 +168,17 @@ function buildService() {
     manages: jest.fn(),
   };
 
+  const prismaService = prisma as unknown as PrismaService;
+  const venueAccess = venues as unknown as EventVenueAccessService;
+
   return {
     service: new EventCompetitionsService(
-      prisma as unknown as PrismaService,
-      venues as unknown as EventVenueAccessService,
+      prismaService,
+      venueAccess,
+      new EventCompetitionVenuesService(prismaService, venueAccess),
     ),
+    groups: new EventCompetitionGroupsService(prismaService, venueAccess),
+    catalog: new EventCompetitionCatalogService(prismaService),
     prisma,
     venues,
   };
@@ -565,11 +574,11 @@ describe('EventCompetitionsService', () => {
 
   describe('grupos', () => {
     it('crea un grupo con fase por defecto y conteos', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.create.mockResolvedValue(groupRow());
 
-      const result = await service.createGroup(
+      const result = await groups.createGroup(
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
@@ -585,21 +594,21 @@ describe('EventCompetitionsService', () => {
     });
 
     it('traduce el grupo repetido a 409', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.create.mockRejectedValue(uniqueViolation());
 
       await expect(
-        service.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, { name: 'A' }),
+        groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, { name: 'A' }),
       ).rejects.toMatchObject({ code: 'GROUP_ALREADY_EXISTS', status: 409 });
     });
 
     it('lista los grupos por fase cuando se pide', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findMany.mockResolvedValue([]);
 
-      await service.listGroups(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, 'final');
+      await groups.listGroups(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, 'final');
 
       expect(prisma.competitionGroup.findMany).toHaveBeenCalledWith({
         where: { competitionId: COMPETITION_ID, phase: 'final' },
@@ -609,7 +618,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('expone participantes y el estado de la fase', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findMany.mockResolvedValue([
         groupRow({
@@ -626,7 +635,7 @@ describe('EventCompetitionsService', () => {
         }),
       ]);
 
-      const [group] = await service.listGroups(
+      const [group] = await groups.listGroups(
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
@@ -644,7 +653,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('marca completed cuando todos los partidos están jugados o cancelados', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findMany.mockResolvedValue([
         groupRow({
@@ -652,7 +661,7 @@ describe('EventCompetitionsService', () => {
         }),
       ]);
 
-      const [group] = await service.listGroups(
+      const [group] = await groups.listGroups(
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
@@ -662,14 +671,14 @@ describe('EventCompetitionsService', () => {
     });
 
     it('edita nombre y fase del grupo', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
       prisma.competitionGroup.update.mockResolvedValue(
         groupRow({ name: 'Grupo B', phase: 'semifinal' }),
       );
 
-      const result = await service.updateGroup(
+      const result = await groups.updateGroup(
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
@@ -686,17 +695,17 @@ describe('EventCompetitionsService', () => {
     });
 
     it('rechaza una edición sin campos', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
 
       await expect(
-        service.updateGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
+        groups.updateGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
       ).rejects.toMatchObject({ code: 'EMPTY_GROUP_UPDATE', status: 400 });
     });
 
     it('borra un grupo vacío', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -704,7 +713,7 @@ describe('EventCompetitionsService', () => {
       });
       prisma.competitionGroup.delete.mockResolvedValue({});
 
-      await service.deleteGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID);
+      await groups.deleteGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID);
 
       expect(prisma.competitionGroup.delete).toHaveBeenCalledWith({
         where: { id: GROUP_ID },
@@ -712,7 +721,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('rechaza borrar un grupo con participantes o partidos', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -720,7 +729,7 @@ describe('EventCompetitionsService', () => {
       });
 
       await expect(
-        service.deleteGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID),
+        groups.deleteGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID),
       ).rejects.toMatchObject({ code: 'GROUP_NOT_EMPTY', status: 409 });
       expect(prisma.competitionGroup.delete).not.toHaveBeenCalled();
     });
@@ -728,7 +737,7 @@ describe('EventCompetitionsService', () => {
 
   describe('assignGroup', () => {
     it('rechaza una asignación vacía', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -736,12 +745,12 @@ describe('EventCompetitionsService', () => {
       });
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {}),
       ).rejects.toMatchObject({ code: 'EMPTY_ASSIGNMENT', status: 400 });
     });
 
     it('mueve equipos, su inscripción y las inscripciones individuales', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -768,7 +777,7 @@ describe('EventCompetitionsService', () => {
         }),
       );
 
-      await service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+      await groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
         teamIds: [TEAM_ID],
         registrationIds: [REGISTRATION_ID],
       });
@@ -789,7 +798,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('falla si un equipo no pertenece a la competencia', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -799,7 +808,7 @@ describe('EventCompetitionsService', () => {
       prisma.team.findMany.mockResolvedValue([]);
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
           teamIds: [TEAM_ID],
         }),
       ).rejects.toMatchObject({ code: 'TEAM_NOT_FOUND', status: 404 });
@@ -807,7 +816,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('falla si una inscripción no pertenece a la competencia', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -817,13 +826,13 @@ describe('EventCompetitionsService', () => {
       prisma.registration.findMany.mockResolvedValue([]);
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
           registrationIds: [REGISTRATION_ID],
         }),
       ).rejects.toMatchObject({ code: 'REGISTRATION_NOT_FOUND', status: 404 });
     });
     it('rechaza mover un equipo a un segundo grupo de la misma fase', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -837,7 +846,7 @@ describe('EventCompetitionsService', () => {
       ]);
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
           teamIds: [TEAM_ID],
         }),
       ).rejects.toMatchObject({
@@ -848,7 +857,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('rechaza mover una inscripción a un segundo grupo de la misma fase', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({
         id: GROUP_ID,
@@ -862,7 +871,7 @@ describe('EventCompetitionsService', () => {
       ]);
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
           registrationIds: [REGISTRATION_ID],
         }),
       ).rejects.toMatchObject({
@@ -875,10 +884,10 @@ describe('EventCompetitionsService', () => {
 
   describe('published', () => {
     it('lista solo competencias visibles para jugadores', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, catalog } = buildService();
       prisma.competition.findMany.mockResolvedValue([competition()]);
 
-      await service.listPublished({
+      await catalog.listPublished({
         establishmentId: ESTABLISHMENT_ID,
         sportCode: 'futbol',
       });
@@ -899,7 +908,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('incluye el estado de inscripción del usuario en sesión', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, catalog } = buildService();
       prisma.competition.findMany.mockResolvedValue([competition()]);
       prisma.registration.findMany.mockResolvedValue([
         {
@@ -909,7 +918,7 @@ describe('EventCompetitionsService', () => {
         },
       ]);
 
-      const [result] = await service.listPublished(
+      const [result] = await catalog.listPublished(
         { establishmentId: ESTABLISHMENT_ID },
         'user-1',
       );
@@ -930,7 +939,7 @@ describe('EventCompetitionsService', () => {
     });
 
     it('el detalle público también devuelve el estado del actor', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, catalog } = buildService();
       prisma.competition.findFirst.mockResolvedValue(competition());
       prisma.registration.findMany.mockResolvedValue([
         {
@@ -940,32 +949,32 @@ describe('EventCompetitionsService', () => {
         },
       ]);
 
-      const result = await service.getPublished(COMPETITION_ID, 'user-1');
+      const result = await catalog.getPublished(COMPETITION_ID, 'user-1');
 
       expect(result.myRegistrationStatus).toBe('pending_payment');
       expect(result.myTeamId).toBeNull();
     });
 
     it('oculta una competencia en borrador con 404', async () => {
-      const { service, prisma } = buildService();
+      const { prisma, catalog } = buildService();
       prisma.competition.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.getPublished(COMPETITION_ID),
+        catalog.getPublished(COMPETITION_ID),
       ).rejects.toMatchObject({ code: 'COMPETITION_NOT_FOUND' });
     });
   });
 
   describe('gestión de la sede', () => {
     it('rechaza crear un grupo sin la capacidad del plan, sin escribir nada', async () => {
-      const { service, prisma, venues } = buildService();
+      const { prisma, venues, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       venues.assertManages.mockRejectedValue(
         new AppError(403, 'CAPABILITY_DENIED', 'El plan no incluye eventos.'),
       );
 
       await expect(
-        service.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+        groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           name: 'Grupo A',
         }),
       ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
@@ -979,13 +988,13 @@ describe('EventCompetitionsService', () => {
     });
 
     it('rechaza mover equipos sin gestión, sin escribir nada', async () => {
-      const { service, prisma, venues } = buildService();
+      const { prisma, venues, groups } = buildService();
       venues.assertManages.mockRejectedValue(
         new AppError(403, 'VENUE_FORBIDDEN', 'No gestionas la sede.'),
       );
 
       await expect(
-        service.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
           teamIds: [TEAM_ID],
         }),
       ).rejects.toMatchObject({ code: 'VENUE_FORBIDDEN', status: 403 });
@@ -996,24 +1005,24 @@ describe('EventCompetitionsService', () => {
     });
 
     it('rechaza consultar los grupos sin gestión, sin leer la competencia', async () => {
-      const { service, prisma, venues } = buildService();
+      const { prisma, venues, groups } = buildService();
       venues.assertManages.mockRejectedValue(
         new AppError(403, 'CAPABILITY_DENIED', 'El plan no incluye eventos.'),
       );
 
       await expect(
-        service.listGroups(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID),
+        groups.listGroups(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID),
       ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
 
       expect(prisma.competitionGroup.findMany).not.toHaveBeenCalled();
     });
 
     it('ejecuta con gestión de la sede y el plan contratado', async () => {
-      const { service, prisma, venues } = buildService();
+      const { prisma, venues, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.create.mockResolvedValue(groupRow());
 
-      const result = await service.createGroup(
+      const result = await groups.createGroup(
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,

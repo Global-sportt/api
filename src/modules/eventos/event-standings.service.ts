@@ -32,6 +32,12 @@ interface StandingAccumulator {
   gamesAgainst: number;
 }
 
+/** Filtro de grupo compartido por las consultas de inscripciones y partidos. */
+type GroupFilter = {
+  groupId?: string;
+  group?: { phase: string };
+};
+
 interface StandingCompetition {
   id: string;
   modality: 'teams' | 'individual';
@@ -116,25 +122,25 @@ export class EventStandingsService {
     competition: StandingCompetition,
     query: StandingsQueryDto,
   ): Promise<StandingsDto> {
-    if (query.groupId && query.phase) {
-      throw new AppError(
-        400,
-        'AMBIGUOUS_STANDINGS_FILTER',
-        'Filtra por groupId o por phase, no por ambos.',
-      );
-    }
+    assertUnambiguousFilter(query);
 
     const isFootball = competition.sport.code === FOOTBALL_CODE;
+    const groupFilter = groupFilterFor(query);
 
-    const groupFilter = query.groupId
-      ? { groupId: query.groupId }
-      : query.phase
-        ? { group: { phase: query.phase } }
-        : {};
+    const rows = await this.loadRows(competition.id, groupFilter);
+    await this.applyResults(competition.id, groupFilter, rows, isFootball);
 
+    return toStandingsDto(competition, query, rows, isFootball);
+  }
+
+  /** Una fila por inscripción confirmada, incluso si aún no jugó. */
+  private async loadRows(
+    competitionId: string,
+    groupFilter: GroupFilter,
+  ): Promise<Map<string, StandingAccumulator>> {
     const registrations = await this.prisma.registration.findMany({
       where: {
-        competitionId: competition.id,
+        competitionId,
         status: 'confirmed',
         ...groupFilter,
       },
@@ -154,34 +160,22 @@ export class EventStandingsService {
 
     const rows = new Map<string, StandingAccumulator>();
     for (const registration of registrations) {
-      rows.set(registration.id, {
-        registrationId: registration.id,
-        teamId: registration.teamId,
-        userId: registration.userId,
-        competitorName:
-          registration.team?.name ??
-          registration.user?.profile?.displayName ??
-          registration.user?.email ??
-          'Participante',
-        played: 0,
-        won: 0,
-        drawn: 0,
-        lost: 0,
-        points: 0,
-        goalsFor: 0,
-        goalsAgainst: 0,
-        yellowCards: 0,
-        redCards: 0,
-        setsFor: 0,
-        setsAgainst: 0,
-        gamesFor: 0,
-        gamesAgainst: 0,
-      });
+      rows.set(registration.id, emptyRow(registration));
     }
 
+    return rows;
+  }
+
+  /** Vuelca los partidos jugados sobre las filas de las dos inscripciones. */
+  private async applyResults(
+    competitionId: string,
+    groupFilter: GroupFilter,
+    rows: Map<string, StandingAccumulator>,
+    isFootball: boolean,
+  ): Promise<void> {
     const matches = await this.prisma.match.findMany({
       where: {
-        competitionId: competition.id,
+        competitionId,
         status: 'played',
         ...groupFilter,
       },
@@ -217,20 +211,75 @@ export class EventStandingsService {
         applyRacket(home, away, match.result);
       }
     }
-
-    const sorted = [...rows.values()].sort(standingsComparator);
-
-    return {
-      competitionId: competition.id,
-      sportCode: competition.sport.code,
-      sportName: competition.sport.name,
-      modality: competition.modality,
-      groupId: query.groupId ?? null,
-      phase: query.groupId ? null : (query.phase ?? null),
-      generatedAt: new Date().toISOString(),
-      rows: sorted.map((row, index) => toRow(row, index + 1, isFootball)),
-    };
   }
+}
+
+function assertUnambiguousFilter(query: StandingsQueryDto): void {
+  if (query.groupId && query.phase) {
+    throw new AppError(
+      400,
+      'AMBIGUOUS_STANDINGS_FILTER',
+      'Filtra por groupId o por phase, no por ambos.',
+    );
+  }
+}
+
+function groupFilterFor(query: StandingsQueryDto): GroupFilter {
+  if (query.groupId) return { groupId: query.groupId };
+  if (query.phase) return { group: { phase: query.phase } };
+  return {};
+}
+
+function emptyRow(registration: {
+  id: string;
+  teamId: string | null;
+  userId: string | null;
+  team: { name: string } | null;
+  user: { email: string; profile: { displayName: string | null } | null } | null;
+}): StandingAccumulator {
+  return {
+    registrationId: registration.id,
+    teamId: registration.teamId,
+    userId: registration.userId,
+    competitorName:
+      registration.team?.name ??
+      registration.user?.profile?.displayName ??
+      registration.user?.email ??
+      'Participante',
+    played: 0,
+    won: 0,
+    drawn: 0,
+    lost: 0,
+    points: 0,
+    goalsFor: 0,
+    goalsAgainst: 0,
+    yellowCards: 0,
+    redCards: 0,
+    setsFor: 0,
+    setsAgainst: 0,
+    gamesFor: 0,
+    gamesAgainst: 0,
+  };
+}
+
+function toStandingsDto(
+  competition: StandingCompetition,
+  query: StandingsQueryDto,
+  rows: Map<string, StandingAccumulator>,
+  isFootball: boolean,
+): StandingsDto {
+  const sorted = [...rows.values()].sort(standingsComparator);
+
+  return {
+    competitionId: competition.id,
+    sportCode: competition.sport.code,
+    sportName: competition.sport.name,
+    modality: competition.modality,
+    groupId: query.groupId ?? null,
+    phase: query.groupId ? null : (query.phase ?? null),
+    generatedAt: new Date().toISOString(),
+    rows: sorted.map((row, index) => toRow(row, index + 1, isFootball)),
+  };
 }
 
 type ResultSlice = {

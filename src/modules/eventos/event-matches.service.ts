@@ -42,66 +42,14 @@ export class EventMatchesService {
   ): Promise<MatchDto> {
     const competition = await this.loadCompetition(actorId, establishmentId, competitionId);
 
-    if (dto.homeRegistrationId === dto.awayRegistrationId) {
-      throw new AppError(
-        400,
-        'SAME_REGISTRATION',
-        'Un partido no puede enfrentar a la misma inscripción consigo misma.',
-      );
-    }
+    this.assertDifferentRegistrations(dto);
+    await this.assertGroupBelongsToCompetition(dto.groupId, competitionId);
 
-    if (dto.groupId) {
-      const group = await this.prisma.competitionGroup.findFirst({
-        where: { id: dto.groupId, competitionId },
-        select: { id: true },
-      });
-      if (!group) {
-        throw new AppError(
-          404,
-          'GROUP_NOT_FOUND',
-          'El grupo no existe en la competencia.',
-        );
-      }
-    }
-
-    const registrations = await this.prisma.registration.findMany({
-      where: {
-        id: {
-          in: [dto.homeRegistrationId, dto.awayRegistrationId],
-        },
-        competitionId,
-      },
-      select: { id: true, status: true, teamId: true, userId: true },
-    });
-
-    if (registrations.length !== 2) {
-      throw new AppError(
-        404,
-        'REGISTRATION_NOT_FOUND',
-        'Una o ambas inscripciones no existen en la competencia.',
-      );
-    }
-
-    if (registrations.some((registration) => registration.status !== 'confirmed')) {
-      throw new AppError(
-        409,
-        'REGISTRATION_NOT_CONFIRMED',
-        'Solo compiten inscripciones confirmadas (con pago cuando aplica).',
-      );
-    }
-
-    const usesTeams = competition.modality === 'teams';
-    if (
-      registrations.some((registration) =>
-        usesTeams ? registration.teamId === null : registration.userId === null,
-      )
-    ) {
-      throw new AppError(
-        409,
-        'REGISTRATION_MODALITY_MISMATCH',
-        'La modalidad de la competencia no coincide con la inscripción.',
-      );
-    }
+    const registrations = await this.loadMatchRegistrations(dto, competitionId);
+    this.assertMatchableRegistrations(
+      registrations,
+      competition.modality === 'teams',
+    );
 
     const match = await this.prisma.match.create({
       data: {
@@ -192,31 +140,7 @@ export class EventMatchesService {
       );
     }
 
-    const resultData = isFootball
-      ? {
-          homeScore: dto.homeScore,
-          awayScore: dto.awayScore,
-          homeSets: null,
-          awaySets: null,
-          homeGames: null,
-          awayGames: null,
-          homeYellowCards: dto.homeYellowCards ?? 0,
-          homeRedCards: dto.homeRedCards ?? 0,
-          awayYellowCards: dto.awayYellowCards ?? 0,
-          awayRedCards: dto.awayRedCards ?? 0,
-        }
-      : {
-          homeScore: dto.homeScore,
-          awayScore: dto.awayScore,
-          homeSets: dto.homeScore,
-          awaySets: dto.awayScore,
-          homeGames: dto.homeGames ?? 0,
-          awayGames: dto.awayGames ?? 0,
-          homeYellowCards: 0,
-          homeRedCards: 0,
-          awayYellowCards: 0,
-          awayRedCards: 0,
-        };
+    const resultData = matchResultData(isFootball, dto);
 
     const [, updated] = await this.prisma.$transaction([
       this.prisma.matchResult.upsert({
@@ -240,6 +164,91 @@ export class EventMatchesService {
     ]);
 
     return this.toMatch(updated);
+  }
+
+  private assertDifferentRegistrations(dto: CreateMatchDto): void {
+    if (dto.homeRegistrationId === dto.awayRegistrationId) {
+      throw new AppError(
+        400,
+        'SAME_REGISTRATION',
+        'Un partido no puede enfrentar a la misma inscripción consigo misma.',
+      );
+    }
+  }
+
+  private async assertGroupBelongsToCompetition(
+    groupId: string | undefined,
+    competitionId: string,
+  ): Promise<void> {
+    if (!groupId) return;
+
+    const group = await this.prisma.competitionGroup.findFirst({
+      where: { id: groupId, competitionId },
+      select: { id: true },
+    });
+    if (!group) {
+      throw new AppError(
+        404,
+        'GROUP_NOT_FOUND',
+        'El grupo no existe en la competencia.',
+      );
+    }
+  }
+
+  private loadMatchRegistrations(
+    dto: CreateMatchDto,
+    competitionId: string,
+  ): Promise<
+    Array<{ id: string; status: string; teamId: string | null; userId: string | null }>
+  > {
+    return this.prisma.registration.findMany({
+      where: {
+        id: {
+          in: [dto.homeRegistrationId, dto.awayRegistrationId],
+        },
+        competitionId,
+      },
+      select: { id: true, status: true, teamId: true, userId: true },
+    });
+  }
+
+  private assertMatchableRegistrations(
+    registrations: Array<{
+      status: string;
+      teamId: string | null;
+      userId: string | null;
+    }>,
+    usesTeams: boolean,
+  ): void {
+    if (registrations.length !== 2) {
+      throw new AppError(
+        404,
+        'REGISTRATION_NOT_FOUND',
+        'Una o ambas inscripciones no existen en la competencia.',
+      );
+    }
+
+    if (
+      registrations.some((registration) => registration.status !== 'confirmed')
+    ) {
+      throw new AppError(
+        409,
+        'REGISTRATION_NOT_CONFIRMED',
+        'Solo compiten inscripciones confirmadas (con pago cuando aplica).',
+      );
+    }
+
+    if (
+      registrations.some((registration) =>
+        usesTeams ? registration.teamId === null : registration.userId === null,
+      )
+    ) {
+      throw new AppError(
+        409,
+        'REGISTRATION_MODALITY_MISMATCH',
+        'La modalidad de la competencia no coincide con la inscripción.',
+      );
+    }
   }
 
   private async loadCompetition(
@@ -300,4 +309,41 @@ export class EventMatchesService {
       registeredAt: result.registeredAt.toISOString(),
     };
   }
+}
+
+/**
+ * Marcador que se guarda según el deporte: en fútbol son goles y tarjetas; en
+ * pádel/tenis, sets y games (las tarjetas no aplican).
+ */
+function matchResultData(
+  isFootball: boolean,
+  dto: RegisterMatchResultDto,
+): Omit<Prisma.MatchResultUncheckedCreateInput, 'matchId' | 'registeredByUserId'> {
+  if (isFootball) {
+    return {
+      homeScore: dto.homeScore,
+      awayScore: dto.awayScore,
+      homeSets: null,
+      awaySets: null,
+      homeGames: null,
+      awayGames: null,
+      homeYellowCards: dto.homeYellowCards ?? 0,
+      homeRedCards: dto.homeRedCards ?? 0,
+      awayYellowCards: dto.awayYellowCards ?? 0,
+      awayRedCards: dto.awayRedCards ?? 0,
+    };
+  }
+
+  return {
+    homeScore: dto.homeScore,
+    awayScore: dto.awayScore,
+    homeSets: dto.homeScore,
+    awaySets: dto.awayScore,
+    homeGames: dto.homeGames ?? 0,
+    awayGames: dto.awayGames ?? 0,
+    homeYellowCards: 0,
+    homeRedCards: 0,
+    awayYellowCards: 0,
+    awayRedCards: 0,
+  };
 }

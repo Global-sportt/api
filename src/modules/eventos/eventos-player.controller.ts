@@ -46,7 +46,7 @@ import {
   ListEventNotificationsQueryDto,
 } from './dto/notification.dto';
 import { StandingsDto, StandingsQueryDto } from './dto/standings.dto';
-import { EventCompetitionsService } from './event-competitions.service';
+import { EventCompetitionCatalogService } from './event-competition-catalog.service';
 import { EventNotificationsService } from './event-notifications.service';
 import { EventRegistrationsService } from './event-registrations.service';
 import { EventRegistrationPaymentsService } from './event-registration-payments.service';
@@ -64,7 +64,7 @@ import { EventTeamsService } from './event-teams.service';
 @UseGuards(AuthorizationGuard)
 export class EventosPlayerController {
   constructor(
-    private readonly competitions: EventCompetitionsService,
+    private readonly catalog: EventCompetitionCatalogService,
     private readonly teams: EventTeamsService,
     private readonly registrations: EventRegistrationsService,
     private readonly payments: EventRegistrationPaymentsService,
@@ -83,7 +83,7 @@ export class EventosPlayerController {
     @Query() query: PlayerCompetitionsQueryDto,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionDto[]> {
-    return this.competitions.listPublished(query, user.userId);
+    return this.catalog.listPublished(query, user.userId);
   }
 
   @Get('competencias/:competitionId')
@@ -99,7 +99,7 @@ export class EventosPlayerController {
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionDto> {
-    return this.competitions.getPublished(competitionId, user.userId);
+    return this.catalog.getPublished(competitionId, user.userId);
   }
 
   @Get('competencias/:competitionId/tabla')
