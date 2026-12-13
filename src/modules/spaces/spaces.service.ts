@@ -16,6 +16,7 @@ import {
   type BookingRange,
 } from '@/modules/bookings/booking-slot';
 import { SlotsService } from './slots.service';
+import { assertValidOperatingHours } from './schedule.service';
 import type {
   GeneratedSlot,
   SlotScheduleException,
@@ -200,6 +201,11 @@ export class SpacesService {
       throw spaceSlugConflict(slug);
     }
 
+    // La grilla inicial se valida con las mismas reglas que el PUT de horarios
+    // (rangos válidos y sin cruces dentro del día) antes de escribir nada.
+    const operatingHours = dto.operatingHours ?? [];
+    assertValidOperatingHours(operatingHours);
+
     try {
       const space = await this.prisma.space.create({
         data: {
@@ -212,6 +218,17 @@ export class SpacesService {
           status: dto.status ?? SpaceStatus.active,
           ...(dto.basePriceMinor !== undefined
             ? { basePriceMinor: BigInt(dto.basePriceMinor) }
+            : {}),
+          ...(operatingHours.length > 0
+            ? {
+                operatingHours: {
+                  create: operatingHours.map((hour) => ({
+                    dayOfWeek: hour.dayOfWeek,
+                    opensAtMinutes: hour.opensAtMinutes,
+                    closesAtMinutes: hour.closesAtMinutes,
+                  })),
+                },
+              }
             : {}),
         },
         include: {
