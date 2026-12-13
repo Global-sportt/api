@@ -7,6 +7,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
+import { PrismaService } from '@/prisma/prisma.service';
 import { CapabilityResolver } from './capability-resolver.service';
 import {
   REQUIRES_CAPABILITY_METADATA_KEY,
@@ -37,6 +38,7 @@ export class PlanCapabilityGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly capabilities: CapabilityResolver,
     private readonly logger: AppLogger,
+    private readonly prisma: PrismaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -58,7 +60,7 @@ export class PlanCapabilityGuard implements CanActivate {
       );
     }
 
-    const establishmentId = readEstablishmentId(request);
+    const establishmentId = await this.resolveEstablishmentId(request);
 
     // Fail-closed: una ruta paga sin establecimiento en el contexto no puede
     // resolver el plan, así que no se permite.
@@ -118,6 +120,59 @@ export class PlanCapabilityGuard implements CanActivate {
       'plan_capability_decision',
     );
   }
+
+  /**
+   * Establecimiento del recurso.
+   *
+   * El path y la query mandan. Las rutas de cliente sin sede en el path
+   * (`/me/bookings/:bookingId/call`) la resuelven desde el recurso: se lee la
+   * sede del `bookingId` (o del `callId`/`newsId`) antes de evaluar el plan,
+   * así la capacidad se comprueba antes del controlador y no dentro de él.
+   */
+  private async resolveEstablishmentId(
+    request: Request,
+  ): Promise<string | undefined> {
+    const fromPath = readEstablishmentId(request);
+    if (fromPath) return fromPath;
+
+    const params = request.params as Record<string, unknown> | undefined;
+
+    try {
+      if (isUuid(params?.bookingId)) {
+        const booking = await this.prisma.booking.findUnique({
+          where: { id: params.bookingId },
+          select: { establishmentId: true },
+        });
+        return booking?.establishmentId;
+      }
+
+      if (isUuid(params?.callId)) {
+        const call = await this.prisma.call.findUnique({
+          where: { id: params.callId },
+          select: { establishmentId: true },
+        });
+        return call?.establishmentId;
+      }
+
+      if (isUuid(params?.newsId)) {
+        const news = await this.prisma.news.findUnique({
+          where: { id: params.newsId },
+          select: { establishmentId: true },
+        });
+        return news?.establishmentId ?? undefined;
+      }
+    } catch {
+      // Un id inexistente no debe romper el guard: sin sede no hay capacidad y
+      // la petición se deniega como si el recurso no existiera.
+      return undefined;
+    }
+
+    return undefined;
+  }
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
 function denial(): AppError {

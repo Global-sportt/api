@@ -30,6 +30,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 import { PlansModule } from './modules/plans/plans.module';
 import { NewsModule } from './modules/news/news.module';
+import { CallsModule } from './modules/calls/calls.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { NewsModule } from './modules/news/news.module';
     CardPaymentsModule,
     PlansModule,
     NewsModule,
+    CallsModule,
   ],
   providers: [
     {

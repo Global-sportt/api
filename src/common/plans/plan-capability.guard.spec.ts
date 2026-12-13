@@ -6,6 +6,7 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { CapabilityResolver } from './capability-resolver.service';
 import { PlanCapabilityGuard } from './plan-capability.guard';
 import { RequiresCapability } from './requires-capability.decorator';
+import type { PrismaService } from '@/prisma/prisma.service';
 
 const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
 
@@ -18,15 +19,30 @@ class CapabilityController {
 
 type ResolverMock = { resolve: jest.Mock };
 
-function buildGuard(resolver: ResolverMock) {
+type PrismaMock = {
+  booking: { findUnique: jest.Mock };
+  call: { findUnique: jest.Mock };
+  news: { findUnique: jest.Mock };
+};
+
+function buildPrisma(): PrismaMock {
+  return {
+    booking: { findUnique: jest.fn().mockResolvedValue(null) },
+    call: { findUnique: jest.fn().mockResolvedValue(null) },
+    news: { findUnique: jest.fn().mockResolvedValue(null) },
+  };
+}
+
+function buildGuard(resolver: ResolverMock, prisma: PrismaMock = buildPrisma()) {
   const logger = { raw: { info: jest.fn() } };
   const guard = new PlanCapabilityGuard(
     new Reflector(),
     resolver as unknown as CapabilityResolver,
     logger as unknown as AppLogger,
+    prisma as unknown as PrismaService,
   );
 
-  return { guard, logger };
+  return { guard, logger, prisma };
 }
 
 function buildContext(
@@ -234,5 +250,55 @@ describe('PlanCapabilityGuard', () => {
     );
 
     expect(resolver.resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+  });
+
+  it('resuelve la sede desde la reserva en las rutas de jugador', async () => {
+    const resolver: ResolverMock = {
+      resolve: jest.fn().mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        plan: { id: 'premium', name: 'Premium' },
+        capabilities: ['eventos.gestionar'],
+      }),
+    };
+    const prisma = buildPrisma();
+    prisma.booking.findUnique.mockResolvedValue({
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    const { guard } = buildGuard(resolver, prisma);
+
+    await guard.canActivate(
+      buildContext(
+        CapabilityController.prototype.create,
+        requestWith({
+          params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+        }),
+      ),
+    );
+
+    expect(prisma.booking.findUnique).toHaveBeenCalledWith({
+      where: { id: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+      select: { establishmentId: true },
+    });
+    expect(resolver.resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+  });
+
+  it('deniega si la reserva del path no existe', async () => {
+    const resolver: ResolverMock = { resolve: jest.fn() };
+    const prisma = buildPrisma();
+    const { guard } = buildGuard(resolver, prisma);
+
+    await expectAppError(
+      guard.canActivate(
+        buildContext(
+          CapabilityController.prototype.create,
+          requestWith({
+            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+          }),
+        ),
+      ),
+      'CAPABILITY_DENIED',
+      403,
+    );
+    expect(resolver.resolve).not.toHaveBeenCalled();
   });
 });
