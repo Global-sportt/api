@@ -394,6 +394,8 @@ model Establishment {
   cardPayments       BookingPayment[]
   settlements        Settlement[]
   competitions       Competition[]
+  competitionVenues  CompetitionVenue[]
+  matchSchedules     MatchSchedule[]
   eventNotifications EventNotification[]
 
   @@map("establishments")
@@ -469,6 +471,7 @@ model Space {
   priceRules     PriceRule[]
   bookings       Booking[]           @relation("BookingSpace")
   bookingsTenant Booking[]           @relation("BookingSpaceTenant")
+  matchSchedules MatchSchedule[]     @relation("ScheduleSpaceTenant")
 
   @@unique([establishmentId, slug])
   // Composite key used by bookings FK (space_id, establishment_id): a space
@@ -566,6 +569,7 @@ model Booking {
 
   notice       BookingNotice?
   cardPayments BookingPayment[]
+  matchSchedule MatchSchedule?
 
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
@@ -783,6 +787,15 @@ enum CompetitionStatus {
   cancelled
 }
 
+/// Visibilidad de la competencia. Solo las `public` se exponen en el catálogo
+/// del portal; una `private` sigue siendo gestionable por sus sedes y visible
+/// para las inscripciones que ya existen, pero nunca aparece en las rutas
+/// públicas ni en la tabla publicada.
+enum CompetitionVisibility {
+  public
+  private
+}
+
 /// Un equipo público acepta integrantes sin aprobación; uno privado exige una
 /// solicitud que el líder resuelve.
 enum TeamVisibility {
@@ -850,6 +863,8 @@ model Competition {
   name                 String
   modality             CompetitionModality
   status               CompetitionStatus   @default(draft)
+  /// `private` queda fuera del catálogo público aunque esté publicada.
+  visibility           CompetitionVisibility @default(public)
   /// Costo de inscripción en la unidad mínima cobrable de `currency`. COP se
   /// guarda en pesos enteros, igual que `bookings.total_minor`.
   registrationFeeMinor BigInt              @default(0) @map("registration_fee_minor")
@@ -874,6 +889,7 @@ model Competition {
   registrations Registration[]
   matches       Match[]
   notifications EventNotification[]
+  venues        CompetitionVenue[]
 
   @@unique([establishmentId, name])
   @@index([establishmentId, status])
@@ -1008,10 +1024,57 @@ model Match {
   homeRegistration Registration      @relation("HomeRegistration", fields: [homeRegistrationId], references: [id], onDelete: Restrict)
   awayRegistration Registration      @relation("AwayRegistration", fields: [awayRegistrationId], references: [id], onDelete: Restrict)
   result           MatchResult?
+  matchSchedule    MatchSchedule?
 
   @@index([competitionId, scheduledAt])
   @@index([groupId])
   @@map("matches")
+}
+
+/// Bloque de calendario de un partido. Un partido tiene a lo sumo un bloque.
+///
+/// La ocupación real de la cancha vive en `bookings`: el bloque se crea en la
+/// misma transacción que una reserva `confirmed` con total 0, y el no-cruce lo
+/// garantiza la restricción GiST `bookings_no_overlap`. `MatchSchedule` aporta
+/// el vínculo con el partido y la sede participante, no una segunda verdad de
+/// ocupación.
+model MatchSchedule {
+  id              String   @id @default(uuid()) @db.Uuid
+  matchId         String   @unique @map("match_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  spaceId         String   @map("space_id") @db.Uuid
+  bookingId       String   @unique @map("booking_id") @db.Uuid
+  startsAt        DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  match         Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  /// FK compuesta: la cancha y la sede del bloque tienen que ser la misma sede.
+  space         Space         @relation("ScheduleSpaceTenant", fields: [spaceId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+
+  @@index([establishmentId, startsAt])
+  @@index([spaceId, startsAt])
+  @@map("match_schedules")
+}
+
+/// Sede participante de una competencia. La sede dueña
+/// (`competitions.establishment_id`) siempre tiene su fila con `isPrimary`.
+model CompetitionVenue {
+  id              String   @id @default(uuid()) @db.Uuid
+  competitionId   String   @map("competition_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  isPrimary       Boolean  @default(false) @map("is_primary")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, establishmentId])
+  @@index([establishmentId])
+  @@map("competition_venues")
 }
 
 /// Marcador de un partido. Fútbol usa `homeScore`/`awayScore` (goles) y las
