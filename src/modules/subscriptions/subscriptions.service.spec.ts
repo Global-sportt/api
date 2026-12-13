@@ -1155,6 +1155,29 @@ describe('SubscriptionsService — proceso diario', () => {
     expect(summary).toMatchObject({ expired: 1, charged: 0 });
   });
 
+  it('pagina: no se queda con las mismas 100 vencidas cuando esperan acción externa', async () => {
+    const { service, prisma } = buildService();
+    const stuck = Array.from({ length: 100 }, (_, index) =>
+      dueRow({ id: `sub-${index}`, autoChargeConsentAt: null }),
+    );
+    const trailing = dueRow({ id: 'sub-last', autoChargeConsentAt: null });
+    prisma.subscription.findMany
+      .mockResolvedValueOnce(stuck)
+      .mockResolvedValueOnce([trailing]);
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({ evaluated: 101, withoutSession: 101 });
+    expect(prisma.subscription.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.subscription.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        cursor: { id: 'sub-99' },
+        skip: 1,
+        take: 100,
+      }),
+    );
+  });
+
   it('el siguiente período usa el plan programado', async () => {
     const { service, prisma } = buildService();
     prisma.subscription.findMany.mockResolvedValue([

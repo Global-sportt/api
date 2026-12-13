@@ -31,6 +31,9 @@ const DUE_SELECT = {
   autoChargeRevokedAt: true,
 } satisfies Prisma.SubscriptionSelect;
 
+/** Subscriptions read per round: the daily run walks every due row, not just the first page. */
+const DUE_BATCH_SIZE = 100;
+
 type DueSubscription = Prisma.SubscriptionGetPayload<{ select: typeof DUE_SELECT }>;
 
 /**
@@ -62,19 +65,30 @@ export class SubscriptionBillingService {
       withoutSession: 0,
     };
 
-    const due = await this.prisma.subscription.findMany({
-      where: {
-        status: SubscriptionStatus.active,
-        nextChargeAt: { lte: now },
-      },
-      orderBy: { nextChargeAt: 'asc' },
-      take: 100,
-      select: DUE_SELECT,
-    });
+    // Keyset pagination on `(next_charge_at, id)`: a first page of venues that
+    // are waiting on an external action (no automatic-charge consent, a live
+    // session) keeps its `next_charge_at`, so a bare `take: 100` would return
+    // exactly the same rows every day and never reach the rest.
+    let cursor: { id: string } | null = null;
+    for (;;) {
+      const due: DueSubscription[] = await this.prisma.subscription.findMany({
+        where: {
+          status: SubscriptionStatus.active,
+          nextChargeAt: { lte: now },
+        },
+        orderBy: [{ nextChargeAt: 'asc' }, { id: 'asc' }],
+        take: DUE_BATCH_SIZE,
+        ...(cursor === null ? {} : { cursor, skip: 1 }),
+        select: DUE_SELECT,
+      });
 
-    for (const subscription of due) {
-      summary.evaluated += 1;
-      await this.billOne(subscription, now, summary);
+      for (const subscription of due) {
+        summary.evaluated += 1;
+        await this.billOne(subscription, now, summary);
+      }
+
+      if (due.length < DUE_BATCH_SIZE) break;
+      cursor = { id: due[due.length - 1].id };
     }
 
     return summary;
