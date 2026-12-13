@@ -163,6 +163,31 @@ describe('BookingNoticesService', () => {
     });
   });
 
+  it('un miembro staff y owner recibe una sola entrega staff con el aviso al dueño apagado', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([
+      {
+        userId: STAFF_ID,
+        groups: [
+          { group: { systemKey: 'establishment:staff' } },
+          { group: { systemKey: 'establishment:owner' } },
+        ],
+      },
+    ]);
+
+    await service.createForBooking(BOOKING_ID);
+
+    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
+      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    expect(data).toEqual([
+      expect.objectContaining({
+        recipientUserId: STAFF_ID,
+        recipientRole: BookingNoticeRecipientRole.staff,
+      }),
+    ]);
+  });
+
   it('sin Administrador y con el Dueño apagado registra el fallo para reintento', async () => {
     const { service, prisma, logger } = buildService();
     prisma.booking.findUnique.mockResolvedValue(booking());
@@ -482,6 +507,22 @@ describe('BookingNoticesService — forma de las consultas y casos límite', () 
     );
   });
 
+  it('ignora el duplicado del aviso fallido sin reintentar el alta', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    prisma.membership.findMany.mockResolvedValue([]);
+    prisma.bookingNotice.create.mockRejectedValue({ code: '23505' });
+
+    await expect(service.createForBooking(BOOKING_ID)).resolves.toBeUndefined();
+
+    expect(prisma.bookingNotice.create).toHaveBeenCalledTimes(1);
+    expect(prisma.bookingNoticeDelivery.createMany).not.toHaveBeenCalled();
+    expect(logger.raw.error).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'NO_RECIPIENTS', retry: true }),
+      'booking_notice_failed',
+    );
+  });
+
   it('no propaga ni registra un aviso duplicado', async () => {
     const { service, prisma, logger } = buildService();
     prisma.booking.findUnique.mockResolvedValue(booking());
@@ -524,6 +565,24 @@ describe('BookingNoticesService — forma de las consultas y casos límite', () 
 
     expect(prisma.bookingNotice.create).toHaveBeenCalledTimes(2);
     expect(prisma.bookingNoticeDelivery.createMany).not.toHaveBeenCalled();
+  });
+
+  it('si recargar la reserva falla al registrar el error, el alta sigue resuelta', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.booking.findUnique
+      .mockResolvedValueOnce(booking())
+      .mockRejectedValueOnce(new Error('base no disponible'));
+    prisma.membership.findMany.mockResolvedValue([
+      membership(STAFF_ID, 'establishment:staff'),
+    ]);
+    prisma.bookingNotice.create.mockRejectedValue(new Error('base no disponible'));
+
+    await expect(service.createForBooking(BOOKING_ID)).resolves.toBeUndefined();
+
+    expect(prisma.booking.findUnique).toHaveBeenCalledTimes(2);
+    expect(prisma.bookingNotice.create).toHaveBeenCalledTimes(1);
+    expect(prisma.bookingNoticeDelivery.createMany).not.toHaveBeenCalled();
+    expect(logger.raw.error).toHaveBeenCalledTimes(1);
   });
 
   it('registra una reserva inexistente sin sede ni marca de reintento', async () => {

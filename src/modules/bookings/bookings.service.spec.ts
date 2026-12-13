@@ -666,7 +666,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
           ? BookingStatus.pending_payment
           : BookingStatus.confirmed;
 
-      const { service, prisma, slots, notifications } = buildService();
+      const { service, prisma, slots, notifications, notices } = buildService();
       const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
       openAgenda(prisma);
       slots.generate.mockReturnValue([slot]);
@@ -742,11 +742,13 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
 
       expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
       expect(notifications.notifyCreated).toHaveBeenCalledWith(BOOKING_ID);
+      expect(notices.createForBooking).toHaveBeenCalledTimes(1);
+      expect(notices.createForBooking).toHaveBeenCalledWith(BOOKING_ID);
     },
   );
 
   it('replays the same key and hash with replay=true and no second INSERT', async () => {
-    const { service, prisma, slots, notifications } = buildService();
+    const { service, prisma, slots, notifications, notices } = buildService();
     const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
     openAgenda(prisma);
     slots.generate.mockReturnValue([slot]);
@@ -812,6 +814,91 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
     // A replay does not resolve the slot again nor email a second time.
     expect(prisma.space.findFirst).toHaveBeenCalledTimes(1);
     expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
+    expect(notices.createForBooking).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [BookingStatus.expired, null, 'BOOKING_EXPIRED'],
+    [
+      BookingStatus.pending_payment,
+      new Date(Date.now() - 1_000),
+      'BOOKING_EXPIRED',
+    ],
+    [BookingStatus.cancelled, null, 'INVALID_STATE'],
+    [BookingStatus.completed, null, 'INVALID_STATE'],
+    [BookingStatus.no_show, null, 'INVALID_STATE'],
+  ])(
+    'rejects the idempotent replay of a terminal %s booking',
+    async (status, expiresAt, code) => {
+      const { service, prisma, notifications, notices } = buildService();
+      const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+      prisma.space.findUnique.mockResolvedValue({
+        id: SPACE_ID,
+        establishmentId: ESTABLISHMENT_ID,
+      });
+      prisma.booking.findFirst.mockResolvedValue(
+        bookingRow({
+          status,
+          expiresAt,
+          idempotencyKey: IDEMPOTENCY_KEY,
+          requestHash: computeBookingRequestHash({
+            establishmentId: ESTABLISHMENT_ID,
+            spaceId: SPACE_ID,
+            playerId: USER_ID,
+            startsAt: slot.startsAt,
+            endsAt: slot.endsAt,
+            paymentMethod: PaymentMethod.cash,
+          }),
+        }),
+      );
+
+      await expectAppError(
+        service.createForPlayer(
+          USER_ID,
+          requestFor(slot, PaymentMethod.cash),
+          IDEMPOTENCY_KEY,
+        ),
+        409,
+        code,
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(notifications.notifyCreated).not.toHaveBeenCalled();
+      expect(notices.createForBooking).not.toHaveBeenCalled();
+    },
+  );
+
+  it('replays a pending hold while its expiry is still in the future', async () => {
+    const { service, prisma } = buildService();
+    const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    const row = bookingRow({
+      status: BookingStatus.pending_payment,
+      expiresAt: new Date(Date.now() + 5 * 60_000),
+      idempotencyKey: IDEMPOTENCY_KEY,
+      requestHash: computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+      }),
+    });
+    prisma.booking.findFirst.mockResolvedValue(row);
+
+    const result = await service.createForPlayer(
+      USER_ID,
+      requestFor(slot, PaymentMethod.cash),
+      IDEMPOTENCY_KEY,
+    );
+
+    expect(result.replay).toBe(true);
+    expect(result.booking.id).toBe(BOOKING_ID);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('rejects the same key when the payment method changes', async () => {
@@ -2042,6 +2129,66 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(result.status).toBe(BookingStatus.cancelled);
     });
 
+    it('cancela un hold sin vencimiento registrado', async () => {
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: null,
+      });
+      const { service } = cancellationHarness(row);
+
+      const result = await service.cancelMine(USER_ID, BOOKING_ID);
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+    });
+
+    it.each([
+      [
+        'el hold vence exactamente ahora',
+        {
+          status: BookingStatus.pending_payment,
+          startsAt: null,
+          expiresAt: 'now',
+        },
+        'BOOKING_EXPIRED',
+      ],
+      [
+        'la reserva comienza exactamente ahora',
+        {
+          status: BookingStatus.confirmed,
+          startsAt: 'now',
+          expiresAt: null,
+        },
+        'CANCELLATION_WINDOW_CLOSED',
+      ],
+    ])(
+      'aplica el límite exacto cuando %s',
+      async (_label, overrides, code) => {
+        const now = new Date('2030-01-15T12:00:00.000Z');
+        jest.useFakeTimers({ now });
+        try {
+          const row = bookingRow({
+            ...overrides,
+            startsAt:
+              overrides.startsAt === 'now'
+                ? new Date(now)
+                : new Date(now.getTime() + 60 * 60_000),
+            expiresAt:
+              overrides.expiresAt === 'now' ? new Date(now) : null,
+          });
+          const { service, prisma } = cancellationHarness(row);
+
+          await expectAppError(
+            service.cancelMine(USER_ID, BOOKING_ID),
+            409,
+            code,
+          );
+          expect(prisma.$transaction).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
     it('rechaza cancelar un hold vencido con 409 BOOKING_EXPIRED', async () => {
       const row = bookingRow({
         status: BookingStatus.pending_payment,
@@ -2058,7 +2205,13 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it.each([BookingStatus.checked_in, BookingStatus.completed])(
+    it.each([
+      BookingStatus.checked_in,
+      BookingStatus.completed,
+      BookingStatus.cancelled,
+      BookingStatus.expired,
+      BookingStatus.no_show,
+    ])(
       'rechaza cancelar una reserva en %s con 409 INVALID_STATE',
       async (status) => {
         const { service, prisma } = cancellationHarness(
@@ -2290,6 +2443,10 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
       expect(result.replay).toBe(true);
       expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(built.prisma.booking.findFirst).toHaveBeenCalledWith({
+        where: { createdByUserId: USER_ID, idempotencyKey: key },
+        select: expect.any(Object),
+      });
       expect(built.notifications.notifyCreated).not.toHaveBeenCalled();
       expect(built.notices.createForBooking).not.toHaveBeenCalled();
     });
