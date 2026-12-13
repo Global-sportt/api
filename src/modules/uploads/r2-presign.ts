@@ -80,7 +80,9 @@ export function presignR2Request(input: R2PresignInput): R2PresignedRequest {
     host,
     ...(input.headers ?? {}),
   });
-  const signedHeaderNames = Object.keys(signedHeaderValues).sort();
+  const signedHeaderNames = Object.keys(signedHeaderValues).sort(
+    compareCodeUnits,
+  );
   const canonicalHeaders = signedHeaderNames
     .map((name) => `${name}:${signedHeaderValues[name]}\n`)
     .join('');
@@ -94,7 +96,7 @@ export function presignR2Request(input: R2PresignInput): R2PresignedRequest {
     ['X-Amz-SignedHeaders', signedHeaders],
   ]
     .map(([key, value]) => `${encodeRfc3986(key)}=${encodeRfc3986(value)}`)
-    .sort()
+    .sort(compareCodeUnits)
     .join('&');
 
   const canonicalRequest = [
@@ -162,6 +164,16 @@ function toAmzDate(date: Date): string {
 
 function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+/**
+ * Comparación por unidad de código: SigV4 exige cabeceras y parámetros
+ * canónicos en orden lexicográfico de bytes, independiente del locale del
+ * proceso (mismo orden que `Array.prototype.sort()` sin comparador).
+ */
+function compareCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 function hmac(key: Buffer | string, value: string): Buffer {

@@ -91,7 +91,9 @@ export class LoggingPushTransport implements PushTransport {
         event: 'push.delivered',
         pushEvent: message.data.event ?? null,
         devices: devices.length,
-        platforms: [...new Set(devices.map((device) => device.platform))].sort(),
+        platforms: [...new Set(devices.map((device) => device.platform))].sort(
+          compareCodeUnits,
+        ),
       },
       'push.delivered',
     );
@@ -313,6 +315,15 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       ? NotificationPushStatus.failed
       : NotificationPushStatus.pending;
   }
+}
+
+/**
+ * Comparación por unidad de código: los identificadores de plataforma son
+ * claves técnicas, así que el orden no debe depender del locale del proceso.
+ */
+function compareCodeUnits(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /** Backoff exponencial acotado entre 1 y 30 minutos. */

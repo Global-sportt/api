@@ -127,7 +127,9 @@ export class JoinLeadsService {
         normalizeFingerprintPart(dto.contactPhone),
         normalizeFingerprintPart(dto.businessName),
         normalizeFingerprintPart(dto.city),
-        normalizeFingerprintPart([...dto.sports].sort().join(',')),
+        normalizeFingerprintPart(
+          [...dto.sports].sort((a, b) => a.localeCompare(b, 'es-CO')).join(','),
+        ),
         normalizeFingerprintPart(dto.contactName),
       ].join('|'),
     );
