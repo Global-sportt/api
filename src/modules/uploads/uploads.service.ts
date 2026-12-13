@@ -34,6 +34,7 @@ export interface UploadTicket {
 interface ImageRequest {
   contentType: string;
   extension: string;
+  sizeBytes: number;
 }
 
 /**
@@ -183,7 +184,13 @@ export class UploadsService {
       accessKeyId: storage.accessKeyId,
       secretAccessKey: storage.secretAccessKey,
       expiresInSeconds: storage.uploadTtlSeconds,
-      headers: { 'content-type': image.contentType },
+      // `content-length` va firmado con el tamaño declarado y validado: R2
+      // rechaza la subida si el cuerpo no coincide, así que nadie puede
+      // exceder `R2_MAX_IMAGE_BYTES` con una URL firmada de un archivo menor.
+      headers: {
+        'content-type': image.contentType,
+        'content-length': String(image.sizeBytes),
+      },
     });
 
     const ticket: UploadTicket = {
@@ -248,7 +255,7 @@ function assertImageRequest(
     );
   }
 
-  return { contentType, extension };
+  return { contentType, extension, sizeBytes: dto.sizeBytes };
 }
 
 function assertUuid(value: string, field: string): void {
