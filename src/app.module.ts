@@ -29,6 +29,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
     PaymentsModule,
     CardPaymentsModule,
     UploadsModule,
+    PortalModule,
   ],
   providers: [
     {

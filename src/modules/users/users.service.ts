@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { GroupScope, Prisma, ProfileSex, UserStatus } from '@prisma/client';
+import { Prisma, ProfileSex, UserStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
-import {
-  PLAYER_GROUP_SLUG,
-  SYSTEM_KEY_PLAYER,
-} from '@/common/authz/permissions';
 import { normalizeEmail } from '@/common/utils/crypto.util';
 import { buildDisplayName } from './profile.constants';
+import {
+  assignGlobalPlayerGroup,
+  createActiveUserWithPlayerGroup,
+} from './user-provisioning';
 
 export const userWithProfile = {
   profile: true,
@@ -85,30 +85,22 @@ export class UsersService {
       input.profile.lastName,
     );
 
-    return this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.create({
-        data: {
-          email: normalizeEmail(input.email),
-          passwordHash: input.passwordHash,
-          profile: {
-            create: {
-              displayName,
-              firstName: input.profile.firstName,
-              lastName: input.profile.lastName,
-              nationalId: input.profile.nationalId,
-              residenceAddress: input.profile.residenceAddress,
-              residenceCity: input.profile.residenceCity,
-              birthDate: input.profile.birthDate,
-              sex: input.profile.sex,
-            },
-          },
+    return this.prisma.$transaction((tx) =>
+      createActiveUserWithPlayerGroup(tx, {
+        email: input.email,
+        passwordHash: input.passwordHash,
+        profile: {
+          displayName,
+          firstName: input.profile.firstName,
+          lastName: input.profile.lastName,
+          nationalId: input.profile.nationalId,
+          residenceAddress: input.profile.residenceAddress,
+          residenceCity: input.profile.residenceCity,
+          birthDate: input.profile.birthDate,
+          sex: input.profile.sex,
         },
-        include: userWithProfile,
-      });
-
-      await this.assignPlayerGroup(tx, user.id);
-      return user;
-    });
+      }),
+    );
   }
 
   async createOAuthUser(input: {
@@ -289,28 +281,7 @@ export class UsersService {
     tx: Prisma.TransactionClient,
     userId: string,
   ): Promise<void> {
-    const playerGroup = await tx.securityGroup.findFirst({
-      where: {
-        establishmentId: null,
-        systemKey: SYSTEM_KEY_PLAYER,
-        scope: GroupScope.global,
-      },
-      select: { id: true },
-    });
-
-    if (!playerGroup) {
-      throw new Error(
-        `No existe el grupo global de sistema "${PLAYER_GROUP_SLUG}" (${SYSTEM_KEY_PLAYER}). Ejecuta "npx prisma db seed" antes de registrar usuarios.`,
-      );
-    }
-
-    await tx.userGlobalGroup.create({
-      data: {
-        userId,
-        groupId: playerGroup.id,
-        groupScope: GroupScope.global,
-      },
-    });
+    await assignGlobalPlayerGroup(tx, userId);
   }
 
   private defaultName(email: string): string {

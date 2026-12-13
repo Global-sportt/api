@@ -33,6 +33,7 @@ import type { UpdateMembershipDto } from './dto/update-membership.dto';
 import {
   insertEstablishmentWithOwner,
   parseCreateEstablishmentDto,
+  type ParsedCreateEstablishment,
 } from './establishment-create.helpers';
 import { executeEstablishmentCreation } from './establishment-idempotency';
 import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
@@ -170,20 +171,58 @@ export class EstablishmentsService {
     dto: CreateEstablishmentDto,
     idempotencyHeader?: string,
   ): Promise<CreatedEstablishment> {
-    const input = parseCreateEstablishmentDto(dto);
+    return this.createParsed(
+      actorId,
+      parseCreateEstablishmentDto(dto),
+      idempotencyHeader,
+    );
+  }
+
+  /**
+   * Same atomic creation and idempotent receipt as `create`, starting from an
+   * already parsed input. The portal uses it because its venue DTO allows
+   * optional contact fields, so it cannot be parsed by `parseCreateEstablishmentDto`.
+   */
+  async createParsed(
+    actorId: string,
+    input: ParsedCreateEstablishment,
+    idempotencyHeader?: string,
+    preflight?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<CreatedEstablishment> {
     return executeEstablishmentCreation({
       prisma: this.prisma,
       actorId,
       idempotencyHeader,
       input,
-      write: (tx) => insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
-      onCreated: ({ id, owner }) => this.audit('establishment.created', {
-        actorId,
-        establishmentId: id,
-        ownerUserId: owner.userId,
-        membershipId: owner.membershipId,
-      }),
+      preflight,
+      write: (tx) =>
+        insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
+      onCreated: ({ id, owner }) =>
+        this.audit('establishment.created', {
+          actorId,
+          establishmentId: id,
+          ownerUserId: owner.userId,
+          membershipId: owner.membershipId,
+        }),
     });
+  }
+
+  /**
+   * Writes establishment + owner membership + default space inside the
+   * caller's transaction. Used by the portal owner onboarding, where the user
+   * is created in the same transaction and the whole flow must roll back
+   * together.
+   */
+  async createForNewOwner(
+    tx: Prisma.TransactionClient,
+    input: ParsedCreateEstablishment,
+  ): Promise<CreatedEstablishment> {
+    return insertEstablishmentWithOwner(
+      tx,
+      input,
+      establishmentSelect,
+      findTenantGroup,
+    );
   }
 
   /** Platform listing. Read permission is enforced by `AuthorizationGuard`. */
