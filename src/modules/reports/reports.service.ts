@@ -25,6 +25,10 @@ import { REPORT_MONTH_PATTERN } from './reports.constants';
  *   stored on the booking and sums the final value (`totalMinor`).
  * - `cancelled` is reported apart and keeps the original transaction value
  *   (`totalMinor` is never zeroed on cancellation) and its method.
+ * - Money is single-currency: the aggregates only add bookings whose
+ *   `currency` is the establishment currency, which is the one published in
+ *   `period.currency`. A historical booking in another currency still appears
+ *   in the list (with its own `currency`) but never contributes to the totals.
  * - The booking list includes cancelled rows and carries court, local date,
  *   local time range, customer, original/discount/final amounts, method and
  *   status. `discountMinor` is the amount persisted on the booking and
@@ -189,11 +193,18 @@ export class MonthlyReportService {
     const bookings: MonthlyReportBooking[] = [];
 
     for (const row of rows) {
-      const bucket =
-        row.status === BookingStatus.cancelled ? cancelled : nonCancelled;
-      const totals = bucket[row.paymentMethod];
-      totals.count += 1;
-      totals.amountMinor += row.totalMinor;
+      // El resumen es dinero de una sola moneda (la de la sede, que es la que
+      // informa `period.currency`): sumar importes de monedas distintas en el
+      // mismo acumulado daría un total sin significado. La reserva sigue
+      // apareciendo en el listado con su propia moneda.
+      const inReportCurrency = row.currency === establishment.currency;
+      if (inReportCurrency) {
+        const bucket =
+          row.status === BookingStatus.cancelled ? cancelled : nonCancelled;
+        const totals = bucket[row.paymentMethod];
+        totals.count += 1;
+        totals.amountMinor += row.totalMinor;
+      }
 
       bookings.push(toMonthlyReportBooking(row, establishment.timezone));
     }

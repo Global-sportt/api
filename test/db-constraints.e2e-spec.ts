@@ -304,3 +304,30 @@ describe('Grilla semanal con varias franjas (operating_hours)', () => {
     }, /operating_hours_space_id_day_of_week_opens_at_minutes_key|23505/);
   });
 });
+
+describe('Abonos de crédito y borrado del autor', () => {
+  /**
+   * `credit_payments.created_by_user_id` es el autor del abono, no su dueño:
+   * borrar la cuenta no puede arrastrar el asiento contable ni el `paid_minor`
+   * del crédito. `confdeltype` 'n' es ON DELETE SET NULL ('c' sería CASCADE).
+   */
+  it('la FK del autor es SET NULL y la columna admite nulos', async () => {
+    const rows = await prisma.$queryRawUnsafe<
+      Array<{ delete_rule: string; author_not_null: boolean }>
+    >(
+      `SELECT c.confdeltype::text AS delete_rule, a.attnotnull AS author_not_null
+         FROM pg_constraint c
+         JOIN pg_class t ON t.oid = c.conrelid
+         JOIN pg_namespace n ON n.oid = t.relnamespace
+         JOIN pg_attribute a
+           ON a.attrelid = t.oid AND a.attname = 'created_by_user_id' AND a.attnum > 0
+        WHERE c.conname = 'credit_payments_created_by_user_id_fkey'
+          AND t.relname = 'credit_payments'
+          AND n.nspname = current_schema()`,
+    );
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].delete_rule).toBe('n');
+    expect(rows[0].author_not_null).toBe(false);
+  });
+});

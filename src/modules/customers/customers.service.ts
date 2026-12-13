@@ -27,6 +27,12 @@ import type { ListCustomersQueryDto } from './dto/list-customers-query.dto';
  *   `take` returns the real ranking instead of a page sorted afterwards.
  * - `limit`: bounded page size (default 50, max 100).
  *
+ * Moneda: la reserva guarda la moneda con la que se cobró. Sumar importes de
+ * monedas distintas en un único acumulado produce un número que no significa
+ * nada, así que el agregado (conteo, acumulado y ranking) se restringe a la
+ * moneda de la sede, que es la que informa `currency` en cada cliente. Una
+ * reserva histórica en otra moneda no se mezcla en el acumulado.
+ *
  * Isolation is the `establishmentId` filter on the aggregate query: a booking
  * of another establishment can never contribute to this list or its totals.
  */
@@ -43,29 +49,10 @@ export class CustomersService {
     const requestedLimit = query.limit ?? CUSTOMERS_DEFAULT_LIMIT;
     const limit = Math.min(Math.max(requestedLimit, 1), CUSTOMERS_MAX_LIMIT);
 
-    const [establishment, groups] = await Promise.all([
-      this.prisma.establishment.findUnique({
-        where: { id: establishmentId },
-        select: { currency: true },
-      }),
-      this.prisma.booking.groupBy({
-        by: ['playerId'],
-        where: {
-          establishmentId,
-          status: { not: BookingStatus.cancelled },
-        },
-        _count: { _all: true },
-        _sum: { totalMinor: true },
-        _max: { startsAt: true },
-        orderBy: [
-          { _count: { playerId: 'desc' } },
-          { _sum: { totalMinor: 'desc' } },
-          { _max: { startsAt: 'desc' } },
-          { playerId: 'asc' },
-        ],
-        take: limit,
-      }),
-    ]);
+    const establishment = await this.prisma.establishment.findUnique({
+      where: { id: establishmentId },
+      select: { currency: true },
+    });
 
     if (!establishment) {
       throw new AppError(
@@ -74,6 +61,26 @@ export class CustomersService {
         'El establecimiento no existe.',
       );
     }
+
+    const groups = await this.prisma.booking.groupBy({
+      by: ['playerId'],
+      where: {
+        establishmentId,
+        status: { not: BookingStatus.cancelled },
+        // El acumulado es dinero de una sola moneda: la de la sede.
+        currency: establishment.currency,
+      },
+      _count: { _all: true },
+      _sum: { totalMinor: true },
+      _max: { startsAt: true },
+      orderBy: [
+        { _count: { playerId: 'desc' } },
+        { _sum: { totalMinor: 'desc' } },
+        { _max: { startsAt: 'desc' } },
+        { playerId: 'asc' },
+      ],
+      take: limit,
+    });
 
     if (groups.length === 0) return [];
 

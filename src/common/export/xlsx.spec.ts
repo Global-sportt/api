@@ -58,18 +58,62 @@ describe('buildXlsx', () => {
     expect(sheet).not.toContain('<f>');
   });
 
+  it('escribe el importe con los decimales de su moneda, sin redondearlo', () => {
+    const buffer = buildXlsx({
+      sheetName: 'Importes',
+      columns: [
+        { header: 'COP', kind: 'money' },
+        { header: 'USD', kind: 'money' },
+        { header: 'KWD', kind: 'money' },
+      ],
+      rows: [
+        [
+          { amount: 125050, decimals: 0 },
+          { amount: 1250.5, decimals: 2 },
+          { amount: 12.345, decimals: 3 },
+        ],
+      ],
+    });
+
+    const sheet = readZipEntry(buffer, 'xl/worksheets/sheet1.xml');
+    // COP no tiene decimales: el formato `#,##0` (estilo 4) no inventa un .00.
+    expect(sheet).toContain('<c r="A2" s="4"><v>125050</v></c>');
+    expect(sheet).toContain('<c r="B2" s="2"><v>1250.50</v></c>');
+    // KWD tiene tres: se conservan en el valor guardado y en el formato.
+    expect(sheet).toContain('<c r="C2" s="6"><v>12.345</v></c>');
+  });
+
+  it('escribir un importe con decimales no válidos cae a dos decimales', () => {
+    const buffer = buildXlsx({
+      sheetName: 'Importes',
+      columns: [{ header: 'Valor', kind: 'money' }],
+      rows: [[{ amount: 10, decimals: 9 }]],
+    });
+
+    expect(readZipEntry(buffer, 'xl/worksheets/sheet1.xml')).toContain(
+      '<c r="A2" s="2"><v>10.00</v></c>',
+    );
+  });
+
   it('neutraliza fórmulas y elimina caracteres de control', () => {
     for (const value of ['=1+1', '+SUM(A1)', '-2+3', '@cmd', '\tTAB', '\rCR']) {
       expect(sanitizeSpreadsheetText(value)).toBe(`'${value}`);
     }
     expect(sanitizeSpreadsheetText('Ana\u0000\u0007Pérez')).toBe('AnaPérez');
+    // Caracteres que XML 1.0 no admite: surrogate suelto y U+FFFE.
+    expect(sanitizeSpreadsheetText('Ana\uD800Pérez\uFFFE')).toBe('AnaPérez');
+    // Los caracteres fuera del BMP (emoji) sí son válidos y se conservan.
+    expect(sanitizeSpreadsheetText('Ana 🎾 Pérez')).toBe('Ana 🎾 Pérez');
 
     const buffer = buildXlsx({
-      sheetName: 'Hoja',
+      sheetName: 'Hoja\u0007',
       columns: [{ header: 'Cliente', kind: 'text' }],
       rows: [['=HYPERLINK("http://evil.example")']],
     });
     const sheet = readZipEntry(buffer, 'xl/worksheets/sheet1.xml');
+    // El nombre de la hoja viaja en workbook.xml: un carácter de control ahí
+    // invalida el paquete completo.
+    expect(readZipEntry(buffer, 'xl/workbook.xml')).toContain('name="Hoja"');
 
     expect(sheet).toContain('&apos;=HYPERLINK');
     expect(sheet).not.toContain('<f>');

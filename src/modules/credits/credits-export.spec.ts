@@ -5,6 +5,7 @@ import {
   buildCreditExportRows,
   creditExportColumns,
   minorToMajor,
+  moneyCell,
 } from './credits-export';
 import type { CreditListItemDto } from './credits.types';
 
@@ -38,6 +39,7 @@ function credit(overrides: Partial<CreditListItemDto> = {}): CreditListItemDto {
 describe('credits export', () => {
   it('mapea fecha y horario locales, importes numéricos y estado', () => {
     const rows = buildCreditExportRows([credit()], TIMEZONE);
+    const cop = (amount: number) => ({ amount, decimals: 0 });
 
     expect(rows).toEqual([
       [
@@ -46,9 +48,9 @@ describe('credits export', () => {
         'BK-0001',
         { date: '2026-12-10' },
         '10:00–11:00',
-        125050,
-        50000,
-        75050,
+        cop(125050),
+        cop(50000),
+        cop(75050),
         'Pendiente',
       ],
     ]);
@@ -60,8 +62,8 @@ describe('credits export', () => {
       TIMEZONE,
     );
 
-    expect(row[6]).toBe(125050);
-    expect(row[7]).toBe(0);
+    expect(row[6]).toEqual({ amount: 125050, decimals: 0 });
+    expect(row[7]).toEqual({ amount: 0, decimals: 0 });
     expect(row[8]).toBe('Pagado');
   });
 
@@ -87,14 +89,33 @@ describe('credits export', () => {
     expect(sheet).toContain('&apos;=HYPERLINK');
     expect(sheet).toContain('00123');
     expect(sheet).not.toContain('<f>');
-    expect(sheet).toContain('<v>125050.00</v>');
+    // COP no tiene decimales: 125050 se escribe entero con formato `#,##0`.
+    expect(sheet).toContain('<v>125050</v>');
     expect(sheet).toContain('<v>46366</v>');
+  });
+
+  it('escribe una moneda con decimales sin redondear el importe', () => {
+    const buffer = buildXlsx({
+      sheetName: 'Créditos',
+      columns: creditExportColumns,
+      rows: buildCreditExportRows(
+        [credit({ currency: 'USD', totalMinor: '125050', paidMinor: '50000', balanceMinor: '75050' })],
+        TIMEZONE,
+      ),
+    });
+
+    const sheet = readZipEntry(buffer, 'xl/worksheets/sheet1.xml');
+    expect(sheet).toContain('<v>1250.50</v>');
+    expect(sheet).toContain('<v>500.00</v>');
+    expect(sheet).toContain('<v>750.50</v>');
   });
 
   it('convierte unidades menores según los decimales de la moneda', () => {
     expect(minorToMajor('125050', 'COP')).toBe(125050);
     expect(minorToMajor('125050', 'USD')).toBe(1250.5);
     expect(minorToMajor('0', 'COP')).toBe(0);
+    expect(moneyCell('125050', 'COP')).toEqual({ amount: 125050, decimals: 0 });
+    expect(moneyCell('125050', 'USD')).toEqual({ amount: 1250.5, decimals: 2 });
   });
 });
 
