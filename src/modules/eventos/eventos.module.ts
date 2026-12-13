@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AUTHZ_PERMISSION_RESOLVER } from '@/common/authz/authorization.types';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { AuthzModule } from '@/common/authz/authz.module';
+import { PlanCapabilitiesModule } from '@/common/plans/plan-capabilities.module';
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AppConfigService } from '@/config/app-config.service';
@@ -16,10 +17,8 @@ import {
   EventosPlayerController,
   MyEventosController,
 } from './eventos-player.controller';
-import {
-  EVENT_CAPABILITY_PORT,
-  PermissiveEventCapabilityPort,
-} from './event-capability.port';
+import { EVENT_CAPABILITY_PORT } from './event-capability.port';
+import { PlanEventCapabilityAdapter } from './plan-event-capability.adapter';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
 import { EventNotificationsService } from './event-notifications.service';
@@ -55,7 +54,7 @@ class DisabledGateway implements PaymentGateway {
  * tablas. El detalle de modelo, estados y permisos está en ADR-007.
  */
 @Module({
-  imports: [AuthzModule],
+  imports: [AuthzModule, PlanCapabilitiesModule],
   controllers: [
     EstablishmentEventosController,
     EventosPlayerController,
@@ -74,7 +73,7 @@ class DisabledGateway implements PaymentGateway {
     EventNotificationsService,
     {
       provide: EVENT_CAPABILITY_PORT,
-      useClass: PermissiveEventCapabilityPort,
+      useClass: PlanEventCapabilityAdapter,
     },
     TenantGuard,
     AuthorizationGuard,

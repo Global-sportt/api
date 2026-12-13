@@ -92,8 +92,10 @@ sigue comprobando propiedad y visibilidad del equipo. La política
 
 El middleware de eventos (`EventsAccessMiddleware`) sólo valida que el actor
 tenga algún permiso del grupo `eventos:*`; la comprobación de **capacidad del
-plan** queda como `TODO` explícito, porque las capacidades pertenecen al bloque
-de Planes y no existen todavía.
+plan** se delega en `PlanEventCapabilityAdapter`, que resuelve
+`eventos.gestionar` **por sede** con `CapabilityResolver` (bloque Planes,
+`establishments.plan_id`). Sin esa capacidad la petición responde 403
+`CAPABILITY_DENIED`; no hay implementación permisiva ni bypass para el Maestro.
 
 ### Notificaciones in-app
 

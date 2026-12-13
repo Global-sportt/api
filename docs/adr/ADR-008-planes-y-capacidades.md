@@ -151,10 +151,11 @@ reconcile normal (`PLATFORM_ADMIN_GRANT_CODES = PERMISSION_CODES`).
 | Noticias | crear/editar noticias | `noticias.crear` |
 | Convocatorias | lanzar convocatoria | `convocatorias.lanzar` |
 
-Este bloque entrega el mecanismo genérico; el módulo de eventos vive en
-`feature/sports-events`, que todavía no está mergeado en `develop`. Por eso
-`17tj301kqjj` queda parcial: el guard y el decorador están listos, y la
-aplicación a las rutas de eventos se hace cuando ese módulo aterrice.
+Este bloque entrega el mecanismo genérico. Las rutas de noticias y
+convocatorias lo declaran con `@RequiresCapability`, y el módulo de eventos —ya
+integrado— comprueba la misma capacidad **por sede** con
+`PlanEventCapabilityAdapter`, porque una competencia multisede exige la
+capacidad en cada sede del cuerpo y no solo en la de la ruta.
 
 **Pagos con tarjeta:** `src/modules/card-payments/**` está fuera de alcance en
 este bloque. Si una ruta de cobro necesita una capacidad, se declara con
