@@ -268,6 +268,21 @@ export class SubscriptionPaymentsService {
       );
     }
 
+    // Intento pendiente sin sesión: o lo tiene la pasada diaria (reserva en
+    // vuelo) o es un reclamo abandonado. Abrir otro checkout aquí competiría
+    // con esa reserva y podría duplicar el cobro del período; se responde un
+    // 409 recuperable para que el socio reintente en unos minutos.
+    if (
+      latest?.status === SubscriptionChargeStatus.pending &&
+      !latest.checkoutSessionId
+    ) {
+      throw new AppError(
+        409,
+        'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
+        'Hay un intento de pago en curso para este período. Reintenta en unos minutos.',
+      );
+    }
+
     return this.openNextAttempt(subscription, period, latest, actorId, now, gatewayConfig);
   }
 

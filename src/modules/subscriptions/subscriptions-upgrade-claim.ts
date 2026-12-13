@@ -208,6 +208,15 @@ export async function claimUpgradeAttempt(
   const outcome = await prisma.$transaction<ClaimOutcome>(async (tx) => {
     await lockUpgradeCycle(tx, input.subscriptionId, hint.periodStart);
 
+    // El webhook de la pasada diaria es el otro escritor del plan: sin este
+    // bloqueo puede aplicar `paid` y reescribir `subscription.plan_id` entre la
+    // lectura del contrato y el reclamo, y la cotización se cobraría contra un
+    // plan que ya no es el vigente. `FOR UPDATE` sobre la fila de la
+    // suscripción serializa ambos caminos (el UPDATE del webhook espera).
+    await tx.$executeRaw`
+      SELECT id FROM "subscriptions" WHERE id = ${input.subscriptionId}::uuid FOR UPDATE
+    `;
+
     const subscription = await requireSubscriptionById(tx, input.subscriptionId);
     const quote = await requireQuote(tx, input.quoteId, input.subscriptionId);
 
@@ -368,7 +377,7 @@ async function resolveConfirmedQuote(
   if (charge === null) return { kind: 'rejected', error: quoteAlreadyConfirmed() };
 
   if (charge.checkoutSessionId !== null) {
-    return replayDecidedCharge(quote, charge);
+    return replayDecidedCharge(subscription, quote, charge, now);
   }
 
   if (charge.status !== SubscriptionChargeStatus.pending) {
@@ -408,6 +417,7 @@ async function resolveConfirmedQuote(
 
 /** Sesión ya guardada: solo se repite si el cobro sigue pendiente. */
 function replayDecidedCharge(
+  subscription: SubscriptionRecord,
   quote: SubscriptionQuote,
   charge: {
     id: string;
@@ -415,6 +425,7 @@ function replayDecidedCharge(
     checkoutSessionId: string | null;
     status: SubscriptionChargeStatus;
   },
+  now: Date,
 ): ClaimOutcome {
   if (charge.status === SubscriptionChargeStatus.paid) {
     return {
@@ -430,6 +441,12 @@ function replayDecidedCharge(
   if (charge.status !== SubscriptionChargeStatus.pending) {
     return { kind: 'rejected', error: quoteNotPayable() };
   }
+
+  // El replay devuelve una sesión ya abierta, pero el contrato pudo cambiar
+  // mientras tanto (la sede bajó de plan, la suscripción venció): se revalida
+  // contra la fila ya bloqueada antes de repetir la sesión. Un cobro `paid`
+  // sale arriba y no llega aquí.
+  assertUpgradeContract(subscription, quote, now);
 
   return {
     kind: 'replay',

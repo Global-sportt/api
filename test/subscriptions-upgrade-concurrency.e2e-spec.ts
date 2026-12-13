@@ -169,11 +169,18 @@ describe('Suscripciones — un solo ascenso por ciclo contra PostgreSQL', () => 
   });
 
   afterAll(async () => {
-    if (created.length > 0) {
-      await prisma.establishment.deleteMany({ where: { id: { in: created } } });
+    try {
+      if (created.length > 0) {
+        await prisma.establishment.deleteMany({ where: { id: { in: created } } });
+      }
+      // El actor solo se borra si se creó en esta suite: un `actorId` sin alta
+      // (o compartido) no debe arrastrar filas ajenas al limpiar.
+      if (actorId) {
+        await prisma.user.deleteMany({ where: { id: actorId } });
+      }
+    } finally {
+      await prisma.$disconnect();
     }
-    await prisma.user.deleteMany({ where: { id: actorId } });
-    await prisma.$disconnect();
   });
 
   it('el doble clic de una cotización abre una sola sesión externa', async () => {

@@ -32,6 +32,10 @@ import type { AppLogger } from '../src/common/logging/app-logger.service';
 import type { AppConfigService } from '../src/config/app-config.service';
 import type { PaymentGateway } from '../src/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import {
+  TEST_DATABASE_NAME,
+  inspectTestDatabaseUrl,
+} from '../src/config/test-database';
 import { SubscriptionBillingService } from '../src/modules/subscriptions/subscriptions-billing.service';
 import {
   DAILY_RESERVATION_LEASE_MS,
@@ -55,7 +59,9 @@ function check(name: string, condition: boolean, detail?: unknown): void {
 
 function assertTestDatabase(url: string | undefined): void {
   if (!url) throw new Error('DATABASE_URL es obligatoria');
-  if (!/reservas_test/.test(url)) {
+  // Mismo guard que los e2e: nombre de base parseado, sin override ni regex.
+  const { databaseName } = inspectTestDatabaseUrl(url, {});
+  if (databaseName !== TEST_DATABASE_NAME) {
     throw new Error('DATABASE_URL debe apuntar a reservas_test');
   }
 }

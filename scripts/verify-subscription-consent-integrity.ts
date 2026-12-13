@@ -34,6 +34,10 @@ import type { PaymentGateway } from '../src/modules/card-payments/gateway/paymen
 import { SubscriptionConsentService } from '../src/modules/subscriptions/subscriptions-consents.service';
 import { SubscriptionPaymentsService } from '../src/modules/subscriptions/subscriptions-payments.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import {
+  TEST_DATABASE_NAME,
+  inspectTestDatabaseUrl,
+} from '../src/config/test-database';
 
 const prisma = new PrismaClient();
 
@@ -50,7 +54,11 @@ function check(name: string, condition: boolean, detail?: unknown): void {
 
 function assertTestDatabase(url: string | undefined): void {
   if (!url) throw new Error('DATABASE_URL es obligatoria');
-  if (!/reservas_test/.test(url)) {
+  // La base se compara por nombre parseado, no por coincidencia de texto: el
+  // guard de los e2e (`inspectTestDatabaseUrl`) es la única autoridad y no hay
+  // override ni regex que un esquema o un host puedan satisfacer por accidente.
+  const { databaseName } = inspectTestDatabaseUrl(url, {});
+  if (databaseName !== TEST_DATABASE_NAME) {
     throw new Error('DATABASE_URL debe apuntar a reservas_test');
   }
 }
