@@ -37,3 +37,5 @@ Desktop.ini
 .idea/
 *.swp
 *~
+# Entorno efímero de pruebas CU-DB (credenciales y resultados)
+.cu-test/
