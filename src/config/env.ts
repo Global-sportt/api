@@ -132,6 +132,16 @@ export const envSchema = z
     DAVIPAY_PRIVATE_KEY: optionalString,
     DAVIPAY_CUSTOMER_ID: optionalString,
     DAVIPAY_P_KEY: optionalString,
+
+    // Geocoding (ADR-001). `mapbox` is the only implemented provider; `none`
+    // disables the feature without a key. The secret never leaves the server.
+    GEOCODING_PROVIDER: z.enum(['mapbox', 'none']).default('mapbox'),
+    GEOCODING_API_KEY: optionalString,
+    GEOCODING_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(3000),
+    GEOCODING_COUNTRY: z
+      .string()
+      .regex(/^[a-z]{2}$/, 'debe ser un código ISO 3166-1 alpha-2 en minúsculas')
+      .default('co'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.AUTH_DEV_EXPOSE_TOKENS) {

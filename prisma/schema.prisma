@@ -99,6 +99,16 @@ enum UserStatus {
   deleted
 }
 
+/// State of the establishment coordinates. `pending` means the address is
+/// stored but has not been geocoded yet (no provider, new address); `ok` means
+/// the stored coordinates match the current address; `failed` means the
+/// provider errored or returned no usable match.
+enum GeocodingStatus {
+  pending
+  ok
+  failed
+}
+
 enum VerificationTokenType {
   verify_email
   reset_password
@@ -363,6 +373,21 @@ model Establishment {
   currency           String              @default("COP")
   address            String?
   city               String?
+  /// Public branding. All optional: the portal falls back to Global Sport
+  /// colors and the venue photo when a value is missing.
+  description        String?
+  logoUrl            String?             @map("logo_url")
+  primaryColor       String?             @map("primary_color")
+  secondaryColor     String?             @map("secondary_color")
+  bannerUrl          String?             @map("banner_url")
+  /// Coordinates of the venue. They are an enrichment of the authoritative
+  /// address; null means "no location" and stale values are never exposed.
+  latitude           Decimal?            @db.Decimal(9, 6)
+  longitude          Decimal?            @db.Decimal(9, 6)
+  geocodingStatus    GeocodingStatus     @default(pending) @map("geocoding_status")
+  /// SHA-256 of the normalized address + city used for the coordinates.
+  geocodingQueryHash String?             @map("geocoding_query_hash") @db.Char(64)
+  geocodedAt         DateTime?           @map("geocoded_at") @db.Timestamptz(6)
   contactPhone       String?             @map("contact_phone")
   contactEmail       String?             @map("contact_email")
   cancellationPolicy String?             @map("cancellation_policy")
@@ -388,6 +413,8 @@ model Establishment {
   cardPayments   BookingPayment[]
   settlements    Settlement[]
 
+  @@index([status, city])
+  @@index([geocodingStatus])
   @@map("establishments")
 }
 

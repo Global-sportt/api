@@ -43,6 +43,9 @@ const establishmentSelect = {
   currency: true,
   address: true,
   city: true,
+  latitude: true,
+  longitude: true,
+  geocodingStatus: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -53,25 +56,6 @@ const establishmentSelect = {
   status: true,
   notifyOwnerOnBooking: true,
   createdAt: true,
-} satisfies Prisma.EstablishmentSelect;
-
-/**
- * Public profile exposed without authentication. `status` is selected only to
- * filter inactive establishments and never leaves the service.
- */
-const publicEstablishmentSelect = {
-  name: true,
-  slug: true,
-  timezone: true,
-  currency: true,
-  address: true,
-  city: true,
-  contactPhone: true,
-  contactEmail: true,
-  cancellationPolicy: true,
-  usagePolicy: true,
-  rules: true,
-  status: true,
 } satisfies Prisma.EstablishmentSelect;
 
 const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;
@@ -164,21 +148,6 @@ export interface MyEstablishment {
   slug: string;
   status: MembershipStatus;
   groups: string[];
-}
-
-/** Anonymous view of an active establishment. */
-export interface PublicEstablishment {
-  name: string;
-  slug: string;
-  timezone: string;
-  currency: string;
-  address: string | null;
-  city: string | null;
-  contactPhone: string | null;
-  contactEmail: string | null;
-  cancellationPolicy: string | null;
-  usagePolicy: string | null;
-  rules: string | null;
 }
 
 @Injectable()
@@ -430,29 +399,6 @@ export class EstablishmentsService {
     });
 
     return result.updated;
-  }
-
-  /**
-   * Anonymous profile of an active establishment. A missing or non-active
-   * slug is deliberately indistinguishable (404) to avoid leaking tenants.
-   */
-  async getPublicBySlug(slug: string): Promise<PublicEstablishment> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { slug },
-      select: publicEstablishmentSelect,
-    });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe o no está disponible.',
-      );
-    }
-
-    const { status: _status, ...profile } = establishment;
-
-    return profile;
   }
 
   /**
