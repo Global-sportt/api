@@ -19,6 +19,7 @@ import type {
   GatewayPaymentStatus,
 } from '@/modules/card-payments/gateway/davipay.protocol';
 import { requireAuthenticGatewayResult } from '@/modules/card-payments/gateway/gateway-confirmation.guard';
+import { assertCheckoutConfigured } from '@/modules/card-payments/gateway/gateway-checkout.guard';
 import { RegistrationCardPaymentResponseDto } from './dto/registration.dto';
 import { EventRegistrationsService } from './event-registrations.service';
 
@@ -63,8 +64,18 @@ interface LockedPayment {
   amount_minor: bigint;
   currency: string;
   registration_status: RegistrationStatus;
-  /** Método y fecha del cobro que ya cerró la inscripción, si lo hubo. */
-  registration_payment_method: PaymentMethod | null;
+}
+
+/**
+ * Fila de la inscripción leída con `FOR UPDATE` dentro de la transacción de la
+ * confirmación. Es la fuente de los datos del aviso de conciliación: el `JOIN`
+ * de `lockPayment` puede traer el snapshot anterior al pago manual que la
+ * confirmó.
+ */
+interface LockedRegistration {
+  id: string;
+  status: RegistrationStatus;
+  payment_method: PaymentMethod | null;
   paid_at: Date | null;
 }
 
@@ -153,7 +164,10 @@ export class EventRegistrationPaymentsService {
       );
     }
 
-    this.requireGatewayConfig();
+    const gatewayConfig = this.requireGatewayConfig();
+    // Antes de reclamar el intento: un cobro real sin validación configurada no
+    // puede abrir checkout, y no debe dejar una fila `pending` reclamada.
+    assertCheckoutConfigured(gatewayConfig);
 
     // Un intento por inscripción: el reclamo es atómico (bloqueo por
     // inscripción) y ocurre ANTES de abrir el checkout, así que dos peticiones
@@ -350,73 +364,64 @@ export class EventRegistrationPaymentsService {
     confirmation: GatewayConfirmation,
     now: Date,
   ): Promise<RegistrationPaymentConfirmation> {
-    const { status: registrationStatus, transitioned } =
-      await confirmRegistration(tx, payment, now);
+    const registration = await confirmRegistration(tx, payment, now);
 
-    if (transitioned) {
+    if (registration.transitioned) {
       return this.store(
         tx,
         payment,
         confirmation,
         RegistrationPaymentStatus.paid,
         undefined,
-        registrationStatus,
+        registration.status,
       );
     }
 
     // El aviso aprobado no cerró la inscripción: otro cobro ya la pagó (pago
     // manual) o está cancelada. El dinero de la tarjeta no concilia con esa
     // inscripción, así que NO se reconcilia: la inscripción conserva método,
-    // importe y fecha originales, el cobro guarda la transacción del proveedor
-    // para soporte y devolución, y se avisa una sola vez.
-    return this.storeUnmatched(tx, payment, confirmation, registrationStatus);
+    // importe y fecha originales, el cobro se marca `paid_unmatched` para
+    // revisión y se avisa una sola vez.
+    return this.storeUnmatched(tx, payment, confirmation, registration);
   }
 
   /**
-   * Guarda la transacción de un aviso que no concilia y emite
-   * `registration_payment_unmatched` una única vez.
+   * Guarda la transacción de un aviso que no concilia, marca el cobro como
+   * `paid_unmatched` y emite `registration_payment_unmatched` una única vez.
    *
-   * La idempotencia sale de la propia fila: `provider_transaction_id` es
-   * único y se escribe en el primer aviso, así que un reintento del proveedor
-   * con la misma transacción ya la encuentra guardada y no vuelve a avisar (el
-   * cobro sigue `pending`, no es un estado final, y por eso el reintento llega
-   * hasta aquí en vez de caer en `replay`).
+   * La idempotencia sale de la propia fila: el estado `paid_unmatched` es
+   * final, así que un reintento del proveedor cae en `replay` y no vuelve a
+   * avisar. Antes la fila quedaba `pending` y el aviso se deduplicaba por
+   * `provider_transaction_id`, que un aviso previo (`Pendiente`) ya había
+   * escrito: la primera aceptación se descartaba como repetida y el cobro
+   * duplicado nunca se registraba.
+   *
+   * Los datos que viajan en el aviso son los de la inscripción leída bajo el
+   * `FOR UPDATE` de esta transacción, no los del `JOIN` de `lockPayment`, cuyo
+   * snapshot puede ser anterior al pago manual que la confirmó.
    */
   private async storeUnmatched(
     tx: Prisma.TransactionClient,
     payment: LockedPayment,
     confirmation: GatewayConfirmation,
-    registrationStatus: RegistrationStatus,
+    registration: LockedRegistration,
   ): Promise<RegistrationPaymentConfirmation> {
-    const alreadyStored =
-      payment.provider_transaction_id === confirmation.providerTransactionId &&
-      payment.provider_ref === confirmation.providerRef;
-
-    if (alreadyStored) {
-      return {
-        reference: confirmation.reference,
-        paymentStatus: payment.status,
-        registrationStatus,
-        alreadyProcessed: true,
-      };
-    }
-
     return this.store(
       tx,
       payment,
       confirmation,
-      payment.status,
+      RegistrationPaymentStatus.paid_unmatched,
       {
         event: 'registration_payment_unmatched',
         registrationId: payment.registration_id,
-        registrationStatus,
-        registrationPaymentMethod: payment.registration_payment_method,
-        registrationPaidAt: payment.paid_at?.toISOString() ?? null,
+        registrationStatus: registration.status,
+        registrationPaymentMethod: registration.payment_method,
+        registrationPaidAt: registration.paid_at?.toISOString() ?? null,
         amountMinor: payment.amount_minor.toString(),
         currency: payment.currency,
         providerTransactionId: confirmation.providerTransactionId,
       },
-      registrationStatus,
+      registration.status,
     );
   }
 
@@ -538,9 +543,7 @@ async function lockPayment(
       p.provider_transaction_id,
       p.amount_minor,
       p.currency,
-      r.status AS registration_status,
-      r.payment_method AS registration_payment_method,
-      r.paid_at
+      r.status AS registration_status
     FROM "registration_payments" p
     JOIN "registrations" r ON r.id = p.registration_id
     WHERE p.reference = ${reference}
@@ -566,15 +569,9 @@ async function confirmRegistration(
   tx: Prisma.TransactionClient,
   payment: LockedPayment,
   now: Date,
-): Promise<{ status: RegistrationStatus; transitioned: boolean }> {
-  const rows = await tx.$queryRaw<
-    {
-      id: string;
-      status: RegistrationStatus;
-      paid_at: Date | null;
-    }[]
-  >`
-    SELECT id, status, paid_at
+): Promise<LockedRegistration & { transitioned: boolean }> {
+  const rows = await tx.$queryRaw<LockedRegistration[]>`
+    SELECT id, status, payment_method, paid_at
     FROM "registrations"
     WHERE id = ${payment.registration_id}::uuid
     FOR UPDATE
@@ -582,22 +579,36 @@ async function confirmRegistration(
 
   const registration = rows[0];
   if (!registration) {
-    return { status: RegistrationStatus.cancelled, transitioned: false };
+    return {
+      id: payment.registration_id,
+      status: RegistrationStatus.cancelled,
+      payment_method: null,
+      paid_at: null,
+      transitioned: false,
+    };
   }
   if (registration.status !== RegistrationStatus.pending_payment) {
-    return { status: registration.status, transitioned: false };
+    return { ...registration, transitioned: false };
   }
+
+  const confirmedAt = registration.paid_at ?? now;
 
   await tx.registration.update({
     where: { id: registration.id },
     data: {
       status: RegistrationStatus.confirmed,
       paymentMethod: PaymentMethod.card,
-      paidAt: registration.paid_at ?? now,
+      paidAt: confirmedAt,
     },
   });
 
-  return { status: RegistrationStatus.confirmed, transitioned: true };
+  return {
+    ...registration,
+    status: RegistrationStatus.confirmed,
+    payment_method: PaymentMethod.card,
+    paid_at: confirmedAt,
+    transitioned: true,
+  };
 }
 
 /** El monto y la moneda firmados deben estar presentes y coincidir. */
@@ -613,9 +624,14 @@ function reconciles(
   );
 }
 
-/** Estados del cobro ya cerrados: solo ahí es seguro responder idempotente. */
+/**
+ * Estados del cobro ya cerrados: solo ahí es seguro responder idempotente.
+ * `paid_unmatched` está aquí para que el aviso de conciliación salga una sola
+ * vez y su reintento no lo repita.
+ */
 const FINAL_PAYMENT_STATUSES: RegistrationPaymentStatus[] = [
   RegistrationPaymentStatus.paid,
+  RegistrationPaymentStatus.paid_unmatched,
   RegistrationPaymentStatus.declined,
   RegistrationPaymentStatus.failed,
 ];

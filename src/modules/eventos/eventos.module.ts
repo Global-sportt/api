@@ -6,12 +6,8 @@ import { PlanCapabilitiesModule } from '@/common/plans/plan-capabilities.module'
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AppConfigService } from '@/config/app-config.service';
-import { DavipayClient } from '@/modules/card-payments/gateway/davipay.client';
-import { MockDavipayGateway } from '@/modules/card-payments/gateway/mock-davipay.gateway';
-import {
-  PAYMENT_GATEWAY,
-  type PaymentGateway,
-} from '@/modules/card-payments/gateway/payment-gateway.types';
+import { createPaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.factory';
+import { PAYMENT_GATEWAY } from '@/modules/card-payments/gateway/payment-gateway.types';
 import { EstablishmentEventosController } from './eventos-tenant.controller';
 import { EstablishmentEventosGroupsController } from './eventos-groups.controller';
 import { EstablishmentEventosRegistrationsController } from './eventos-registrations.controller';
@@ -38,29 +34,6 @@ import { EventSportsService } from './event-sports.service';
 import { EventStandingsService } from './event-standings.service';
 import { EventTeamsService } from './event-teams.service';
 import { EventVenueAccessService } from './event-venue-access.service';
-
-/**
- * Gateway de tarjeta para inscripciones. Reutiliza las clases exportadas por
- * card-payments sin modificar ese módulo; si no hay credenciales, la pasarela
- * queda deshabilitada y el endpoint responde 503.
- */
-class DisabledGateway implements PaymentGateway {
-  private unavailable(): never {
-    throw new Error('La pasarela de tarjeta no está configurada.');
-  }
-
-  createCheckoutSession(): Promise<never> {
-    return Promise.resolve(this.unavailable());
-  }
-
-  parseConfirmation(): never {
-    return this.unavailable();
-  }
-
-  verifyConfirmation(): Promise<never> {
-    return Promise.resolve(this.unavailable());
-  }
-}
 
 /**
  * Eventos deportivos: competencias, equipos, inscripciones, pagos, partidos y
@@ -104,15 +77,11 @@ class DisabledGateway implements PaymentGateway {
       useExisting: PermissionResolver,
     },
     {
+      // Misma selección que card-payments y suscripciones: sin credenciales
+      // falla cerrado y un cobro real sin validación configurada no abre sesión.
       provide: PAYMENT_GATEWAY,
       inject: [AppConfigService],
-      useFactory: (config: AppConfigService): PaymentGateway => {
-        const davipay = config.davipayConfig;
-        if (!davipay) return new DisabledGateway();
-        return config.davipayUseMock
-          ? new MockDavipayGateway(davipay)
-          : new DavipayClient(davipay);
-      },
+      useFactory: createPaymentGateway,
     },
   ],
   exports: [EventCompetitionsService, EventRegistrationsService],

@@ -73,11 +73,45 @@ describe('envSchema', () => {
       expect(parse({ DAVIPAY_VALIDATION_BASE_URL }).success).toBe(false);
     }
 
-    // Vacía significa "no configurada": el modo real falla cerrado en runtime,
-    // no al arrancar, para no tumbar el despliegue de quien aún no la tiene.
+    // Vacía significa "no configurada": sin pasarela habilitada es válida; con
+    // la pasarela en modo real el arranque la exige (ver la prueba siguiente).
     expect(parse({ DAVIPAY_VALIDATION_BASE_URL: '' }).success).toBe(true);
     expect(
       parse({ DAVIPAY_VALIDATION_BASE_URL: 'https://secure.epayco.co' }).success,
+    ).toBe(true);
+  });
+
+  it('exige la base de validación para cobrar en modo real', () => {
+    const live = {
+      DAVIPAY_ENABLED: 'true',
+      DAVIPAY_TEST_MODE: 'false',
+      DAVIPAY_USE_MOCK: 'false',
+      DAVIPAY_PUBLIC_KEY: 'pub',
+      DAVIPAY_PRIVATE_KEY: 'priv',
+      DAVIPAY_CUSTOMER_ID: 'customer',
+      DAVIPAY_P_KEY: 'pkey',
+      DAVIPAY_BASE_URL: 'https://apify.epayco.co',
+      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://checkout.epayco.co/checkout-v2.js',
+    };
+
+    const missing = parse(live);
+    expect(missing.success).toBe(false);
+    if (!missing.success) {
+      expect(
+        missing.error.issues.some(
+          (issue) => issue.path[0] === 'DAVIPAY_VALIDATION_BASE_URL',
+        ),
+      ).toBe(true);
+    }
+
+    // Desarrollo y e2e locales siguen arrancando sin ella: no hay dinero real.
+    expect(parse({ ...live, DAVIPAY_TEST_MODE: 'true' }).success).toBe(true);
+    expect(parse({ ...live, DAVIPAY_USE_MOCK: 'true' }).success).toBe(true);
+    expect(
+      parse({
+        ...live,
+        DAVIPAY_VALIDATION_BASE_URL: 'https://secure.epayco.co',
+      }).success,
     ).toBe(true);
   });
 

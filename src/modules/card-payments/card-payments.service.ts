@@ -19,7 +19,10 @@ import {
   PAYMENT_GATEWAY,
   type PaymentGateway,
 } from './gateway/payment-gateway.types';
-import type { GatewayPaymentStatus } from './gateway/davipay.protocol';
+import type {
+  GatewayConfirmation,
+  GatewayPaymentStatus,
+} from './gateway/davipay.protocol';
 import { requireAuthenticGatewayResult } from './gateway/gateway-confirmation.guard';
 import type { CreateCardPaymentDto } from './dto/create-card-payment.dto';
 import type { CreateSettlementDto } from './dto/create-settlement.dto';
@@ -216,10 +219,15 @@ export class CardPaymentsService {
   /**
    * Gateway confirmation. Public endpoint: the signature is the only credential
    * and it is verified before anything else touches the database.
+   *
+   * `now` acepta también un reloj (`() => Date`) para que el vencimiento del
+   * hold se mida con el reloj de *después* de la validación con el proveedor:
+   * esa llamada puede tardar hasta el timeout y una reserva que vencía durante
+   * la espera no se confirma.
    */
   async handleConfirmation(
     payload: Record<string, unknown>,
-    now: Date = new Date(),
+    now: Date | (() => Date) = () => new Date(),
   ): Promise<ConfirmationResult> {
     const gatewayConfig = this.requireGatewayConfig();
     const confirmation = this.gateway.parseConfirmation(payload);
@@ -232,128 +240,11 @@ export class CardPaymentsService {
       gatewayConfig.testMode,
     );
 
-    return this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<
-        {
-          id: string;
-          booking_id: string;
-          status: CardPaymentStatus;
-          provider_transaction_id: string | null;
-          total_minor: bigint;
-          currency: string;
-        }[]
-      >`
-        SELECT id, booking_id, status, provider_transaction_id, total_minor, currency
-        FROM "booking_payments"
-        WHERE "reference" = ${confirmation.reference}
-        FOR UPDATE
-      `;
+    const appliedAt = typeof now === 'function' ? now() : now;
 
-      const payment = rows[0];
-      if (!payment) {
-        throw new AppError(
-          404,
-          'PAYMENT_NOT_FOUND',
-          'La referencia no corresponde a un pago registrado.',
-        );
-      }
-
-      // Same gateway transaction: already handled. Same reference with a
-      // different transaction is a second charge on one invoice, which needs a
-      // human, so it is rejected instead of silently overwriting.
-      if (payment.provider_transaction_id !== null) {
-        if (
-          payment.provider_transaction_id === confirmation.providerTransactionId
-        ) {
-          const bookingStatus = await this.bookingStatus(tx, payment.booking_id);
-          return {
-            reference: confirmation.reference,
-            paymentStatus: payment.status,
-            bookingStatus,
-            alreadyProcessed: true,
-          };
-        }
-
-        throw new AppError(
-          409,
-          'PAYMENT_REFERENCE_REUSED',
-          'La referencia ya fue confirmada por otra transacción.',
-        );
-      }
-
-      const amountMatches =
-        confirmation.amountMinor === null ||
-        (confirmation.amountMinor === payment.total_minor &&
-          (confirmation.currency === null ||
-            confirmation.currency === payment.currency));
-
-      let nextStatus = STATUS_BY_GATEWAY[confirmation.status];
-      let bookingStatus: BookingStatus | null = null;
-
-      if (nextStatus === CardPaymentStatus.paid) {
-        if (!amountMatches) {
-          // The cash is real but it does not reconcile with the charge, so the
-          // booking is not confirmed and the difference stays visible.
-          nextStatus = CardPaymentStatus.paid_unmatched;
-          this.logger.raw.warn(
-            {
-              event: 'card_payment_amount_mismatch',
-              reference: confirmation.reference,
-              expectedMinor: payment.total_minor.toString(),
-              receivedMinor: confirmation.amountMinor?.toString() ?? null,
-            },
-            'card_payment_amount_mismatch',
-          );
-        } else {
-          bookingStatus = await this.confirmBooking(tx, payment.booking_id, now);
-          if (bookingStatus !== BookingStatus.confirmed) {
-            nextStatus = CardPaymentStatus.paid_unmatched;
-            this.logger.raw.warn(
-              {
-                event: 'card_payment_unmatched',
-                reference: confirmation.reference,
-                bookingId: payment.booking_id,
-                bookingStatus,
-              },
-              'card_payment_unmatched',
-            );
-          }
-        }
-      }
-
-      await tx.bookingPayment.update({
-        where: { id: payment.id },
-        data: {
-          status: nextStatus,
-          providerStatus: confirmation.rawStatus,
-          providerRef: confirmation.providerRef,
-          providerTransactionId: confirmation.providerTransactionId,
-          approvedAt:
-            nextStatus === CardPaymentStatus.paid ||
-            nextStatus === CardPaymentStatus.paid_unmatched
-              ? now
-              : null,
-        },
-      });
-
-      this.logger.raw.info(
-        {
-          event: 'card_payment_confirmed',
-          reference: confirmation.reference,
-          paymentStatus: nextStatus,
-          bookingId: payment.booking_id,
-          bookingStatus,
-        },
-        'card_payment_confirmed',
-      );
-
-      return {
-        reference: confirmation.reference,
-        paymentStatus: nextStatus,
-        bookingStatus,
-        alreadyProcessed: false,
-      };
-    });
+    return this.prisma.$transaction((tx) =>
+      applyConfirmation(tx, confirmation, appliedAt, this.logger),
+    );
   }
 
   /** Ledger of card attempts plus the settlement state of the establishment. */
@@ -713,54 +604,6 @@ export class CardPaymentsService {
     };
   }
 
-  /**
-   * Confirms the booking only when the hold is still alive. Returns the status
-   * the booking ended with; anything other than `confirmed` means the payment
-   * must be flagged as `paid_unmatched`.
-   */
-  private async confirmBooking(
-    tx: Prisma.TransactionClient,
-    bookingId: string,
-    now: Date,
-  ): Promise<BookingStatus> {
-    const rows = await tx.$queryRaw<
-      { id: string; status: BookingStatus; expires_at: Date | null }[]
-    >`
-      SELECT id, status, expires_at
-      FROM "bookings"
-      WHERE id = ${bookingId}::uuid
-      FOR UPDATE
-    `;
-
-    const booking = rows[0];
-    if (!booking) return BookingStatus.expired;
-
-    const alive =
-      booking.status === BookingStatus.pending_payment &&
-      (booking.expires_at === null ||
-        booking.expires_at.getTime() > now.getTime());
-
-    if (!alive) return booking.status;
-
-    await tx.booking.update({
-      where: { id: bookingId },
-      data: { status: BookingStatus.confirmed },
-    });
-
-    return BookingStatus.confirmed;
-  }
-
-  private async bookingStatus(
-    tx: Prisma.TransactionClient,
-    bookingId: string,
-  ): Promise<BookingStatus | null> {
-    const booking = await tx.booking.findUnique({
-      where: { id: bookingId },
-      select: { status: true },
-    });
-    return booking?.status ?? null;
-  }
-
   private totalsFor(booking: LoadedBooking): CardTotals {
     return computeCardTotals(booking.totalMinor, this.config.cardFeeRates);
   }
@@ -846,6 +689,185 @@ export class CardPaymentsService {
     }
     return config;
   }
+}
+
+/**
+ * Aplica una confirmación ya autenticada sobre el cobro bloqueado.
+ *
+ * Vive fuera de la clase porque el presupuesto de arquitectura congela sus
+ * métodos: es la misma transacción, solo pierde acceso a `this`.
+ */
+async function applyConfirmation(
+  tx: Prisma.TransactionClient,
+  confirmation: GatewayConfirmation,
+  appliedAt: Date,
+  logger: AppLogger,
+): Promise<ConfirmationResult> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      booking_id: string;
+      status: CardPaymentStatus;
+      provider_transaction_id: string | null;
+      total_minor: bigint;
+      currency: string;
+    }[]
+  >`
+    SELECT id, booking_id, status, provider_transaction_id, total_minor, currency
+    FROM "booking_payments"
+    WHERE "reference" = ${confirmation.reference}
+    FOR UPDATE
+  `;
+
+  const payment = rows[0];
+  if (!payment) {
+    throw new AppError(
+      404,
+      'PAYMENT_NOT_FOUND',
+      'La referencia no corresponde a un pago registrado.',
+    );
+  }
+
+  // Same gateway transaction: already handled. Same reference with a
+  // different transaction is a second charge on one invoice, which needs a
+  // human, so it is rejected instead of silently overwriting.
+  if (payment.provider_transaction_id !== null) {
+    if (payment.provider_transaction_id === confirmation.providerTransactionId) {
+      const bookingStatus = await bookingStatusOf(tx, payment.booking_id);
+      return {
+        reference: confirmation.reference,
+        paymentStatus: payment.status,
+        bookingStatus,
+        alreadyProcessed: true,
+      };
+    }
+
+    throw new AppError(
+      409,
+      'PAYMENT_REFERENCE_REUSED',
+      'La referencia ya fue confirmada por otra transacción.',
+    );
+  }
+
+  const amountMatches =
+    confirmation.amountMinor === null ||
+    (confirmation.amountMinor === payment.total_minor &&
+      (confirmation.currency === null ||
+        confirmation.currency === payment.currency));
+
+  let nextStatus = STATUS_BY_GATEWAY[confirmation.status];
+  let bookingStatus: BookingStatus | null = null;
+
+  if (nextStatus === CardPaymentStatus.paid) {
+    if (!amountMatches) {
+      // The cash is real but it does not reconcile with the charge, so the
+      // booking is not confirmed and the difference stays visible.
+      nextStatus = CardPaymentStatus.paid_unmatched;
+      logger.raw.warn(
+        {
+          event: 'card_payment_amount_mismatch',
+          reference: confirmation.reference,
+          expectedMinor: payment.total_minor.toString(),
+          receivedMinor: confirmation.amountMinor?.toString() ?? null,
+        },
+        'card_payment_amount_mismatch',
+      );
+    } else {
+      bookingStatus = await confirmBooking(tx, payment.booking_id, appliedAt);
+      if (bookingStatus !== BookingStatus.confirmed) {
+        nextStatus = CardPaymentStatus.paid_unmatched;
+        logger.raw.warn(
+          {
+            event: 'card_payment_unmatched',
+            reference: confirmation.reference,
+            bookingId: payment.booking_id,
+            bookingStatus,
+          },
+          'card_payment_unmatched',
+        );
+      }
+    }
+  }
+
+  await tx.bookingPayment.update({
+    where: { id: payment.id },
+    data: {
+      status: nextStatus,
+      providerStatus: confirmation.rawStatus,
+      providerRef: confirmation.providerRef,
+      providerTransactionId: confirmation.providerTransactionId,
+      approvedAt:
+        nextStatus === CardPaymentStatus.paid ||
+        nextStatus === CardPaymentStatus.paid_unmatched
+          ? appliedAt
+          : null,
+    },
+  });
+
+  logger.raw.info(
+    {
+      event: 'card_payment_confirmed',
+      reference: confirmation.reference,
+      paymentStatus: nextStatus,
+      bookingId: payment.booking_id,
+      bookingStatus,
+    },
+    'card_payment_confirmed',
+  );
+
+  return {
+    reference: confirmation.reference,
+    paymentStatus: nextStatus,
+    bookingStatus,
+    alreadyProcessed: false,
+  };
+}
+
+/**
+ * Confirms the booking only when the hold is still alive. Returns the status
+ * the booking ended with; anything other than `confirmed` means the payment
+ * must be flagged as `paid_unmatched`.
+ */
+async function confirmBooking(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+  now: Date,
+): Promise<BookingStatus> {
+  const rows = await tx.$queryRaw<
+    { id: string; status: BookingStatus; expires_at: Date | null }[]
+  >`
+    SELECT id, status, expires_at
+    FROM "bookings"
+    WHERE id = ${bookingId}::uuid
+    FOR UPDATE
+  `;
+
+  const booking = rows[0];
+  if (!booking) return BookingStatus.expired;
+
+  const alive =
+    booking.status === BookingStatus.pending_payment &&
+    (booking.expires_at === null || booking.expires_at.getTime() > now.getTime());
+
+  if (!alive) return booking.status;
+
+  await tx.booking.update({
+    where: { id: bookingId },
+    data: { status: BookingStatus.confirmed },
+  });
+
+  return BookingStatus.confirmed;
+}
+
+async function bookingStatusOf(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+): Promise<BookingStatus | null> {
+  const booking = await tx.booking.findUnique({
+    where: { id: bookingId },
+    select: { status: true },
+  });
+  return booking?.status ?? null;
 }
 
 interface LoadedBooking {

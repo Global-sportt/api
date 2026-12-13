@@ -1,6 +1,7 @@
 import { AppError } from '@/common/errors/app-error';
 import type { AppConfigService } from '@/config/app-config.service';
 import { DavipayClient } from './davipay.client';
+import { LiveCheckoutGateway } from './gateway-checkout.guard';
 import { MockDavipayGateway } from './mock-davipay.gateway';
 import type { PaymentGateway } from './payment-gateway.types';
 
@@ -37,12 +38,13 @@ export class DisabledGateway implements PaymentGateway {
  * Vive fuera de los módulos para que el arranque web y un contexto de CLI
  * (por ejemplo el cobro diario de suscripciones) elijan exactamente el mismo
  * adaptador: sin credenciales se falla cerrado, con `DAVIPAY_USE_MOCK` se usa
- * el doble determinista y con credenciales reales el cliente REST.
+ * el doble determinista y con credenciales reales el cliente REST, envuelto en
+ * la comprobación que impide abrir un checkout que el webhook no podría
+ * autenticar.
  */
 export function createPaymentGateway(config: AppConfigService): PaymentGateway {
   const davipay = config.davipayConfig;
   if (!davipay) return new DisabledGateway();
-  return config.davipayUseMock
-    ? new MockDavipayGateway(davipay)
-    : new DavipayClient(davipay);
+  if (config.davipayUseMock) return new MockDavipayGateway(davipay);
+  return new LiveCheckoutGateway(new DavipayClient(davipay), davipay);
 }
