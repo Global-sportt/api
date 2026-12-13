@@ -69,6 +69,6 @@ class DisabledGateway implements PaymentGateway {
       },
     },
   ],
-  exports: [CardPaymentsService],
+  exports: [CardPaymentsService, PAYMENT_GATEWAY],
 })
 export class CardPaymentsModule {}

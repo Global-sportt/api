@@ -1,0 +1,1123 @@
+import { SubscriptionConsentType, SubscriptionStatus } from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { AppConfigService } from '@/config/app-config.service';
+import type { PrismaService } from '@/prisma/prisma.service';
+import { SubscriptionsService } from './subscriptions.service';
+import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
+
+const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
+const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+const ACTOR_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
+const QUOTE_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
+const NOW = new Date('2026-12-17T00:00:00.000Z');
+const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
+const PERIOD_END = new Date('2027-01-01T00:00:00.000Z');
+
+interface SubscriptionRow {
+  id: string;
+  establishmentId: string;
+  planId: string;
+  status: SubscriptionStatus;
+  periodicity: string;
+  priceMinor: bigint;
+  currency: string;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
+  nextChargeAt: Date | null;
+  autoRenew: boolean;
+  autoChargeConsentAt: Date | null;
+  autoChargeRevokedAt: Date | null;
+  cancelAtPeriodEnd: boolean;
+  pendingPlanId: string | null;
+  pendingPlanEffectiveAt: Date | null;
+  providerTokenRef: string | null;
+  maskedCard: string | null;
+  pausedAt: Date | null;
+  lastFailureAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  periods: unknown[];
+  charges: unknown[];
+  consents: {
+    id: string;
+    type: SubscriptionConsentType;
+    grantedAt: Date;
+    revokedAt: Date | null;
+  }[];
+}
+
+function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
+  return {
+    id: SUBSCRIPTION_ID,
+    establishmentId: ESTABLISHMENT_ID,
+    planId: 'basic',
+    status: SubscriptionStatus.active,
+    periodicity: 'monthly',
+    priceMinor: 49_900n,
+    currency: 'COP',
+    currentPeriodStart: PERIOD_START,
+    currentPeriodEnd: PERIOD_END,
+    nextChargeAt: PERIOD_END,
+    autoRenew: true,
+    autoChargeConsentAt: null,
+    autoChargeRevokedAt: null,
+    cancelAtPeriodEnd: false,
+    pendingPlanId: null,
+    pendingPlanEffectiveAt: null,
+    providerTokenRef: null,
+    maskedCard: null,
+    pausedAt: null,
+    lastFailureAt: null,
+    createdAt: PERIOD_START,
+    updatedAt: PERIOD_START,
+    periods: [],
+    charges: [],
+    consents: [],
+    ...overrides,
+  };
+}
+
+interface Mocks {
+  service: SubscriptionsService;
+  prisma: {
+    subscription: {
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      update: jest.Mock;
+    };
+    subscriptionPeriod: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    subscriptionCharge: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    subscriptionQuote: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+    };
+    subscriptionConsent: { create: jest.Mock; update: jest.Mock };
+    subscriptionEvent: { create: jest.Mock };
+    establishment: { update: jest.Mock };
+    $transaction: jest.Mock;
+  };
+  tx: {
+    $queryRaw: jest.Mock;
+    subscription: { update: jest.Mock };
+    subscriptionPeriod: { create: jest.Mock; update: jest.Mock };
+    subscriptionCharge: { create: jest.Mock; update: jest.Mock };
+    subscriptionQuote: { update: jest.Mock };
+    subscriptionConsent: { update: jest.Mock };
+    subscriptionEvent: { create: jest.Mock };
+    establishment: { update: jest.Mock };
+  };
+  logger: { raw: { info: jest.Mock; warn: jest.Mock } };
+  gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
+}
+
+function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
+  const tx: Mocks['tx'] = {
+    $queryRaw: jest.fn(),
+    subscription: { update: jest.fn() },
+    subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
+    subscriptionCharge: { create: jest.fn(), update: jest.fn() },
+    subscriptionQuote: { update: jest.fn() },
+    subscriptionConsent: { update: jest.fn() },
+    subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
+    establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
+  };
+
+  const prisma: Mocks['prisma'] = {
+    subscription: {
+      findUnique: jest.fn().mockResolvedValue(row),
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(async ({ data }: { data: Record<string, unknown> }) =>
+        subscriptionRow(data as Partial<SubscriptionRow>),
+      ),
+    },
+    subscriptionPeriod: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'period-1' }),
+      update: jest.fn(),
+    },
+    subscriptionCharge: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+      create: jest
+        .fn()
+        .mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
+      update: jest.fn(),
+    },
+    subscriptionQuote: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+      create: jest.fn(),
+      update: jest.fn(),
+    },
+    subscriptionConsent: { create: jest.fn(), update: jest.fn() },
+    subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
+    establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
+    $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
+      callback(tx),
+    ),
+  };
+
+  const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
+  const gateway = {
+    createCheckoutSession: jest.fn().mockResolvedValue({
+      sessionId: 'sess-1',
+      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      testMode: true,
+      amountMinor: 49_900n,
+    }),
+    parseConfirmation: jest.fn(),
+  };
+  const config = {
+    davipayConfig: {
+      baseUrl: 'https://gateway.test',
+      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      publicKey: 'pub',
+      privateKey: 'priv',
+      customerId: 'customer',
+      pKey: 'pkey',
+      testMode: true,
+      rejectInternational: true,
+      internationalSurchargeRate: 0.008,
+    },
+    apiPublicUrl: 'http://localhost:3000/api/v1',
+    env: { WEB_APP_URL: 'http://localhost:5173' },
+  };
+
+  const service = new SubscriptionsService(
+    prisma as unknown as PrismaService,
+    config as unknown as AppConfigService,
+    logger as unknown as AppLogger,
+    gateway as unknown as PaymentGateway,
+  );
+
+  return { service, prisma, tx, logger, gateway };
+}
+
+describe('SubscriptionsService — catálogo y plan vigente', () => {
+  it('devuelve el catálogo con precios por periodicidad', () => {
+    const { service } = buildService();
+
+    const catalog = service.listPlans();
+
+    expect(catalog.plans.map((plan) => plan.id)).toEqual([
+      'free',
+      'basic',
+      'premium',
+    ]);
+    expect(catalog.plans[1].prices).toEqual({
+      monthly: '49900',
+      quarterly: '134730',
+      yearly: '479040',
+    });
+    expect(catalog.plans[0].prices).toBeNull();
+  });
+
+  it('una sede sin suscripción queda en Free', async () => {
+    const { service } = buildService(null);
+
+    const view = await service.getCurrent(ESTABLISHMENT_ID);
+
+    expect(view.status).toBe('none');
+    expect(view.effectivePlanId).toBe('free');
+    expect(view.nextChargeAt).toBeNull();
+  });
+
+  it('pausada vuelve a límites Free y expone el historial corto', async () => {
+    const { service } = buildService(
+      subscriptionRow({
+        status: SubscriptionStatus.paused,
+        pausedAt: NOW,
+        periods: [
+          {
+            id: 'p1',
+            startsAt: PERIOD_START,
+            endsAt: PERIOD_END,
+            dueAt: PERIOD_START,
+            amountMinor: 49_900n,
+            currency: 'COP',
+            status: 'failed',
+            paidAt: null,
+          },
+        ],
+      }),
+    );
+
+    const view = await service.getCurrent(ESTABLISHMENT_ID);
+
+    expect(view.planId).toBe('basic');
+    expect(view.effectivePlanId).toBe('free');
+    expect(view.effectiveLimits).toEqual({ spaces: 1, monthlyBookings: 50 });
+    expect(view.periods[0]).toMatchObject({ status: 'failed' });
+  });
+});
+
+describe('SubscriptionsService — cotización de ascenso', () => {
+  it('prorratea el resto del ciclo y no toca la suscripción', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscriptionQuote.create.mockResolvedValue({
+      id: QUOTE_ID,
+      fromPlanId: 'basic',
+      toPlanId: 'premium',
+      amountMinor: 24_193n,
+      currency: 'COP',
+      remainingDays: 15,
+      periodStart: PERIOD_START,
+      periodEnd: PERIOD_END,
+      expiresAt: new Date(NOW.getTime() + 30 * 60 * 1000),
+    });
+
+    const quote = await service.quoteUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      'premium',
+      NOW,
+    );
+
+    expect(quote.amountMinor).toBe('24193');
+    expect(quote.remainingDays).toBe(15);
+    expect(prisma.subscriptionQuote.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subscriptionId: SUBSCRIPTION_ID,
+        fromPlanId: 'basic',
+        toPlanId: 'premium',
+        amountMinor: 24_193n,
+      }),
+    });
+    expect(prisma.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza cotizar si el plan no es superior', async () => {
+    const { service } = buildService();
+
+    await expect(
+      service.quoteUpgrade(ESTABLISHMENT_ID, ACTOR_ID, 'basic', NOW),
+    ).rejects.toMatchObject({ status: 409, code: 'NOT_AN_UPGRADE' });
+  });
+
+  it('rechaza cotizar una suscripción que no está activa', async () => {
+    const { service } = buildService(
+      subscriptionRow({ status: SubscriptionStatus.paused }),
+    );
+
+    await expect(
+      service.quoteUpgrade(ESTABLISHMENT_ID, ACTOR_ID, 'premium', NOW),
+    ).rejects.toMatchObject({ status: 409, code: 'SUBSCRIPTION_NOT_ACTIVE' });
+  });
+});
+
+describe('SubscriptionsService — descenso al próximo ciclo', () => {
+  it('programa el cambio al fin del período y activa la cancelación con Free', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscription.update.mockResolvedValue(
+      subscriptionRow({
+        pendingPlanId: 'free',
+        pendingPlanEffectiveAt: PERIOD_END,
+        cancelAtPeriodEnd: true,
+      }),
+    );
+
+    const view = await service.scheduleDowngrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      'free',
+      NOW,
+    );
+
+    expect(prisma.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          pendingPlanId: 'free',
+          pendingPlanEffectiveAt: PERIOD_END,
+          cancelAtPeriodEnd: true,
+        },
+      }),
+    );
+    expect(view.pendingChange).toEqual({
+      planId: 'free',
+      effectiveAt: PERIOD_END.toISOString(),
+    });
+    // El plan actual no cambia hasta el próximo ciclo.
+    expect(view.planId).toBe('basic');
+  });
+
+  it('no permite programar un plan superior ni el mismo', async () => {
+    const { service } = buildService();
+
+    await expect(
+      service.scheduleDowngrade(ESTABLISHMENT_ID, ACTOR_ID, 'premium', NOW),
+    ).rejects.toMatchObject({ code: 'NOT_A_DOWNGRADE' });
+    await expect(
+      service.scheduleDowngrade(ESTABLISHMENT_ID, ACTOR_ID, 'basic', NOW),
+    ).rejects.toMatchObject({ code: 'SAME_PLAN' });
+  });
+});
+
+describe('SubscriptionsService — consentimientos', () => {
+  it('concede una sola vez cada consentimiento de datos', async () => {
+    const { service, prisma } = buildService(
+      subscriptionRow({
+        consents: [
+          {
+            id: 'c1',
+            type: SubscriptionConsentType.stored_reference,
+            grantedAt: NOW,
+            revokedAt: null,
+          },
+        ],
+      }),
+    );
+
+    const first = await service.grantConsent(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      SubscriptionConsentType.stored_reference,
+      NOW,
+    );
+    const second = await service.grantConsent(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      SubscriptionConsentType.stored_reference,
+      NOW,
+    );
+
+    expect(first).toEqual({
+      granted: true,
+      grantedAt: NOW.toISOString(),
+      revokedAt: null,
+    });
+    expect(second.granted).toBe(true);
+    expect(prisma.subscriptionConsent.create).not.toHaveBeenCalled();
+  });
+
+  it('revocar borra la referencia tokenizada y el dato enmascarado', async () => {
+    const consent = {
+      id: 'c1',
+      type: SubscriptionConsentType.stored_reference,
+      grantedAt: PERIOD_START,
+      revokedAt: null,
+    };
+    const { service, tx } = buildService(
+      subscriptionRow({ consents: [consent] }),
+    );
+    tx.subscriptionConsent.update.mockResolvedValue({
+      ...consent,
+      revokedAt: NOW,
+    });
+
+    await service.revokeConsent(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      SubscriptionConsentType.stored_reference,
+      NOW,
+    );
+
+    expect(tx.subscription.update).toHaveBeenCalledWith({
+      where: { id: SUBSCRIPTION_ID },
+      data: { providerTokenRef: null },
+    });
+  });
+
+  it('el consentimiento de cobro automático es independiente y revocable', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscription.update
+      .mockResolvedValueOnce(subscriptionRow({ autoChargeConsentAt: NOW }))
+      .mockResolvedValueOnce(
+        subscriptionRow({ autoChargeConsentAt: NOW, autoChargeRevokedAt: NOW }),
+      );
+
+    const granted = await service.grantAutoChargeConsent(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      NOW,
+    );
+    const revoked = await service.revokeAutoChargeConsent(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      NOW,
+    );
+
+    expect(granted.autoChargeConsent.granted).toBe(true);
+    expect(revoked.autoChargeConsent.granted).toBe(false);
+    expect(prisma.subscriptionConsent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('SubscriptionsService — método de pago', () => {
+  it('exige consentimiento antes de aceptar la referencia', async () => {
+    const { service } = buildService();
+
+    await expect(
+      service.attachPaymentMethod(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { tokenReference: 'tok_12345678' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ status: 403, code: 'CONSENT_REQUIRED' });
+  });
+
+  it('responde 501 cuando el consentimiento existe pero el proveedor no tokeniza', async () => {
+    const { service } = buildService(
+      subscriptionRow({
+        consents: [
+          {
+            id: 'c1',
+            type: SubscriptionConsentType.stored_reference,
+            grantedAt: PERIOD_START,
+            revokedAt: null,
+          },
+          {
+            id: 'c2',
+            type: SubscriptionConsentType.masked_card_data,
+            grantedAt: PERIOD_START,
+            revokedAt: null,
+          },
+        ],
+      }),
+    );
+
+    await expect(
+      service.attachPaymentMethod(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { tokenReference: 'tok_12345678', maskedCard: '**** 1234' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({
+      status: 501,
+      code: 'PROVIDER_TOKENIZATION_UNSUPPORTED',
+    });
+  });
+
+  it('exige al menos un dato y nunca escribe sin contrato', async () => {
+    const { service } = buildService(
+      subscriptionRow({
+        consents: [
+          {
+            id: 'c1',
+            type: SubscriptionConsentType.stored_reference,
+            grantedAt: PERIOD_START,
+            revokedAt: null,
+          },
+        ],
+      }),
+    );
+
+    await expect(
+      service.attachPaymentMethod(ESTABLISHMENT_ID, ACTOR_ID, {}, NOW),
+    ).rejects.toMatchObject({ code: 'PAYMENT_METHOD_EMPTY' });
+    expect(service.listPlans().plans).toHaveLength(3);
+  });
+});
+
+describe('SubscriptionsService — errores de dominio', () => {
+  it('404 cuando la sede no tiene suscripción', async () => {
+    const { service } = buildService(null);
+
+    await expect(
+      service.scheduleDowngrade(ESTABLISHMENT_ID, ACTOR_ID, 'free', NOW),
+    ).rejects.toBeInstanceOf(AppError);
+    await expect(
+      service.scheduleDowngrade(ESTABLISHMENT_ID, ACTOR_ID, 'free', NOW),
+    ).rejects.toMatchObject({ status: 404, code: 'SUBSCRIPTION_NOT_FOUND' });
+  });
+});
+
+function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    charge_id: 'charge-1',
+    subscription_id: SUBSCRIPTION_ID,
+    period_id: 'period-1',
+    quote_id: null,
+    charge_status: 'pending',
+    provider_transaction_id: null,
+    reference: 'sub_ref',
+    amount_minor: 49_900n,
+    currency: 'COP',
+    subscription_status: 'pending_payment',
+    establishment_id: ESTABLISHMENT_ID,
+    plan_id: 'basic',
+    periodicity: 'monthly',
+    pending_plan_id: null,
+    pending_plan_effective_at: null,
+    current_period_end: PERIOD_END,
+    paused_at: null,
+    period_starts_at: PERIOD_START,
+    period_ends_at: PERIOD_END,
+    to_plan_id: null,
+    ...overrides,
+  };
+}
+
+function confirmation(overrides: Record<string, unknown> = {}) {
+  return {
+    reference: 'sub_ref',
+    providerRef: 'ref-1',
+    providerTransactionId: 'tx-1',
+    status: 'approved',
+    rawStatus: 'Aceptada',
+    amountMinor: 49_900n,
+    currency: 'COP',
+    test: false,
+    ...overrides,
+  };
+}
+
+describe('SubscriptionsService — alta', () => {
+  it('abre la sesión de checkout y crea suscripción, período y cargo', async () => {
+    const { service, prisma, gateway } = buildService(null);
+    prisma.$transaction = jest.fn(async (callback: (client: unknown) => unknown) =>
+      callback({
+        subscription: { create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }) },
+        subscriptionPeriod: { create: jest.fn().mockResolvedValue({ id: 'period-1' }) },
+        subscriptionCharge: {
+          create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
+        },
+      }),
+    );
+
+    const view = await service.start(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      { planId: 'basic', periodicity: 'monthly' },
+      NOW,
+    );
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amountMinor: 49_900n,
+        currency: 'COP',
+        confirmationUrl: 'http://localhost:3000/api/v1/webhooks/davipay/subscriptions',
+      }),
+    );
+    expect(view).toMatchObject({
+      subscriptionId: SUBSCRIPTION_ID,
+      amountMinor: '49900',
+      checkout: { sessionId: 'sess-1' },
+    });
+  });
+
+  it('no permite contratar el plan Free', async () => {
+    const { service } = buildService(null);
+
+    await expect(
+      service.start(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { planId: 'free', periodicity: 'monthly' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ code: 'FREE_PLAN_NOT_BILLABLE' });
+  });
+
+  it('rechaza un segundo alta de la misma sede', async () => {
+    const { service } = buildService();
+
+    await expect(
+      service.start(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { planId: 'basic', periodicity: 'monthly' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ code: 'SUBSCRIPTION_ALREADY_EXISTS' });
+  });
+
+  it('concurrencia: la violación de unicidad del alta se traduce a 409', async () => {
+    const { service, prisma } = buildService(null);
+    prisma.$transaction = jest.fn().mockRejectedValue({ code: 'P2002' });
+
+    await expect(
+      service.start(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { planId: 'basic', periodicity: 'monthly' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'SUBSCRIPTION_ALREADY_EXISTS' });
+  });
+});
+
+describe('SubscriptionsService — sesión de pago', () => {
+  it('reutiliza la sesión viva del período', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscriptionPeriod.findFirst.mockResolvedValue({
+      id: 'period-1',
+      amountMinor: 49_900n,
+      currency: 'COP',
+      startsAt: PERIOD_START,
+    });
+    prisma.subscriptionCharge.findFirst.mockResolvedValue({
+      id: 'charge-1',
+      reference: 'sub_ref',
+      status: 'pending',
+      attempt: 1,
+      checkoutSessionId: 'sess-live',
+    });
+
+    const view = await service.createPaymentSession(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      NOW,
+    );
+
+    expect(view.checkout.sessionId).toBe('sess-live');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('abre un intento nuevo sobre el mismo período tras un rechazo', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscriptionPeriod.findFirst.mockResolvedValue({
+      id: 'period-1',
+      amountMinor: 49_900n,
+      currency: 'COP',
+      startsAt: PERIOD_START,
+    });
+    prisma.subscriptionCharge.findFirst.mockResolvedValue({
+      id: 'charge-1',
+      reference: 'sub_ref',
+      status: 'declined',
+      attempt: 1,
+      checkoutSessionId: 'sess-old',
+    });
+    prisma.subscriptionCharge.create.mockResolvedValue({
+      id: 'charge-2',
+      reference: 'sub_ref_2',
+    });
+
+    const view = await service.createPaymentSession(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      NOW,
+    );
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+    expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ attempt: 2 }) }),
+    );
+    expect(view.chargeId).toBe('charge-2');
+  });
+
+  it('409 si no hay período pendiente', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscriptionPeriod.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.createPaymentSession(ESTABLISHMENT_ID, ACTOR_ID, NOW),
+    ).rejects.toMatchObject({ code: 'NOTHING_TO_PAY' });
+  });
+});
+
+describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
+  const quote = {
+    id: QUOTE_ID,
+    subscriptionId: SUBSCRIPTION_ID,
+    fromPlanId: 'basic',
+    toPlanId: 'premium',
+    amountMinor: 24_193n,
+    currency: 'COP',
+    periodStart: PERIOD_START,
+    periodEnd: PERIOD_END,
+    remainingDays: 15,
+    status: 'pending',
+    expiresAt: new Date(NOW.getTime() + 60_000),
+    confirmedAt: null,
+    createdAt: NOW,
+  };
+
+  it('exige confirmed: true y no cobra sin él', async () => {
+    const { service, gateway } = buildService();
+
+    await expect(
+      service.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, false, NOW),
+    ).rejects.toMatchObject({ code: 'UPGRADE_NOT_CONFIRMED' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('crea el cargo pero no aplica el plan hasta el pago', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quote);
+    tx.subscriptionCharge.create.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_q',
+    });
+
+    const view = await service.confirmUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      QUOTE_ID,
+      true,
+      NOW,
+    );
+
+    expect(prisma.subscriptionQuote.update).not.toHaveBeenCalled();
+    expect(tx.subscription.update).toHaveBeenCalledWith({
+      where: { id: SUBSCRIPTION_ID },
+      data: {
+        pendingPlanId: 'premium',
+        pendingPlanEffectiveAt: NOW,
+        cancelAtPeriodEnd: false,
+      },
+    });
+    expect(view.amountMinor).toBe('24193');
+  });
+
+  it('rechaza una cotización caducada', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue({
+      ...quote,
+      expiresAt: new Date(NOW.getTime() - 1),
+    });
+
+    await expect(
+      service.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, NOW),
+    ).rejects.toMatchObject({ code: 'QUOTE_EXPIRED' });
+    expect(prisma.subscriptionQuote.update).toHaveBeenCalledWith({
+      where: { id: QUOTE_ID },
+      data: { status: 'expired' },
+    });
+  });
+});
+
+describe('SubscriptionsService — webhook', () => {
+  it('pago confirmado activa el período y el plan', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([webhookRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscriptionPeriod.update).toHaveBeenCalledWith({
+      where: { id: 'period-1' },
+      data: { status: 'paid', paidAt: NOW },
+    });
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          planId: 'basic',
+          status: 'active',
+          currentPeriodStart: PERIOD_START,
+          currentPeriodEnd: PERIOD_END,
+          nextChargeAt: PERIOD_END,
+          pausedAt: null,
+        }),
+      }),
+    );
+    expect(result).toMatchObject({
+      chargeStatus: 'paid',
+      subscriptionStatus: 'active',
+      appliedPlanId: 'basic',
+      alreadyProcessed: false,
+    });
+    // Solo un pago confirmado sincroniza `establishments.plan_id`.
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'basic' },
+    });
+  });
+
+  it('repetición de la misma transacción no procesa dos veces', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({ provider_transaction_id: 'tx-1', charge_status: 'paid', subscription_status: 'active' }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.alreadyProcessed).toBe(true);
+    expect(tx.subscriptionPeriod.update).not.toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it('misma referencia con otra transacción es 409', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([webhookRow({ provider_transaction_id: 'tx-old' })]);
+
+    await expect(service.handleConfirmation({}, NOW)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_REFERENCE_REUSED',
+    });
+  });
+
+  it('pendiente no es fallo: no pausa ni activa', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ status: 'pending', rawStatus: 'Pendiente' }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({ subscription_status: 'active', plan_id: 'basic' }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    // Un cobro pendiente no toca `establishments.plan_id`: la capacidad
+    // contratada no se enciende hasta que el dinero está confirmado.
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      chargeStatus: 'pending',
+      subscriptionStatus: 'active',
+      appliedPlanId: 'basic',
+    });
+  });
+
+  it('rechazo definitivo pausa y aplica límites Free', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ status: 'declined', rawStatus: 'Rechazada' }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({ subscription_status: 'active', plan_id: 'basic' }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscriptionPeriod.update).toHaveBeenCalledWith({
+      where: { id: 'period-1' },
+      data: { status: 'failed' },
+    });
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'paused',
+          lastFailureAt: NOW,
+        }),
+      }),
+    );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'free' },
+    });
+    expect(result).toMatchObject({
+      chargeStatus: 'declined',
+      subscriptionStatus: 'paused',
+      appliedPlanId: 'free',
+    });
+  });
+
+  it('pago confirmado restaura una suscripción pausada', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        subscription_status: 'paused',
+        plan_id: 'basic',
+        paused_at: PERIOD_START,
+      }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'active', pausedAt: null }),
+      }),
+    );
+    // La recuperación vuelve a encender la capacidad del plan contratado.
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'basic' },
+    });
+    expect(result.appliedPlanId).toBe('basic');
+  });
+
+  it('pago de la cotización aplica el plan nuevo', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 24_193n }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        period_id: null,
+        period_starts_at: null,
+        period_ends_at: null,
+        quote_id: QUOTE_ID,
+        to_plan_id: 'premium',
+        amount_minor: 24_193n,
+        subscription_status: 'active',
+        plan_id: 'basic',
+      }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscriptionQuote.update).toHaveBeenCalledWith({
+      where: { id: QUOTE_ID },
+      data: { status: 'confirmed', confirmedAt: NOW },
+    });
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ planId: 'premium', priceMinor: 99_900n }),
+      }),
+    );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'premium' },
+    });
+    expect(result).toMatchObject({
+      appliedPlanId: 'premium',
+      subscriptionStatus: 'active',
+    });
+  });
+
+  it('importe que no concilia queda paid_unmatched sin activar', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 1_000n }),
+    );
+    tx.$queryRaw.mockResolvedValue([webhookRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.chargeStatus).toBe('paid_unmatched');
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+  });
+
+  it('404 si la referencia no es de suscripciones', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([]);
+
+    await expect(service.handleConfirmation({}, NOW)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_CHARGE_NOT_FOUND',
+    });
+  });
+});
+
+describe('SubscriptionsService — proceso diario', () => {
+  function dueRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: SUBSCRIPTION_ID,
+      planId: 'basic',
+      periodicity: 'monthly',
+      priceMinor: 49_900n,
+      currency: 'COP',
+      currentPeriodEnd: PERIOD_END,
+      pendingPlanId: null,
+      pendingPlanEffectiveAt: null,
+      cancelAtPeriodEnd: false,
+      autoRenew: true,
+      autoChargeConsentAt: PERIOD_START,
+      autoChargeRevokedAt: null,
+      ...overrides,
+    };
+  }
+
+  it('sin consentimiento de cobro automático no abre sesión', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([
+      dueRow({ autoChargeConsentAt: null }),
+    ]);
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({ evaluated: 1, withoutSession: 1, charged: 0 });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('con consentimiento crea un cobro automático del período', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([dueRow()]);
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+    expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          periodId: 'period-1',
+          attempt: 1,
+          amountMinor: 49_900n,
+        }),
+      }),
+    );
+    expect(summary).toMatchObject({ evaluated: 1, charged: 1 });
+  });
+
+  it('idempotencia: si el período ya tiene cargo, no cobra otra vez', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([dueRow()]);
+    prisma.subscriptionPeriod.findUnique.mockResolvedValue({ id: 'period-1' });
+    prisma.subscriptionCharge.findFirst.mockResolvedValue({ id: 'charge-1' });
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({ evaluated: 1, skipped: 1, charged: 0 });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('concurrencia: dos ejecuciones no duplican el cobro del período', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([dueRow()]);
+    prisma.subscriptionPeriod.findUnique.mockResolvedValue({ id: 'period-1' });
+    prisma.subscriptionCharge.findFirst.mockResolvedValue(null);
+    prisma.subscriptionCharge.create.mockRejectedValue({ code: 'P2002' });
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({ evaluated: 1, skipped: 1, charged: 0 });
+  });
+
+  it('descenso a Free al vencer: expira sin cobrar', async () => {
+    const { service, prisma, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([
+      dueRow({
+        cancelAtPeriodEnd: true,
+        pendingPlanId: 'free',
+        pendingPlanEffectiveAt: PERIOD_END,
+      }),
+    ]);
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(prisma.subscription.update).toHaveBeenCalledWith({
+      where: { id: SUBSCRIPTION_ID },
+      data: {
+        status: 'expired',
+        nextChargeAt: null,
+        pendingPlanId: null,
+        pendingPlanEffectiveAt: null,
+        autoRenew: false,
+      },
+    });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ expired: 1, charged: 0 });
+  });
+
+  it('el siguiente período usa el plan programado', async () => {
+    const { service, prisma } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([
+      dueRow({
+        pendingPlanId: 'premium',
+        pendingPlanEffectiveAt: PERIOD_END,
+      }),
+    ]);
+
+    await service.runDailyBilling(NOW);
+
+    expect(prisma.subscriptionPeriod.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ amountMinor: 99_900n }),
+      select: { id: true },
+    });
+    expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ amountMinor: 99_900n }),
+      }),
+    );
+  });
+});

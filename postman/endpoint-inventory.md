@@ -155,6 +155,67 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 | POST | `/public/join-leads` | Pública | `businessName`, `city`, `sports[]`, `contactName`, `contactEmail`, `contactPhone`, `consent` (true), `consentVersion`, `source` | 202 `{message}`; 400; 429; 503 |
 
 Throttle propio de 5 envíos por minuto por IP. No usa base de datos: la solicitud se notifica por correo al buzón `LEADS_NOTIFY_TO` con el transporte de `AuthModule`. Sin destinatario o sin SMTP responde `503 LEAD_NOTIFICATIONS_NOT_CONFIGURED`; si el proveedor rechaza el envío, `503 LEAD_NOTIFICATION_FAILED`. Una `consentVersion` distinta de `LEADS_CONSENT_VERSION` es `400 CONSENT_VERSION_UNSUPPORTED`. Detalle, variables y ejemplos: `docs/captacion-sedes.md`.
+## Eventos deportivos
+
+| Método | Ruta | Auth | Cuerpo / query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/eventos/deportes` | Bearer + Tenant; `eventos:read` | — | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:create` | `name`, `sportId`, `modality` + configuración | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:read` | `status?`, `sportCode?` | 200; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:read` | — | 200 con conteos; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:manage` | campos de configuración | 200; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:read` | `phase?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:manage` | `name`, `phase?` | 201; 400; 403 T/P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | `name?`, `phase?` | 200; 400; 403 T/P; 404; 409 |
+| DELETE | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | — | 204; 403 T/P; 404; 409 `GROUP_NOT_EMPTY` |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones` | Bearer + Tenant; `eventos:manage` | `teamIds?` / `registrationIds?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones` | Bearer + Tenant; `eventos:read` | `status?`, `limit?` | 200; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado` | Bearer + Tenant; `eventos:manage` | `status` | 200; 403 T/P; 404; 409 `PAYMENT_REQUIRED`/`REGISTRATION_CLOSED` |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/pago` | Bearer + Tenant; `eventos:manage` | `method` (`cash`/`transfer`) | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:read` | `groupId?`, `status?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:manage` | `homeRegistrationId`, `awayRegistrationId`, `groupId?`, `scheduledAt?` | 201; 400; 403 T/P; 404; 409 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado` | Bearer + Tenant; `eventos:manage` | `homeScore`, `awayScore`, `homeGames?`, `awayGames?`, tarjetas | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/tabla` | Bearer + Tenant; `eventos:read` | `groupId?` o `phase?` | 200; 400; 403 T/P; 404 |
+| GET | `/eventos/competencias` | Bearer; `eventos:read` own | `establishmentId`, `sportCode?` | 200; 400; 403 |
+| GET | `/eventos/competencias/:competitionId` | Bearer; `eventos:read` own | — | 200 con `myRegistrationStatus`; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/tabla` | Bearer; `eventos:read` own | `groupId?` o `phase?` | 200; 400; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+| POST | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:register` own | `name`, `visibility?` | 201; 400; 403; 404; 409 |
+| POST | `/eventos/competencias/:competitionId/inscripciones` | Bearer; `eventos:register` own | — (jugador del token) | 201; 403; 404; 409 |
+| POST | `/eventos/equipos/:teamId/ingreso` | Bearer; `eventos:register` own | — | 201 `joined`/`requested`; 403; 404; 409 |
+| GET | `/eventos/equipos/:teamId/solicitudes` | Bearer; `eventos:register` own | `status?` | 200; 403; 404 |
+| PATCH | `/eventos/equipos/:teamId/solicitudes/:requestId` | Bearer; `eventos:register` own | `status` (`approved`/`rejected`) | 200; 400; 403; 404; 409 |
+| POST | `/eventos/inscripciones/:registrationId/pago-davipay` | Bearer; `eventos:register` own | — | 201 con `checkout`; 403; 404; 409; 503 |
+| GET | `/me/eventos/inscripciones` | Bearer; `eventos:read` own | `status?`, `limit?` | 200; 403 |
+| GET | `/me/eventos/notificaciones` | Bearer; `eventos:read` own | `unreadOnly?`, `limit?` | 200; 400; 403 |
+| PATCH | `/me/eventos/notificaciones/:notificationId/leida` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+
+Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. El pago es **por equipo**: el líder paga y solo entonces el equipo puede sumar integrantes. La tabla se calcula en vivo con el orden puntos → GF → menor GC → total de tarjetas, también en pádel/tenis. El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments; la confirmación por webhook de una inscripción queda pendiente (ADR-007).
+
+## Subscriptions
+
+| Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| GET | `/public/plans` | Pública | — | 200 catálogo del portal (`checkout.supported: false`) |
+| GET | `/subscriptions/plans` | Bearer | — | 200 catálogo (precio por periodicidad y límites); 401 |
+| GET | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:read` | — | 200 estado/plan vigente; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`), `periodicity` (`monthly`/`quarterly`/`yearly`) | 201 con `checkout`; 400; 403; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/payment-session` | Bearer + Tenant; `establishment:update` | — | 201 con `checkout`; 403; 404; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/upgrade-quote` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`) | 201 cotización; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/upgrade` | Bearer + Tenant; `establishment:update` | `quoteId`, `confirmed: true` | 201 con `checkout`; 400; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/downgrade` | Bearer + Tenant; `establishment:update` | `planId` (`free`/`basic`/`premium`) | 201 estado; 403; 404; 409 |
+| GET | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:read` | — | 200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:update` | `type` (`stored_reference`/`masked_card_data`) | 201; 400; 403; 404 |
+| DELETE | `/establishments/:establishmentId/subscription/consents/:type` | Bearer + Tenant; `establishment:update` | — | 200; 403; 404 |
+| POST/DELETE | `/establishments/:establishmentId/subscription/auto-charge-consent` | Bearer + Tenant; `establishment:update` | — | 201/200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/payment-method` | Bearer + Tenant; `establishment:update` | `tokenReference?`, `maskedCard?` | 403 sin consentimiento; 501 sin tokenización del proveedor |
+| GET/POST | `/webhooks/davipay/subscriptions` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 409 |
+
+El plan solo se aplica con un pago confirmado: el alta y el ascenso devuelven
+la sesión de checkout y mantienen los límites Free hasta el webhook. `pending`
+no pausa; un rechazo definitivo pausa y aplica Free; un pago confirmado
+restaura. El proceso diario (`npm run subscriptions:daily`) es idempotente y
+crea como máximo un cobro automático por período.
 
 ## Health
 

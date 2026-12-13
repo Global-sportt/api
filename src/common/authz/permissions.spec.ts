@@ -59,6 +59,16 @@ const CONTRACT_CODES = [
   'user:read',
   'user:reset-password',
   'user:block',
+  'plan:manage',
+  'news:create',
+  'news:read',
+  'call:create',
+  'call:read',
+  'call:join',
+  'eventos:read',
+  'eventos:register',
+  'eventos:create',
+  'eventos:manage',
 ] as const satisfies readonly PermissionCode[];
 
 const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
@@ -139,6 +149,34 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
   'user:read': [PermissionScope.platform],
   'user:reset-password': [PermissionScope.platform],
   'user:block': [PermissionScope.establishment, PermissionScope.platform],
+  'plan:manage': [PermissionScope.platform],
+  'news:create': [PermissionScope.establishment, PermissionScope.platform],
+  'news:read': [PermissionScope.establishment, PermissionScope.platform],
+  'call:create': [PermissionScope.own, PermissionScope.platform],
+  'call:read': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'call:join': [PermissionScope.own, PermissionScope.platform],
+  'eventos:read': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:register': [
+    PermissionScope.own,
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:create': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
+  'eventos:manage': [
+    PermissionScope.establishment,
+    PermissionScope.platform,
+  ],
 };
 
 const CATALOG_BY_CODE = new Map<string, PermissionDefinition>(
@@ -158,25 +196,25 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLAYER_GROUP_SLUG,
     codes: PLAYER_GRANT_CODES,
     seedScope: PermissionScope.own,
-    expectedGrants: 5,
+    expectedGrants: 10,
   },
   {
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 34,
+    expectedGrants: 46,
   },
   {
     slug: OWNER_GROUP_SLUG,
     codes: OWNER_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 31,
+    expectedGrants: 36,
   },
   {
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 17,
+    expectedGrants: 21,
   },
 ];
 
@@ -190,13 +228,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 34 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(34);
-    expect(PERMISSION_CODES).toHaveLength(34);
+  it('contiene exactamente 46 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(46);
+    expect(PERMISSION_CODES).toHaveLength(46);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      34,
+      46,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(34);
+    expect(new Set(PERMISSION_CODES).size).toBe(46);
   });
 
   it('coincide con los códigos del contrato congelado', () => {

@@ -1,0 +1,91 @@
+---
+name: "CallSuite"
+description: "Convocatorias: el jugador lanza sobre reserva propia y cualquiera se adhiere"
+principals:
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        call:create: "own"
+        call:read: "own"
+        call:join: "own"
+      isPlatformAdmin: false
+  player_b:
+    id: "user_b"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        call:read: "own"
+        call:join: "own"
+      isPlatformAdmin: false
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        call:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  outsider:
+    id: "user_out"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "own"
+      isPlatformAdmin: false
+resources:
+  call_e1:
+    id: "CALL_E1"
+    kind: "call"
+    attr:
+      establishmentId: "E1"
+tests:
+  - name: "el jugador lanza y lee su convocatoria"
+    input:
+      principals: ["player_a"]
+      resources: ["call_e1"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "player_a"
+        resource: "call_e1"
+        actions:
+          create: EFFECT_ALLOW
+          read: EFFECT_ALLOW
+  - name: "otro jugador puede ver y adherirse"
+    input:
+      principals: ["player_b"]
+      resources: ["call_e1"]
+      actions: ["create", "read", "join"]
+    expected:
+      - principal: "player_b"
+        resource: "call_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_ALLOW
+          join: EFFECT_ALLOW
+  - name: "el dueño de la sede lee pero no lanza ni se adhiere"
+    input:
+      principals: ["owner_e1"]
+      resources: ["call_e1"]
+      actions: ["create", "read", "join"]
+    expected:
+      - principal: "owner_e1"
+        resource: "call_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_ALLOW
+          join: EFFECT_DENY
+  - name: "sin permiso de convocatorias no hay acceso"
+    input:
+      principals: ["outsider"]
+      resources: ["call_e1"]
+      actions: ["create", "read", "join"]
+    expected:
+      - principal: "outsider"
+        resource: "call_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_DENY
+          join: EFFECT_DENY

@@ -1,0 +1,497 @@
+import { Injectable } from '@nestjs/common';
+import {
+  CompetitionStatus,
+  PaymentMethod,
+  Prisma,
+  RegistrationStatus,
+} from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import { PrismaService } from '@/prisma/prisma.service';
+import {
+  ListRegistrationsQueryDto,
+  MyRegistrationDto,
+  RegisterRegistrationPaymentDto,
+  RegistrationDto,
+  RegistrationPaymentResponseDto,
+  RegistrationWithCompetitorDto,
+} from './dto/registration.dto';
+
+const REGISTRATION_INCLUDE = {
+  team: { select: { id: true, name: true, leaderId: true } },
+  user: {
+    select: {
+      id: true,
+      email: true,
+      profile: { select: { displayName: true } },
+    },
+  },
+} satisfies Prisma.RegistrationInclude;
+
+const MY_REGISTRATION_INCLUDE = {
+  team: { select: { id: true, name: true } },
+  competition: { include: { sport: true } },
+} satisfies Prisma.RegistrationInclude;
+
+type RegistrationRecord = Prisma.RegistrationGetPayload<{
+  include: typeof REGISTRATION_INCLUDE;
+}>;
+type MyRegistrationRecord = Prisma.RegistrationGetPayload<{
+  include: typeof MY_REGISTRATION_INCLUDE;
+}>;
+type RegistrationCompetition = {
+  id: string;
+  registrationFeeMinor: bigint;
+  currency: string;
+  status: CompetitionStatus;
+  registrationClosesAt: Date | null;
+};
+
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 100;
+
+/**
+ * Inscripciones y su pago. Una inscripción de equipo la crea
+ * `EventTeamsService` dentro de la misma transacción del equipo; una
+ * individual la crea este servicio.
+ *
+ * Regla de dinero: con costo > 0 la inscripción nace `pending_payment` y
+ * `confirmed` exige `paidAt`; una competencia gratuita nace `confirmed`.
+ */
+@Injectable()
+export class EventRegistrationsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async createIndividual(
+    actorId: string,
+    competitionId: string,
+  ): Promise<RegistrationDto> {
+    const competition = await this.loadCompetition(competitionId);
+    this.assertRegistrationOpen(competition);
+
+    if (competition.modality !== 'individual') {
+      throw new AppError(
+        409,
+        'INDIVIDUAL_REGISTRATION_NOT_ALLOWED',
+        'La competencia es por equipos: crea o únete a un equipo.',
+      );
+    }
+
+    const existing = await this.prisma.registration.findFirst({
+      where: { competitionId, userId: actorId },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new AppError(
+        409,
+        'ALREADY_REGISTERED',
+        'Ya tienes una inscripción en esta competencia.',
+      );
+    }
+
+    const registration = await this.prisma.registration.create({
+      data: {
+        competitionId,
+        userId: actorId,
+        amountMinor: competition.registrationFeeMinor,
+        currency: competition.currency,
+        ...initialStatus(competition.registrationFeeMinor),
+      },
+      include: REGISTRATION_INCLUDE,
+    });
+
+    return this.toRegistration(registration);
+  }
+
+  /**
+   * Crea la inscripción de un equipo recién creado, dentro de la transacción
+   * del equipo. No valida el estado de la competencia: `EventTeamsService` ya
+   * lo hizo antes de abrir la transacción.
+   */
+  async createForTeam(
+    tx: Prisma.TransactionClient,
+    competition: RegistrationCompetition,
+    teamId: string,
+  ): Promise<RegistrationDto> {
+    const registration = await tx.registration.create({
+      data: {
+        competitionId: competition.id,
+        teamId,
+        amountMinor: competition.registrationFeeMinor,
+        currency: competition.currency,
+        ...initialStatus(competition.registrationFeeMinor),
+      },
+      include: REGISTRATION_INCLUDE,
+    });
+
+    return this.toRegistration(registration);
+  }
+
+  async list(
+    establishmentId: string,
+    competitionId: string,
+    query: ListRegistrationsQueryDto,
+  ): Promise<RegistrationWithCompetitorDto[]> {
+    await this.requireCompetition(establishmentId, competitionId);
+
+    const limit = Math.min(
+      Math.max(query.limit ?? DEFAULT_LIMIT, 1),
+      MAX_LIMIT,
+    );
+
+    const registrations = await this.prisma.registration.findMany({
+      where: {
+        competitionId,
+        ...(query.status ? { status: query.status } : {}),
+      },
+      include: REGISTRATION_INCLUDE,
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+
+    return registrations.map((registration) => ({
+      ...this.toRegistration(registration),
+      teamName: registration.team?.name ?? null,
+      playerName: displayNameOf(registration),
+    }));
+  }
+
+  async listMine(
+    actorId: string,
+    query: ListRegistrationsQueryDto,
+  ): Promise<MyRegistrationDto[]> {
+    const limit = Math.min(
+      Math.max(query.limit ?? DEFAULT_LIMIT, 1),
+      MAX_LIMIT,
+    );
+
+    const registrations = await this.prisma.registration.findMany({
+      where: {
+        OR: [
+          { userId: actorId },
+          { team: { members: { some: { userId: actorId } } } },
+        ],
+        ...(query.status ? { status: query.status } : {}),
+      },
+      include: MY_REGISTRATION_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+
+    return registrations.map((registration) => this.toMyRegistration(registration));
+  }
+
+  async updateStatus(
+    establishmentId: string,
+    competitionId: string,
+    registrationId: string,
+    status: RegistrationStatus,
+  ): Promise<RegistrationDto> {
+    const registration = await this.prisma.registration.findFirst({
+      where: {
+        id: registrationId,
+        competitionId,
+        competition: { establishmentId },
+      },
+      select: {
+        id: true,
+        status: true,
+        amountMinor: true,
+        paidAt: true,
+      },
+    });
+
+    if (!registration) throw registrationNotFound();
+
+    if (registration.status === status) {
+      return this.loadRegistration(registrationId);
+    }
+
+    if (registration.status === RegistrationStatus.cancelled) {
+      throw new AppError(
+        409,
+        'REGISTRATION_CLOSED',
+        'La inscripción está cancelada y no admite cambios.',
+      );
+    }
+
+    if (
+      status === RegistrationStatus.confirmed &&
+      registration.amountMinor > 0n &&
+      registration.paidAt === null
+    ) {
+      throw new AppError(
+        409,
+        'PAYMENT_REQUIRED',
+        'La inscripción tiene costo y aún no registra el pago.',
+      );
+    }
+
+    await this.prisma.registration.update({
+      where: { id: registrationId },
+      data: { status },
+    });
+
+    return this.loadRegistration(registrationId);
+  }
+
+  async payManual(
+    establishmentId: string,
+    competitionId: string,
+    registrationId: string,
+    dto: RegisterRegistrationPaymentDto,
+  ): Promise<RegistrationPaymentResponseDto> {
+    if (dto.method === PaymentMethod.card) {
+      throw new AppError(
+        400,
+        'CARD_PAYMENT_REQUIRES_DAVIPAY',
+        'El pago con tarjeta se inicia con el endpoint de DaviPay.',
+      );
+    }
+
+    const registration = await this.prisma.registration.findFirst({
+      where: {
+        id: registrationId,
+        competitionId,
+        competition: { establishmentId },
+      },
+      select: {
+        id: true,
+        status: true,
+        amountMinor: true,
+        paidAt: true,
+      },
+    });
+
+    if (!registration) throw registrationNotFound();
+
+    if (registration.status === RegistrationStatus.rejected ||
+        registration.status === RegistrationStatus.cancelled) {
+      throw new AppError(
+        409,
+        'REGISTRATION_CLOSED',
+        'La inscripción está cerrada y no admite pagos.',
+      );
+    }
+
+    if (registration.paidAt !== null) {
+      throw new AppError(
+        409,
+        'ALREADY_PAID',
+        'La inscripción ya tiene un pago registrado.',
+      );
+    }
+
+    if (registration.amountMinor === 0n) {
+      throw new AppError(
+        409,
+        'REGISTRATION_FREE',
+        'La inscripción no tiene costo y no requiere pago.',
+      );
+    }
+
+    const paidAt = new Date();
+    await this.prisma.registration.update({
+      where: { id: registrationId },
+      data: {
+        status: RegistrationStatus.confirmed,
+        paymentMethod: dto.method,
+        paidAt,
+      },
+    });
+
+    return {
+      registrationId,
+      status: RegistrationStatus.confirmed,
+      paymentMethod: dto.method,
+      paidAt: paidAt.toISOString(),
+      amountMinor: registration.amountMinor.toString(),
+    };
+  }
+
+  /**
+   * Comprueba que el actor pueda pagar una inscripción: el jugador individual
+   * dueño o el líder del equipo. El personal de la sede usa el pago manual.
+   */
+  async assertPayer(actorId: string, registrationId: string): Promise<{
+    id: string;
+    amountMinor: bigint;
+    currency: string;
+    status: RegistrationStatus;
+    competitionId: string;
+  }> {
+    const registration = await this.prisma.registration.findUnique({
+      where: { id: registrationId },
+      select: {
+        id: true,
+        amountMinor: true,
+        currency: true,
+        status: true,
+        competitionId: true,
+        userId: true,
+        team: { select: { leaderId: true } },
+      },
+    });
+
+    if (!registration) throw registrationNotFound();
+
+    const isOwner = registration.userId === actorId;
+    const isLeader = registration.team?.leaderId === actorId;
+    if (!isOwner && !isLeader) {
+      throw new AppError(
+        403,
+        'REGISTRATION_PAYMENT_FORBIDDEN',
+        'Solo el jugador inscrito o el líder del equipo puede pagar la inscripción.',
+      );
+    }
+
+    return {
+      id: registration.id,
+      amountMinor: registration.amountMinor,
+      currency: registration.currency,
+      status: registration.status,
+      competitionId: registration.competitionId,
+    };
+  }
+
+  async loadCompetition(competitionId: string): Promise<RegistrationCompetition & {
+    modality: 'teams' | 'individual';
+  }> {
+    const competition = await this.prisma.competition.findUnique({
+      where: { id: competitionId },
+      select: {
+        id: true,
+        modality: true,
+        status: true,
+        registrationFeeMinor: true,
+        currency: true,
+        registrationClosesAt: true,
+      },
+    });
+
+    if (!competition) {
+      throw new AppError(
+        404,
+        'COMPETITION_NOT_FOUND',
+        'La competencia no existe.',
+      );
+    }
+
+    return competition;
+  }
+
+  assertRegistrationOpen(competition: {
+    status: CompetitionStatus;
+    registrationClosesAt: Date | null;
+  }): void {
+    if (competition.status !== CompetitionStatus.published) {
+      throw new AppError(
+        409,
+        'REGISTRATION_NOT_OPEN',
+        'La competencia no está abierta para inscripciones.',
+      );
+    }
+
+    if (
+      competition.registrationClosesAt !== null &&
+      competition.registrationClosesAt.getTime() <= Date.now()
+    ) {
+      throw new AppError(
+        409,
+        'REGISTRATION_CLOSED',
+        'El plazo de inscripción ya cerró.',
+      );
+    }
+  }
+
+  private async requireCompetition(
+    establishmentId: string,
+    competitionId: string,
+  ): Promise<void> {
+    const competition = await this.prisma.competition.findFirst({
+      where: { id: competitionId, establishmentId },
+      select: { id: true },
+    });
+    if (!competition) {
+      throw new AppError(
+        404,
+        'COMPETITION_NOT_FOUND',
+        'La competencia no existe en la sede.',
+      );
+    }
+  }
+
+  private async loadRegistration(id: string): Promise<RegistrationDto> {
+    const registration = await this.prisma.registration.findUniqueOrThrow({
+      where: { id },
+      include: REGISTRATION_INCLUDE,
+    });
+
+    return this.toRegistration(registration);
+  }
+
+  private toRegistration(registration: RegistrationRecord): RegistrationDto {
+    return {
+      id: registration.id,
+      competitionId: registration.competitionId,
+      teamId: registration.teamId,
+      userId: registration.userId,
+      status: registration.status,
+      paymentMethod: registration.paymentMethod,
+      amountMinor: registration.amountMinor.toString(),
+      currency: registration.currency,
+      paidAt: registration.paidAt?.toISOString() ?? null,
+      groupId: registration.groupId,
+      createdAt: registration.createdAt.toISOString(),
+      updatedAt: registration.updatedAt.toISOString(),
+    };
+  }
+
+  private toMyRegistration(
+    registration: MyRegistrationRecord,
+  ): MyRegistrationDto {
+    return {
+      id: registration.id,
+      competitionId: registration.competitionId,
+      teamId: registration.teamId,
+      userId: registration.userId,
+      status: registration.status,
+      paymentMethod: registration.paymentMethod,
+      amountMinor: registration.amountMinor.toString(),
+      currency: registration.currency,
+      paidAt: registration.paidAt?.toISOString() ?? null,
+      groupId: registration.groupId,
+      createdAt: registration.createdAt.toISOString(),
+      updatedAt: registration.updatedAt.toISOString(),
+      competitionName: registration.competition.name,
+      sportCode: registration.competition.sport.code,
+      teamName: registration.team?.name ?? null,
+    };
+  }
+}
+
+function initialStatus(registrationFeeMinor: bigint): {
+  status: RegistrationStatus;
+} {
+  return {
+    status:
+      registrationFeeMinor > 0n
+        ? RegistrationStatus.pending_payment
+        : RegistrationStatus.confirmed,
+  };
+}
+
+function displayNameOf(registration: RegistrationRecord): string | null {
+  return (
+    registration.user?.profile?.displayName ??
+    registration.user?.email ??
+    null
+  );
+}
+
+function registrationNotFound(): AppError {
+  return new AppError(
+    404,
+    'REGISTRATION_NOT_FOUND',
+    'La inscripción no existe en la competencia.',
+  );
+}

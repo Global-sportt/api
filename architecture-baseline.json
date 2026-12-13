@@ -42,6 +42,31 @@
       "lines": 693,
       "branches": 57,
       "methods": 14
+    },
+    "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService": {
+      "lines": 734,
+      "branches": 84,
+      "methods": 20
+    },
+    "src/modules/eventos/event-registrations.service.ts#EventRegistrationsService": {
+      "lines": 411,
+      "branches": 30,
+      "methods": 14
+    },
+    "src/modules/eventos/event-schedule.service.ts#EventScheduleService": {
+      "lines": 474,
+      "branches": 44,
+      "methods": 16
+    },
+    "src/modules/eventos/eventos-tenant.controller.ts#EstablishmentEventosController": {
+      "lines": 450,
+      "branches": 0,
+      "methods": 23
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService": {
+      "lines": 1573,
+      "branches": 110,
+      "methods": 27
     }
   },
   "methods": {
@@ -104,6 +129,39 @@
     },
     "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
       "lines": 114
+    },
+    "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService.assignGroup": {
+      "lines": 111
+    },
+    "src/modules/eventos/event-matches.service.ts#EventMatchesService.create": {
+      "lines": 85
+    },
+    "src/modules/eventos/event-matches.service.ts#EventMatchesService.registerResult": {
+      "lines": 103
+    },
+    "src/modules/eventos/event-standings.service.ts#EventStandingsService.build": {
+      "lines": 119
+    },
+    "src/modules/eventos/event-teams.service.ts#EventTeamsService.join": {
+      "lines": 88
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.confirmUpgrade": {
+      "lines": 153
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.createPaymentSession": {
+      "lines": 134
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.handleConfirmation": {
+      "lines": 215
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.quoteUpgrade": {
+      "lines": 85
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.runDailyBilling": {
+      "lines": 192
+    },
+    "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.start": {
+      "lines": 93
     }
   },
   "exceptions": []

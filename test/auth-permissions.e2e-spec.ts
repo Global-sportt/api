@@ -194,6 +194,11 @@ describe('GET /auth/me/permissions (e2e)', () => {
         'booking:cancel': PermissionScope.own,
         'chat:read': PermissionScope.own,
         'chat:send': PermissionScope.own,
+        'call:create': PermissionScope.own,
+        'call:read': PermissionScope.own,
+        'call:join': PermissionScope.own,
+        'eventos:read': PermissionScope.own,
+        'eventos:register': PermissionScope.own,
       });
     }
   });
@@ -219,6 +224,11 @@ describe('GET /auth/me/permissions (e2e)', () => {
       'booking:cancel': PermissionScope.own,
       'chat:read': PermissionScope.own,
       'chat:send': PermissionScope.own,
+      'call:create': PermissionScope.own,
+      'call:read': PermissionScope.own,
+      'call:join': PermissionScope.own,
+      'eventos:read': PermissionScope.own,
+      'eventos:register': PermissionScope.own,
     });
     expect(suspended.headers.etag).not.toBe(active.headers.etag);
 

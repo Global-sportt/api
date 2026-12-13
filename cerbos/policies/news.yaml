@@ -1,0 +1,45 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "news"
+  rules:
+    # Noticias de la sede: el dueño publica con `news:create` de alcance
+    # establishment sobre su propia sede. La capacidad `noticias.crear` del
+    # plan la exige aparte `PlanCapabilityGuard`; Cerbos no la conoce.
+    - actions: ["create"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "news:create" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["news:create"] == "platform" ||
+              (
+                request.principal.attr.permissions["news:create"] == "establishment" &&
+                has(request.resource.attr.establishmentId) &&
+                has(request.principal.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    # Lee noticias de la sede cualquier miembro con `news:read`. Las noticias
+    # generales no pasan por Cerbos: las sirve una ruta de sesión.
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "news:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["news:read"] == "platform" ||
+              (
+                request.principal.attr.permissions["news:read"] == "establishment" &&
+                has(request.resource.attr.establishmentId) &&
+                has(request.principal.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
