@@ -8,19 +8,9 @@
     "methods": 15
   },
   "classes": {
-    "src/config/app-config.service.ts#AppConfigService": {
-      "lines": 225,
-      "branches": 20,
-      "methods": 23
-    },
     "src/modules/auth/auth.controller.ts#AuthController": {
-      "lines": 354,
-      "branches": 16,
-      "methods": 16
-    },
-    "src/modules/auth/services/mailer.service.ts#MailerService": {
-      "lines": 316,
-      "branches": 11,
+      "lines": 335,
+      "branches": 9,
       "methods": 16
     },
     "src/modules/auth/services/oauth.service.ts#OAuthService": {
@@ -39,33 +29,33 @@
       "methods": 16
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
-      "lines": 706,
-      "branches": 57,
-      "methods": 15
+      "lines": 595,
+      "branches": 39,
+      "methods": 14
     },
     "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService": {
-      "lines": 734,
+      "lines": 731,
       "branches": 84,
       "methods": 20
     },
     "src/modules/eventos/event-registrations.service.ts#EventRegistrationsService": {
-      "lines": 411,
-      "branches": 30,
+      "lines": 409,
+      "branches": 29,
       "methods": 14
     },
     "src/modules/eventos/event-schedule.service.ts#EventScheduleService": {
-      "lines": 474,
+      "lines": 471,
       "branches": 44,
       "methods": 16
     },
     "src/modules/eventos/eventos-tenant.controller.ts#EstablishmentEventosController": {
-      "lines": 450,
+      "lines": 422,
       "branches": 0,
       "methods": 23
     },
     "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService": {
-      "lines": 1573,
-      "branches": 110,
+      "lines": 1561,
+      "branches": 109,
       "methods": 27
     }
   },
@@ -80,10 +70,22 @@
       "lines": 86
     },
     "src/modules/auth/services/auth.service.ts#AuthService.login": {
-      "lines": 100
+      "lines": 87
     },
     "src/modules/auth/services/session.service.ts#SessionService.refresh": {
-      "lines": 144
+      "lines": 116
+    },
+    "src/modules/bookings/booking-notices.service.ts#BookingNoticesService.createForBooking": {
+      "lines": 91
+    },
+    "src/modules/bookings/booking-reminders.service.ts#BookingRemindersService.dispatchDue": {
+      "lines": 81
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.createForPlayer": {
+      "lines": 82
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.createForTenant": {
+      "lines": 88
     },
     "src/modules/bookings/bookings.service.ts#BookingsService.insertBooking": {
       "lines": 170
@@ -98,7 +100,13 @@
       "lines": 154
     },
     "src/modules/bookings/day-close.service.ts#DayCloseService.closeDay": {
-      "lines": 124
+      "lines": 105
+    },
+    "src/modules/bookings/establishment-notices.service.ts#EstablishmentNoticesService.notifyDayClosed": {
+      "lines": 81
+    },
+    "src/modules/bookings/notification-outbox.service.ts#NotificationOutboxService.deliverRow": {
+      "lines": 82
     },
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.createSettlement": {
       "lines": 82
@@ -118,32 +126,26 @@
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.addMembership": {
       "lines": 114
     },
-    "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
-      "lines": 133
-    },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114
     },
-    "src/modules/spaces/spaces.service.ts#SpacesService.getPublicAvailability": {
-      "lines": 104
-    },
-    "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
-      "lines": 114
-    },
     "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService.assignGroup": {
-      "lines": 111
+      "lines": 106
     },
     "src/modules/eventos/event-matches.service.ts#EventMatchesService.create": {
-      "lines": 85
+      "lines": 82
     },
     "src/modules/eventos/event-matches.service.ts#EventMatchesService.registerResult": {
-      "lines": 103
+      "lines": 100
     },
     "src/modules/eventos/event-standings.service.ts#EventStandingsService.build": {
       "lines": 119
     },
     "src/modules/eventos/event-teams.service.ts#EventTeamsService.join": {
       "lines": 88
+    },
+    "src/modules/spaces/spaces.service.ts#SpacesService.getPublicAvailability": {
+      "lines": 104
     },
     "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.confirmUpgrade": {
       "lines": 153
@@ -163,35 +165,8 @@
     "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.start": {
       "lines": 93
     },
-    "src/modules/bookings/booking-notices.service.ts#BookingNoticesService.createForBooking": {
-      "lines": 91
-    },
-    "src/modules/bookings/booking-reminders.service.ts#BookingRemindersService.dispatchDue": {
-      "lines": 81
-    },
-    "src/modules/bookings/bookings.service.ts#BookingsService.createForPlayer": {
-      "lines": 82
-    },
-    "src/modules/bookings/bookings.service.ts#BookingsService.createForTenant": {
-      "lines": 88
-    },
-    "src/modules/bookings/establishment-notices.service.ts#EstablishmentNoticesService.notifyDayClosed": {
-      "lines": 81
-    },
-    "src/modules/bookings/notification-outbox.service.ts#NotificationOutboxService.deliverRow": {
-      "lines": 82
-    },
-    "src/modules/customers/customers.service.ts#CustomersService.listForEstablishment": {
-      "lines": 85
-    },
-    "src/modules/discounts/promotions.service.ts#PromotionsService.update": {
-      "lines": 92
-    },
-    "src/modules/portal/owner-onboarding.service.ts#OwnerOnboardingService.onboardOwner": {
-      "lines": 91
-    },
-    "src/modules/users/my-profile.service.ts#MyProfileService.update": {
-      "lines": 102
+    "src/modules/users/user-status.service.ts#UserStatusService.changeMemberUserStatus": {
+      "lines": 114
     }
   },
   "exceptions": []
