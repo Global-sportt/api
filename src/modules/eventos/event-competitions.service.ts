@@ -79,12 +79,8 @@ export class EventCompetitionsService {
   ): Promise<CompetitionDto> {
     await this.requireSport(dto.sportId);
     this.assertDates(dto.startsAt, dto.endsAt, dto.registrationClosesAt);
-    await this.venues.assertCapability(actorId, establishmentId);
-    const venueIds = await this.resolveVenues(
-      actorId,
-      establishmentId,
-      dto.venueEstablishmentIds,
-    );
+    await this.venues.assertManages(actorId, establishmentId);
+    const venueIds = await this.resolveVenues(actorId, establishmentId, dto.venueEstablishmentIds);
 
     try {
       const competition = await this.prisma.competition.create({
@@ -125,9 +121,11 @@ export class EventCompetitionsService {
   }
 
   async list(
+    actorId: string,
     establishmentId: string,
     query: ListCompetitionsQueryDto,
   ): Promise<CompetitionDto[]> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competitions = await this.prisma.competition.findMany({
       where: {
         ...competitionScope(establishmentId),
@@ -142,9 +140,11 @@ export class EventCompetitionsService {
   }
 
   async get(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
   ): Promise<CompetitionSummaryDto> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, ...competitionScope(establishmentId) },
       include: {
@@ -236,19 +236,13 @@ export class EventCompetitionsService {
     const registrations = await this.prisma.registration.findMany({
       where: {
         competitionId: { in: competitionIds },
-        OR: [
-          { userId },
-          { team: { members: { some: { userId } } } },
-        ],
+        OR: [{ userId }, { team: { members: { some: { userId } } } }],
       },
       select: { competitionId: true, status: true, teamId: true },
       orderBy: { createdAt: 'asc' },
     });
 
-    const byCompetition = new Map<
-      string,
-      { status: string; teamId: string | null }
-    >();
+    const byCompetition = new Map<string, { status: string; teamId: string | null }>();
     for (const registration of registrations) {
       if (!byCompetition.has(registration.competitionId)) {
         byCompetition.set(registration.competitionId, {
@@ -279,7 +273,7 @@ export class EventCompetitionsService {
     });
 
     if (!current) throw competitionNotFound();
-    await this.venues.assertCapability(actorId, current.establishmentId);
+    await this.venues.assertManages(actorId, current.establishmentId);
     if (dto.sportId) await this.requireSport(dto.sportId);
 
     this.assertDates(
@@ -341,11 +335,12 @@ export class EventCompetitionsService {
   }
 
   async createGroup(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     dto: CreateCompetitionGroupDto,
   ): Promise<CompetitionGroupDto> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
     const phase = dto.phase ?? 'grupos';
 
     try {
@@ -364,11 +359,12 @@ export class EventCompetitionsService {
   }
 
   async listGroups(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     phase?: string,
   ): Promise<CompetitionGroupDto[]> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
     const groups = await this.prisma.competitionGroup.findMany({
       where: { competitionId, ...(phase ? { phase } : {}) },
@@ -380,12 +376,13 @@ export class EventCompetitionsService {
   }
 
   async updateGroup(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     groupId: string,
     dto: UpdateCompetitionGroupDto,
   ): Promise<CompetitionGroupDto> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
     const group = await this.prisma.competitionGroup.findFirst({
       where: { id: groupId, competitionId },
@@ -421,11 +418,12 @@ export class EventCompetitionsService {
   }
 
   async deleteGroup(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     groupId: string,
   ): Promise<void> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
     const group = await this.prisma.competitionGroup.findFirst({
       where: { id: groupId, competitionId },
@@ -454,20 +452,19 @@ export class EventCompetitionsService {
   }
 
   async assignGroup(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     groupId: string,
     dto: AssignGroupDto,
   ): Promise<CompetitionGroupDto> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
     const group = await this.prisma.competitionGroup.findFirst({
       where: { id: groupId, competitionId },
       select: { id: true, phase: true },
     });
-    if (!group) {
-      throw groupNotFound();
-    }
+    if (!group) throw groupNotFound();
 
     const teamIds = uniqueIds(dto.teamIds);
     const registrationIds = uniqueIds(dto.registrationIds);
@@ -480,11 +477,7 @@ export class EventCompetitionsService {
     }
 
     const siblingGroups = await this.prisma.competitionGroup.findMany({
-      where: {
-        competitionId,
-        phase: group.phase,
-        id: { not: groupId },
-      },
+      where: { competitionId, phase: group.phase, id: { not: groupId } },
       select: { id: true },
     });
     const siblingIds = new Set(siblingGroups.map((sibling) => sibling.id));
@@ -667,10 +660,16 @@ export class EventCompetitionsService {
     };
   }
 
+  /**
+   * Exige gestionar la sede (permiso de grupo `eventos:manage` y capacidad
+   * `eventos.gestionar`) y que la competencia exista en esa sede.
+   */
   private async requireCompetition(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
   ): Promise<void> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, ...competitionScope(establishmentId) },
       select: { id: true },
@@ -721,9 +720,7 @@ export class EventCompetitionsService {
       status: competition.status,
       visibility: competition.visibility,
       venues: [...competition.venues]
-        .sort(
-          (a, b) => Number(b.isPrimary) - Number(a.isPrimary),
-        )
+        .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
         .map((venue) => ({
           establishmentId: venue.establishmentId,
           name: venue.establishment.name,

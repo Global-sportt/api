@@ -572,6 +572,14 @@
     "policy": "public"
   },
   {
+    "key": "POST /webhooks/davipay/eventos",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay/eventos",
+    "policy": "public"
+  },
+  {
     "key": "GET /public/plans",
     "policy": "public"
   }

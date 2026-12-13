@@ -1,6 +1,8 @@
 import { MatchStatus } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
+import { AppError } from '@/common/errors/app-error';
 import { EventMatchesService } from './event-matches.service';
+import type { EventVenueAccessService } from './event-venue-access.service';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
 const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
@@ -82,9 +84,18 @@ function buildService() {
     }),
   };
 
+  const venues = {
+    assertManages: jest.fn(),
+    assertCapability: jest.fn(),
+  };
+
   return {
-    service: new EventMatchesService(prisma as unknown as PrismaService),
+    service: new EventMatchesService(
+      prisma as unknown as PrismaService,
+      venues as unknown as EventVenueAccessService,
+    ),
     prisma,
+    venues,
   };
 }
 
@@ -98,7 +109,7 @@ describe('EventMatchesService', () => {
       });
 
       await expect(
-        service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           homeRegistrationId: HOME_ID,
           awayRegistrationId: HOME_ID,
         }),
@@ -114,7 +125,7 @@ describe('EventMatchesService', () => {
       prisma.competitionGroup.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           homeRegistrationId: HOME_ID,
           awayRegistrationId: AWAY_ID,
           groupId: GROUP_ID,
@@ -131,7 +142,7 @@ describe('EventMatchesService', () => {
       prisma.registration.findMany.mockResolvedValue([{ id: HOME_ID }]);
 
       await expect(
-        service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           homeRegistrationId: HOME_ID,
           awayRegistrationId: AWAY_ID,
         }),
@@ -150,7 +161,7 @@ describe('EventMatchesService', () => {
       ]);
 
       await expect(
-        service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           homeRegistrationId: HOME_ID,
           awayRegistrationId: AWAY_ID,
         }),
@@ -172,7 +183,7 @@ describe('EventMatchesService', () => {
       ]);
 
       await expect(
-        service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
           homeRegistrationId: HOME_ID,
           awayRegistrationId: AWAY_ID,
         }),
@@ -195,7 +206,7 @@ describe('EventMatchesService', () => {
       ]);
       prisma.match.create.mockResolvedValue(matchRow());
 
-      const result = await service.create(ESTABLISHMENT_ID, COMPETITION_ID, {
+      const result = await service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
         homeRegistrationId: HOME_ID,
         awayRegistrationId: AWAY_ID,
         groupId: GROUP_ID,
@@ -227,7 +238,7 @@ describe('EventMatchesService', () => {
         }),
       ]);
 
-      const result = await service.list(ESTABLISHMENT_ID, COMPETITION_ID, {
+      const result = await service.list(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
         groupId: GROUP_ID,
         status: MatchStatus.played,
       });
@@ -433,6 +444,74 @@ describe('EventMatchesService', () => {
         }),
       });
       expect(result.result?.homeGames).toBe(12);
+    });
+  });
+
+  describe('gestión de la sede', () => {
+    it('rechaza crear un partido sin la capacidad del plan, sin escribir nada', async () => {
+      const { service, prisma, venues } = buildService();
+      venues.assertManages.mockRejectedValue(
+        new AppError(403, 'CAPABILITY_DENIED', 'El plan no incluye eventos.'),
+      );
+
+      await expect(
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          homeRegistrationId: HOME_ID,
+          awayRegistrationId: AWAY_ID,
+        }),
+      ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
+
+      expect(venues.assertManages).toHaveBeenCalledWith(
+        ACTOR_ID,
+        ESTABLISHMENT_ID,
+      );
+      expect(prisma.competition.findFirst).not.toHaveBeenCalled();
+      expect(prisma.match.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza registrar el resultado sin gestión, sin escribir nada', async () => {
+      const { service, prisma, venues } = buildService();
+      venues.assertManages.mockRejectedValue(
+        new AppError(403, 'VENUE_FORBIDDEN', 'No gestionas la sede.'),
+      );
+
+      await expect(
+        service.registerResult(ESTABLISHMENT_ID, COMPETITION_ID, MATCH_ID, ACTOR_ID, {
+          homeScore: 2,
+          awayScore: 1,
+        }),
+      ).rejects.toMatchObject({ code: 'VENUE_FORBIDDEN', status: 403 });
+
+      expect(prisma.match.findFirst).not.toHaveBeenCalled();
+      expect(prisma.matchResult.upsert).not.toHaveBeenCalled();
+      expect(prisma.match.update).not.toHaveBeenCalled();
+    });
+
+    it('registra el resultado con gestión de la sede y el plan contratado', async () => {
+      const { service, prisma, venues } = buildService();
+      prisma.match.findFirst.mockResolvedValue({
+        id: MATCH_ID,
+        status: MatchStatus.scheduled,
+        competition: { sport: { code: 'futbol' } },
+      });
+      prisma.matchResult.upsert.mockResolvedValue(resultRow());
+      prisma.match.update.mockResolvedValue(
+        matchRow({ status: MatchStatus.played, result: resultRow() }),
+      );
+
+      const result = await service.registerResult(
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        MATCH_ID,
+        ACTOR_ID,
+        { homeScore: 2, awayScore: 1 },
+      );
+
+      expect(venues.assertManages).toHaveBeenCalledWith(
+        ACTOR_ID,
+        ESTABLISHMENT_ID,
+      );
+      expect(result.status).toBe(MatchStatus.played);
     });
   });
 });

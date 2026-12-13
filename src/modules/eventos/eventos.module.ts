@@ -13,6 +13,7 @@ import {
   type PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
 import { EstablishmentEventosController } from './eventos-tenant.controller';
+import { EventRegistrationWebhookController } from './davipay-eventos-webhook.controller';
 import {
   EventosPlayerController,
   MyEventosController,
@@ -62,6 +63,7 @@ class DisabledGateway implements PaymentGateway {
     EventosPlayerController,
     MyEventosController,
     PublicEventosController,
+    EventRegistrationWebhookController,
   ],
   providers: [
     EventSportsService,

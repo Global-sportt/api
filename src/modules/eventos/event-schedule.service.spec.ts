@@ -379,6 +379,7 @@ describe('EventScheduleService', () => {
       prisma.matchSchedule.findMany.mockResolvedValue([block()]);
 
       const result = await service.listForCompetition(
+        ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
         {
@@ -405,7 +406,7 @@ describe('EventScheduleService', () => {
       const { service, prisma } = buildService();
 
       await expect(
-        service.listForEstablishment(ESTABLISHMENT_ID, {
+        service.listForEstablishment(ACTOR_ID, ESTABLISHMENT_ID, {
           from: '2027-03-11T00:00:00.000Z',
           to: '2027-03-10T00:00:00.000Z',
         }),

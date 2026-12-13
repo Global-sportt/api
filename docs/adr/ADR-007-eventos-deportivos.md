@@ -91,11 +91,18 @@ sigue comprobando propiedad y visibilidad del equipo. La política
 `cerbos/policies/eventos.yaml` replica la condición de alcance de `booking`.
 
 El middleware de eventos (`EventsAccessMiddleware`) sólo valida que el actor
-tenga algún permiso del grupo `eventos:*`; la comprobación de **capacidad del
-plan** se delega en `PlanEventCapabilityAdapter`, que resuelve
-`eventos.gestionar` **por sede** con `CapabilityResolver` (bloque Planes,
-`establishments.plan_id`). Sin esa capacidad la petición responde 403
-`CAPABILITY_DENIED`; no hay implementación permisiva ni bypass para el Maestro.
+tenga algún permiso del grupo `eventos:*`. Además, **cada** acción y consulta de
+administración de torneos (competencias, grupos y asignaciones, estado de
+inscripción, pago manual, partidos, resultados, tabla y calendario) llama a
+`EventVenueAccessService.assertManages` antes de ejecutar: resuelve el permiso
+de grupo `eventos:manage` (alcance `establishment` o `platform`, membresía
+activa) **y** la capacidad `eventos.gestionar` del plan de esa sede. Un actor
+sin gestión recibe 403 `VENUE_FORBIDDEN` y una sede sin la capacidad 403
+`CAPABILITY_DENIED`, ambos antes de leer o escribir nada. La capacidad se
+resuelve con `PlanEventCapabilityAdapter` y `CapabilityResolver` (bloque
+Planes, `establishments.plan_id`) **por sede**; no hay implementación
+permisiva ni bypass para el Maestro, y ninguna decisión compara nombres de
+plan: sólo el código de capacidad del catálogo.
 
 ### Notificaciones in-app
 
@@ -112,13 +119,23 @@ idempotente y no vuelve a notificar. No hay correo, push ni cola externa.
 - Tarjeta: `POST .../pago-davipay` crea un `RegistrationPayment` `pending` y una
   sesión de checkout reutilizando `DavipayClient`/`MockDavipayGateway` del
   módulo de card-payments (clases exportadas, sin editar `card-payments/**`).
-  **Pendiente documentado:** la confirmación por webhook sigue viviendo en el
-  controlador de card-payments y solo busca `BookingPayment.reference`; para
-  cerrar el ciclo de una inscripción hay que exponer un confirmador genérico
-  (o un segundo webhook) desde ese módulo. Además, el arreglo de unidades COP
-  del PR #59 aplica a `DavipayClient`; hasta que se integre, el monto de una
-  inscripción COP se convierte con el `/100` actual y debe considerarse no
-  apto para producción.
+  La confirmación llega a `GET|POST /webhooks/davipay/eventos`, ruta pública
+  propia que reutiliza la validación vigente del webhook de reservas: firma
+  `sha256(customerId ^ pKey ^ x_ref_payco ^ x_transaction_id ^ x_amount ^
+  x_currency_code)` (la firma cubre el comercio), referencia existente, moneda
+  y monto conciliados, e idempotencia por `x_transaction_id`. El cobro y la
+  inscripción se bloquean con `SELECT … FOR UPDATE` dentro de la misma
+  transacción, así que un reintento concurrente no confirma dos veces.
+  Los conceptos quedan aislados: una referencia de reserva (`cp_…`) responde
+  404 en esta ruta y una de inscripción (`evt_…`) no existe en
+  `booking_payments`, de modo que ningún webhook cierra el cobro del otro. El
+  éxito nunca se acepta desde el cliente. Un monto que no concilia o una
+  inscripción cancelada no se confirman: el cobro conserva la transacción del
+  proveedor y queda `pending` para soporte y devolución (no hay estado
+  `paid_unmatched` en `registration_payments`).
+  **Pendiente:** el arreglo de unidades COP del PR #59 aplica a `DavipayClient`;
+  hasta que se integre, el monto de una inscripción COP se convierte con el
+  `/100` actual y debe considerarse no apto para producción.
 
 ### Tablas de posiciones
 

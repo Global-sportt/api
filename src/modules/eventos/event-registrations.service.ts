@@ -15,6 +15,7 @@ import {
   RegistrationPaymentResponseDto,
   RegistrationWithCompetitorDto,
 } from './dto/registration.dto';
+import { EventVenueAccessService } from './event-venue-access.service';
 
 const REGISTRATION_INCLUDE = {
   team: { select: { id: true, name: true, leaderId: true } },
@@ -59,7 +60,10 @@ const MAX_LIMIT = 100;
  */
 @Injectable()
 export class EventRegistrationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly venues: EventVenueAccessService,
+  ) {}
 
   async createIndividual(
     actorId: string,
@@ -127,16 +131,14 @@ export class EventRegistrationsService {
   }
 
   async list(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     query: ListRegistrationsQueryDto,
   ): Promise<RegistrationWithCompetitorDto[]> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
-    const limit = Math.min(
-      Math.max(query.limit ?? DEFAULT_LIMIT, 1),
-      MAX_LIMIT,
-    );
+    const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
     const registrations = await this.prisma.registration.findMany({
       where: {
@@ -159,10 +161,7 @@ export class EventRegistrationsService {
     actorId: string,
     query: ListRegistrationsQueryDto,
   ): Promise<MyRegistrationDto[]> {
-    const limit = Math.min(
-      Math.max(query.limit ?? DEFAULT_LIMIT, 1),
-      MAX_LIMIT,
-    );
+    const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
     const registrations = await this.prisma.registration.findMany({
       where: {
@@ -181,11 +180,13 @@ export class EventRegistrationsService {
   }
 
   async updateStatus(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     registrationId: string,
     status: RegistrationStatus,
   ): Promise<RegistrationDto> {
+    await this.venues.assertManages(actorId, establishmentId);
     const registration = await this.prisma.registration.findFirst({
       where: {
         id: registrationId,
@@ -206,7 +207,7 @@ export class EventRegistrationsService {
       return this.loadRegistration(registrationId);
     }
 
-    if (registration.status === RegistrationStatus.cancelled) {
+    if (isClosed(registration.status)) {
       throw new AppError(
         409,
         'REGISTRATION_CLOSED',
@@ -235,6 +236,7 @@ export class EventRegistrationsService {
   }
 
   async payManual(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     registrationId: string,
@@ -248,6 +250,7 @@ export class EventRegistrationsService {
       );
     }
 
+    await this.venues.assertManages(actorId, establishmentId);
     const registration = await this.prisma.registration.findFirst({
       where: {
         id: registrationId,
@@ -264,8 +267,7 @@ export class EventRegistrationsService {
 
     if (!registration) throw registrationNotFound();
 
-    if (registration.status === RegistrationStatus.rejected ||
-        registration.status === RegistrationStatus.cancelled) {
+    if (isClosed(registration.status)) {
       throw new AppError(
         409,
         'REGISTRATION_CLOSED',
@@ -312,13 +314,10 @@ export class EventRegistrationsService {
    * Comprueba que el actor pueda pagar una inscripción: el jugador individual
    * dueño o el líder del equipo. El personal de la sede usa el pago manual.
    */
-  async assertPayer(actorId: string, registrationId: string): Promise<{
-    id: string;
-    amountMinor: bigint;
-    currency: string;
-    status: RegistrationStatus;
-    competitionId: string;
-  }> {
+  async assertPayer(
+    actorId: string,
+    registrationId: string,
+  ): Promise<{ id: string; amountMinor: bigint; currency: string; status: RegistrationStatus; competitionId: string }> {
     const registration = await this.prisma.registration.findUnique({
       where: { id: registrationId },
       select: {
@@ -353,9 +352,7 @@ export class EventRegistrationsService {
     };
   }
 
-  async loadCompetition(competitionId: string): Promise<RegistrationCompetition & {
-    modality: 'teams' | 'individual';
-  }> {
+  async loadCompetition(competitionId: string): Promise<RegistrationCompetition & { modality: 'teams' | 'individual' }> {
     const competition = await this.prisma.competition.findUnique({
       where: { id: competitionId },
       select: {
@@ -404,9 +401,11 @@ export class EventRegistrationsService {
   }
 
   private async requireCompetition(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
   ): Promise<void> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, establishmentId },
       select: { id: true },
@@ -493,5 +492,13 @@ function registrationNotFound(): AppError {
     404,
     'REGISTRATION_NOT_FOUND',
     'La inscripción no existe en la competencia.',
+  );
+}
+
+/** `rejected` y `cancelled` son estados finales: no admiten cambios ni pagos. */
+function isClosed(status: RegistrationStatus): boolean {
+  return (
+    status === RegistrationStatus.rejected ||
+    status === RegistrationStatus.cancelled
   );
 }

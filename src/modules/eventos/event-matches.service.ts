@@ -10,6 +10,7 @@ import {
   RegisterMatchResultDto,
 } from './dto/match.dto';
 import { competitionScope } from './event-venue-scope';
+import { EventVenueAccessService } from './event-venue-access.service';
 
 const MATCH_INCLUDE = {
   result: true,
@@ -28,14 +29,18 @@ type ResultRecord = NonNullable<MatchRecord['result']>;
  */
 @Injectable()
 export class EventMatchesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly venues: EventVenueAccessService,
+  ) {}
 
   async create(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     dto: CreateMatchDto,
   ): Promise<MatchDto> {
-    const competition = await this.loadCompetition(establishmentId, competitionId);
+    const competition = await this.loadCompetition(actorId, establishmentId, competitionId);
 
     if (dto.homeRegistrationId === dto.awayRegistrationId) {
       throw new AppError(
@@ -77,11 +82,7 @@ export class EventMatchesService {
       );
     }
 
-    if (
-      registrations.some(
-        (registration) => registration.status !== 'confirmed',
-      )
-    ) {
+    if (registrations.some((registration) => registration.status !== 'confirmed')) {
       throw new AppError(
         409,
         'REGISTRATION_NOT_CONFIRMED',
@@ -117,11 +118,12 @@ export class EventMatchesService {
   }
 
   async list(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     query: ListMatchesQueryDto,
   ): Promise<MatchDto[]> {
-    await this.requireCompetition(establishmentId, competitionId);
+    await this.requireCompetition(actorId, establishmentId, competitionId);
 
     const matches = await this.prisma.match.findMany({
       where: {
@@ -146,17 +148,14 @@ export class EventMatchesService {
     actorId: string,
     dto: RegisterMatchResultDto,
   ): Promise<MatchDto> {
+    await this.venues.assertManages(actorId, establishmentId);
     const match = await this.prisma.match.findFirst({
       where: {
         id: matchId,
         competitionId,
         competition: { establishmentId },
       },
-      select: {
-        id: true,
-        status: true,
-        competition: { select: { sport: { select: { code: true } } } },
-      },
+      select: { id: true, status: true, competition: { select: { sport: { select: { code: true } } } } },
     });
 
     if (!match) {
@@ -244,9 +243,11 @@ export class EventMatchesService {
   }
 
   private async loadCompetition(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
   ): Promise<{ id: string; modality: string }> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, ...competitionScope(establishmentId) },
       select: { id: true, modality: true },
@@ -263,10 +264,11 @@ export class EventMatchesService {
   }
 
   private async requireCompetition(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
   ): Promise<void> {
-    await this.loadCompetition(establishmentId, competitionId);
+    await this.loadCompetition(actorId, establishmentId, competitionId);
   }
 
   private toMatch(match: MatchRecord): MatchDto {

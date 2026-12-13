@@ -7,6 +7,7 @@ import {
   StandingsQueryDto,
   StandingRowDto,
 } from './dto/standings.dto';
+import { EventVenueAccessService } from './event-venue-access.service';
 
 const FOOTBALL_CODE = 'futbol';
 const VISIBLE_STATUSES = ['published', 'in_progress', 'finished'] as const;
@@ -49,13 +50,18 @@ interface StandingCompetition {
  */
 @Injectable()
 export class EventStandingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly venues: EventVenueAccessService,
+  ) {}
 
   async get(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     query: StandingsQueryDto,
   ): Promise<StandingsDto> {
+    await this.venues.assertManages(actorId, establishmentId);
     const competition = await this.prisma.competition.findFirst({
       where: { id: competitionId, establishmentId },
       select: {
