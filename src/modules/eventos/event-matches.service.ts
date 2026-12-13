@@ -9,6 +9,7 @@ import {
   MatchResultDto,
   RegisterMatchResultDto,
 } from './dto/match.dto';
+import { competitionScope } from './event-venue-scope';
 
 const MATCH_INCLUDE = {
   result: true,
@@ -247,7 +248,7 @@ export class EventMatchesService {
     competitionId: string,
   ): Promise<{ id: string; modality: string }> {
     const competition = await this.prisma.competition.findFirst({
-      where: { id: competitionId, establishmentId },
+      where: { id: competitionId, ...competitionScope(establishmentId) },
       select: { id: true, modality: true },
     });
     if (!competition) {

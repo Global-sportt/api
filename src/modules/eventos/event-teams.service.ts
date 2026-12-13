@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  CompetitionVisibility,
   JoinRequestStatus,
   Prisma,
   RegistrationStatus,
@@ -324,12 +325,16 @@ export class EventTeamsService {
   async listByCompetition(
     competitionId: string,
   ): Promise<TeamDto[]> {
-    const competition = await this.prisma.competition.findUnique({
-      where: { id: competitionId },
-      select: { status: true },
+    const competition = await this.prisma.competition.findFirst({
+      where: {
+        id: competitionId,
+        status: { notIn: ['draft', 'cancelled'] },
+        visibility: CompetitionVisibility.public,
+      },
+      select: { id: true },
     });
-    if (!competition || competition.status === 'draft' ||
-        competition.status === 'cancelled') {
+
+    if (!competition) {
       throw new AppError(
         404,
         'COMPETITION_NOT_FOUND',

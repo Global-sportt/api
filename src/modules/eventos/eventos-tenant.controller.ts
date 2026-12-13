@@ -55,9 +55,16 @@ import {
 } from './dto/registration.dto';
 import { SportDto } from './dto/sport.dto';
 import { StandingsDto, StandingsQueryDto } from './dto/standings.dto';
+import {
+  CreateScheduleBlockDto,
+  ListCalendarQueryDto,
+  ScheduleBlockDto,
+  UpdateScheduleBlockDto,
+} from './dto/schedule.dto';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
 import { EventRegistrationsService } from './event-registrations.service';
+import { EventScheduleService } from './event-schedule.service';
 import { EventSportsService } from './event-sports.service';
 import { EventStandingsService } from './event-standings.service';
 
@@ -79,6 +86,7 @@ export class EstablishmentEventosController {
     private readonly competitions: EventCompetitionsService,
     private readonly registrations: EventRegistrationsService,
     private readonly matches: EventMatchesService,
+    private readonly schedule: EventScheduleService,
     private readonly standings: EventStandingsService,
   ) {}
 
@@ -102,8 +110,9 @@ export class EstablishmentEventosController {
   createCompetition(
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Body() dto: CreateCompetitionDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionDto> {
-    return this.competitions.create(establishmentId, dto);
+    return this.competitions.create(user.userId, establishmentId, dto);
   }
 
   @Get('competencias')
@@ -116,6 +125,22 @@ export class EstablishmentEventosController {
     @Query() query: ListCompetitionsQueryDto,
   ): Promise<CompetitionDto[]> {
     return this.competitions.list(establishmentId, query);
+  }
+
+  @Get('calendario')
+  @Authorize('eventos', 'read')
+  @ApiOperation({
+    summary: 'Calendario de la sede',
+    description:
+      'Bloques de partidos que se juegan en la sede, de cualquier competencia, con filtro opcional por rango y cancha.',
+  })
+  @ApiOkResponse({ type: [ScheduleBlockDto] })
+  @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
+  listEstablishmentCalendar(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Query() query: ListCalendarQueryDto,
+  ): Promise<ScheduleBlockDto[]> {
+    return this.schedule.listForEstablishment(establishmentId, query);
   }
 
   @Get('competencias/:competitionId')
@@ -148,8 +173,14 @@ export class EstablishmentEventosController {
     @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
     @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
     @Body() dto: UpdateCompetitionDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionDto> {
-    return this.competitions.update(establishmentId, competitionId, dto);
+    return this.competitions.update(
+      user.userId,
+      establishmentId,
+      competitionId,
+      dto,
+    );
   }
 
   @Get('competencias/:competitionId/grupos')
@@ -345,6 +376,111 @@ export class EstablishmentEventosController {
     @Body() dto: CreateMatchDto,
   ): Promise<MatchDto> {
     return this.matches.create(establishmentId, competitionId, dto);
+  }
+
+  @Get('competencias/:competitionId/calendario')
+  @Authorize('eventos', 'read')
+  @ApiOperation({
+    summary: 'Calendario de la competencia',
+    description:
+      'Bloques de todas las sedes participantes, con filtro opcional por rango y cancha.',
+  })
+  @ApiOkResponse({ type: [ScheduleBlockDto] })
+  @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
+  @ApiResponse({ status: 404, description: 'Competencia no encontrada.' })
+  listCalendar(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Query() query: ListCalendarQueryDto,
+  ): Promise<ScheduleBlockDto[]> {
+    return this.schedule.listForCompetition(
+      establishmentId,
+      competitionId,
+      query,
+    );
+  }
+
+  @Post('competencias/:competitionId/partidos/:matchId/bloque')
+  @Authorize('eventos', 'manage')
+  @ApiOperation({
+    summary: 'Programar el bloque de un partido',
+    description:
+      'Reserva la cancha de la sede indicada en la misma transacción que crea el bloque. El no-cruce lo impone la restricción GiST de `bookings`: si la franja está ocupada responde 409 SCHEDULE_CONFLICT con el detalle del conflicto. La sede debe participar en la competencia y el actor debe gestionarla.',
+  })
+  @ApiCreatedResponse({ type: ScheduleBlockDto })
+  @ApiResponse({ status: 400, description: 'Rango o ventana del bloque inválido.' })
+  @ApiResponse({
+    status: 403,
+    description: 'No gestiona la sede del bloque o le falta eventos.gestionar.',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      'SCHEDULE_CONFLICT, MATCH_ALREADY_SCHEDULED, SPACE_INACTIVE o partido cancelado.',
+  })
+  createBlock(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Param('matchId', new ParseUUIDPipe()) matchId: string,
+    @Body() dto: CreateScheduleBlockDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
+  ): Promise<ScheduleBlockDto> {
+    return this.schedule.create(
+      user.userId,
+      establishmentId,
+      competitionId,
+      matchId,
+      dto,
+    );
+  }
+
+  @Patch('competencias/:competitionId/calendario/:blockId')
+  @Authorize('eventos', 'manage')
+  @ApiOperation({
+    summary: 'Reprogramar un bloque',
+    description:
+      'Mueve la reserva y el bloque juntos; valida la ventana de la competencia y el solapamiento en la cancha destino.',
+  })
+  @ApiOkResponse({ type: ScheduleBlockDto })
+  @ApiResponse({ status: 400, description: 'Sin campos o rango inválido.' })
+  @ApiResponse({ status: 409, description: 'La nueva franja se cruza con otra reserva.' })
+  updateBlock(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Param('blockId', new ParseUUIDPipe()) blockId: string,
+    @Body() dto: UpdateScheduleBlockDto,
+    @CurrentUser() user: AuthenticatedPrincipal,
+  ): Promise<ScheduleBlockDto> {
+    return this.schedule.update(
+      user.userId,
+      establishmentId,
+      competitionId,
+      blockId,
+      dto,
+    );
+  }
+
+  @Delete('competencias/:competitionId/calendario/:blockId')
+  @Authorize('eventos', 'manage')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Liberar el bloque de un partido',
+    description: 'Borra el bloque y la reserva que ocupa la cancha.',
+  })
+  @ApiNoContentResponse({ description: 'Bloque y reserva borrados.' })
+  @ApiResponse({ status: 404, description: 'Bloque no encontrado.' })
+  async deleteBlock(
+    @Param('establishmentId', new ParseUUIDPipe()) establishmentId: string,
+    @Param('competitionId', new ParseUUIDPipe()) competitionId: string,
+    @Param('blockId', new ParseUUIDPipe()) blockId: string,
+    @CurrentUser() user: AuthenticatedPrincipal,
+  ): Promise<void> {
+    await this.schedule.remove(
+      user.userId,
+      establishmentId,
+      competitionId,
+      blockId,
+    );
   }
 
   @Post('competencias/:competitionId/partidos/:matchId/resultado')

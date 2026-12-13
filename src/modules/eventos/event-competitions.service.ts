@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import {
+  CompetitionVisibility,
+  EstablishmentStatus,
+  Prisma,
+} from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -17,8 +21,19 @@ import {
   CreateCompetitionGroupDto,
   UpdateCompetitionGroupDto,
 } from './dto/competition-group.dto';
+import { EventVenueAccessService } from './event-venue-access.service';
+import { competitionScope } from './event-venue-scope';
 
-const COMPETITION_INCLUDE = { sport: true } satisfies Prisma.CompetitionInclude;
+const COMPETITION_INCLUDE = {
+  sport: true,
+  venues: {
+    select: {
+      establishmentId: true,
+      isPrimary: true,
+      establishment: { select: { name: true, slug: true } },
+    },
+  },
+} satisfies Prisma.CompetitionInclude;
 const GROUP_INCLUDE = {
   teams: { select: { id: true, name: true } },
   registrations: {
@@ -52,14 +67,24 @@ type GroupRecord = Prisma.CompetitionGroupGetPayload<{
  */
 @Injectable()
 export class EventCompetitionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly venues: EventVenueAccessService,
+  ) {}
 
   async create(
+    actorId: string,
     establishmentId: string,
     dto: CreateCompetitionDto,
   ): Promise<CompetitionDto> {
     await this.requireSport(dto.sportId);
     this.assertDates(dto.startsAt, dto.endsAt, dto.registrationClosesAt);
+    await this.venues.assertCapability(actorId, establishmentId);
+    const venueIds = await this.resolveVenues(
+      actorId,
+      establishmentId,
+      dto.venueEstablishmentIds,
+    );
 
     try {
       const competition = await this.prisma.competition.create({
@@ -69,6 +94,7 @@ export class EventCompetitionsService {
           name: dto.name,
           modality: dto.modality,
           status: dto.status,
+          visibility: dto.visibility,
           registrationFeeMinor: BigInt(dto.registrationFeeMinor ?? 0),
           currency: dto.currency ?? 'COP',
           tiebreakCriteria: dto.tiebreakCriteria ?? [],
@@ -79,6 +105,12 @@ export class EventCompetitionsService {
           registrationClosesAt: toDate(dto.registrationClosesAt),
           startsAt: toDate(dto.startsAt),
           endsAt: toDate(dto.endsAt),
+          venues: {
+            create: venueIds.map((venueId, index) => ({
+              establishmentId: venueId,
+              isPrimary: index === 0,
+            })),
+          },
         },
         include: COMPETITION_INCLUDE,
       });
@@ -98,7 +130,7 @@ export class EventCompetitionsService {
   ): Promise<CompetitionDto[]> {
     const competitions = await this.prisma.competition.findMany({
       where: {
-        establishmentId,
+        ...competitionScope(establishmentId),
         ...(query.status ? { status: query.status } : {}),
         ...(query.sportCode ? { sport: { code: query.sportCode } } : {}),
       },
@@ -114,7 +146,7 @@ export class EventCompetitionsService {
     competitionId: string,
   ): Promise<CompetitionSummaryDto> {
     const competition = await this.prisma.competition.findFirst({
-      where: { id: competitionId, establishmentId },
+      where: { id: competitionId, ...competitionScope(establishmentId) },
       include: {
         ...COMPETITION_INCLUDE,
         _count: {
@@ -146,6 +178,7 @@ export class EventCompetitionsService {
       where: {
         establishmentId: query.establishmentId,
         status: { in: ['published', 'in_progress', 'finished'] },
+        visibility: CompetitionVisibility.public,
         ...(query.sportCode ? { sport: { code: query.sportCode } } : {}),
       },
       include: COMPETITION_INCLUDE,
@@ -173,6 +206,7 @@ export class EventCompetitionsService {
       where: {
         id: competitionId,
         status: { in: ['published', 'in_progress', 'finished'] },
+        visibility: CompetitionVisibility.public,
       },
       include: COMPETITION_INCLUDE,
     });
@@ -228,20 +262,24 @@ export class EventCompetitionsService {
   }
 
   async update(
+    actorId: string,
     establishmentId: string,
     competitionId: string,
     dto: UpdateCompetitionDto,
   ): Promise<CompetitionDto> {
     const current = await this.prisma.competition.findFirst({
-      where: { id: competitionId, establishmentId },
+      where: { id: competitionId, ...competitionScope(establishmentId) },
       select: {
+        establishmentId: true,
         startsAt: true,
         endsAt: true,
         registrationClosesAt: true,
+        venues: { select: { establishmentId: true, isPrimary: true } },
       },
     });
 
     if (!current) throw competitionNotFound();
+    await this.venues.assertCapability(actorId, current.establishmentId);
     if (dto.sportId) await this.requireSport(dto.sportId);
 
     this.assertDates(
@@ -257,6 +295,7 @@ export class EventCompetitionsService {
     if (dto.sportId !== undefined) data.sport = { connect: { id: dto.sportId } };
     if (dto.modality !== undefined) data.modality = dto.modality;
     if (dto.status !== undefined) data.status = dto.status;
+    if (dto.visibility !== undefined) data.visibility = dto.visibility;
     if (dto.registrationFeeMinor !== undefined) {
       data.registrationFeeMinor = BigInt(dto.registrationFeeMinor);
     }
@@ -275,6 +314,15 @@ export class EventCompetitionsService {
     }
     if (dto.startsAt !== undefined) data.startsAt = toDate(dto.startsAt);
     if (dto.endsAt !== undefined) data.endsAt = toDate(dto.endsAt);
+
+    if (dto.venueEstablishmentIds !== undefined) {
+      data.venues = await this.buildVenueUpdate(
+        actorId,
+        current.establishmentId,
+        current.venues,
+        dto.venueEstablishmentIds,
+      );
+    }
 
     try {
       const competition = await this.prisma.competition.update({
@@ -531,12 +579,100 @@ export class EventCompetitionsService {
     }
   }
 
+  /**
+   * Sedes de una competencia multisede. La sede dueña de la ruta siempre
+   * participa y ocupa el lugar primario; cada sede extra tiene que existir,
+   * estar activa y ser gestionada por el actor (permiso `eventos:manage` y
+   * capacidad `eventos.gestionar` de esa sede, no de la ruta).
+   */
+  private async resolveVenues(
+    actorId: string,
+    establishmentId: string,
+    requested?: string[],
+  ): Promise<string[]> {
+    const extras = uniqueIds(requested).filter((id) => id !== establishmentId);
+    if (extras.length === 0) return [establishmentId];
+
+    const activeVenues = await this.prisma.establishment.findMany({
+      where: { id: { in: extras }, status: EstablishmentStatus.active },
+      select: { id: true },
+    });
+    const activeIds = new Set(activeVenues.map((venue) => venue.id));
+    const missing = extras.filter((id) => !activeIds.has(id));
+
+    if (missing.length > 0) {
+      throw new AppError(
+        404,
+        'VENUE_NOT_FOUND',
+        'Una o más sedes no existen o no están activas.',
+      );
+    }
+
+    for (const venueId of extras) {
+      await this.venues.assertManages(actorId, venueId);
+    }
+
+    return [establishmentId, ...extras];
+  }
+
+  /**
+   * Sincroniza las sedes participantes de una competencia existente. La
+   * primaria no se puede quitar; una sede con bloques de calendario tampoco,
+   * porque borrarla dejaría partidos sin sede.
+   */
+  private async buildVenueUpdate(
+    actorId: string,
+    primaryId: string,
+    current: Array<{ establishmentId: string; isPrimary: boolean }>,
+    requested: string[],
+  ): Promise<Prisma.CompetitionVenueUpdateManyWithoutCompetitionNestedInput> {
+    const nextIds = await this.resolveVenues(actorId, primaryId, requested);
+    const currentIds = new Set(current.map((venue) => venue.establishmentId));
+    const nextIdSet = new Set(nextIds);
+
+    const removed = [...currentIds].filter((id) => !nextIdSet.has(id));
+    const added = nextIds.filter((id) => !currentIds.has(id));
+
+    if (removed.length > 0) {
+      for (const venueId of removed) {
+        await this.venues.assertManages(actorId, venueId);
+      }
+
+      const scheduled = await this.prisma.matchSchedule.count({
+        where: { establishmentId: { in: removed } },
+      });
+      if (scheduled > 0) {
+        throw new AppError(
+          409,
+          'VENUE_HAS_SCHEDULE',
+          'La sede tiene partidos programados; reubícalos antes de quitarla de la competencia.',
+        );
+      }
+    }
+
+    return {
+      ...(removed.length > 0
+        ? {
+            deleteMany: {
+              establishmentId: { in: removed },
+              isPrimary: false,
+            },
+          }
+        : {}),
+      ...(added.length > 0
+        ? {
+            create: added.map((establishmentId) => ({ establishmentId })),
+          }
+        : {}),
+    };
+  }
+
   private async requireCompetition(
     establishmentId: string,
     competitionId: string,
   ): Promise<void> {
     const competition = await this.prisma.competition.findFirst({
-      where: { id: competitionId, establishmentId },
+      where: { id: competitionId, ...competitionScope(establishmentId) },
       select: { id: true },
     });
     if (!competition) throw competitionNotFound();
@@ -583,6 +719,17 @@ export class EventCompetitionsService {
       name: competition.name,
       modality: competition.modality,
       status: competition.status,
+      visibility: competition.visibility,
+      venues: [...competition.venues]
+        .sort(
+          (a, b) => Number(b.isPrimary) - Number(a.isPrimary),
+        )
+        .map((venue) => ({
+          establishmentId: venue.establishmentId,
+          name: venue.establishment.name,
+          slug: venue.establishment.slug,
+          isPrimary: venue.isPrimary,
+        })),
       registrationFeeMinor: competition.registrationFeeMinor.toString(),
       currency: competition.currency,
       tiebreakCriteria: competition.tiebreakCriteria,

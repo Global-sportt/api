@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {
   CompetitionModality,
   CompetitionStatus,
+  CompetitionVisibility,
   RegistrationStatus,
 } from '@prisma/client';
 import {
@@ -47,6 +48,28 @@ export class CreateCompetitionDto {
   @IsOptional()
   @IsEnum(CompetitionStatus)
   status?: CompetitionStatus;
+
+  @ApiPropertyOptional({
+    enum: CompetitionVisibility,
+    default: CompetitionVisibility.public,
+    description:
+      '`private` deja la competencia fuera del catálogo público aunque esté publicada.',
+  })
+  @IsOptional()
+  @IsEnum(CompetitionVisibility)
+  visibility?: CompetitionVisibility;
+
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Sedes participantes, sin contar la sede de la ruta (siempre participa). El actor debe gestionar cada una: permiso eventos:manage y capacidad eventos.gestionar.',
+    maxItems: 20,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID(undefined, { each: true })
+  venueEstablishmentIds?: string[];
 
   @ApiPropertyOptional({
     example: 50000,
@@ -133,6 +156,22 @@ export class CreateCompetitionDto {
 
 export class UpdateCompetitionDto extends PartialType(CreateCompetitionDto) {}
 
+export class CompetitionVenueDto {
+  @ApiProperty({ format: 'uuid' })
+  establishmentId!: string;
+
+  @ApiProperty({ example: 'Sede Norte' })
+  name!: string;
+
+  @ApiProperty({ example: 'sede-norte' })
+  slug!: string;
+
+  @ApiProperty({
+    description: 'Sede dueña de la competencia (`competitions.establishment_id`).',
+  })
+  isPrimary!: boolean;
+}
+
 export class CompetitionDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;
@@ -151,6 +190,16 @@ export class CompetitionDto {
 
   @ApiProperty({ enum: CompetitionStatus })
   status!: CompetitionStatus;
+
+  @ApiProperty({ enum: CompetitionVisibility })
+  visibility!: CompetitionVisibility;
+
+  @ApiProperty({
+    type: () => [CompetitionVenueDto],
+    description:
+      'Sedes participantes. La primera marcada `isPrimary` es la dueña de la competencia.',
+  })
+  venues!: CompetitionVenueDto[];
 
   @ApiProperty({ example: '50000', description: 'Unidades mínimas, como string.' })
   registrationFeeMinor!: string;

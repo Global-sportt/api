@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { CompetitionVisibility } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -86,6 +87,7 @@ export class EventStandingsService {
       where: {
         id: competitionId,
         status: { in: [...VISIBLE_STATUSES] },
+        visibility: CompetitionVisibility.public,
       },
       select: {
         id: true,

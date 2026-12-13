@@ -16,14 +16,20 @@ import {
   EventosPlayerController,
   MyEventosController,
 } from './eventos-player.controller';
+import {
+  EVENT_CAPABILITY_PORT,
+  PermissiveEventCapabilityPort,
+} from './event-capability.port';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
 import { EventNotificationsService } from './event-notifications.service';
 import { EventRegistrationPaymentsService } from './event-registration-payments.service';
 import { EventRegistrationsService } from './event-registrations.service';
+import { EventScheduleService } from './event-schedule.service';
 import { EventSportsService } from './event-sports.service';
 import { EventStandingsService } from './event-standings.service';
 import { EventTeamsService } from './event-teams.service';
+import { EventVenueAccessService } from './event-venue-access.service';
 
 /**
  * Gateway de tarjeta para inscripciones. Reutiliza las clases exportadas por
@@ -58,12 +64,18 @@ class DisabledGateway implements PaymentGateway {
   providers: [
     EventSportsService,
     EventCompetitionsService,
+    EventVenueAccessService,
     EventRegistrationsService,
     EventTeamsService,
     EventMatchesService,
+    EventScheduleService,
     EventStandingsService,
     EventRegistrationPaymentsService,
     EventNotificationsService,
+    {
+      provide: EVENT_CAPABILITY_PORT,
+      useClass: PermissiveEventCapabilityPort,
+    },
     TenantGuard,
     AuthorizationGuard,
     {
