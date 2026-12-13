@@ -62,6 +62,7 @@ interface MatchesPrismaMock {
   };
   matchResult: { upsert: jest.Mock };
   $transaction: jest.Mock;
+  $queryRaw: jest.Mock;
 }
 
 function buildService() {
@@ -76,6 +77,7 @@ function buildService() {
       update: jest.fn(),
     },
     matchResult: { upsert: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
         return (operations as (tx: unknown) => unknown)(prisma);
@@ -201,8 +203,20 @@ describe('EventMatchesService', () => {
       });
       prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
       prisma.registration.findMany.mockResolvedValue([
-        { id: HOME_ID, status: 'confirmed', teamId: 't1', userId: null },
-        { id: AWAY_ID, status: 'confirmed', teamId: 't2', userId: null },
+        {
+          id: HOME_ID,
+          status: 'confirmed',
+          teamId: 't1',
+          userId: null,
+          groupId: GROUP_ID,
+        },
+        {
+          id: AWAY_ID,
+          status: 'confirmed',
+          teamId: 't2',
+          userId: null,
+          groupId: GROUP_ID,
+        },
       ]);
       prisma.match.create.mockResolvedValue(matchRow());
 
@@ -223,7 +237,46 @@ describe('EventMatchesService', () => {
         },
         include: { result: true },
       });
+      // Las inscripciones se leen con la fila bloqueada dentro de la transacción.
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
       expect(result.status).toBe(MatchStatus.scheduled);
+    });
+
+    it('rechaza participantes que no pertenecen al grupo del partido', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        id: COMPETITION_ID,
+        modality: 'teams',
+      });
+      prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
+      prisma.registration.findMany.mockResolvedValue([
+        {
+          id: HOME_ID,
+          status: 'confirmed',
+          teamId: 't1',
+          userId: null,
+          groupId: 'otro-grupo',
+        },
+        {
+          id: AWAY_ID,
+          status: 'confirmed',
+          teamId: 't2',
+          userId: null,
+          groupId: 'otro-grupo',
+        },
+      ]);
+
+      await expect(
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          homeRegistrationId: HOME_ID,
+          awayRegistrationId: AWAY_ID,
+          groupId: GROUP_ID,
+        }),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_NOT_IN_GROUP',
+        status: 409,
+      });
+      expect(prisma.match.create).not.toHaveBeenCalled();
     });
   });
 
