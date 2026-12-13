@@ -142,7 +142,9 @@ async function tableConstraintDefinition(
        FROM pg_constraint
       WHERE conrelid = $1::regclass
         AND conname = $2`,
-    `public.${table}`,
+    // Sin `public.`: la suite e2e corre en un esquema propio
+    // (`?schema=cu_<suite>`) y `::regclass` resuelve por `search_path`.
+    table,
     name,
   );
   return rows[0]?.definition ?? null;
