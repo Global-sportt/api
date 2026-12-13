@@ -1,6 +1,15 @@
 import { PaymentMethod } from '@prisma/client';
-import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsISO8601, IsUUID } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEnum,
+  IsISO8601,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+} from 'class-validator';
+import { DISCOUNT_CODE_PATTERN } from '@/modules/discounts/discount-code';
 
 export class CreateBookingDto {
   @ApiProperty({
@@ -34,4 +43,19 @@ export class CreateBookingDto {
   })
   @IsISO8601({ strict: true })
   endsAt!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Código de descuento de la misma sede. Es opcional; el servidor valida vigencia y lo consume una sola vez. El importe base siempre lo calcula el servidor.',
+    example: 'VERANO10',
+    maxLength: 32,
+  })
+  @IsOptional()
+  @IsString()
+  @Length(3, 32)
+  @Matches(DISCOUNT_CODE_PATTERN, {
+    message:
+      'El código debe empezar por letra o número y solo admite letras, números, guiones y guiones bajos.',
+  })
+  discountCode?: string;
 }

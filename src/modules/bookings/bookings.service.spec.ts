@@ -28,6 +28,7 @@ import { AppError } from '@/common/errors/app-error';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
+import type { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
 import { computeBookingRequestHash } from './booking-idempotency';
@@ -95,6 +96,10 @@ interface ServiceMocks {
   };
   notices: { createForBooking: jest.Mock };
   logger: { raw: { info: jest.Mock }; error: jest.Mock };
+  discountCodes: {
+    resolveForBooking: jest.Mock;
+    claimForBooking: jest.Mock;
+  };
 }
 
 function buildService(): ServiceMocks {
@@ -126,6 +131,10 @@ function buildService(): ServiceMocks {
     notifyPaymentReminder: jest.fn().mockResolvedValue(undefined),
   };
   const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
+  const discountCodes = {
+    resolveForBooking: jest.fn(),
+    claimForBooking: jest.fn().mockResolvedValue(undefined),
+  };
 
   return {
     service: new BookingsService(
@@ -137,6 +146,7 @@ function buildService(): ServiceMocks {
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
       { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
+      discountCodes as unknown as DiscountCodesService,
     ),
     prisma,
     slots,
@@ -145,6 +155,7 @@ function buildService(): ServiceMocks {
     notifications,
     notices,
     logger,
+    discountCodes,
   };
 }
 
@@ -200,6 +211,9 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.confirmed,
     paymentMethod: PaymentMethod.cash,
     totalMinor: 25_000n,
+    discountCode: null,
+    discountPercent: null,
+    discountMinor: 0n,
     currency: 'COP',
     idempotencyKey: null,
     requestHash: null,
@@ -2911,5 +2925,191 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       'INVALID_BOOKING_STATE',
     );
     expect(notifications.deliverPaymentLinkEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('CU-17tj301jmkr — reserva con código de descuento', () => {
+  function slot(priceMinor = '100000') {
+    const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+    return {
+      startsAt: startsAt.toISOString(),
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+      priceMinor,
+      currency: 'COP',
+      available: true as const,
+    };
+  }
+
+  function openAgenda(prisma: PrismaMock): void {
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.space.findFirst.mockResolvedValue(
+      bookableSpace(EstablishmentStatus.active),
+    );
+    prisma.scheduleException.findFirst.mockResolvedValue(null);
+    prisma.dayClose.findUnique.mockResolvedValue(null);
+  }
+
+  function installInsertTransaction(
+    prisma: PrismaMock,
+    row: Record<string, unknown>,
+  ): { $executeRaw: jest.Mock; $queryRaw: jest.Mock } {
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
+      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  it('100000 con 10 % guarda código, descuento y total final 90000', async () => {
+    const { service, prisma, slots, discountCodes } = buildService();
+    const requested = slot('100000');
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'VERANO10',
+      percentage: 10,
+      amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
+    });
+    const tx = installInsertTransaction(
+      prisma,
+      bookingRow({
+        startsAt: new Date(requested.startsAt),
+        endsAt: new Date(requested.endsAt),
+        totalMinor: 90_000n,
+        discountCode: 'VERANO10',
+        discountPercent: 10,
+        discountMinor: 10_000n,
+      }),
+    );
+
+    const result = await service.createForPlayer(USER_ID, {
+      spaceId: SPACE_ID,
+      paymentMethod: PaymentMethod.cash,
+      startsAt: requested.startsAt,
+      endsAt: requested.endsAt,
+      discountCode: 'verano10',
+    });
+
+    // El código se validó contra la sede y la tarifa que fijó el servidor.
+    expect(discountCodes.resolveForBooking).toHaveBeenCalledWith(
+      ESTABLISHMENT_ID,
+      'verano10',
+      100_000n,
+    );
+
+    // El INSERT guarda el total final, el porcentaje y el monto descontado.
+    const insertValues = tx.$executeRaw.mock.calls[0].slice(1);
+    expect(insertValues).toContain(90_000n);
+    expect(insertValues).toContain(10_000n);
+    expect(insertValues).toContain('VERANO10');
+    expect(insertValues).toContain(10);
+
+    // El reclamo ocurre dentro de la misma transacción del alta, sobre el id
+    // que se acaba de insertar (generado por el servicio).
+    expect(discountCodes.claimForBooking).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        establishmentId: ESTABLISHMENT_ID,
+        bookingId: expect.any(String),
+        percentage: 10,
+      }),
+    );
+    const [, claim] = (discountCodes.claimForBooking as jest.Mock).mock.calls[0];
+    expect(claim.bookingId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+
+    expect(result.replay).toBe(false);
+    expect(result.booking.totalMinor).toBe('90000');
+    expect(result.booking.discountMinor).toBe('10000');
+    expect(result.booking.discountCode).toBe('VERANO10');
+  });
+
+  it('un código inválido o vencido no crea la reserva ni descuenta', async () => {
+    const { service, prisma, slots, discountCodes, notifications, notices } =
+      buildService();
+    const requested = slot();
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.$transaction.mockImplementation(() => {
+      throw new Error('la transacción no debe abrirse sin código válido');
+    });
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'VENCIDO',
+      }),
+      422,
+      'DISCOUNT_CODE_NOT_APPLICABLE',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+    expect(notices.createForBooking).not.toHaveBeenCalled();
+  });
+
+  it('si pierde el reclamo atómico revierte la reserva y no notifica', async () => {
+    const { service, prisma, slots, discountCodes, notifications, notices } =
+      buildService();
+    const requested = slot();
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'VERANO10',
+      percentage: 10,
+      amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
+    });
+    discountCodes.claimForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: unknown) => Promise<unknown>) =>
+        callback({
+          $executeRaw: jest.fn().mockResolvedValue(1),
+          $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
+          booking: { findUniqueOrThrow: jest.fn() },
+        }),
+    );
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'VERANO10',
+      }),
+      422,
+      'DISCOUNT_CODE_NOT_APPLICABLE',
+    );
+
+    // La transacción falló: la reserva insertada se revierte con ella y no se
+    // dispara ni el correo ni el aviso interno.
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+    expect(notices.createForBooking).not.toHaveBeenCalled();
   });
 });

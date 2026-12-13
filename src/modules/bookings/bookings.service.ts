@@ -80,6 +80,11 @@ import {
   revertBookingTimestampClaim,
 } from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
+import { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
+import {
+  applyDiscount,
+  normalizeDiscountCode,
+} from '@/modules/discounts/discount-code';
 
 const bookingSelect = {
   id: true,
@@ -93,6 +98,9 @@ const bookingSelect = {
   status: true,
   paymentMethod: true,
   totalMinor: true,
+  discountCode: true,
+  discountPercent: true,
+  discountMinor: true,
   currency: true,
   idempotencyKey: true,
   requestHash: true,
@@ -174,6 +182,9 @@ export interface BookingResponse {
   status: BookingStatus;
   paymentMethod: PaymentMethod;
   totalMinor: string;
+  discountCode: string | null;
+  discountPercent: number | null;
+  discountMinor: string;
   currency: string;
   expiresAt: string | null;
   lastPaymentReminderAt: string | null;
@@ -275,6 +286,8 @@ interface InsertBookingInput {
   idempotencyKey: string | null;
   requestHash: string | null;
   resolved: ResolvedSlot;
+  /** Código ya validado contra la sede; el reclamo real ocurre en la tx. */
+  discount: { id: string; code: string; percentage: number } | null;
 }
 
 @Injectable()
@@ -290,6 +303,7 @@ export class BookingsService {
     private readonly notifications: BookingNotificationsService,
     private readonly bookingNotices: BookingNoticesService,
     private readonly config: AppConfigService,
+    private readonly discountCodes: DiscountCodesService,
   ) {}
 
   /**
@@ -314,6 +328,9 @@ export class BookingsService {
           startsAt: times.startsAtIso,
           endsAt: times.endsAtIso,
           paymentMethod: dto.paymentMethod,
+          ...(dto.discountCode
+            ? { discountCode: normalizeDiscountCode(dto.discountCode) }
+            : {}),
         })
       : null;
 
@@ -355,6 +372,11 @@ export class BookingsService {
       idempotencyKey,
       requestHash,
       resolved,
+      discount: await this.resolveDiscount(
+        resolved.establishmentId,
+        dto.discountCode,
+        resolved.totalMinor,
+      ),
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
@@ -394,6 +416,9 @@ export class BookingsService {
           startsAt: times.startsAtIso,
           endsAt: times.endsAtIso,
           paymentMethod: dto.paymentMethod,
+          ...(dto.discountCode
+            ? { discountCode: normalizeDiscountCode(dto.discountCode) }
+            : {}),
         })
       : null;
 
@@ -437,6 +462,11 @@ export class BookingsService {
       idempotencyKey,
       requestHash,
       resolved,
+      discount: await this.resolveDiscount(
+        establishmentId,
+        dto.discountCode,
+        resolved.totalMinor,
+      ),
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
@@ -1264,6 +1294,30 @@ export class BookingsService {
   }
 
   /**
+   * Valida el código antes de abrir la transacción para dar un error claro y
+   * no bloquear la fila del código si la franja no es reservable. La autoridad
+   * final sigue siendo el UPDATE condicional dentro de `insertBooking`.
+   */
+  private async resolveDiscount(
+    establishmentId: string,
+    rawCode: string | undefined,
+    baseMinor: bigint,
+  ): Promise<{ id: string; code: string; percentage: number } | null> {
+    if (!rawCode) return null;
+
+    const discount = await this.discountCodes.resolveForBooking(
+      establishmentId,
+      rawCode,
+      baseMinor,
+    );
+    return {
+      id: discount.id,
+      code: discount.code,
+      percentage: discount.percentage,
+    };
+  }
+
+  /**
    * Generates T5 slots for the local date of `startsAt` and requires the exact
    * generated slot. Price and currency come only from that slot.
    */
@@ -1429,6 +1483,14 @@ export class BookingsService {
         ? new Date(Date.now() + this.config.cardHoldTtlMs)
         : null;
 
+      // El importe base lo calcula el servidor; el descuento se resta aquí y el
+      // total que se persiste ya es el final.
+      const amounts = input.discount
+        ? applyDiscount(input.totalMinor, input.discount.percentage)
+        : null;
+      const bookingTotalMinor = amounts ? amounts.totalMinor : input.totalMinor;
+      const bookingDiscountMinor = amounts ? amounts.discountMinor : 0n;
+
       try {
         const row = await this.prisma.$transaction(async (tx) => {
           // The snapshot and the insert share the transaction. `FOR SHARE`
@@ -1453,6 +1515,9 @@ export class BookingsService {
               "payment_method",
               "transfer_key_snapshot",
               "total_minor",
+              "discount_code",
+              "discount_percent",
+              "discount_minor",
               "currency",
               "idempotency_key",
               "request_hash",
@@ -1472,7 +1537,10 @@ export class BookingsService {
               CAST(${status} AS "BookingStatus"),
               CAST(${input.paymentMethod} AS "PaymentMethod"),
               CAST(${transferKeySnapshot} AS text),
-              ${input.totalMinor},
+              ${bookingTotalMinor},
+              CAST(${input.discount?.code ?? null} AS text),
+              CAST(${input.discount?.percentage ?? null} AS integer),
+              ${bookingDiscountMinor},
               ${input.currency},
               CAST(${input.idempotencyKey} AS text),
               CAST(${input.requestHash} AS text),
@@ -1481,6 +1549,18 @@ export class BookingsService {
               NOW()
             )
           `;
+
+          if (input.discount) {
+            // Reclamo atómico del código dentro de la misma transacción: si
+            // otra petición lo consumió primero, esto lanza y la reserva que
+            // acaba de insertarse se revierte con el resto de la tx.
+            await this.discountCodes.claimForBooking(tx, {
+              discountCodeId: input.discount.id,
+              establishmentId: input.establishmentId,
+              bookingId: id,
+              percentage: input.discount.percentage,
+            });
+          }
 
           return tx.booking.findUniqueOrThrow({
             where: { id },
@@ -1865,6 +1945,9 @@ function toBookingResponse(row: BookingRow): BookingResponse {
     status: row.status,
     paymentMethod: row.paymentMethod,
     totalMinor: row.totalMinor.toString(),
+    discountCode: row.discountCode,
+    discountPercent: row.discountPercent,
+    discountMinor: row.discountMinor.toString(),
     currency: row.currency,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     lastPaymentReminderAt: row.lastPaymentReminderAt
