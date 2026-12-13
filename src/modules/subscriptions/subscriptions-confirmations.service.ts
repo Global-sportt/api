@@ -467,7 +467,7 @@ async function lockPayablePeriod(
       s.recontract_claimed_at
     FROM "subscription_periods" p
     JOIN "subscriptions" s ON s.id = p."subscription_id"
-    WHERE p.id = ${periodId}
+    WHERE p.id = ${periodId}::uuid
     FOR UPDATE OF p, s
   `;
 
