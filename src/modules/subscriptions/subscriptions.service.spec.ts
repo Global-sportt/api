@@ -113,7 +113,11 @@ interface Mocks {
     $queryRaw: jest.Mock;
     subscription: { update: jest.Mock; updateMany: jest.Mock };
     subscriptionPeriod: { create: jest.Mock; update: jest.Mock };
-    subscriptionCharge: { create: jest.Mock; update: jest.Mock };
+    subscriptionCharge: {
+      create: jest.Mock;
+      update: jest.Mock;
+      findFirst: jest.Mock;
+    };
     subscriptionQuote: { update: jest.Mock };
     subscriptionConsent: { update: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
@@ -131,7 +135,11 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
-    subscriptionCharge: { create: jest.fn(), update: jest.fn() },
+    subscriptionCharge: {
+      create: jest.fn(),
+      update: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue(null),
+    },
     subscriptionQuote: { update: jest.fn() },
     subscriptionConsent: { update: jest.fn() },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },

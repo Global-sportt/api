@@ -119,7 +119,10 @@ function confirmation(overrides: Row = {}) {
   };
 }
 
-function buildHarness(row: Row = subscriptionRow()) {
+function buildHarness(
+  row: Row = subscriptionRow(),
+  options: { liveMode?: boolean } = {},
+) {
   const tx = {
     $queryRaw: jest.fn(),
     subscription: { update: jest.fn(), updateMany: jest.fn() },
@@ -127,6 +130,7 @@ function buildHarness(row: Row = subscriptionRow()) {
     subscriptionCharge: {
       create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: 'sub_ref' }),
       update: jest.fn(),
+      findFirst: jest.fn().mockResolvedValue(null),
     },
     subscriptionQuote: { update: jest.fn() },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
@@ -184,7 +188,7 @@ function buildHarness(row: Row = subscriptionRow()) {
       privateKey: 'priv',
       customerId: 'customer',
       pKey: 'pkey',
-      testMode: true,
+      testMode: options.liveMode !== true,
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     },
@@ -253,6 +257,51 @@ describe('Cotización de ascenso — importe y vigencia', () => {
     expect(checkout.amountMinor).toBe(QUOTED_MINOR.toString());
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
       expect.objectContaining({ amountMinor: QUOTED_MINOR }),
+    );
+  });
+
+  it('la cotización del 17 de diciembre sigue valiendo a las 00:10 (1 dic – 1 ene)', async () => {
+    const start = new Date('2026-12-01T00:00:00.000Z');
+    const end = new Date('2027-01-01T00:00:00.000Z');
+    const pricedAt = new Date('2026-12-17T00:00:00.000Z');
+    const { lifecycle, prisma, gateway } = buildHarness(
+      subscriptionRow({
+        currentPeriodStart: start,
+        currentPeriodEnd: end,
+        nextChargeAt: end,
+      }),
+    );
+
+    const quote = await lifecycle.quoteUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      'premium',
+      pricedAt,
+    );
+    expect(quote.amountMinor).toBe('24193');
+
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({
+        periodStart: start,
+        periodEnd: end,
+        amountMinor: 24_193n,
+        remainingDays: 15,
+        createdAt: pricedAt,
+        expiresAt: new Date(pricedAt.getTime() + 30 * 60 * 1000),
+      }),
+    );
+
+    const checkout = await lifecycle.confirmUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      QUOTE_ID,
+      true,
+      new Date('2026-12-17T00:10:00.000Z'),
+    );
+
+    expect(checkout.amountMinor).toBe('24193');
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({ amountMinor: 24_193n }),
     );
   });
 
@@ -448,6 +497,53 @@ describe('Webhook — ascenso rechazado o tardío', () => {
   });
 });
 
+describe('Webhook — respaldo verificable', () => {
+  it('el modo real rechaza una transacción de pruebas', async () => {
+    const { confirmations, prisma, tx, gateway } = buildHarness(
+      subscriptionRow(),
+      { liveMode: true },
+    );
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ test: true }),
+    );
+
+    await expect(
+      confirmations.handleConfirmation({}, PRICED_AT),
+    ).rejects.toMatchObject({ status: 400, code: 'GATEWAY_TEST_TRANSACTION' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.subscriptionCharge.update).not.toHaveBeenCalled();
+  });
+
+  it('el modo de pruebas sí acepta la transacción de pruebas', async () => {
+    const { confirmations, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation({ test: true }));
+    tx.$queryRaw.mockResolvedValue([webhookRow()]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({ chargeStatus: 'paid', appliedPlanId: 'premium' });
+  });
+
+  it('rechaza una transacción firmada ya aplicada a otro cobro', async () => {
+    const { confirmations, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([webhookRow()]);
+    // La firma cubre la transacción, no la factura: el mismo pago aprobado no
+    // puede acreditar otro cobro.
+    tx.subscriptionCharge.findFirst.mockResolvedValue({ id: 'charge-otro' });
+
+    await expect(
+      confirmations.handleConfirmation({}, PRICED_AT),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'SUBSCRIPTION_TRANSACTION_REPLAYED',
+    });
+    expect(tx.subscriptionCharge.update).not.toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('Conciliación importe/moneda', () => {
   it('mismo importe con otra moneda queda sin conciliar', async () => {
     const { confirmations, tx, gateway } = buildHarness();
@@ -581,6 +677,51 @@ describe('Vencimiento — atómico e idempotente', () => {
       data: { planId: 'free' },
     });
     expect(summary).toMatchObject({ expired: 1 });
+  });
+});
+
+describe('Cobro automático — consentimiento revocado', () => {
+  const dueRow = () => ({
+    id: SUBSCRIPTION_ID,
+    establishmentId: ESTABLISHMENT_ID,
+    planId: 'basic',
+    periodicity: 'monthly',
+    priceMinor: 49_900n,
+    currency: 'COP',
+    currentPeriodEnd: CYCLE_END,
+    pendingPlanId: null,
+    pendingPlanEffectiveAt: null,
+    cancelAtPeriodEnd: false,
+    autoRenew: true,
+    autoChargeConsentAt: CYCLE_START,
+    autoChargeRevokedAt: new Date('2027-01-10T00:00:00.000Z'),
+  });
+
+  it('revocado después de concederlo: el cron no abre sesión ni cobra', async () => {
+    const { billing, prisma, gateway } = buildHarness();
+    prisma.subscription.findMany.mockResolvedValue([dueRow()]);
+
+    const summary = await billing.runDailyBilling(CYCLE_END);
+
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    expect(prisma.subscriptionCharge.create).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ withoutSession: 1, charged: 0 });
+  });
+
+  it('concedido de nuevo después de revocar: vuelve a cobrar', async () => {
+    const { billing, prisma, gateway } = buildHarness();
+    prisma.subscription.findMany.mockResolvedValue([
+      {
+        ...dueRow(),
+        autoChargeRevokedAt: new Date('2027-01-10T00:00:00.000Z'),
+        autoChargeConsentAt: new Date('2027-01-12T00:00:00.000Z'),
+      },
+    ]);
+
+    const summary = await billing.runDailyBilling(CYCLE_END);
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+    expect(summary).toMatchObject({ charged: 1 });
   });
 });
 

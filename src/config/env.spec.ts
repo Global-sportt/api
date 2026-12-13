@@ -17,6 +17,51 @@ describe('envSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('exige https en las URLs de la pasarela cuando hay credenciales', () => {
+    const credentials = {
+      DAVIPAY_PUBLIC_KEY: 'pub',
+      DAVIPAY_PRIVATE_KEY: 'priv',
+      DAVIPAY_CUSTOMER_ID: 'customer',
+      DAVIPAY_P_KEY: 'pkey',
+    };
+
+    const insecureBase = parse({
+      ...credentials,
+      DAVIPAY_BASE_URL: 'http://apify.epayco.co',
+    });
+    expect(insecureBase.success).toBe(false);
+    if (!insecureBase.success) {
+      expect(
+        insecureBase.error.issues.some(
+          (issue) => issue.path[0] === 'DAVIPAY_BASE_URL',
+        ),
+      ).toBe(true);
+    }
+
+    const insecureScript = parse({
+      ...credentials,
+      DAVIPAY_CHECKOUT_SCRIPT_URL: 'http://checkout.epayco.co/checkout-v2.js',
+    });
+    expect(insecureScript.success).toBe(false);
+    if (!insecureScript.success) {
+      expect(
+        insecureScript.error.issues.some(
+          (issue) => issue.path[0] === 'DAVIPAY_CHECKOUT_SCRIPT_URL',
+        ),
+      ).toBe(true);
+    }
+
+    // Sin credenciales no se envía nada: la URL por defecto es válida.
+    expect(parse({ DAVIPAY_BASE_URL: 'http://127.0.0.1:9999' }).success).toBe(true);
+    expect(
+      parse({
+        ...credentials,
+        DAVIPAY_BASE_URL: 'https://apify.epayco.co',
+        DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://checkout.epayco.co/checkout-v2.js',
+      }).success,
+    ).toBe(true);
+  });
+
   it('exige SMTP en producción', () => {
     const result = parse({
       NODE_ENV: 'production',

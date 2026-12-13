@@ -92,6 +92,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     pendingPlanId?: string | null;
     pendingPlanEffectiveAt?: Date | null;
     autoChargeConsentAt?: Date | null;
+    autoChargeRevokedAt?: Date | null;
   } = {}): Promise<Fixture> {
     const establishment = await prisma.establishment.create({
       data: {
@@ -131,6 +132,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
           overrides.autoChargeConsentAt === undefined
             ? null
             : overrides.autoChargeConsentAt,
+        autoChargeRevokedAt: overrides.autoChargeRevokedAt ?? null,
       },
       select: { id: true },
     });
@@ -251,6 +253,50 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       where: { subscriptionId, type: 'upgrade_applied' },
     });
     expect(events).toBe(1);
+  });
+
+  it('la cotización del 17 de diciembre (24.193) vale también a las 00:10', async () => {
+    const start = new Date('2026-12-01T00:00:00.000Z');
+    const end = new Date('2027-01-01T00:00:00.000Z');
+    const pricedAt = new Date('2026-12-17T00:00:00.000Z');
+    const { establishmentId, subscriptionId } = await createFixture({
+      currentPeriodStart: start,
+      currentPeriodEnd: end,
+      nextChargeAt: end,
+    });
+
+    const quote = await lifecycle.quoteUpgrade(
+      establishmentId,
+      actorId,
+      'premium',
+      pricedAt,
+    );
+    expect(quote.amountMinor).toBe('24193');
+
+    const checkout = await lifecycle.confirmUpgrade(
+      establishmentId,
+      actorId,
+      quote.id,
+      true,
+      new Date('2026-12-17T00:10:00.000Z'),
+    );
+    expect(checkout.amountMinor).toBe('24193');
+
+    const stored = await prisma.subscriptionCharge.findUniqueOrThrow({
+      where: { quoteId: quote.id },
+      select: { amountMinor: true, status: true, currency: true },
+    });
+    expect(stored).toMatchObject({
+      amountMinor: 24_193n,
+      status: SubscriptionChargeStatus.pending,
+      currency: 'COP',
+    });
+
+    const subscription = await prisma.subscription.findUniqueOrThrow({
+      where: { id: subscriptionId },
+      select: { planId: true, pendingPlanId: true },
+    });
+    expect(subscription).toEqual({ planId: 'basic', pendingPlanId: 'premium' });
   });
 
   it('rechaza la cotización de un ciclo que ya terminó', async () => {
@@ -504,6 +550,80 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       amountMinor: 49_900n,
       status: SubscriptionChargeStatus.pending,
     });
+  });
+
+  it('cobra exactamente una vez con dos ejecuciones simultáneas del cron', async () => {
+    const due = new Date('2027-01-01T00:00:00.000Z');
+    const now = new Date('2027-01-01T00:10:00.000Z');
+    const { subscriptionId } = await createFixture({
+      planId: 'basic',
+      currentPeriodStart: new Date('2026-12-01T00:00:00.000Z'),
+      currentPeriodEnd: due,
+      nextChargeAt: due,
+      autoChargeConsentAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+
+    // Dos crons solapados: el período es único por fecha de inicio y el cargo
+    // único por (periodo, intento), así que solo uno inserta.
+    const summaries = await Promise.all([
+      billing.runDailyBilling(now),
+      billing.runDailyBilling(now),
+    ]);
+
+    const period = await prisma.subscriptionPeriod.findUniqueOrThrow({
+      where: { subscriptionId_startsAt: { subscriptionId, startsAt: due } },
+      select: { id: true },
+    });
+    const charges = await prisma.subscriptionCharge.findMany({
+      where: { periodId: period.id },
+      select: { attempt: true, amountMinor: true, status: true },
+    });
+    expect(charges).toEqual([
+      expect.objectContaining({
+        attempt: 1,
+        amountMinor: 49_900n,
+        status: SubscriptionChargeStatus.pending,
+      }),
+    ]);
+
+    const events = await prisma.subscriptionEvent.count({
+      where: { subscriptionId, type: 'daily_charge_opened' },
+    });
+    expect(events).toBe(1);
+    expect(summaries.reduce((total, item) => total + item.charged, 0)).toBe(1);
+  });
+
+  it('revocar el consentimiento impide el cobro automático', async () => {
+    const due = new Date('2027-01-01T00:00:00.000Z');
+    const now = new Date('2027-01-02T00:00:00.000Z');
+    const { subscriptionId } = await createFixture({
+      planId: 'basic',
+      currentPeriodStart: new Date('2026-12-01T00:00:00.000Z'),
+      currentPeriodEnd: due,
+      nextChargeAt: due,
+      autoChargeConsentAt: new Date('2026-12-01T00:00:00.000Z'),
+      autoChargeRevokedAt: new Date('2026-12-20T00:00:00.000Z'),
+    });
+
+    await billing.runDailyBilling(now);
+
+    // Sin consentimiento no hay sesión ni cargo; la deuda del período queda
+    // registrada para que la sede la pague desde el portal.
+    const charges = await prisma.subscriptionCharge.count({
+      where: { subscriptionId },
+    });
+    expect(charges).toBe(0);
+    const periods = await prisma.subscriptionPeriod.findMany({
+      where: { subscriptionId },
+      select: { status: true, amountMinor: true },
+    });
+    expect(periods).toEqual([
+      { status: SubscriptionPeriodStatus.pending, amountMinor: 49_900n },
+    ]);
+    const events = await prisma.subscriptionEvent.count({
+      where: { subscriptionId, type: 'daily_charge_opened' },
+    });
+    expect(events).toBe(0);
   });
 
   it('el consentimiento de cobro automático se concede una sola vez', async () => {

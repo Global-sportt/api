@@ -65,12 +65,23 @@ export class SubscriptionConfirmationsService {
     payload: Record<string, unknown>,
     now: Date = new Date(),
   ): Promise<SubscriptionConfirmationResult> {
-    requireGateway(this.config);
+    const gatewayConfig = requireGateway(this.config);
     const confirmation = this.gateway.parseConfirmation(payload);
+
+    // Live mode never applies a sandbox payment: the provider flags them with
+    // `x_test_request` and a test approval would hand out a paid plan for free.
+    if (confirmation.test && !gatewayConfig.testMode) {
+      throw new AppError(
+        400,
+        'GATEWAY_TEST_TRANSACTION',
+        'Transacción de pruebas recibida en un entorno real.',
+      );
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);
       assertTransactionMatchesCharge(charge, confirmation);
+      await assertTransactionNotReplayed(tx, charge, confirmation);
 
       if (
         charge.provider_transaction_id !== null &&
@@ -512,6 +523,35 @@ function assertTransactionMatchesCharge(
       409,
       'SUBSCRIPTION_TRANSACTION_STATE_MISMATCH',
       'La transacción ya está resuelta con otro estado.',
+    );
+  }
+}
+
+/**
+ * The provider signs `x_ref_payco`, `x_transaction_id`, the amount and the
+ * currency, but **not** our invoice (`x_id_invoice`) nor the status
+ * (`x_response`). The only verifiable backing for "this invoice was paid" is
+ * therefore that the signed transaction belongs to this charge and to no other:
+ * replaying a real approval onto a different reference — where the amount and
+ * currency also match — must be refused instead of applying it.
+ */
+async function assertTransactionNotReplayed(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  confirmation: GatewayConfirmation,
+): Promise<void> {
+  const appliedElsewhere = await tx.subscriptionCharge.findFirst({
+    where: {
+      providerTransactionId: confirmation.providerTransactionId,
+      NOT: { id: charge.charge_id },
+    },
+    select: { id: true },
+  });
+  if (appliedElsewhere) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_TRANSACTION_REPLAYED',
+      'La transacción firmada ya está aplicada a otro cobro.',
     );
   }
 }
