@@ -51,8 +51,10 @@ El entorno vive en `scripts/cu-test-env.sh` (PostgreSQL 16 en Docker):
 # 3) migrar + sembrar + verificar constraints dentro de la suite
 ./scripts/cu-test-env.sh run smoke -- npm run test:e2e
 
-# 4) benchmark de lecturas (siembra 40 sedes / 120 canchas / 6.000 jugadores
-#    / 201.600 reservas y mide 12 escenarios)
+# 4) benchmark de lecturas. `suite` solo crea el esquema vacío: hay que
+#    aplicar las migraciones antes de sembrar y medir (siembra 40 sedes /
+#    120 canchas / 6.000 jugadores / 201.600 reservas y mide 12 escenarios)
+./scripts/cu-test-env.sh run bench -- npx prisma migrate deploy
 ./scripts/cu-test-env.sh run bench -- npx ts-node scripts/cu-bench-summary.ts all
 
 # 5) inspección y limpieza
@@ -94,6 +96,11 @@ relaja esa exigencia — y verifica en la conexión (`current_database()` /
   internamente lea varias tablas, porque el cliente hace un solo envío.
 - Los planes (`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`) se guardan en
   `.cu-test/bench-results.json` junto con los resultados crudos.
+- **Paridad de conteos por ciudad:** antes de cerrar la corrida, el benchmark
+  compara `establishments`, `spaces` y `bookings` por ciudad contra el
+  `_count` de Prisma y **falla** si difieren; el resultado queda en
+  `checks.cityParity` del JSON. Un SQL que multiplica filas por el fan-out de
+  un `LEFT JOIN` no puede colarse como recomendación aunque cronometre bien.
 
 | escenario | viajes | p50 ms | p95 ms |
 |---|---:|---:|---:|
@@ -107,8 +114,14 @@ relaja esa exigencia — y verifica en la conexión (`current_database()` /
 | `cierre_dia_agregado_sql` | 1 | 0,66 | 0,83 |
 | `consolidado_maestro_bucle` | 80 | 78,66 | 97,03 |
 | `consolidado_maestro_sql` | 1 | 4,56 | 37,05 |
-| `listado_ciudad_prisma` | 1 | 17,60 | 62,81 |
-| `listado_ciudad_sql` | 1 | 568,18 | 645,30 |
+| `listado_ciudad_prisma` | 1 | 17,23 | 17,95 |
+| `listado_ciudad_sql` | 1 | 16,86 | 17,33 |
+
+Las dos filas de `listado_ciudad_*` son de la campaña posterior al arreglo del
+fan-out (3 corridas, load ≈2,5); miden el SQL con las relaciones sumadas por
+sede. La variante anterior, que unía `spaces` y `bookings` directo a
+`establishments`, medía 568,18 ms de p50 (645,30 de p95) **y multiplicaba las
+reservas** por el número de canchas, así que quedó retirada.
 
 Los viajes medidos corrigen los conteos que antes se declaraban a mano: el
 panel no hace 9 consultas sino **13** (8 agregados en `Promise.all`, 1 para
@@ -120,8 +133,8 @@ Tiempos de plan de las consultas agregadas propuestas (medianas de las tres
 corridas): resumen por estado **14,31 ms** (4.936 bloques); función
 experimental **244,52 ms** (10.919 bloques); ranking de clientes **2,87 ms**;
 listado de reservas **0,11 ms** (13 bloques); cierre de día **0,08 ms**;
-consolidado maestro **15,80 ms** (4.952 bloques); listado ciudad
-**739,83 ms** (4.921 bloques).
+consolidado maestro **15,80 ms** (4.952 bloques); listado ciudad **34,12 ms**
+(166 bloques, ya sin el fan-out que costaba 4.921 bloques).
 
 ## Recomendaciones por consulta
 
@@ -404,16 +417,26 @@ en la API.
 ### 6. Listado por ciudad (`17tj301jq5k`)
 
 **Hoy:** no existe endpoint de listado por ciudad; se midieron dos formas de
-implementarlo. Prisma con `_count` de relaciones: 1 viaje, **17,60 ms** (p95
-62,81 ms). SQL ingenuo con `LEFT JOIN spaces` + `LEFT JOIN bookings` y
-`count(DISTINCT ...)`: 1 viaje, **568,18 ms** (p95 645,30 ms; plan 739,83 ms),
-**32× peor** por el fan-out de filas (4.921 bloques para 40 sedes).
+implementarlo. Prisma con `_count` de relaciones: 1 viaje, **17,23 ms** (p95
+17,95 ms). El primer SQL unía `LEFT JOIN spaces` + `LEFT JOIN bookings` directo
+a `establishments`: además de tardar **568,18 ms** (plan 739,83 ms, 4.921
+bloques) por el fan-out de filas, **multiplicaba las reservas** —`count(b.id)`
+cuenta cada reserva una vez por cancha, así que una sede con tres canchas y una
+reserva reportaba 3—; quedó retirado.
 
-**Recomendación:** **no usar el join con fan-out**. Si se implementa, hacerlo
-con Prisma `_count` (17,60 ms medidos) o con subconsultas escalares por sede
-(`(SELECT count(*) FROM bookings b WHERE b.establishment_id = e.id)`) y medir
-esa variante antes de fijarla; alternativa: vista/materialized view mantenida
-por la tarea de consolidado, fuera de este alcance.
+El SQL que mide el benchmark ahora suma cada relación **por sede antes de
+unir** (`LEFT JOIN (SELECT establishment_id, count(*)::int AS spaces FROM
+spaces GROUP BY establishment_id)` y el equivalente de `bookings`): 1 viaje,
+**16,86 ms** (p95 17,33 ms; plan **34,12 ms**, 166 bloques), a la par con
+Prisma y ~30× menos bloques que el join con fan-out. Los tres conteos por
+ciudad coinciden con el `_count` de Prisma; la corrida falla si no
+(`checks.cityParity`).
+
+**Recomendación:** si se implementa, hacerlo con Prisma `_count` o con este SQL
+agregado por sede, **nunca con el join directo**. Cualquiera de las dos
+variantes debe conservar la paridad `establishments` / `spaces` / `bookings`
+contra Prisma; alternativa: vista/materialized view mantenida por la tarea de
+consolidado, fuera de este alcance.
 
 **Procedimiento propuesto** (solo si el producto exige hacerlo en SQL; la
 variante recomendada es Prisma `_count`):
@@ -437,8 +460,9 @@ cu_city_listing(
 | `spaces` | `int` | Canchas de esas sedes. |
 | `bookings` | `int` | Reservas de esas sedes (todos los estados). |
 
-Orden: `bookings DESC, city ASC`. Implementación sugerida: subconsultas
-escalares por sede, no `LEFT JOIN` con fan-out.
+Orden: `bookings DESC, city ASC`. Implementación sugerida: agregados por sede
+antes de unir (el escenario medido), o subconsultas escalares por sede; nunca
+`LEFT JOIN` directo con fan-out.
 
 **Límites:** visibilidad de sedes activas y permisos en la API; la ciudad es
 texto libre (máx. 120), así que normalizar agrupaciones en la API si el
@@ -468,10 +492,12 @@ producto lo requiere.
   ventana (requiere migración, fuera de este encargo).
 - Repetir el benchmark en un host con los recursos de producción antes de fijar
   SLOs: el host de pruebas es compartido y en estas corridas el load average
-  ronda 10, así que los p95 (sobre todo `consolidado_maestro_sql` y
-  `listado_ciudad_prisma`) tienen varianza alta incluso con la mediana de 3
-  corridas.
-- Evaluar la variante de subconsultas escalares para el listado por ciudad.
+  ronda 10, así que los p95 (sobre todo `consolidado_maestro_sql`) tienen
+  varianza alta incluso con la mediana de 3 corridas.
+- El listado por ciudad ya se mide con las relaciones sumadas por sede y con
+  paridad de conteos contra Prisma; sus p50/p95 de la campaña posterior al
+  arreglo fueron bajos y estables (17,23 / 17,95 ms en Prisma y 16,86 / 17,33 ms
+  en SQL), así que no quedan como escenario de varianza alta.
 - Si se adopta alguno de los procedimientos propuestos, validar su firma
   (parámetros y columnas de respuesta) contra el contrato final del endpoint y
   medir de nuevo con el `EXPLAIN` del plan real, no con el equivalente
