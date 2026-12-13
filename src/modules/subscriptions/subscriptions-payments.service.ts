@@ -218,6 +218,7 @@ export class SubscriptionPaymentsService {
           dueAt: input.now,
           amountMinor: input.priceMinor,
           currency: DEFAULT_CURRENCY,
+          planId: input.planId,
           status: SubscriptionPeriodStatus.pending,
         },
         select: { id: true },

@@ -558,6 +558,7 @@ function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unk
     paused_at: null,
     period_starts_at: PERIOD_START,
     period_ends_at: PERIOD_END,
+    period_plan_id: null,
     to_plan_id: null,
     ...overrides,
   };
@@ -1023,6 +1024,34 @@ describe('SubscriptionsService — webhook', () => {
     });
   });
 
+  it('la renovación aplica el plan comprado, no el vigente al recibir el webhook', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 99_900n }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        plan_id: 'basic',
+        period_plan_id: 'premium',
+        amount_minor: 99_900n,
+        subscription_status: 'active',
+      }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ planId: 'premium', priceMinor: 99_900n }),
+      }),
+    );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'premium' },
+    });
+    expect(result.appliedPlanId).toBe('premium');
+  });
+
   it('importe que no concilia queda paid_unmatched sin activar', async () => {
     const { service, gateway, tx } = buildService();
     gateway.parseConfirmation.mockReturnValue(
@@ -1190,7 +1219,7 @@ describe('SubscriptionsService — proceso diario', () => {
     await service.runDailyBilling(NOW);
 
     expect(prisma.subscriptionPeriod.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ amountMinor: 99_900n }),
+      data: expect.objectContaining({ amountMinor: 99_900n, planId: 'premium' }),
       select: { id: true },
     });
     expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(

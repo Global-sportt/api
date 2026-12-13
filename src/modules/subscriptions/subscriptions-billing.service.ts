@@ -145,6 +145,7 @@ export class SubscriptionBillingService {
       periodStart,
       addPeriod(periodStart, periodicity),
       amountMinor,
+      planForPeriod,
     );
     if (!period) {
       summary.skipped += 1;
@@ -215,12 +216,16 @@ export class SubscriptionBillingService {
   /**
    * The period row is unique per start date: a concurrent run that created it
    * first wins and this run reuses it instead of duplicating the cycle.
+   *
+   * The period stores the plan it was priced for, so the confirmation applies
+   * what was actually bought and not whatever the subscription holds by then.
    */
   private async ensurePeriod(
     subscription: DueSubscription,
     startsAt: Date,
     endsAt: Date,
     amountMinor: bigint,
+    planId: string,
   ): Promise<{ id: string } | null> {
     const key = { subscriptionId: subscription.id, startsAt };
     const existing = await this.prisma.subscriptionPeriod.findUnique({
@@ -238,6 +243,7 @@ export class SubscriptionBillingService {
           dueAt: startsAt,
           amountMinor,
           currency: subscription.currency,
+          planId,
           status: SubscriptionPeriodStatus.pending,
         },
         select: { id: true },

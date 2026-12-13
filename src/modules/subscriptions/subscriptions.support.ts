@@ -80,6 +80,8 @@ export interface WebhookRow {
   paused_at: Date | null;
   period_starts_at: Date | null;
   period_ends_at: Date | null;
+  /// Plan con el que se cotizó el período (null en períodos antiguos).
+  period_plan_id: string | null;
   to_plan_id: string | null;
 }
 

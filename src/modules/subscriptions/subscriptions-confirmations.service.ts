@@ -148,8 +148,8 @@ export class SubscriptionConfirmationsService {
     }
 
     if (charge.period_id && charge.period_starts_at && charge.period_ends_at) {
-      await this.applyPaidPeriod(tx, charge, now, touch);
-      return paidResult(confirmation.reference, charge.plan_id);
+      const appliedPlanId = await this.applyPaidPeriod(tx, charge, now, touch);
+      return paidResult(confirmation.reference, appliedPlanId);
     }
 
     if (charge.quote_id && charge.to_plan_id) {
@@ -268,7 +268,7 @@ export class SubscriptionConfirmationsService {
     charge: WebhookRow,
     now: Date,
     touch: ChargeTouch,
-  ): Promise<void> {
+  ): Promise<string> {
     await tx.subscriptionPeriod.update({
       where: { id: charge.period_id! },
       data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
@@ -284,14 +284,18 @@ export class SubscriptionConfirmationsService {
 
     const startsAt = charge.period_starts_at!;
     const endsAt = charge.period_ends_at!;
-    const applyPending =
+    const pendingDue =
       charge.pending_plan_id !== null &&
       charge.pending_plan_effective_at !== null &&
       charge.pending_plan_effective_at.getTime() <= startsAt.getTime();
-    const appliedPlanId = applyPending
-      ? charge.pending_plan_id!
-      : charge.plan_id;
+    // The plan of the period is the one it was priced for. Falling back to the
+    // subscription's plan (or its scheduled change) is only for periods created
+    // before the column existed, or for a period whose plan was not recorded.
+    const appliedPlanId =
+      charge.period_plan_id ??
+      (pendingDue ? charge.pending_plan_id! : charge.plan_id);
     const appliedFree = appliedPlanId === FREE_PLAN_ID;
+    const pendingConsumed = pendingDue && appliedPlanId === charge.pending_plan_id;
 
     await tx.subscription.update({
       where: { id: charge.subscription_id },
@@ -307,7 +311,7 @@ export class SubscriptionConfirmationsService {
         currentPeriodEnd: endsAt,
         nextChargeAt: appliedFree ? null : endsAt,
         pausedAt: null,
-        ...(applyPending
+        ...(pendingConsumed
           ? {
               pendingPlanId: null,
               pendingPlanEffectiveAt: null,
@@ -332,6 +336,8 @@ export class SubscriptionConfirmationsService {
     });
 
     await syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
+
+    return appliedPlanId;
   }
 
   /** Approved upgrade: the quote is confirmed and the plan applies now. */
@@ -428,6 +434,7 @@ async function lockCharge(
       s.paused_at,
       p.starts_at AS period_starts_at,
       p.ends_at AS period_ends_at,
+      p.plan_id AS period_plan_id,
       q.to_plan_id
     FROM "subscription_charges" c
     JOIN "subscriptions" s ON s.id = c.subscription_id

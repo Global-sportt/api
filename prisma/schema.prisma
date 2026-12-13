@@ -2032,6 +2032,9 @@ model SubscriptionPeriod {
   dueAt          DateTime                 @map("due_at") @db.Timestamptz(6)
   amountMinor    BigInt                   @map("amount_minor")
   currency       String
+  /// Plan con el que se cotizó el período. La renovación aplica lo comprado
+  /// aquí, no el plan que la suscripción tenga el día en que llega el webhook.
+  planId         String?                  @map("plan_id")
   status         SubscriptionPeriodStatus @default(pending)
   paidAt         DateTime?                @map("paid_at") @db.Timestamptz(6)
   createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
