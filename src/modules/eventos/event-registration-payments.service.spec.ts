@@ -108,7 +108,7 @@ function confirmationPayload(
   return { ...base, x_signature: signatureFor(base) };
 }
 
-function buildService(options: { withConfig?: boolean } = {}) {
+function buildService(options: { withConfig?: boolean; enabled?: boolean } = {}) {
   const prisma = {
     registrationPayment: {
       findFirst: jest.fn(),
@@ -135,6 +135,7 @@ function buildService(options: { withConfig?: boolean } = {}) {
     });
   const config = {
     davipayConfig: options.withConfig === false ? null : DAVIPAY,
+    cardPaymentsEnabled: options.withConfig !== false && options.enabled !== false,
     env: { WEB_APP_URL: 'https://app.test' },
     apiPublicUrl: 'https://api.test/api/v1',
   };
@@ -199,6 +200,22 @@ describe('EventRegistrationPaymentsService', () => {
       await expect(
         service.startCard(ACTOR_ID, REGISTRATION_ID),
       ).rejects.toMatchObject({ code: 'CARD_PAYMENTS_DISABLED', status: 503 });
+    });
+
+    it('responde 503 si DAVIPAY_ENABLED está apagado aunque las llaves existan', async () => {
+      const { service, prisma, gateway, registrations } = buildService({
+        enabled: false,
+      });
+      registrations.assertPayer.mockResolvedValue(registration());
+
+      await expect(
+        service.startCard(ACTOR_ID, REGISTRATION_ID),
+      ).rejects.toMatchObject({ code: 'CARD_PAYMENTS_DISABLED', status: 503 });
+
+      // El interruptor se comprueba antes de reclamar el cobro: sin fila ni
+      // llamada a la pasarela.
+      expect(prisma.registrationPayment.create).not.toHaveBeenCalled();
+      expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
     });
 
     it('reutiliza el intento pendiente en vez de abrir otro cobro', async () => {
@@ -378,6 +395,7 @@ describe('EventRegistrationPaymentsService', () => {
         gateway,
         {
           davipayConfig: DAVIPAY,
+          cardPaymentsEnabled: true,
           env: { WEB_APP_URL: 'https://app.test' },
           apiPublicUrl: 'https://api.test/api/v1',
         } as unknown as AppConfigService,
@@ -627,6 +645,7 @@ describe('EventRegistrationPaymentsService', () => {
         new MockDavipayGateway(DAVIPAY),
         {
           davipayConfig: DAVIPAY,
+          cardPaymentsEnabled: true,
           env: { WEB_APP_URL: 'https://app.test' },
           apiPublicUrl: 'https://api.test/api/v1',
         } as unknown as AppConfigService,

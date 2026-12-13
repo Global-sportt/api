@@ -434,7 +434,9 @@ export class EventRegistrationPaymentsService {
 
   private requireGatewayConfig(): DavipayConfig {
     const gatewayConfig = this.config.davipayConfig;
-    if (!gatewayConfig) {
+    // Las llaves pueden estar completas con el interruptor apagado: el pago con
+    // tarjeta se habilita con `DAVIPAY_ENABLED`, igual que en card-payments.
+    if (!this.config.cardPaymentsEnabled || !gatewayConfig) {
       throw new AppError(
         503,
         'CARD_PAYMENTS_DISABLED',
