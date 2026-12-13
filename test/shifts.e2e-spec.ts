@@ -927,4 +927,81 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     const past = await reminders.scheduleForBooking(pastId, now);
     expect(past).toEqual({ scheduled: 0, kinds: [] });
   });
+
+  it('revalida la reserva al despachar: una cancelación en curso gana', async () => {
+    const now = new Date();
+    const startsAt = new Date(now.getTime() + 90 * 60_000);
+    const bookingId = await insertBooking(e1.id, {
+      spaceId: s2,
+      playerId: playerA.userId,
+      createdByUserId: owner1.userId,
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+      publicCode: `SHIFT-REM-RACE-${Date.now()}`,
+    });
+
+    const reminder = await prisma.bookingReminder.create({
+      data: {
+        establishmentId: e1.id,
+        bookingId,
+        playerId: playerA.userId,
+        kind: 'h1',
+        scheduledAt: now,
+      },
+      select: { id: true },
+    });
+
+    // Cancelación que ya tomó el lock de la fila y aún no ha confirmado: el
+    // despacho debe esperar (`FOR SHARE`) y, al ver el estado nuevo, no enviar.
+    let updated: () => void = () => undefined;
+    const cancelApplied = new Promise<void>((resolve) => {
+      updated = resolve;
+    });
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const cancellation = prisma.$transaction(async (tx) => {
+      await tx.booking.update({
+        where: { id: bookingId },
+        data: { status: BookingStatus.cancelled },
+      });
+      updated();
+      await gate;
+    });
+
+    await cancelApplied;
+
+    let settled = false;
+    const dispatch = reminders.dispatchDue(now).then((summary) => {
+      settled = true;
+      return summary;
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    // Sin el lock del despacho, la lectura vería el estado anterior y el push
+    // saldría para una reserva cancelada.
+    expect(settled).toBe(false);
+
+    release();
+    await cancellation;
+    const summary = await dispatch;
+
+    expect(summary.skipped).toBeGreaterThanOrEqual(1);
+
+    const stored = await prisma.bookingReminder.findUniqueOrThrow({
+      where: { id: reminder.id },
+      select: { status: true, failureReason: true },
+    });
+    expect(stored).toEqual({
+      status: BookingReminderStatus.skipped,
+      failureReason: 'BOOKING_CANCELLED',
+    });
+
+    const pushes = await prisma.notificationPush.count({
+      where: { dedupeKey: `booking_reminder:${reminder.id}` },
+    });
+    expect(pushes).toBe(0);
+  });
 });

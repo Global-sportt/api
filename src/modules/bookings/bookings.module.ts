@@ -66,6 +66,6 @@ import {
       useExisting: PermissionResolver,
     },
   ],
-  exports: [BookingsService, BookingsExpiryService],
+  exports: [BookingsService, BookingsExpiryService, BookingRemindersService],
 })
 export class BookingsModule {}

@@ -26,6 +26,10 @@ import {
  * `confirmed`/`checked_in`. `(bookingId, kind)` es único y el push usa
  * `dedupeKey`, así que el reconciliador puede correr cuantas veces haga falta
  * sin duplicar envíos.
+ *
+ * El despacho vuelve a leer la reserva dentro de la transacción que persiste
+ * la entrega y encola el push: el estado que se listó al principio puede haber
+ * cambiado (una cancelación o una denegación) entre la lectura y el envío.
  */
 export const REMINDER_OFFSETS_MS: Readonly<Record<BookingReminderKind, number>> =
   {
@@ -68,6 +72,15 @@ export interface ReminderDispatchSummary {
   retried: number;
   failed: number;
 }
+
+/**
+ * Resultado de un despacho individual. `skipped` sale de la revalidación
+ * dentro de la transacción, así que la reserva ya no aplica en el momento de
+ * enviar aunque al listar sí aplicara.
+ */
+type DeliveryOutcome =
+  | { status: 'sent' }
+  | { status: 'skipped'; reason: string };
 
 const dueReminderSelect = {
   id: true,
@@ -219,8 +232,14 @@ export class BookingRemindersService
       }
 
       try {
-        await this.deliverReminder(row, now);
-        summary.sent += 1;
+        const outcome = await this.deliverReminder(row, now);
+
+        if (outcome.status === 'sent') {
+          summary.sent += 1;
+        } else {
+          this.logSkipped(row.id, outcome.reason);
+          summary.skipped += 1;
+        }
       } catch (error) {
         const exhausted = await this.recordDispatchFailure(row, error, now);
         if (exhausted) summary.failed += 1;
@@ -232,28 +251,74 @@ export class BookingRemindersService
   }
 
   /**
-   * Encola el push y marca el recordatorio como enviado. El contenido ya está
-   * persistido en el outbox, así que el recordatorio queda enviado aunque el
-   * transporte lo reintente después.
+   * Entrega el recordatorio en una sola transacción: vuelve a validar la
+   * reserva, encola el push y marca el recordatorio como enviado.
+   *
+   * Las tres escrituras comparten transacción para que no exista un estado
+   * intermedio: si el encolado falla, el recordatorio sigue `pending` y el
+   * reintento con backoff vuelve a intentarlo; si el `UPDATE` falla, el push
+   * tampoco queda encolado. La reserva se relee con `FOR SHARE` para que una
+   * cancelación concurrente espere al despacho (o lo gane) en vez de dejar que
+   * el recordatorio salga para una reserva ya cancelada.
    */
-  private async deliverReminder(row: DueReminder, now: Date): Promise<void> {
-    await this.outbox.enqueue(this.prisma, {
-      establishmentId: row.establishmentId,
-      kind: 'booking_reminder',
-      dedupeKey: `booking_reminder:${row.id}`,
-      recipientUserId: row.playerId,
-      message: bookingReminderPushMessage(row.booking, row.kind),
-    });
+  private async deliverReminder(
+    row: DueReminder,
+    now: Date,
+  ): Promise<DeliveryOutcome> {
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.$queryRaw<
+        { id: string; status: BookingStatus; starts_at: Date }[]
+      >`
+        SELECT id, status, starts_at
+        FROM "bookings"
+        WHERE id = ${row.bookingId}::uuid
+        FOR SHARE
+      `;
 
-    await this.prisma.bookingReminder.updateMany({
-      where: { id: row.id, status: BookingReminderStatus.pending },
-      data: {
-        status: BookingReminderStatus.sent,
-        attempts: { increment: 1 },
-        sentAt: now,
-        failureReason: null,
-        nextAttemptAt: null,
-      },
+      const locked = current[0];
+      const reason = locked
+        ? skipReason(
+            {
+              ...row,
+              booking: {
+                ...row.booking,
+                status: locked.status,
+                startsAt: locked.starts_at,
+              },
+            },
+            now,
+          )
+        : 'BOOKING_MISSING';
+
+      if (reason) {
+        await tx.bookingReminder.updateMany({
+          where: { id: row.id, status: BookingReminderStatus.pending },
+          data: { status: BookingReminderStatus.skipped, failureReason: reason },
+        });
+
+        return { status: 'skipped', reason } satisfies DeliveryOutcome;
+      }
+
+      await this.outbox.enqueue(tx, {
+        establishmentId: row.establishmentId,
+        kind: 'booking_reminder',
+        dedupeKey: `booking_reminder:${row.id}`,
+        recipientUserId: row.playerId,
+        message: bookingReminderPushMessage(row.booking, row.kind),
+      });
+
+      await tx.bookingReminder.updateMany({
+        where: { id: row.id, status: BookingReminderStatus.pending },
+        data: {
+          status: BookingReminderStatus.sent,
+          attempts: { increment: 1 },
+          sentAt: now,
+          failureReason: null,
+          nextAttemptAt: null,
+        },
+      });
+
+      return { status: 'sent' } satisfies DeliveryOutcome;
     });
   }
 
@@ -296,6 +361,10 @@ export class BookingRemindersService
       data: { status: BookingReminderStatus.skipped, failureReason: reason },
     });
 
+    this.logSkipped(reminderId, reason);
+  }
+
+  private logSkipped(reminderId: string, reason: string): void {
     this.logger.raw.info(
       {
         event: 'booking_reminder.skipped',

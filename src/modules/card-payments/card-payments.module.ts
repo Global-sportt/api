@@ -6,6 +6,8 @@ import { AuthzModule } from '@/common/authz/authz.module';
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AppConfigService } from '@/config/app-config.service';
+import { BookingsModule } from '@/modules/bookings/bookings.module';
+import { CardPaymentConfirmationsService } from './card-payment-confirmations.service';
 import { CardPaymentsService } from './card-payments.service';
 import {
   EstablishmentCardPaymentsController,
@@ -43,7 +45,7 @@ class DisabledGateway implements PaymentGateway {
 }
 
 @Module({
-  imports: [AuthzModule],
+  imports: [AuthzModule, BookingsModule],
   controllers: [
     MyCardPaymentsController,
     EstablishmentCardPaymentsController,
@@ -51,6 +53,9 @@ class DisabledGateway implements PaymentGateway {
   ],
   providers: [
     CardPaymentsService,
+    // La confirmación firmada programa los recordatorios del cliente con el
+    // servicio de reservas; el webhook deja de hablar con el servicio de cobros.
+    CardPaymentConfirmationsService,
     TenantGuard,
     AuthorizationGuard,
     {
