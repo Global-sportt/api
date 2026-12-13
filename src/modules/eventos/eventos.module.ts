@@ -22,6 +22,9 @@ import { PublicEventosController } from './public-events.controller';
 import { EVENT_CAPABILITY_PORT } from './event-capability.port';
 import { PlanEventCapabilityAdapter } from './plan-event-capability.adapter';
 import { PublicEventsService } from './public-events.service';
+import { EventCompetitionCatalogService } from './event-competition-catalog.service';
+import { EventCompetitionGroupsService } from './event-competition-groups.service';
+import { EventCompetitionVenuesService } from './event-competition-venues.service';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
 import { EventNotificationsService } from './event-notifications.service';
@@ -68,6 +71,9 @@ class DisabledGateway implements PaymentGateway {
   providers: [
     EventSportsService,
     EventCompetitionsService,
+    EventCompetitionVenuesService,
+    EventCompetitionGroupsService,
+    EventCompetitionCatalogService,
     PublicEventsService,
     EventVenueAccessService,
     EventRegistrationsService,

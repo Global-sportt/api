@@ -61,6 +61,7 @@ import {
   ScheduleBlockDto,
   UpdateScheduleBlockDto,
 } from './dto/schedule.dto';
+import { EventCompetitionGroupsService } from './event-competition-groups.service';
 import { EventCompetitionsService } from './event-competitions.service';
 import { EventMatchesService } from './event-matches.service';
 import { EventRegistrationsService } from './event-registrations.service';
@@ -87,6 +88,7 @@ export class EstablishmentEventosController {
   constructor(
     private readonly sports: EventSportsService,
     private readonly competitions: EventCompetitionsService,
+    private readonly competitionGroups: EventCompetitionGroupsService,
     private readonly registrations: EventRegistrationsService,
     private readonly matches: EventMatchesService,
     private readonly schedule: EventScheduleService,
@@ -198,7 +200,7 @@ export class EstablishmentEventosController {
     @Query() query: ListGroupsQueryDto,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto[]> {
-    return this.competitions.listGroups(user.userId, establishmentId, competitionId, query.phase);
+    return this.competitionGroups.listGroups(user.userId, establishmentId, competitionId, query.phase);
   }
 
   @Post('competencias/:competitionId/grupos')
@@ -216,7 +218,7 @@ export class EstablishmentEventosController {
     @Body() dto: CreateCompetitionGroupDto,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.createGroup(user.userId, establishmentId, competitionId, dto);
+    return this.competitionGroups.createGroup(user.userId, establishmentId, competitionId, dto);
   }
 
   @Patch('competencias/:competitionId/grupos/:groupId')
@@ -233,7 +235,7 @@ export class EstablishmentEventosController {
     @Body() dto: UpdateCompetitionGroupDto,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.updateGroup(user.userId, establishmentId, competitionId, groupId, dto);
+    return this.competitionGroups.updateGroup(user.userId, establishmentId, competitionId, groupId, dto);
   }
 
   @Delete('competencias/:competitionId/grupos/:groupId')
@@ -252,7 +254,7 @@ export class EstablishmentEventosController {
     @Param('groupId', new ParseUUIDPipe()) groupId: string,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<void> {
-    await this.competitions.deleteGroup(user.userId, establishmentId, competitionId, groupId);
+    await this.competitionGroups.deleteGroup(user.userId, establishmentId, competitionId, groupId);
   }
 
   @Patch('competencias/:competitionId/grupos/:groupId/asignaciones')
@@ -271,7 +273,7 @@ export class EstablishmentEventosController {
     @Body() dto: AssignGroupDto,
     @CurrentUser() user: AuthenticatedPrincipal,
   ): Promise<CompetitionGroupDto> {
-    return this.competitions.assignGroup(user.userId, establishmentId, competitionId, groupId, dto);
+    return this.competitionGroups.assignGroup(user.userId, establishmentId, competitionId, groupId, dto);
   }
 
   @Get('competencias/:competitionId/inscripciones')

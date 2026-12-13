@@ -9,6 +9,8 @@ import {
   EventosPlayerController,
   MyEventosController,
 } from './eventos-player.controller';
+import type { EventCompetitionCatalogService } from './event-competition-catalog.service';
+import type { EventCompetitionGroupsService } from './event-competition-groups.service';
 import type { EventCompetitionsService } from './event-competitions.service';
 import type { EventMatchesService } from './event-matches.service';
 import type { EventNotificationsService } from './event-notifications.service';
@@ -59,8 +61,12 @@ function buildTenantController() {
     list: jest.fn(),
     get: jest.fn(),
     update: jest.fn(),
+  };
+  const competitionGroups = {
     listGroups: jest.fn(),
     createGroup: jest.fn(),
+    updateGroup: jest.fn(),
+    deleteGroup: jest.fn(),
     assignGroup: jest.fn(),
   };
   const registrations = {
@@ -82,6 +88,7 @@ function buildTenantController() {
     controller: new EstablishmentEventosController(
       sports as unknown as EventSportsService,
       competitions as unknown as EventCompetitionsService,
+      competitionGroups as unknown as EventCompetitionGroupsService,
       registrations as unknown as EventRegistrationsService,
       matches as unknown as EventMatchesService,
       schedule as unknown as EventScheduleService,
@@ -89,6 +96,7 @@ function buildTenantController() {
     ),
     sports,
     competitions,
+    competitionGroups,
     registrations,
     matches,
     schedule,
@@ -246,7 +254,7 @@ function buildPlayerController() {
 
   return {
     controller: new EventosPlayerController(
-      competitions as unknown as EventCompetitionsService,
+      competitions as unknown as EventCompetitionCatalogService,
       teams as unknown as EventTeamsService,
       registrations as unknown as EventRegistrationsService,
       payments as unknown as EventRegistrationPaymentsService,

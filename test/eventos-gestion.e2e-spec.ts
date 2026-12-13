@@ -19,7 +19,7 @@ import {
   type QueryPlan,
 } from '../src/common/authz/authorization.types';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { EventCompetitionsService } from '../src/modules/eventos/event-competitions.service';
+import { EventCompetitionGroupsService } from '../src/modules/eventos/event-competition-groups.service';
 import { EventMatchesService } from '../src/modules/eventos/event-matches.service';
 import { EventRegistrationsService } from '../src/modules/eventos/event-registrations.service';
 import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
@@ -70,7 +70,7 @@ interface TestUser {
 describe('Gestión de torneos por sede (e2e)', () => {
   let app: INestApplication;
   let prisma: PrismaService;
-  let competitions: EventCompetitionsService;
+  let competitionGroups: EventCompetitionGroupsService;
   let registrations: EventRegistrationsService;
   let matches: EventMatchesService;
   let ipCounter = 0;
@@ -212,7 +212,7 @@ describe('Gestión de torneos por sede (e2e)', () => {
     configureApp(app, app.get(AppConfigService), { swagger: false });
     await app.init();
     prisma = app.get(PrismaService);
-    competitions = app.get(EventCompetitionsService);
+    competitionGroups = app.get(EventCompetitionGroupsService);
     registrations = app.get(EventRegistrationsService);
     matches = app.get(EventMatchesService);
 
@@ -262,7 +262,7 @@ describe('Gestión de torneos por sede (e2e)', () => {
     });
 
     await expect(
-      competitions.createGroup(ownerFree.userId, freeEstablishmentId, freeCompetitionId, {
+      competitionGroups.createGroup(ownerFree.userId, freeEstablishmentId, freeCompetitionId, {
         name: 'Grupo A',
       }),
     ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
@@ -274,7 +274,7 @@ describe('Gestión de torneos por sede (e2e)', () => {
   });
 
   it('una sede con el plan contratado gestiona los grupos', async () => {
-    const group = await competitions.createGroup(
+    const group = await competitionGroups.createGroup(
       ownerPaid.userId,
       paidEstablishmentId,
       paidCompetitionId,
@@ -282,7 +282,7 @@ describe('Gestión de torneos por sede (e2e)', () => {
     );
 
     expect(group.name).toBe('Grupo A');
-    const groups = await competitions.listGroups(
+    const groups = await competitionGroups.listGroups(
       ownerPaid.userId,
       paidEstablishmentId,
       paidCompetitionId,
@@ -292,7 +292,7 @@ describe('Gestión de torneos por sede (e2e)', () => {
 
   it('un jugador sin gestión de la sede recibe 403 y no escribe', async () => {
     await expect(
-      competitions.createGroup(player.userId, paidEstablishmentId, paidCompetitionId, {
+      competitionGroups.createGroup(player.userId, paidEstablishmentId, paidCompetitionId, {
         name: 'Grupo intruso',
       }),
     ).rejects.toMatchObject({ code: 'VENUE_FORBIDDEN', status: 403 });
