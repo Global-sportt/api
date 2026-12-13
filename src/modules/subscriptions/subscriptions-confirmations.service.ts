@@ -1,0 +1,466 @@
+import {
+  SubscriptionChargeStatus,
+  SubscriptionPeriodStatus,
+  SubscriptionQuoteStatus,
+  SubscriptionStatus,
+  type Prisma,
+} from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import { AppLogger } from '@/common/logging/app-logger.service';
+import { AppConfigService } from '@/config/app-config.service';
+import type { GatewayConfirmation } from '@/modules/card-payments/gateway/davipay.protocol';
+import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
+import type { PrismaService } from '@/prisma/prisma.service';
+import {
+  effectivePlanId,
+  FREE_PLAN_ID,
+  priceFor,
+  requirePlan,
+  type Periodicity,
+} from './plan-catalog';
+import {
+  requireGateway,
+  syncEstablishmentPlan,
+  type ChargeTouch,
+  type WebhookRow,
+} from './subscriptions.support';
+import type { SubscriptionConfirmationResult } from './subscriptions.types';
+
+/**
+ * Confirmación del gateway (webhook de DaviPay).
+ *
+ * La firma la verifica el adaptador antes de llegar aquí. El cobro se lee con
+ * `FOR UPDATE` dentro de la transacción, así que un webhook reintentado se
+ * reconoce en vez de aplicarse dos veces. Solo un pago aprobado mueve el plan;
+ * `pending` no pausa nada y un rechazo definitivo pausa la suscripción y deja la
+ * sede en Free.
+ */
+export class SubscriptionConfirmationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AppConfigService,
+    private readonly logger: AppLogger,
+    private readonly gateway: PaymentGateway,
+  ) {}
+
+  /**
+   * Gateway confirmation. The signature is verified by the gateway adapter
+   * before this method; the charge row is locked inside the transaction so a
+   * retried webhook is acknowledged instead of applied twice.
+   */
+  async handleConfirmation(
+    payload: Record<string, unknown>,
+    now: Date = new Date(),
+  ): Promise<SubscriptionConfirmationResult> {
+    requireGateway(this.config);
+    const confirmation = this.gateway.parseConfirmation(payload);
+
+    return this.prisma.$transaction(async (tx) => {
+      const charge = await lockCharge(tx, confirmation.reference);
+
+      if (charge.provider_transaction_id !== null) {
+        return this.repeatConfirmation(charge, confirmation);
+      }
+      if (confirmation.status === 'approved') {
+        return this.applyApproval(tx, charge, confirmation, now);
+      }
+      if (confirmation.status === 'pending') {
+        return this.applyPending(tx, charge, confirmation);
+      }
+      return this.applyRejection(tx, charge, confirmation, now);
+    });
+  }
+
+  /**
+   * The charge already carries a provider transaction: same transaction is a
+   * retry (acknowledged), a different one reuses our reference and is refused.
+   */
+  private repeatConfirmation(
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+  ): SubscriptionConfirmationResult {
+    if (charge.provider_transaction_id === confirmation.providerTransactionId) {
+      return {
+        reference: confirmation.reference,
+        chargeStatus: charge.charge_status,
+        subscriptionStatus: charge.subscription_status,
+        appliedPlanId: effectivePlanId(
+          charge.subscription_status,
+          charge.plan_id,
+        ),
+        alreadyProcessed: true,
+      };
+    }
+
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_REFERENCE_REUSED',
+      'La referencia ya fue confirmada por otra transacción.',
+    );
+  }
+
+  /** Approved payment: period or upgrade, unless the amount does not match. */
+  private async applyApproval(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    now: Date,
+  ): Promise<SubscriptionConfirmationResult> {
+    const amountMatches =
+      confirmation.amountMinor === null ||
+      (confirmation.amountMinor === charge.amount_minor &&
+        (confirmation.currency === null ||
+          confirmation.currency === charge.currency));
+
+    const touch = touchOf(confirmation);
+
+    if (!amountMatches) {
+      await tx.subscriptionCharge.update({
+        where: { id: charge.charge_id },
+        data: {
+          ...touch,
+          status: SubscriptionChargeStatus.paid_unmatched,
+          confirmedAt: now,
+        },
+      });
+      this.logger.raw.warn(
+        {
+          event: 'subscription_amount_mismatch',
+          reference: confirmation.reference,
+          expectedMinor: charge.amount_minor.toString(),
+          receivedMinor: confirmation.amountMinor?.toString() ?? null,
+        },
+        'subscription_amount_mismatch',
+      );
+      return {
+        reference: confirmation.reference,
+        chargeStatus: SubscriptionChargeStatus.paid_unmatched,
+        subscriptionStatus: charge.subscription_status,
+        appliedPlanId: effectivePlanId(
+          charge.subscription_status,
+          charge.plan_id,
+        ),
+        alreadyProcessed: false,
+      };
+    }
+
+    if (charge.period_id && charge.period_starts_at && charge.period_ends_at) {
+      await this.applyPaidPeriod(tx, charge, now, touch);
+      return paidResult(confirmation.reference, charge.plan_id);
+    }
+
+    if (charge.quote_id && charge.to_plan_id) {
+      await this.applyPaidQuote(tx, charge, now, touch);
+      return paidResult(confirmation.reference, charge.to_plan_id);
+    }
+
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_CHARGE_UNLINKED',
+      'El cobro no está ligado a un período ni a una cotización.',
+    );
+  }
+
+  /** `pending`: the provider has not decided; the plan does not move. */
+  private async applyPending(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+  ): Promise<SubscriptionConfirmationResult> {
+    await tx.subscriptionCharge.update({
+      where: { id: charge.charge_id },
+      data: { ...touchOf(confirmation), status: SubscriptionChargeStatus.pending },
+    });
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'payment_pending',
+        actorUserId: null,
+        metadata: { reference: confirmation.reference },
+      },
+    });
+    return {
+      reference: confirmation.reference,
+      chargeStatus: SubscriptionChargeStatus.pending,
+      subscriptionStatus: charge.subscription_status,
+      appliedPlanId: effectivePlanId(
+        charge.subscription_status,
+        charge.plan_id,
+      ),
+      alreadyProcessed: false,
+    };
+  }
+
+  /**
+   * Declined or failed: definitive. Pause and fall back to Free limits — the
+   * venue cannot keep the paid plan without confirmed money.
+   */
+  private async applyRejection(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    now: Date,
+  ): Promise<SubscriptionConfirmationResult> {
+    const rejected =
+      confirmation.status === 'declined'
+        ? SubscriptionChargeStatus.declined
+        : SubscriptionChargeStatus.failed;
+
+    await tx.subscriptionCharge.update({
+      where: { id: charge.charge_id },
+      data: { ...touchOf(confirmation), status: rejected },
+    });
+    if (charge.period_id) {
+      await tx.subscriptionPeriod.update({
+        where: { id: charge.period_id },
+        data: { status: SubscriptionPeriodStatus.failed },
+      });
+    }
+
+    const pausedStatus =
+      charge.subscription_status === SubscriptionStatus.expired
+        ? SubscriptionStatus.expired
+        : SubscriptionStatus.paused;
+
+    if (pausedStatus === SubscriptionStatus.paused) {
+      await tx.subscription.update({
+        where: { id: charge.subscription_id },
+        data: {
+          status: SubscriptionStatus.paused,
+          pausedAt: charge.paused_at ?? now,
+          lastFailureAt: now,
+        },
+      });
+      await tx.subscriptionEvent.create({
+        data: {
+          subscriptionId: charge.subscription_id,
+          type: 'subscription_paused',
+          actorUserId: null,
+          metadata: {
+            reference: confirmation.reference,
+            providerStatus: confirmation.rawStatus,
+          },
+        },
+      });
+    }
+
+    await syncEstablishmentPlan(tx, charge.establishment_id, FREE_PLAN_ID);
+
+    return {
+      reference: confirmation.reference,
+      chargeStatus: rejected,
+      subscriptionStatus: pausedStatus,
+      appliedPlanId: FREE_PLAN_ID,
+      alreadyProcessed: false,
+    };
+  }
+
+  /**
+   * Approved period: the period is paid, the subscription moves to the plan of
+   * that period (a scheduled change applies if it was due) and the venue's plan
+   * follows in the same transaction.
+   */
+  private async applyPaidPeriod(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    now: Date,
+    touch: ChargeTouch,
+  ): Promise<void> {
+    await tx.subscriptionPeriod.update({
+      where: { id: charge.period_id! },
+      data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
+    });
+    await tx.subscriptionCharge.update({
+      where: { id: charge.charge_id },
+      data: {
+        ...touch,
+        status: SubscriptionChargeStatus.paid,
+        confirmedAt: now,
+      },
+    });
+
+    const startsAt = charge.period_starts_at!;
+    const endsAt = charge.period_ends_at!;
+    const applyPending =
+      charge.pending_plan_id !== null &&
+      charge.pending_plan_effective_at !== null &&
+      charge.pending_plan_effective_at.getTime() <= startsAt.getTime();
+    const appliedPlanId = applyPending
+      ? charge.pending_plan_id!
+      : charge.plan_id;
+    const appliedFree = appliedPlanId === FREE_PLAN_ID;
+
+    await tx.subscription.update({
+      where: { id: charge.subscription_id },
+      data: {
+        planId: appliedPlanId,
+        priceMinor: appliedFree
+          ? 0n
+          : priceFor(appliedPlanId, charge.periodicity as Periodicity),
+        status: appliedFree
+          ? SubscriptionStatus.expired
+          : SubscriptionStatus.active,
+        currentPeriodStart: startsAt,
+        currentPeriodEnd: endsAt,
+        nextChargeAt: appliedFree ? null : endsAt,
+        pausedAt: null,
+        ...(applyPending
+          ? {
+              pendingPlanId: null,
+              pendingPlanEffectiveAt: null,
+              cancelAtPeriodEnd: false,
+            }
+          : {}),
+      },
+    });
+
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'payment_confirmed',
+        actorUserId: null,
+        metadata: {
+          reference: charge.reference,
+          periodId: charge.period_id,
+          planId: appliedPlanId,
+          amountMinor: charge.amount_minor.toString(),
+        },
+      },
+    });
+
+    await syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
+  }
+
+  /** Approved upgrade: the quote is confirmed and the plan applies now. */
+  private async applyPaidQuote(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    now: Date,
+    touch: ChargeTouch,
+  ): Promise<void> {
+    const toPlanId = charge.to_plan_id!;
+
+    await tx.subscriptionCharge.update({
+      where: { id: charge.charge_id },
+      data: {
+        ...touch,
+        status: SubscriptionChargeStatus.paid,
+        confirmedAt: now,
+      },
+    });
+    await tx.subscriptionQuote.update({
+      where: { id: charge.quote_id! },
+      data: { status: SubscriptionQuoteStatus.confirmed, confirmedAt: now },
+    });
+    await tx.subscription.update({
+      where: { id: charge.subscription_id },
+      data: {
+        planId: toPlanId,
+        priceMinor: priceFor(toPlanId, charge.periodicity as Periodicity),
+        status: SubscriptionStatus.active,
+        pausedAt: null,
+        pendingPlanId: null,
+        pendingPlanEffectiveAt: null,
+        cancelAtPeriodEnd: false,
+        ...(charge.current_period_end
+          ? { nextChargeAt: charge.current_period_end }
+          : {}),
+      },
+    });
+
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'upgrade_applied',
+        actorUserId: null,
+        metadata: {
+          reference: charge.reference,
+          quoteId: charge.quote_id,
+          planId: toPlanId,
+          amountMinor: charge.amount_minor.toString(),
+        },
+      },
+    });
+
+    await syncEstablishmentPlan(tx, charge.establishment_id, toPlanId);
+  }
+
+  private confirmedResult(
+    reference: string,
+    planId: string,
+  ): SubscriptionConfirmationResult {
+    return {
+      reference,
+      chargeStatus: SubscriptionChargeStatus.paid,
+      subscriptionStatus: SubscriptionStatus.active,
+      appliedPlanId: requirePlan(planId).id,
+      alreadyProcessed: false,
+    };
+  }
+}
+
+/** Charge of the reference with its row locked, or 404. */
+async function lockCharge(
+  tx: Prisma.TransactionClient,
+  reference: string,
+): Promise<WebhookRow> {
+  const rows = await tx.$queryRaw<WebhookRow[]>`
+    SELECT
+      c.id AS charge_id,
+      c.subscription_id,
+      c.period_id,
+      c.quote_id,
+      c.status AS charge_status,
+      c.provider_transaction_id,
+      c.reference,
+      c.amount_minor,
+      c.currency,
+      s.status AS subscription_status,
+      s.establishment_id,
+      s.plan_id,
+      s.periodicity,
+      s.pending_plan_id,
+      s.pending_plan_effective_at,
+      s.current_period_end,
+      s.paused_at,
+      p.starts_at AS period_starts_at,
+      p.ends_at AS period_ends_at,
+      q.to_plan_id
+    FROM "subscription_charges" c
+    JOIN "subscriptions" s ON s.id = c.subscription_id
+    LEFT JOIN "subscription_periods" p ON p.id = c.period_id
+    LEFT JOIN "subscription_quotes" q ON q.id = c.quote_id
+    WHERE c.reference = ${reference}
+    FOR UPDATE OF c
+  `;
+
+  const charge = rows[0];
+  if (!charge) {
+    throw new AppError(
+      404,
+      'SUBSCRIPTION_CHARGE_NOT_FOUND',
+      'La referencia no corresponde a un cobro de suscripción.',
+    );
+  }
+
+  return charge;
+}
+
+/** Approved charge: paid, active and on the plan the payment bought. */
+function paidResult(reference: string, planId: string): SubscriptionConfirmationResult {
+  return {
+    reference,
+    chargeStatus: SubscriptionChargeStatus.paid,
+    subscriptionStatus: SubscriptionStatus.active,
+    appliedPlanId: requirePlan(planId).id,
+    alreadyProcessed: false,
+  };
+}
+
+function touchOf(confirmation: GatewayConfirmation): ChargeTouch {
+  return {
+    providerRef: confirmation.providerRef,
+    providerTransactionId: confirmation.providerTransactionId,
+    providerStatus: confirmation.rawStatus,
+  };
+}
