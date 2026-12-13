@@ -72,6 +72,7 @@ interface SchedulePrismaMock {
   competition: { findFirst: jest.Mock };
   match: { findFirst: jest.Mock };
   space: { findFirst: jest.Mock };
+  competitionVenue: { findFirst: jest.Mock };
   booking: { create: jest.Mock; update: jest.Mock; findFirst: jest.Mock; delete: jest.Mock };
   matchSchedule: {
     create: jest.Mock;
@@ -82,6 +83,7 @@ interface SchedulePrismaMock {
     delete: jest.Mock;
   };
   $transaction: jest.Mock;
+  $queryRaw: jest.Mock;
 }
 
 function buildService() {
@@ -89,6 +91,8 @@ function buildService() {
     competition: { findFirst: jest.fn() },
     match: { findFirst: jest.fn() },
     space: { findFirst: jest.fn() },
+    competitionVenue: { findFirst: jest.fn() },
+    $queryRaw: jest.fn(),
     booking: {
       create: jest.fn(),
       update: jest.fn(),
@@ -130,6 +134,10 @@ function readyCompetition(prisma: SchedulePrismaMock) {
   prisma.competition.findFirst.mockResolvedValue(competition());
   prisma.match.findFirst.mockResolvedValue(match());
   prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID, status: 'active' });
+  // La participación se revalida dentro de la transacción.
+  prisma.competitionVenue.findFirst.mockResolvedValue({
+    establishmentId: VENUE_ID,
+  });
 }
 
 describe('EventScheduleService', () => {
@@ -183,6 +191,31 @@ describe('EventScheduleService', () => {
       expect(result.id).toBe(BLOCK_ID);
       expect(result.durationMinutes).toBe(90);
       expect(result.match.homeName).toBe('Los Cóndores');
+    });
+
+    it('revalida la participación dentro de la transacción antes de escribir', async () => {
+      const { service, prisma } = buildService();
+      readyCompetition(prisma);
+      prisma.booking.findFirst.mockResolvedValue(null);
+      // Otra petición quitó la sede entre la validación y la transacción.
+      prisma.competitionVenue.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, MATCH_ID, {
+          establishmentId: VENUE_ID,
+          spaceId: SPACE_ID,
+          startsAt: STARTS_AT.toISOString(),
+          endsAt: ENDS_AT.toISOString(),
+        }),
+      ).rejects.toMatchObject({
+        code: 'VENUE_NOT_IN_COMPETITION',
+        status: 400,
+      });
+
+      // El candado de la competencia se toma antes de volver a comprobar.
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.booking.create).not.toHaveBeenCalled();
+      expect(prisma.matchSchedule.create).not.toHaveBeenCalled();
     });
 
     it('rechaza una sede que no participa en la competencia', async () => {

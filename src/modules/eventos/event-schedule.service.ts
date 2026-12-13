@@ -21,6 +21,7 @@ import {
   UpdateScheduleBlockDto,
 } from './dto/schedule.dto';
 import { EventVenueAccessService } from './event-venue-access.service';
+import { lockCompetition } from './event-locks';
 import { competitionScope } from './event-venue-scope';
 
 /** Estados de reserva que ocupan la cancha (los mismos de `bookings_no_overlap`). */
@@ -109,11 +110,7 @@ export class EventScheduleService {
     const competition = await this.loadCompetition(establishmentId, competitionId);
 
     if (!competition.venues.some((venue) => venue.establishmentId === dto.establishmentId)) {
-      throw new AppError(
-        400,
-        'VENUE_NOT_IN_COMPETITION',
-        'La sede indicada no participa en la competencia.',
-      );
+      throw venueNotInCompetition();
     }
 
     await this.venues.assertManages(actorId, dto.establishmentId);
@@ -131,6 +128,14 @@ export class EventScheduleService {
 
     try {
       const block = await this.prisma.$transaction(async (tx) => {
+        // La participación se revalida dentro del candado de la competencia:
+        // `updateVenues` la quita en esa misma sección crítica, así que no
+        // puede quedar un bloque en una sede que dejó de participar.
+        await lockCompetition(tx, competitionId);
+        if (!(await this.venueParticipates(tx, competitionId, dto.establishmentId))) {
+          throw venueNotInCompetition();
+        }
+
         const booking = await tx.booking.create({
           data: {
             publicCode: generateBlockPublicCode(),
@@ -334,6 +339,19 @@ export class EventScheduleService {
     return competition;
   }
 
+  private async venueParticipates(
+    tx: Prisma.TransactionClient,
+    competitionId: string,
+    establishmentId: string,
+  ): Promise<boolean> {
+    const venue = await tx.competitionVenue.findFirst({
+      where: { competitionId, establishmentId },
+      select: { establishmentId: true },
+    });
+
+    return venue !== null;
+  }
+
   private async requireSchedulableMatch(
     competitionId: string,
     matchId: string,
@@ -520,6 +538,15 @@ function assertBlockWindow(
       'El bloque termina después del fin de la competencia.',
     );
   }
+}
+
+/** La sede pedida no figura entre las participantes de la competencia. */
+function venueNotInCompetition(): AppError {
+  return new AppError(
+    400,
+    'VENUE_NOT_IN_COMPETITION',
+    'La sede indicada no participa en la competencia.',
+  );
 }
 
 /** 409 con el detalle de la reserva que ocupa la franja. */

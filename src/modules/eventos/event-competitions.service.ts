@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -10,6 +11,7 @@ import {
 } from './dto/competition.dto';
 import { EventCompetitionVenuesService } from './event-competition-venues.service';
 import { EventVenueAccessService } from './event-venue-access.service';
+import { lockCompetition } from './event-locks';
 import { competitionScope } from './event-venue-scope';
 import {
   COMPETITION_INCLUDE,
@@ -143,30 +145,62 @@ export class EventCompetitionsService {
     await this.venues.assertManages(actorId, current.establishmentId);
     if (dto.sportId) await this.requireSport(dto.sportId);
 
-    this.assertDates(
-      dto.startsAt === undefined ? current.startsAt?.toISOString() : dto.startsAt,
-      dto.endsAt === undefined ? current.endsAt?.toISOString() : dto.endsAt,
-      dto.registrationClosesAt === undefined
-        ? current.registrationClosesAt?.toISOString()
-        : dto.registrationClosesAt,
-    );
-
-    const data = competitionUpdateData(dto);
-
     if (dto.venueEstablishmentIds !== undefined) {
-      data.venues = await this.competitionVenues.buildVenueUpdate(
-        actorId,
-        current.establishmentId,
-        current.venues,
-        dto.venueEstablishmentIds,
-      );
+      return this.updateWithVenues(actorId, establishmentId, competitionId, dto);
     }
+
+    this.assertCurrentDates(dto, current);
 
     try {
       const competition = await this.prisma.competition.update({
         where: { id: competitionId },
-        data,
+        data: competitionUpdateData(dto),
         include: COMPETITION_INCLUDE,
+      });
+
+      return toCompetitionDto(competition);
+    } catch (error) {
+      throw translateUnique(error, {
+        code: 'COMPETITION_NAME_TAKEN',
+        message: 'Ya existe una competencia con ese nombre en la sede.',
+      });
+    }
+  }
+
+  /**
+   * Edición con sedes participantes: se ejecuta bajo el candado de la
+   * competencia, que también toma el alta de bloques del calendario. Así la
+   * participación y el conteo de bloques se leen y se escriben en la misma
+   * sección crítica y no queda un bloque en una sede recién quitada.
+   */
+  private async updateWithVenues(
+    actorId: string,
+    establishmentId: string,
+    competitionId: string,
+    dto: UpdateCompetitionDto,
+  ): Promise<CompetitionDto> {
+    try {
+      const competition = await this.prisma.$transaction(async (tx) => {
+        await lockCompetition(tx, competitionId);
+
+        const current = await this.loadCurrent(establishmentId, competitionId, tx);
+        if (!current) throw competitionNotFound();
+        this.assertCurrentDates(dto, current);
+
+        await this.competitionVenues.syncVenues(
+          tx,
+          actorId,
+          current.establishmentId,
+          competitionId,
+          current.venues,
+          dto.venueEstablishmentIds ?? [],
+        );
+
+        return tx.competition.update({
+          where: { id: competitionId },
+          data: competitionUpdateData(dto),
+          include: COMPETITION_INCLUDE,
+        });
       });
 
       return toCompetitionDto(competition);
@@ -181,6 +215,7 @@ export class EventCompetitionsService {
   private loadCurrent(
     establishmentId: string,
     competitionId: string,
+    db: Pick<Prisma.TransactionClient, 'competition'> = this.prisma,
   ): Promise<{
     establishmentId: string;
     startsAt: Date | null;
@@ -188,7 +223,7 @@ export class EventCompetitionsService {
     registrationClosesAt: Date | null;
     venues: Array<{ establishmentId: string; isPrimary: boolean }>;
   } | null> {
-    return this.prisma.competition.findFirst({
+    return db.competition.findFirst({
       where: { id: competitionId, ...competitionScope(establishmentId) },
       select: {
         establishmentId: true,
@@ -212,6 +247,23 @@ export class EventCompetitionsService {
         'El deporte no existe en el catálogo.',
       );
     }
+  }
+
+  private assertCurrentDates(
+    dto: UpdateCompetitionDto,
+    current: {
+      startsAt: Date | null;
+      endsAt: Date | null;
+      registrationClosesAt: Date | null;
+    },
+  ): void {
+    this.assertDates(
+      dto.startsAt === undefined ? current.startsAt?.toISOString() : dto.startsAt,
+      dto.endsAt === undefined ? current.endsAt?.toISOString() : dto.endsAt,
+      dto.registrationClosesAt === undefined
+        ? current.registrationClosesAt?.toISOString()
+        : dto.registrationClosesAt,
+    );
   }
 
   private assertDates(

@@ -80,7 +80,9 @@ interface CompetitionsPrismaMock {
   registration: { findMany: jest.Mock; updateMany: jest.Mock };
   establishment: { findMany: jest.Mock };
   matchSchedule: { count: jest.Mock };
+  competitionVenue: { deleteMany: jest.Mock; createMany: jest.Mock };
   $transaction: jest.Mock;
+  $queryRaw: jest.Mock;
 }
 
 function groupRow(overrides: Record<string, unknown> = {}) {
@@ -154,6 +156,8 @@ function buildService() {
     registration: { findMany: jest.fn(), updateMany: jest.fn() },
     establishment: { findMany: jest.fn() },
     matchSchedule: { count: jest.fn() },
+    competitionVenue: { deleteMany: jest.fn(), createMany: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
         return (operations as (tx: unknown) => unknown)(prisma);
@@ -532,19 +536,37 @@ describe('EventCompetitionsService', () => {
         'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
       );
       expect(venues.assertManages).toHaveBeenCalledWith(ACTOR_ID, VENUE_ID);
+      // La edición de sedes corre bajo el candado de la competencia, el mismo
+      // que toma el alta de bloques del calendario.
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      // El conteo de bloques se limita a la competencia editada: los bloques
+      // de otra competencia en esa sede no impiden quitarla.
+      expect(prisma.matchSchedule.count).toHaveBeenCalledWith({
+        where: {
+          establishmentId: { in: [VENUE_ID] },
+          match: { competitionId: COMPETITION_ID },
+        },
+      });
+      // Solo se borra la sede participante pedida, dentro de esta competencia.
+      expect(prisma.competitionVenue.deleteMany).toHaveBeenCalledWith({
+        where: {
+          competitionId: COMPETITION_ID,
+          establishmentId: { in: [VENUE_ID] },
+          isPrimary: false,
+        },
+      });
+      expect(prisma.competitionVenue.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            competitionId: COMPETITION_ID,
+            establishmentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+          },
+        ],
+      });
       expect(prisma.competition.update).toHaveBeenCalledWith({
         where: { id: COMPETITION_ID },
-        data: {
-          venues: {
-            deleteMany: {
-              establishmentId: { in: [VENUE_ID] },
-              isPrimary: false,
-            },
-            create: [
-              { establishmentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
-            ],
-          },
-        },
+        data: {},
         include: COMPETITION_INCLUDE_EXPECTED,
       });
     });
@@ -568,6 +590,7 @@ describe('EventCompetitionsService', () => {
           venueEstablishmentIds: [],
         }),
       ).rejects.toMatchObject({ code: 'VENUE_HAS_SCHEDULE', status: 409 });
+      expect(prisma.competitionVenue.deleteMany).not.toHaveBeenCalled();
       expect(prisma.competition.update).not.toHaveBeenCalled();
     });
   });
