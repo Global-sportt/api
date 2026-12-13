@@ -49,6 +49,7 @@ type ContractSnapshot = {
 type ExpiredClaim = { subscriptionId: string; snapshot: ContractSnapshot };
 /** Data of the contract a start is opening (first one or a re-contract). */
 type ContractOpeningInput = ContractTerms & {
+  actorId: string;
   now: Date;
   reference: string;
   checkoutSessionId: string;
@@ -124,28 +125,18 @@ export class SubscriptionPaymentsService {
         claim === null
           ? await this.createFirstContract(establishmentId, {
               ...opening,
+              actorId,
               now,
               reference,
               checkoutSessionId: session.sessionId,
             })
           : await this.createReopenedContract(claim.subscriptionId, {
               ...opening,
+              actorId,
               now,
               reference,
               checkoutSessionId: session.sessionId,
             });
-
-      await logSubscriptionEvent(
-        this.prisma,
-        created.subscriptionId,
-        'subscription_started',
-        actorId,
-        {
-          planId: plan.id,
-          periodicity: input.periodicity,
-          reference: created.charge.reference,
-        },
-      );
 
       return checkoutView(
         created.subscriptionId,
@@ -245,9 +236,11 @@ export class SubscriptionPaymentsService {
   }
 
   /**
-   * First contract: subscription, first period and first charge in one
-   * transaction. Without the charge the session would be untraceable and the
-   * webhook would 404.
+   * First contract: subscription, first period, first charge and the
+   * `subscription_started` event in one transaction. Without the charge the
+   * session would be untraceable and the webhook would 404; without the event
+   * the contract would exist with no audit trail. The gateway call already
+   * happened outside, so a rollback only leaves an unused session.
    */
   private async createFirstContract(
     establishmentId: string,
@@ -267,17 +260,18 @@ export class SubscriptionPaymentsService {
         select: { id: true },
       });
 
-      return {
-        subscriptionId: subscription.id,
-        charge: await createPeriodAndCharge(tx, subscription.id, input),
-      };
+      const charge = await createPeriodAndCharge(tx, subscription.id, input);
+      await logStartedEvent(tx, subscription.id, input, charge);
+
+      return { subscriptionId: subscription.id, charge };
     });
   }
 
   /**
    * Re-contract: the expired row was already reopened by the claim, so this
    * only closes the periods the old contract left open and opens the new one —
-   * in a single transaction, so the venue never owes both contracts.
+   * in a single transaction with its event, so the venue never owes both
+   * contracts and never starts one without an audit entry.
    */
   private async createReopenedContract(
     subscriptionId: string,
@@ -294,10 +288,10 @@ export class SubscriptionPaymentsService {
         data: { status: SubscriptionPeriodStatus.skipped },
       });
 
-      return {
-        subscriptionId,
-        charge: await createPeriodAndCharge(tx, subscriptionId, input),
-      };
+      const charge = await createPeriodAndCharge(tx, subscriptionId, input);
+      await logStartedEvent(tx, subscriptionId, input, charge);
+
+      return { subscriptionId, charge };
     });
   }
 
@@ -345,8 +339,13 @@ export class SubscriptionPaymentsService {
   }
 
   /**
-   * Next attempt on the same period. `(period, attempt)` is unique, so a
-   * concurrent request that wins the insert hands its session to this one.
+   * Next attempt on the same period. The gateway session is opened first
+   * (outside any transaction); the charge row and its `payment_session_created`
+   * event are then written in one transaction, so an audited session cannot
+   * exist without its charge or the other way round.
+   *
+   * `(period, attempt)` is unique, so a concurrent request that wins the insert
+   * hands its session to this one.
    */
   private async openNextAttempt(
     subscription: SubscriptionRecord,
@@ -368,31 +367,35 @@ export class SubscriptionPaymentsService {
     );
 
     try {
-      const charge = await this.prisma.subscriptionCharge.create({
-        data: {
-          subscriptionId: subscription.id,
-          periodId: period.id,
-          attempt,
-          reference,
-          amountMinor: period.amountMinor,
-          currency: period.currency,
-          checkoutSessionId: session.sessionId,
-        },
-        select: { id: true, reference: true },
-      });
+      const charge = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.subscriptionCharge.create({
+          data: {
+            subscriptionId: subscription.id,
+            periodId: period.id,
+            attempt,
+            reference,
+            amountMinor: period.amountMinor,
+            currency: period.currency,
+            checkoutSessionId: session.sessionId,
+          },
+          select: { id: true, reference: true },
+        });
 
-      await logSubscriptionEvent(
-        this.prisma,
-        subscription.id,
-        'payment_session_created',
-        actorId,
-        {
-          periodId: period.id,
-          attempt,
-          reference,
-          now: now.toISOString(),
-        },
-      );
+        await logSubscriptionEvent(
+          tx,
+          subscription.id,
+          'payment_session_created',
+          actorId,
+          {
+            periodId: period.id,
+            attempt,
+            reference,
+            now: now.toISOString(),
+          },
+        );
+
+        return created;
+      });
 
       return checkoutView(
         subscription.id,
@@ -424,6 +427,24 @@ export class SubscriptionPaymentsService {
       throw error;
     }
   }
+}
+
+/**
+ * `subscription_started` inside the contract transaction: the event is part of
+ * the contract's own write, so a failure rolls the venue's subscription back
+ * instead of leaving a start nobody can trace.
+ */
+async function logStartedEvent(
+  tx: Prisma.TransactionClient,
+  subscriptionId: string,
+  input: ContractOpeningInput,
+  charge: { reference: string },
+): Promise<void> {
+  await logSubscriptionEvent(tx, subscriptionId, 'subscription_started', input.actorId, {
+    planId: input.planId,
+    periodicity: input.periodicity,
+    reference: charge.reference,
+  });
 }
 
 /**

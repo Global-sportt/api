@@ -130,7 +130,11 @@ function buildHarness(
 ) {
   const tx = {
     $queryRaw: jest.fn(),
-    subscription: { update: jest.fn(), updateMany: jest.fn() },
+    subscription: {
+      update: jest.fn(),
+      updateMany: jest.fn(),
+      findUniqueOrThrow: jest.fn(async () => row),
+    },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: {
       create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: 'sub_ref' }),
@@ -671,20 +675,35 @@ describe('Consentimiento de cobro automático — uno solo', () => {
   });
 
   it('tras revocar, conceder de nuevo es un consentimiento nuevo', async () => {
-    const { consents, prisma } = buildHarness(
+    const { consents, tx } = buildHarness(
       subscriptionRow({
         autoChargeConsentAt: CYCLE_START,
         autoChargeRevokedAt: new Date('2027-01-15T00:00:00.000Z'),
       }),
     );
+    tx.subscription.updateMany.mockResolvedValue({ count: 1 });
+    tx.subscription.findUniqueOrThrow.mockResolvedValue(
+      subscriptionRow({ autoChargeConsentAt: PRICED_AT }),
+    );
 
     await consents.grantAutoChargeConsent(ESTABLISHMENT_ID, ACTOR_ID, PRICED_AT);
 
-    expect(prisma.subscription.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: { autoChargeConsentAt: PRICED_AT, autoChargeRevokedAt: null },
-      }),
-    );
+    // La concesión es una escritura condicional: solo escribe y audita la
+    // petición que encuentra el consentimiento revocado, y ambas cosas van en
+    // la misma transacción.
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: SUBSCRIPTION_ID,
+        OR: [
+          { autoChargeConsentAt: null },
+          { autoChargeRevokedAt: { not: null } },
+        ],
+      },
+      data: { autoChargeConsentAt: PRICED_AT, autoChargeRevokedAt: null },
+    });
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'auto_charge_consent_granted' }),
+    });
   });
 });
 
