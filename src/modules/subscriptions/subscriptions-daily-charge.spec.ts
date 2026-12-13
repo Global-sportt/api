@@ -298,6 +298,10 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
     // Dos procesos distintos calculan la misma referencia: el reintento y el
     // webhook tardío apuntan al mismo cobro.
     expect(dailyChargeReference(PERIOD_ID).length).toBeLessThanOrEqual(40);
+    // Mismo espacio que las referencias de contrato: `sub_` es lo que el
+    // webhook busca en `subscription_charges.reference` al recibir
+    // `x_id_invoice`, sin recortes ni normalización.
+    expect(dailyChargeReference(PERIOD_ID)).toMatch(/^sub_[0-9a-f]{32}a1$/);
   });
 
   it('el cobro automático exige renovación, consentimiento e importe', () => {

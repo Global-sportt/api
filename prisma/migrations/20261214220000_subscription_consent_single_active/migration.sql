@@ -17,10 +17,17 @@
 
 -- 1. Conserva el histórico antes de crear el índice: si ya hubiera dos filas
 --    vigentes del mismo tipo, se queda vigente la de `granted_at` más reciente
---    (desempate por `id`) y las demás pasan a revocadas por esa misma concesión
---    —fecha y autor de quien las sustituyó—. No se borra ninguna fila: el
---    histórico de consentimientos es parte de la auditoría y `revoked_at` es la
---    única forma de dejar de estar vigente.
+--    (desempate por `id`) y las demás pasan a revocadas en la fecha de esa
+--    concesión, que es cuando dejaron de estar vigentes. No se borra ninguna
+--    fila: el histórico de consentimientos es parte de la auditoría y
+--    `revoked_at` es la única forma de dejar de estar vigente.
+--
+--    `revoked_by_user_id` queda NULL en las filas que cierra esta migración:
+--    la deduplicación es un proceso automático y nadie revocó ese
+--    consentimiento. Atribuirlo a quien concedió el consentimiento que
+--    prevalece —o a cualquier otra persona— inventaría una acción de un
+--    usuario real sobre otro, así que el campo (nullable) solo se rellena
+--    cuando la revocación la hace una persona a través del servicio.
 --
 --    Sin este paso el `CREATE UNIQUE INDEX` abortaría en cualquier base con
 --    duplicados previos y la migración no se podría desplegar.
@@ -28,7 +35,6 @@ WITH ranked AS (
   SELECT
     "id",
     FIRST_VALUE("granted_at") OVER ranked_group AS "superseded_at",
-    FIRST_VALUE("granted_by_user_id") OVER ranked_group AS "superseded_by",
     ROW_NUMBER() OVER ranked_group AS "position"
   FROM "subscription_consents"
   WHERE "revoked_at" IS NULL
@@ -39,7 +45,7 @@ WITH ranked AS (
 )
 UPDATE "subscription_consents" AS consent
    SET "revoked_at" = ranked."superseded_at",
-       "revoked_by_user_id" = ranked."superseded_by"
+       "revoked_by_user_id" = NULL
   FROM ranked
  WHERE consent."id" = ranked."id"
    AND ranked."position" > 1;

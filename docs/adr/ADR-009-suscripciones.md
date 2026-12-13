@@ -49,6 +49,12 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
   cobro `pending`/`paid_unmatched` no lo toca. El trigger de `plans` invalida la
   caché de capacidades, así que `eventos.gestionar` se enciende o apaga en la
   siguiente petición.
+- La deduplicación de consentimientos vigentes vive en la migración
+  `20261214220000_subscription_consent_single_active`: cierra las filas
+  sobrantes con el `revoked_at` de la concesión que las sustituyó y deja
+  `revoked_by_user_id` en `NULL`. Un cierre automático no es una revocación
+  hecha por una persona y no se le atribuye; ese campo solo lo rellena el
+  servicio cuando revoca un usuario.
 - No hay scheduler interno: el cron externo ejecuta
   `npm run subscriptions:daily`, idempotente por diseño.
 - Los precios y límites del catálogo son valores iniciales en código; Negocio
