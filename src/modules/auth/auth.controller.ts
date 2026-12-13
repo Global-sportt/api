@@ -28,8 +28,9 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { randomToken } from '@/common/utils/crypto.util';
 import { AppConfigService } from '@/config/app-config.service';
 import { AuthService } from './services/auth.service';
+import { firstQueryValue, oauthFailureRedirect } from './auth-callback';
 import { AuthCookiesService } from './services/auth-cookies.service';
-import { OAuthService, OAuthCallbackError } from './services/oauth.service';
+import { OAuthService } from './services/oauth.service';
 import { SessionService, type IssuedSession } from './services/session.service';
 import type { ClientType } from './auth.constants';
 import {
@@ -327,16 +328,14 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const first = (value: string | string[] | undefined) =>
-      typeof value === 'string' ? value : undefined;
     let redirectUrl: string;
 
     try {
       const result = await this.oauth.handleCallback(
         {
-          code: first(query.code),
-          state: first(query.state),
-          error: first(query.error),
+          code: firstQueryValue(query.code),
+          state: firstQueryValue(query.state),
+          error: firstQueryValue(query.error),
         },
         requestMetadata(req),
         this.cookies.getOAuthStateCookie(req),
@@ -348,24 +347,7 @@ export class AuthController {
       });
       redirectUrl = result.redirectUrl;
     } catch (error) {
-      if (error instanceof OAuthCallbackError) {
-        redirectUrl = error.redirectUrl;
-      } else if (
-        error instanceof AppError &&
-        error.code === 'OAUTH_NOT_CONFIGURED'
-      ) {
-        redirectUrl = this.oauth.redirectToError('oauth_not_configured');
-      } else {
-        this.logger.raw.warn(
-          {
-            event: 'oauth_callback_unhandled',
-            requestId: req.id,
-            err: error,
-          },
-          'oauth_callback_unhandled',
-        );
-        redirectUrl = this.oauth.redirectToError('oauth_failed');
-      }
+      redirectUrl = oauthFailureRedirect(error, this.oauth, this.logger, req.id);
     }
 
     // Se borra antes del 302: tras res.redirect() la respuesta ya terminó y
