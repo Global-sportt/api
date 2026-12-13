@@ -54,6 +54,7 @@ export class DayCloseController {
       user.userId,
       establishmentId,
       dto.date,
+      { overrideOpenShifts: dto.overrideOpenShifts },
     );
 
     response.status(result.created ? 201 : 200).json(result.dayClose);
