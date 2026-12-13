@@ -133,9 +133,12 @@ idempotente y no vuelve a notificar. No hay correo, push ni cola externa.
   inscripción cancelada no se confirman: el cobro conserva la transacción del
   proveedor y queda `pending` para soporte y devolución (no hay estado
   `paid_unmatched` en `registration_payments`).
-  **Pendiente:** el arreglo de unidades COP del PR #59 aplica a `DavipayClient`;
-  hasta que se integre, el monto de una inscripción COP se convierte con el
-  `/100` actual y debe considerarse no apto para producción.
+  **Unidades COP:** esta rama ya incluye `0c08fc0` («cobrar con la unidad mínima
+  de la moneda»). `toGatewayAmount`/`fromGatewayAmount` usan
+  `currencyExponent('COP') === 0`, así que una inscripción de 50.000 COP viaja
+  como `50000.00` y la confirmación vuelve a `50000n`; no hay `/100` ni en el
+  cliente ni en el webhook. No reintroducirlo: el cargo saldría 100 veces por
+  debajo.
 
 ### Tablas de posiciones
 
@@ -170,8 +173,9 @@ filtrar por `groupId` o `phase`.
 
 ## Consecuencias
 
-- No se toca `src/modules/card-payments/**`; el pago con tarjeta de
-  inscripciones queda iniciado pero no confirmado hasta el trabajo pendiente.
+- No se toca `src/modules/card-payments/**`: la confirmación de inscripciones usa
+  su propia ruta `POST|GET /webhooks/davipay/eventos` y sólo reutiliza las clases
+  exportadas (`DavipayClient`, `MockDavipayGateway`, `parseConfirmation`).
 - Las capacidades de plan (`eventos.gestionar` y el límite de eventos) no se
   implementan aquí.
 - Las vistas del portal (`/home/ubuntu/cliente`) no forman parte de esta rama.

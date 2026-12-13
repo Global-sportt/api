@@ -71,8 +71,9 @@ interface LockedPayment {
  * inscripción (`SELECT … FOR UPDATE`), así que dos confirmaciones simultáneas
  * no pueden confirmar dos veces.
  *
- * TODO(eventos-davipay): el arreglo de unidades COP del PR #59 aplica al
- * cliente DaviPay; sin él, un monto COP no es apto para producción.
+ * Unidades: `toGatewayAmount`/`fromGatewayAmount` (card-totals) usan exponente 0
+ * para COP, así que el monto de la inscripción viaja en pesos enteros y vuelve
+ * igual; no hay `/100` que aplicar ni reintroducir.
  */
 @Injectable()
 export class EventRegistrationPaymentsService {
