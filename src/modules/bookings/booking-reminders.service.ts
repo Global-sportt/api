@@ -11,11 +11,17 @@ import {
 } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import {
+  isRemindableStatus,
+  reminderSkipReason,
+} from './booking-reminder-policy';
 import { bookingReminderPushMessage } from './booking-push-payload';
 import {
   NotificationOutboxService,
   retryDelayMs,
 } from './notification-outbox.service';
+
+export { START_REMINDER_GRACE_MS } from './booking-reminder-policy';
 
 /**
  * Recordatorios del cliente de la reserva: -3 h, -1 h y al inicio, medidos
@@ -29,7 +35,8 @@ import {
  *
  * El despacho vuelve a leer la reserva dentro de la transacción que persiste
  * la entrega y encola el push: el estado que se listó al principio puede haber
- * cambiado (una cancelación o una denegación) entre la lectura y el envío.
+ * cambiado (una cancelación o una denegación) entre la lectura y el envío. La
+ * regla de vigencia es la misma que reutiliza el outbox al entregar el push.
  */
 export const REMINDER_OFFSETS_MS: Readonly<Record<BookingReminderKind, number>> =
   {
@@ -44,9 +51,6 @@ export const REMINDER_KINDS: readonly BookingReminderKind[] = [
   BookingReminderKind.start,
 ];
 
-/** Ventana de gracia del recordatorio de inicio antes de descartarlo. */
-export const START_REMINDER_GRACE_MS = 30 * 60_000;
-
 /** Intentos antes de marcar el recordatorio como `failed`. */
 export const MAX_REMINDER_ATTEMPTS = 5;
 
@@ -54,12 +58,6 @@ export const MAX_REMINDER_ATTEMPTS = 5;
 export const REMINDER_DISPATCH_INTERVAL_MS = 60_000;
 
 const DEFAULT_DISPATCH_LIMIT = 50;
-
-/** Estados de reserva que admiten recordatorio al cliente. */
-const REMINDABLE_STATUSES = new Set<BookingStatus>([
-  BookingStatus.confirmed,
-  BookingStatus.checked_in,
-]);
 
 export interface ScheduleRemindersResult {
   scheduled: number;
@@ -161,7 +159,7 @@ export class BookingRemindersService
     });
 
     if (!booking) return { scheduled: 0, kinds: [] };
-    if (!REMINDABLE_STATUSES.has(booking.status)) {
+    if (!isRemindableStatus(booking.status)) {
       return { scheduled: 0, kinds: [] };
     }
 
@@ -223,7 +221,7 @@ export class BookingRemindersService
     };
 
     for (const row of rows) {
-      const reason = skipReason(row, now);
+      const reason = reminderSkipReason(row, now);
 
       if (reason) {
         await this.markSkipped(row.id, reason);
@@ -277,7 +275,7 @@ export class BookingRemindersService
 
       const locked = current[0];
       const reason = locked
-        ? skipReason(
+        ? reminderSkipReason(
             {
               ...row,
               booking: {
@@ -374,32 +372,4 @@ export class BookingRemindersService
       'booking_reminder_skipped',
     );
   }
-}
-
-/**
- * Motivo para no enviar el recordatorio, o `null` si aplica.
- *
- * - Reserva cancelada, denegada, expirada o aún en hold: no aplica.
- * - Recordatorio -3 h / -1 h cuyo inicio ya pasó: no aplica.
- * - Recordatorio de inicio fuera de la ventana de gracia: no aplica.
- */
-function skipReason(row: DueReminder, now: Date): string | null {
-  if (!REMINDABLE_STATUSES.has(row.booking.status)) {
-    return `BOOKING_${row.booking.status.toUpperCase()}`;
-  }
-
-  const startsAt = row.booking.startsAt.getTime();
-
-  if (row.kind !== BookingReminderKind.start && startsAt <= now.getTime()) {
-    return 'REMINDER_IN_PAST';
-  }
-
-  if (
-    row.kind === BookingReminderKind.start &&
-    now.getTime() > startsAt + START_REMINDER_GRACE_MS
-  ) {
-    return 'REMINDER_IN_PAST';
-  }
-
-  return null;
 }

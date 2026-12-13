@@ -115,6 +115,10 @@ sede: **-3 h**, **-1 h** y **al inicio**. Nunca a Administrador ni Dueño.
   duplicar envíos.
 - Un fallo de entrega es reintentable con backoff (`attempts`, `nextAttemptAt`)
   y sin duplicados: el envío se identifica por `dedupe_key` en el outbox.
+- El push revalida el recordatorio antes de entregarlo, también en los
+  reintentos: si la reserva se canceló, el destinatario cambió o el
+  recordatorio venció (con la gracia del inicio), la fila del outbox queda
+  `skipped_stale` sin entrega ni reintento.
 - Los recordatorios no se envían si el inicio ya pasó (salvo la ventana de
   gracia del recordatorio de inicio).
 
@@ -153,6 +157,7 @@ Evento `cierre.dia_cerrado`, emitido al cerrar el día local:
 | `pending` | encolado, pendiente de entrega |
 | `sent` | entregado al conector móvil |
 | `skipped_no_device` | el destinatario no tiene dispositivo activo; el aviso persistente sigue disponible |
+| `skipped_stale` | el hecho ya no aplica al entregar (reserva cancelada, destinatario cambiado o recordatorio vencido): no se entrega ni se reintenta |
 | `failed` | agotó los reintentos |
 
 Todos los avisos se escriben en la misma transacción que el hecho que los

@@ -132,6 +132,9 @@ enum NotificationPushStatus {
   /// El destinatario no tiene dispositivos activos; el aviso sigue en su
   /// bandeja y la fila queda disponible para cuando registre uno.
   skipped_no_device
+  /// El hecho ya no aplica al entregar (reserva cancelada, destinatario
+  /// cambiado o recordatorio vencido): no se entrega ni se reintenta.
+  skipped_stale
   failed
 }
 

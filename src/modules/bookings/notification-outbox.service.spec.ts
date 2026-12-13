@@ -1,9 +1,12 @@
 import {
+  BookingReminderKind,
+  BookingStatus,
   NotificationPushKind,
   NotificationPushStatus,
 } from '@prisma/client';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
+import { START_REMINDER_GRACE_MS } from './booking-reminder-policy';
 import {
   MAX_PUSH_ATTEMPTS,
   NotificationOutboxService,
@@ -14,9 +17,13 @@ import {
 
 const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
 const PUSH_ID = '99999999-9999-4999-8999-999999999999';
+const REMINDER_ID = '66666666-6666-4666-8666-666666666666';
+const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 interface PrismaMock {
+  bookingReminder: { findUnique: jest.Mock };
   notificationDevice: { count: jest.Mock; findMany: jest.Mock };
   notificationPush: {
     createMany: jest.Mock;
@@ -33,6 +40,9 @@ const message = {
 
 function buildService(options: { transportError?: Error } = {}) {
   const prisma: PrismaMock = {
+    bookingReminder: {
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     notificationDevice: {
       count: jest.fn().mockResolvedValue(0),
       findMany: jest.fn().mockResolvedValue([]),
@@ -71,6 +81,36 @@ function enqueueInput() {
     dedupeKey: 'booking_notice:abc:created:user',
     recipientUserId: USER_ID,
     message,
+  };
+}
+
+function reminderPushRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: PUSH_ID,
+    kind: NotificationPushKind.booking_reminder,
+    dedupeKey: `booking_reminder:${REMINDER_ID}`,
+    recipientUserId: USER_ID,
+    payload: message,
+    attempts: 0,
+    ...overrides,
+  };
+}
+
+function reminderRecord(
+  overrides: {
+    kind?: BookingReminderKind;
+    status?: BookingStatus;
+    startsAt?: Date;
+    playerId?: string;
+  } = {},
+) {
+  return {
+    kind: overrides.kind ?? BookingReminderKind.h3,
+    booking: {
+      playerId: overrides.playerId ?? USER_ID,
+      status: overrides.status ?? BookingStatus.confirmed,
+      startsAt: overrides.startsAt ?? new Date(NOW.getTime() + 90 * 60_000),
+    },
   };
 }
 
@@ -190,6 +230,7 @@ describe('NotificationOutboxService — outbox persistente', () => {
       sent: 1,
       skippedNoDevice: 0,
       skippedBusy: 0,
+      skippedStale: 0,
       retried: 0,
       failed: 0,
     });
@@ -289,5 +330,251 @@ describe('NotificationOutboxService — outbox persistente', () => {
     expect(retryDelayMs(1)).toBe(60_000);
     expect(retryDelayMs(2)).toBe(120_000);
     expect(retryDelayMs(10)).toBe(30 * 60_000);
+  });
+});
+
+describe('NotificationOutboxService — revalidación del recordatorio al entregar', () => {
+  it('una reserva cancelada no llega al transporte y cierra la fila', async () => {
+    const { service, prisma, transport, logger } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({ status: BookingStatus.cancelled }),
+    );
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'android' },
+    ]);
+
+    const summary = await service.dispatchPending(NOW);
+
+    expect(prisma.bookingReminder.findUnique).toHaveBeenCalledWith({
+      where: { id: REMINDER_ID },
+      select: {
+        kind: true,
+        booking: { select: { playerId: true, status: true, startsAt: true } },
+      },
+    });
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith({
+      where: { id: PUSH_ID, status: NotificationPushStatus.pending },
+      data: {
+        status: NotificationPushStatus.skipped_stale,
+        failureReason: 'BOOKING_CANCELLED',
+        nextAttemptAt: null,
+      },
+    });
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'notification_push.stale',
+        pushId: PUSH_ID,
+        reason: 'BOOKING_CANCELLED',
+      }),
+      'notification_push_stale',
+    );
+    expect(summary).toEqual({
+      sent: 0,
+      skippedNoDevice: 0,
+      skippedBusy: 0,
+      skippedStale: 1,
+      retried: 0,
+      failed: 0,
+    });
+  });
+
+  it('un destinatario que ya no es el cliente actual no recibe el push', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({ playerId: OTHER_USER_ID }),
+    );
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'android' },
+    ]);
+
+    const summary = await service.dispatchPending(NOW);
+
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'RECIPIENT_CHANGED',
+        }),
+      }),
+    );
+    expect(summary.skippedStale).toBe(1);
+  });
+
+  it('un recordatorio -3 h cuyo inicio ya pasó queda skipped_stale', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({ startsAt: new Date(NOW.getTime() - 60_000) }),
+    );
+
+    await service.dispatchPending(NOW);
+
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationDevice.findMany).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'REMINDER_IN_PAST',
+        }),
+      }),
+    );
+  });
+
+  it('el recordatorio de inicio tolera la ventana de gracia y se entrega', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([
+      reminderPushRow(),
+    ]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({
+        kind: BookingReminderKind.start,
+        startsAt: new Date(NOW.getTime() - START_REMINDER_GRACE_MS / 2),
+      }),
+    );
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'ios' },
+    ]);
+
+    const summary = await service.dispatchPending(NOW);
+
+    expect(transport.deliver).toHaveBeenCalledTimes(1);
+    expect(summary.sent).toBe(1);
+    expect(summary.skippedStale).toBe(0);
+  });
+
+  it('el recordatorio de inicio fuera de la gracia queda skipped_stale', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({
+        kind: BookingReminderKind.start,
+        startsAt: new Date(NOW.getTime() - START_REMINDER_GRACE_MS * 2),
+      }),
+    );
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'ios' },
+    ]);
+
+    await service.dispatchPending(NOW);
+
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'REMINDER_IN_PAST',
+        }),
+      }),
+    );
+  });
+
+  it('un recordatorio ausente cierra el push sin consultar dispositivos', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(null);
+
+    const summary = await service.dispatchPending(NOW);
+
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationDevice.findMany).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'REMINDER_MISSING',
+        }),
+      }),
+    );
+    expect(summary.skippedStale).toBe(1);
+  });
+
+  it('un dedupeKey corrupto no consulta la base y cierra la fila', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([
+      reminderPushRow({ dedupeKey: 'booking_reminder:no-es-uuid' }),
+    ]);
+
+    await service.dispatchPending(NOW);
+
+    expect(prisma.bookingReminder.findUnique).not.toHaveBeenCalled();
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'REMINDER_MISSING',
+        }),
+      }),
+    );
+  });
+
+  it('los demás tipos de push no revalidan recordatorio', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([
+      {
+        id: PUSH_ID,
+        kind: NotificationPushKind.booking_notice,
+        dedupeKey: 'booking_notice:abc:created:user',
+        recipientUserId: USER_ID,
+        payload: message,
+        attempts: 0,
+      },
+    ]);
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'android' },
+    ]);
+
+    const summary = await service.dispatchPending(NOW);
+
+    expect(prisma.bookingReminder.findUnique).not.toHaveBeenCalled();
+    expect(transport.deliver).toHaveBeenCalledTimes(1);
+    expect(summary.sent).toBe(1);
+    expect(summary.skippedStale).toBe(0);
+  });
+
+  it('un reintento revalida: la cancelación durante el backoff no reenvía', async () => {
+    const { service, prisma, transport } = buildService({
+      transportError: new Error('boom'),
+    });
+    prisma.notificationPush.findMany.mockResolvedValue([reminderPushRow()]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(reminderRecord());
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'android' },
+    ]);
+
+    const first = await service.dispatchPending(NOW);
+
+    expect(first.retried).toBe(1);
+    expect(transport.deliver).toHaveBeenCalledTimes(1);
+
+    // Segundo intento, después del backoff: la reserva se canceló mientras
+    // esperaba y el push no vuelve a salir.
+    prisma.notificationPush.findMany.mockResolvedValue([
+      reminderPushRow({ attempts: 1 }),
+    ]);
+    prisma.bookingReminder.findUnique.mockResolvedValue(
+      reminderRecord({ status: BookingStatus.cancelled }),
+    );
+
+    const second = await service.dispatchPending(
+      new Date(NOW.getTime() + 2 * 60_000),
+    );
+
+    expect(transport.deliver).toHaveBeenCalledTimes(1);
+    expect(second.skippedStale).toBe(1);
+    expect(second.retried).toBe(0);
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: NotificationPushStatus.skipped_stale,
+          failureReason: 'BOOKING_CANCELLED',
+        }),
+      }),
+    );
   });
 });
