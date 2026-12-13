@@ -1001,4 +1001,22 @@ describe('Ascenso — un solo intento vivo', () => {
     ).rejects.toMatchObject({ code: 'QUOTE_NOT_PAYABLE' });
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
+
+  it('un intento vivo de otro ciclo no bloquea el ascenso actual', async () => {
+    const { lifecycle, prisma } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    prisma.subscriptionCharge.findFirst.mockResolvedValue(null);
+
+    await lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT);
+
+    // El bloqueo se limita al mismo ciclo: una sesión impaga que quedó de un
+    // ciclo anterior no congela el ascenso que se cotiza ahora.
+    expect(prisma.subscriptionCharge.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          quote: { periodStart: CYCLE_START, periodEnd: CYCLE_END },
+        }),
+      }),
+    );
+  });
 });

@@ -245,7 +245,7 @@ export class SubscriptionLifecycleService {
 
     // A second checkout for the same ascenso would let the venue pay twice for
     // one cycle: whoever already has a live attempt keeps it.
-    await assertNoLiveUpgrade(this.prisma, subscription.id, quote.id);
+    await assertNoLiveUpgrade(this.prisma, subscription.id, quote);
 
     const reference = `sub_${randomUUID()}`;
     const session = await openCheckout(
@@ -491,18 +491,22 @@ function assertQuoteAmountCurrent(
  * One open checkout per ascenso: two quotes for the same cycle must not let the
  * venue pay twice. The live attempt keeps its session; the other quote has to
  * wait until it is resolved or expires.
+ *
+ * Only attempts of the same cycle block: an unpaid session left behind by a
+ * previous cycle must not freeze the ascenso the venue is quoting now.
  */
 async function assertNoLiveUpgrade(
   prisma: PrismaService,
   subscriptionId: string,
-  quoteId: string,
+  quote: SubscriptionQuote,
 ): Promise<void> {
   const live = await prisma.subscriptionCharge.findFirst({
     where: {
       subscriptionId,
       status: SubscriptionChargeStatus.pending,
       quoteId: { not: null },
-      NOT: { quoteId },
+      NOT: { quoteId: quote.id },
+      quote: { periodStart: quote.periodStart, periodEnd: quote.periodEnd },
     },
     select: { id: true },
   });

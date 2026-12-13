@@ -13,6 +13,7 @@ import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gat
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   effectivePlanId,
+  findPlan,
   FREE_PLAN_ID,
   planForPersistedPrice,
   priceFor,
@@ -451,7 +452,12 @@ export class SubscriptionConfirmationsService {
  * keeps what it has instead of being promoted to whatever it holds today.
  */
 function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
-  if (charge.period_plan_id !== null) return requirePlan(charge.period_plan_id).id;
+  if (charge.period_plan_id !== null) {
+    const stored = findPlan(charge.period_plan_id);
+    // Un plan que ya no está en el catálogo no puede aplicarse: se resuelve por
+    // el importe, y si tampoco coincide, por la vía sin evidencia.
+    if (stored) return stored.id;
+  }
   return planForPersistedPrice(charge.amount_minor, charge.periodicity as Periodicity);
 }
 
