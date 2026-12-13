@@ -1,8 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import nodemailer, { Transporter } from 'nodemailer';
+import { Injectable, Optional } from '@nestjs/common';
 import { AppConfigService } from '@/config/app-config.service';
 import { AppLogger } from '@/common/logging/app-logger.service';
-import { AppError } from '@/common/errors/app-error';
 import {
   type EmailBrandOptions,
   renderPasswordResetEmail,
@@ -17,51 +15,33 @@ import {
   bookingEmailRows,
   renderBookingEmailLayout,
 } from '@/modules/auth/emails/booking-email-layout';
-import { emailInlineImages } from '@/modules/auth/emails/email-assets';
+import { MailTransport } from '@/modules/auth/services/mail-transport.service';
 
 export type { BookingEmailDetails };
 
-interface MailInput {
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
-  images: string[];
-}
-
 @Injectable()
 export class MailerService {
-  private readonly transporter: Transporter | null;
+  private readonly transport: MailTransport;
 
   constructor(
     private readonly config: AppConfigService,
     private readonly logger: AppLogger,
+    @Optional() transport?: MailTransport,
   ) {
-    const smtp = config.smtp;
-    this.transporter = smtp
-      ? nodemailer.createTransport({
-          host: smtp.host,
-          port: smtp.port,
-          secure: smtp.secure,
-          auth: smtp.user
-            ? {
-                user: smtp.user,
-                pass: smtp.pass,
-              }
-            : undefined,
-        })
-      : null;
+    // El módulo inyecta el transporte compartido; construirlo aquí mantiene
+    // válidas las pruebas que instancian el servicio directo.
+    this.transport = transport ?? new MailTransport(config, logger);
   }
 
   async sendVerificationEmail(to: string, token: string): Promise<void> {
-    await this.send({
+    await this.transport.deliver({
       to,
       ...renderVerificationEmail(token, this.brandOptions()),
     });
   }
 
   async sendPasswordResetEmail(to: string, token: string): Promise<void> {
-    await this.send({
+    await this.transport.deliver({
       to,
       ...renderPasswordResetEmail(token, this.brandOptions()),
     });
@@ -81,18 +61,6 @@ export class MailerService {
     return this.config.env.PORTAL_PUBLIC_URL ?? this.config.env.WEB_APP_URL;
   }
 
-  private inlineAttachments(cids: string[]): Array<{
-    cid: string;
-    filename: string;
-    content: Buffer;
-    contentDisposition: 'inline';
-  }> {
-    return emailInlineImages(cids).map((image) => ({
-      ...image,
-      contentDisposition: 'inline' as const,
-    }));
-  }
-
   async sendBookingPaymentLinkEmail(
     to: string,
     bookingId: string,
@@ -110,7 +78,7 @@ export class MailerService {
           'Comparte este enlace solo contigo; desde ahí completarás el pago seguro.',
         ]
       : ['Completa el pago desde el portal del establecimiento.'];
-    await this.send(
+    await this.transport.deliver(
       {
         to,
         subject: `Completa el pago de tu reserva · ${details.publicCode}`,
@@ -146,7 +114,7 @@ export class MailerService {
   ): Promise<void> {
     const rows = bookingEmailRows(details);
     const faqUrl = portalFaqUrl(this.portalBaseUrl());
-    await this.send({
+    await this.transport.deliver({
       to,
       subject: `Reserva confirmada · ${details.publicCode}`,
       text: [
@@ -175,7 +143,7 @@ export class MailerService {
   ): Promise<void> {
     const rows = bookingEmailRows(details);
     const faqUrl = portalFaqUrl(this.portalBaseUrl());
-    await this.send({
+    await this.transport.deliver({
       to,
       subject: `Reserva cancelada · ${details.publicCode}`,
       text: [
@@ -196,64 +164,5 @@ export class MailerService {
         faqUrl,
       }),
     });
-  }
-
-  private async send(
-    input: MailInput,
-    options?: { requireTransporter?: boolean },
-  ): Promise<void> {
-    if (!this.transporter) {
-      if (this.config.isProduction || options?.requireTransporter) {
-        throw new AppError(
-          503,
-          'EMAIL_NOT_CONFIGURED',
-          'El envío de correos no está configurado.',
-        );
-      }
-
-      this.logger.raw.info(
-        {
-          event: 'email_preview',
-          to: this.maskEmail(input.to),
-          subject: input.subject,
-          text: input.text,
-        },
-        'email_preview',
-      );
-      return;
-    }
-
-    try {
-      await this.transporter.sendMail({
-        from: this.config.env.MAIL_FROM,
-        to: input.to,
-        subject: input.subject,
-        text: input.text,
-        html: input.html,
-        attachments: this.inlineAttachments(input.images),
-      });
-    } catch (error) {
-      this.logger.raw.error(
-        {
-          event: 'email_delivery_failed',
-          to: this.maskEmail(input.to),
-          subject: input.subject,
-          err: error,
-        },
-        'email_delivery_failed',
-      );
-      throw new AppError(
-        503,
-        'EMAIL_DELIVERY_FAILED',
-        'No pudimos enviar el correo. Intenta de nuevo en unos minutos.',
-      );
-    }
-  }
-
-  private maskEmail(email: string): string {
-    const [local, domain] = email.split('@');
-    if (!domain) return '***';
-    const visible = local.slice(0, 1);
-    return `${visible}***@${domain}`;
   }
 }

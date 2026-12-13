@@ -34,6 +34,7 @@ import { CreditsModule } from './modules/credits/credits.module';
 import { DiscountsModule } from './modules/discounts/discounts.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
 import { PortalModule } from './modules/portal/portal.module';
+import { LeadsModule } from './modules/leads/leads.module';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { PortalModule } from './modules/portal/portal.module';
     DiscountsModule,
     UploadsModule,
     PortalModule,
+    LeadsModule,
   ],
   providers: [
     {

@@ -100,6 +100,21 @@ export const envSchema = z
     MAIL_LOGO_URL: optionalHttpsUrl,
     MAIL_HERO_URL: optionalHttpsUrl,
 
+    // Captación de sedes: buzón de negocio que recibe el formulario público
+    // `/unete`. Vive solo en el servidor; el cliente nunca elige destinatario.
+    // Si falta, el endpoint responde 503 en vez de confirmar un envío que no
+    // ocurrió.
+    LEADS_NOTIFY_TO: optionalString,
+    // Versión del aviso de tratamiento vigente. El cliente envía la suya en
+    // `consentVersion`; una distinta se rechaza (400).
+    LEADS_CONSENT_VERSION: z
+      .string()
+      .regex(
+        /^\d+\.\d+(\.\d+)?$/,
+        'debe tener formato de versión, por ejemplo 0.1',
+      )
+      .default('0.1'),
+
     // Card payments. The hold is generous on purpose: the customer has to go
     // through the gateway checkout before the slot is released.
     CARD_HOLD_TTL_MINUTES: z.coerce.number().int().min(5).max(60).default(20),
@@ -201,6 +216,23 @@ export const envSchema = z
         code: 'custom',
         path: ['MAIL_FROM'],
         message: 'es obligatorio en producción',
+      });
+    }
+
+    const leadRecipients = (env.LEADS_NOTIFY_TO ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
+
+    if (
+      leadRecipients.some(
+        (value) => !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(value),
+      )
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LEADS_NOTIFY_TO'],
+        message: 'debe contener correos separados por coma',
       });
     }
 

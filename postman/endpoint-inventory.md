@@ -147,6 +147,14 @@ Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountM
 
 Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
+## Captación
+
+| Método | Ruta | Auth | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| POST | `/public/join-leads` | Pública | `businessName`, `city`, `sports[]`, `contactName`, `contactEmail`, `contactPhone`, `consent` (true), `consentVersion`, `source` | 202 `{message}`; 400; 429; 503 |
+
+Throttle propio de 5 envíos por minuto por IP. No usa base de datos: la solicitud se notifica por correo al buzón `LEADS_NOTIFY_TO` con el transporte de `AuthModule`. Sin destinatario o sin SMTP responde `503 LEAD_NOTIFICATIONS_NOT_CONFIGURED`; si el proveedor rechaza el envío, `503 LEAD_NOTIFICATION_FAILED`. Una `consentVersion` distinta de `LEADS_CONSENT_VERSION` es `400 CONSENT_VERSION_UNSUPPORTED`. Detalle, variables y ejemplos: `docs/captacion-sedes.md`.
+
 ## Health
 
 | Método | Ruta | Auth | Respuesta |
