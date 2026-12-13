@@ -29,6 +29,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 import { PlansModule } from './modules/plans/plans.module';
+import { NewsModule } from './modules/news/news.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { PlansModule } from './modules/plans/plans.module';
     PaymentsModule,
     CardPaymentsModule,
     PlansModule,
+    NewsModule,
   ],
   providers: [
     {
