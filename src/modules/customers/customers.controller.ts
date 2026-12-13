@@ -22,7 +22,7 @@ import { ListCustomersQueryDto } from './dto/list-customers-query.dto';
  * denied even if they guess the id. The service always filters by the path
  * `establishmentId`, never by a client-supplied tenant.
  */
-@ApiTags('customers')
+@ApiTags('customers', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/customers')
 @UseGuards(TenantGuard, AuthorizationGuard)

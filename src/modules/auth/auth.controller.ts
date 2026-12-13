@@ -94,6 +94,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiOperation({
@@ -122,6 +123,7 @@ export class AuthController {
 
   @Public()
   @Post('refresh')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(200)
   @ApiCookieAuth('refresh-cookie')
@@ -159,6 +161,7 @@ export class AuthController {
 
   @Public()
   @Post('logout')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(204)
   @ApiCookieAuth('refresh-cookie')
@@ -179,6 +182,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Post('logout-all')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiBearerAuth('access-token')
@@ -199,6 +203,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Get('me')
+  @ApiTags('App móvil')
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Perfil de la sesión actual' })
   @ApiOkResponse({ type: UserResponseDto })
