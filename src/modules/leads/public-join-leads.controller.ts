@@ -13,7 +13,7 @@ import {
   JoinLeadsService,
 } from './join-leads.service';
 
-@ApiTags('leads')
+@ApiTags('leads', 'Portal web')
 @Controller('public/join-leads')
 export class PublicJoinLeadsController {
   constructor(private readonly leads: JoinLeadsService) {}

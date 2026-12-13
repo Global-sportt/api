@@ -51,8 +51,9 @@ function user(
   displayName: string | null,
   phone: string | null = null,
   avatarUrl: string | null = null,
+  birthDate: Date | null = null,
 ) {
-  return { id, email, profile: { displayName, phone, avatarUrl } };
+  return { id, email, profile: { displayName, phone, avatarUrl, birthDate } };
 }
 
 describe('CustomersService — clientes fieles por establecimiento', () => {
@@ -84,6 +85,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'ana@example.test',
         phone: null,
         avatarUrl: null,
+        birthDate: null,
         bookingsCount: 3,
         totalSpentMinor: '150000',
         currency: 'COP',
@@ -95,6 +97,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'bruno@example.test',
         phone: null,
         avatarUrl: null,
+        birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '50000',
         currency: 'COP',
@@ -140,7 +143,14 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true, phone: true, avatarUrl: true } },
+        profile: {
+          select: {
+            displayName: true,
+            phone: true,
+            avatarUrl: true,
+            birthDate: true,
+          },
+        },
       },
     });
   });
@@ -195,6 +205,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'carla@example.test',
         phone: null,
         avatarUrl: null,
+        birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '25000',
         currency: 'COP',
@@ -222,6 +233,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'ana@example.test',
         phone: '****4321',
         avatarUrl: null,
+        birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '25000',
         currency: 'COP',
@@ -263,13 +275,16 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     );
   });
 
-  it('la ficha del cliente expone la foto del portal sin datos privados', async () => {
+  it('la ficha del cliente expone foto y fecha sin datos privados de la cuenta', async () => {
     const { service, prisma } = buildService();
     const lastAt = new Date('2026-11-22T13:00:00.000Z');
     const avatarUrl = 'https://cdn.example.test/users/ana/avatar/a1.jpg';
-    prisma.booking.groupBy.mockResolvedValue([group(USER_A, 2, lastAt)]);
+    const birthDate = new Date('1995-04-23T00:00:00.000Z');
+    prisma.booking.groupBy.mockResolvedValue([
+      group(USER_A, 2, 100_000n, lastAt),
+    ]);
     prisma.user.findMany.mockResolvedValue([
-      user(USER_A, 'ana@example.test', 'Ana', null, avatarUrl),
+      user(USER_A, 'ana@example.test', 'Ana', null, avatarUrl, birthDate),
     ]);
 
     const customers = await service.listForEstablishment(ESTABLISHMENT_ID, {});
@@ -281,17 +296,25 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'ana@example.test',
         phone: null,
         avatarUrl,
+        birthDate: '1995-04-23',
         bookingsCount: 2,
+        totalSpentMinor: '100000',
+        currency: 'COP',
         lastBookingAt: lastAt.toISOString(),
       },
     ]);
-    // Sólo lo que la ficha muestra: fecha de nacimiento e identificación del
-    // cliente no se seleccionan ni se devuelven al operador.
+    // Sólo lo que la ficha muestra: la identificación del cliente y cualquier
+    // dato de su cuenta (contraseña, tokens, membresías de otras sedes) no se
+    // seleccionan ni se devuelven al operador.
     const select = prisma.user.findMany.mock.calls[0][0].select;
     expect(Object.keys(select.profile.select).sort()).toEqual([
       'avatarUrl',
+      'birthDate',
       'displayName',
       'phone',
     ]);
+    expect(Object.keys(select).sort()).toEqual(['email', 'id', 'profile']);
+    // `totalSpentMinor` conserva el acumulado final y excluye canceladas: el
+    // conteo 2 del agregado es el que devuelve la ficha.
   });
 });

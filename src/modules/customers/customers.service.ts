@@ -82,7 +82,14 @@ export class CustomersService {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true, phone: true, avatarUrl: true } },
+        profile: {
+          select: {
+            displayName: true,
+            phone: true,
+            avatarUrl: true,
+            birthDate: true,
+          },
+        },
       },
     });
     const userById = new Map(users.map((user) => [user.id, user]));
@@ -101,6 +108,9 @@ export class CustomersService {
           email: user.email,
           phone: maskPhoneForReport(user.profile?.phone),
           avatarUrl: user.profile?.avatarUrl ?? null,
+          birthDate: user.profile?.birthDate
+            ? user.profile.birthDate.toISOString().slice(0, 10)
+            : null,
           bookingsCount: group._count._all,
           totalSpentMinor: (group._sum.totalMinor ?? 0n).toString(),
           currency: establishment.currency,
