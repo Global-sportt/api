@@ -100,13 +100,7 @@ function toPlanView(plan: (typeof PLAN_CATALOG)[number]): PlanView {
     id: plan.id,
     name: plan.name,
     tier: plan.tier,
-    prices: plan.prices
-      ? {
-          monthly: plan.prices.monthly.toString(),
-          quarterly: plan.prices.quarterly.toString(),
-          yearly: plan.prices.yearly.toString(),
-        }
-      : null,
+    prices: toPlanPrices(plan.prices),
     limits: plan.limits,
   };
 }
