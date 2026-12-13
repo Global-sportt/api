@@ -312,6 +312,14 @@
     "policy": "public"
   },
   {
+    "key": "GET /public/events",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/events/:id",
+    "policy": "public"
+  },
+  {
     "key": "GET /establishments/:establishmentId/news",
     "policy": "authorize",
     "permission": "news:read"
