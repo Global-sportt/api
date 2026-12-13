@@ -1,0 +1,591 @@
+import { randomUUID } from 'node:crypto';
+import {
+  SubscriptionChargeStatus,
+  SubscriptionQuoteStatus,
+  SubscriptionStatus,
+  type Prisma,
+  type SubscriptionQuote,
+} from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import type { PrismaService } from '@/prisma/prisma.service';
+import { quoteRemainingCycle } from './billing-cycle';
+import { requirePaidPlan, type Periodicity } from './plan-catalog';
+import {
+  logSubscriptionEvent,
+  SUBSCRIPTION_INCLUDE,
+  type SubscriptionRecord,
+} from './subscriptions.support';
+
+/**
+ * Reclamación del ascenso antes de la pasarela.
+ *
+ * `confirmUpgrade` leía el estado, abría el checkout y recién después escribía:
+ * dos solicitudes del mismo ciclo (dos cotizaciones, o el doble clic de una)
+ * pasaban el chequeo, cada una abría su sesión externa y la última en escribir
+ * dejaba dos cobros vivos y un estado que ya no correspondía a la cotización
+ * que se había confirmado.
+ *
+ * Aquí el intento se reclama dentro de una transacción corta que serializa por
+ * (suscripción, ciclo) con `pg_advisory_xact_lock`, releyendo cotización,
+ * suscripción y cobros bajo el lock. La llamada al proveedor queda FUERA de esa
+ * transacción: se reclama sin sesión, se abre el checkout y se guarda la sesión
+ * con una actualización condicional. Un fallo del proveedor libera el reclamo
+ * para que el reintento sea posible; un reclamo abandonado se reutiliza con la
+ * misma referencia después de su ventana.
+ *
+ * Las escrituras son condicionales: ninguna mueve una cotización o un cobro que
+ * ya alcanzó un estado final (confirmada, pagada, rechazada).
+ */
+
+/** Ventana durante la cual un reclamo sin sesión pertenece a la petición que lo tomó. */
+export const UPGRADE_CLAIM_TTL_MS = 60_000;
+
+/** Namespace del advisory lock: aísla esta reclamación de otros locks del esquema. */
+const UPGRADE_LOCK_NAMESPACE = 'subscriptions:upgrade';
+
+/** Cliente mínimo para tomar el lock dentro de una transacción. */
+type UpgradeLockClient = Pick<Prisma.TransactionClient, '$executeRaw'>;
+
+/**
+ * Serializa la reclamación de un ascenso del ciclo indicado.
+ *
+ * La clave incluye la suscripción y el inicio del ciclo: ascensos de ciclos
+ * distintos no se bloquean entre sí y el pago de un período (sin cotización)
+ * tampoco participa de este lock.
+ */
+export async function lockUpgradeCycle(
+  client: UpgradeLockClient,
+  subscriptionId: string,
+  periodStart: Date,
+): Promise<void> {
+  const key = `${UPGRADE_LOCK_NAMESPACE}:${subscriptionId}:${periodStart.toISOString()}`;
+  await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
+/** Datos de la cotización que se persiste junto con su evento, en una transacción. */
+export interface UpgradeQuoteDraft {
+  subscriptionId: string;
+  actorId: string;
+  fromPlanId: string;
+  toPlanId: string;
+  amountMinor: bigint;
+  currency: string;
+  periodStart: Date;
+  periodEnd: Date;
+  remainingDays: number;
+  expiresAt: Date;
+  /** Instante exacto con el que se prorrateó: la confirmación vuelve a él. */
+  pricedAt: Date;
+}
+
+/**
+ * Crea la cotización, expira las anteriores y registra el evento en la misma
+ * transacción, con el lock del ciclo tomado antes de leer el estado vigente: una
+ * cotización nueva no puede colarse entre la revalidación y el reclamo de otra
+ * petición que ya está confirmando.
+ */
+export async function createUpgradeQuote(
+  prisma: PrismaService,
+  draft: UpgradeQuoteDraft,
+): Promise<SubscriptionQuote> {
+  return prisma.$transaction(async (tx) => {
+    await lockUpgradeCycle(tx, draft.subscriptionId, draft.periodStart);
+
+    const created = await tx.subscriptionQuote.create({
+      data: {
+        subscriptionId: draft.subscriptionId,
+        fromPlanId: draft.fromPlanId,
+        toPlanId: draft.toPlanId,
+        amountMinor: draft.amountMinor,
+        currency: draft.currency,
+        periodStart: draft.periodStart,
+        periodEnd: draft.periodEnd,
+        remainingDays: draft.remainingDays,
+        expiresAt: draft.expiresAt,
+        // El instante de prorrateo se persiste: la confirmación deriva el
+        // importe de esta columna, no del reloj de la base ni del de la
+        // confirmación.
+        createdAt: draft.pricedAt,
+      },
+    });
+
+    // Una sola cotización viva por ascenso: dos válidas para el mismo ciclo
+    // dejarían abrir dos checkouts del mismo ascenso.
+    await tx.subscriptionQuote.updateMany({
+      where: {
+        subscriptionId: draft.subscriptionId,
+        status: SubscriptionQuoteStatus.pending,
+        NOT: { id: created.id },
+      },
+      data: { status: SubscriptionQuoteStatus.expired },
+    });
+
+    await logSubscriptionEvent(
+      tx,
+      draft.subscriptionId,
+      'upgrade_quoted',
+      draft.actorId,
+      {
+        quoteId: created.id,
+        toPlanId: draft.toPlanId,
+        amountMinor: draft.amountMinor.toString(),
+        remainingDays: draft.remainingDays,
+      },
+    );
+
+    return created;
+  });
+}
+
+/** Cobro reclamado por esta petición (todavía sin sesión del proveedor). */
+export interface UpgradeClaimCharge {
+  id: string;
+  reference: string;
+}
+
+/**
+ * Resultado de la reclamación: `claimed` es un intento propio que debe abrir el
+ * checkout fuera de la transacción; `replay` es un intento ya abierto que solo
+ * se devuelve.
+ */
+export type UpgradeClaim =
+  | { kind: 'claimed'; quote: SubscriptionQuote; charge: UpgradeClaimCharge }
+  | {
+      kind: 'replay';
+      quote: SubscriptionQuote;
+      charge: UpgradeClaimCharge & { checkoutSessionId: string };
+    };
+
+export interface UpgradeClaimInput {
+  subscriptionId: string;
+  actorId: string;
+  quoteId: string;
+  now: Date;
+}
+
+/**
+ * Reclama el intento de ascenso de la cotización, releyendo y revalidando
+ * cotización, ciclo, plan y cobros dentro del lock de (suscripción, ciclo).
+ *
+ * Devuelve sin sesión cuando el intento es nuevo (o cuando se reutiliza uno
+ * abandonado, con la misma referencia que ya conoce el proveedor). Lanza 409
+ * cuando otro intento del mismo ciclo sigue vivo: el perdedor de la carrera no
+ * abre una segunda sesión externa.
+ */
+export async function claimUpgradeAttempt(
+  prisma: PrismaService,
+  input: UpgradeClaimInput,
+): Promise<UpgradeClaim> {
+  // Lectura previa solo para conocer el ciclo con el que se serializa; la
+  // revalidación autoritativa ocurre dentro del lock.
+  const hint = await requireQuote(prisma, input.quoteId, input.subscriptionId);
+
+  return prisma.$transaction(async (tx) => {
+    await lockUpgradeCycle(tx, input.subscriptionId, hint.periodStart);
+
+    const subscription = await requireSubscriptionById(tx, input.subscriptionId);
+    const quote = await requireQuote(tx, input.quoteId, input.subscriptionId);
+
+    if (quote.status === SubscriptionQuoteStatus.confirmed) {
+      return resolveConfirmedQuote(tx, subscription, quote, input.now);
+    }
+
+    await assertQuotePending(tx, quote, input.now);
+    assertUpgradeContract(subscription, quote, input.now);
+    await assertNoLiveUpgrade(tx, subscription.id, quote);
+
+    await claimQuoteRow(tx, quote, input.now);
+
+    const charge = await tx.subscriptionCharge.create({
+      data: {
+        subscriptionId: subscription.id,
+        quoteId: quote.id,
+        attempt: 1,
+        reference: `sub_${randomUUID()}`,
+        amountMinor: quote.amountMinor,
+        currency: quote.currency,
+        // El instante del reclamo se persiste: la ventana para reintentar un
+        // intento sin sesión se mide contra este reloj, no contra el de la base.
+        createdAt: input.now,
+        updatedAt: input.now,
+      },
+      select: { id: true, reference: true },
+    });
+
+    await logSubscriptionEvent(
+      tx,
+      subscription.id,
+      'upgrade_confirmed',
+      input.actorId,
+      {
+        quoteId: quote.id,
+        toPlanId: quote.toPlanId,
+        amountMinor: quote.amountMinor.toString(),
+        reference: charge.reference,
+      },
+    );
+
+    return { kind: 'claimed', quote, charge };
+  });
+}
+
+/**
+ * Libera un reclamo cuyo checkout no llegó a abrirse.
+ *
+ * El fallo del proveedor no puede dejar el ciclo bloqueado ni gastar la
+ * cotización: se borra el cobro sin sesión y la cotización vuelve a `pending`
+ * para que el reintento abra un checkout nuevo. Solo toca filas en el estado
+ * que este reclamo escribió.
+ */
+export async function releaseUpgradeClaim(
+  prisma: PrismaService,
+  input: UpgradeClaimCharge & {
+    quoteId: string;
+    subscriptionId: string;
+    periodStart: Date;
+  },
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await lockUpgradeCycle(tx, input.subscriptionId, input.periodStart);
+
+    const released = await tx.subscriptionCharge.deleteMany({
+      where: {
+        id: input.id,
+        checkoutSessionId: null,
+        status: SubscriptionChargeStatus.pending,
+      },
+    });
+
+    if (released.count === 0) return;
+
+    await tx.subscriptionQuote.updateMany({
+      where: { id: input.quoteId, status: SubscriptionQuoteStatus.confirmed },
+      data: { status: SubscriptionQuoteStatus.pending, confirmedAt: null },
+    });
+  });
+}
+
+/**
+ * Guarda la sesión del proveedor sobre el cobro reclamado. La actualización es
+ * condicional: si otra petición ya guardó una sesión, gana la primera y esta
+ * devuelve la que quedó persistida en lugar de pisarla.
+ */
+export async function saveUpgradeSession(
+  prisma: PrismaService,
+  chargeId: string,
+  sessionId: string,
+): Promise<string> {
+  const saved = await prisma.subscriptionCharge.updateMany({
+    where: {
+      id: chargeId,
+      checkoutSessionId: null,
+      status: SubscriptionChargeStatus.pending,
+    },
+    data: { checkoutSessionId: sessionId },
+  });
+
+  if (saved.count > 0) return sessionId;
+
+  const current = await prisma.subscriptionCharge.findUnique({
+    where: { id: chargeId },
+    select: { checkoutSessionId: true },
+  });
+
+  if (current?.checkoutSessionId) return current.checkoutSessionId;
+
+  throw new AppError(
+    409,
+    'QUOTE_NOT_PAYABLE',
+    'El cobro de la cotización no se completó. Vuelve a cotizar el ascenso.',
+  );
+}
+
+/**
+ * Cotización ya confirmada: se devuelve su sesión, se reintenta el reclamo
+ * abandonado o se rechaza el intento cuya sesión ya se decidió.
+ */
+async function resolveConfirmedQuote(
+  tx: Prisma.TransactionClient,
+  subscription: SubscriptionRecord,
+  quote: SubscriptionQuote,
+  now: Date,
+): Promise<UpgradeClaim> {
+  const charge = await tx.subscriptionCharge.findUnique({
+    where: { quoteId: quote.id },
+    select: {
+      id: true,
+      reference: true,
+      checkoutSessionId: true,
+      status: true,
+      updatedAt: true,
+    },
+  });
+
+  if (charge === null) throw quoteAlreadyConfirmed();
+
+  if (charge.checkoutSessionId !== null) {
+    return replayDecidedCharge(quote, charge);
+  }
+
+  if (charge.status !== SubscriptionChargeStatus.pending) throw quoteNotPayable();
+
+  const fresh = now.getTime() - charge.updatedAt.getTime() < UPGRADE_CLAIM_TTL_MS;
+  if (fresh) throw upgradeCheckoutPending();
+
+  // Reclamo abandonado: se reutiliza la misma fila y la misma referencia, que
+  // es la factura que el proveedor ya conoce, después de revalidar el contrato.
+  try {
+    assertQuoteNotExpired(quote, now);
+    assertUpgradeContract(subscription, quote, now);
+  } catch (error) {
+    await failClaim(tx, charge.id);
+    throw error;
+  }
+
+  await tx.subscriptionCharge.update({
+    where: { id: charge.id },
+    data: { updatedAt: now },
+  });
+
+  return { kind: 'claimed', quote, charge };
+}
+
+/** Sesión ya guardada: solo se repite si el cobro sigue pendiente. */
+function replayDecidedCharge(
+  quote: SubscriptionQuote,
+  charge: {
+    id: string;
+    reference: string;
+    checkoutSessionId: string | null;
+    status: SubscriptionChargeStatus;
+  },
+): UpgradeClaim {
+  if (charge.status === SubscriptionChargeStatus.paid) {
+    throw new AppError(
+      409,
+      'QUOTE_ALREADY_APPLIED',
+      'La cotización ya se pagó y el plan está aplicado.',
+    );
+  }
+
+  if (charge.status !== SubscriptionChargeStatus.pending) throw quoteNotPayable();
+
+  return {
+    kind: 'replay',
+    quote,
+    charge: {
+      id: charge.id,
+      reference: charge.reference,
+      checkoutSessionId: charge.checkoutSessionId as string,
+    },
+  };
+}
+
+/**
+ * Un reclamo sin sesión que ya no puede cobrarse queda `failed` —estado final—
+ * para no bloquear el ciclo con un intento que nunca abrirá checkout.
+ */
+async function failClaim(tx: Prisma.TransactionClient, chargeId: string): Promise<void> {
+  await tx.subscriptionCharge.updateMany({
+    where: { id: chargeId, checkoutSessionId: null, status: SubscriptionChargeStatus.pending },
+    data: { status: SubscriptionChargeStatus.failed },
+  });
+}
+
+/** Pasa la cotización de `pending` a `confirmed`; si otro la movió, 409. */
+async function claimQuoteRow(
+  tx: Prisma.TransactionClient,
+  quote: SubscriptionQuote,
+  now: Date,
+): Promise<void> {
+  const claimed = await tx.subscriptionQuote.updateMany({
+    where: { id: quote.id, status: SubscriptionQuoteStatus.pending },
+    data: { status: SubscriptionQuoteStatus.confirmed, confirmedAt: now },
+  });
+
+  if (claimed.count === 0) throw quoteExpired();
+}
+
+/**
+ * La cotización sigue vigente y sin consumir. La expiración solo toca filas
+ * `pending`: una cotización confirmada es estado final y no se sobrescribe.
+ */
+async function assertQuotePending(
+  tx: Prisma.TransactionClient,
+  quote: SubscriptionQuote,
+  now: Date,
+): Promise<void> {
+  if (quote.status === SubscriptionQuoteStatus.pending && !isExpired(quote, now)) return;
+
+  await tx.subscriptionQuote.updateMany({
+    where: { id: quote.id, status: SubscriptionQuoteStatus.pending },
+    data: { status: SubscriptionQuoteStatus.expired },
+  });
+
+  throw quoteExpired();
+}
+
+/**
+ * El contrato de la cotización no cambió: mismo ciclo abierto, mismo plan de
+ * origen, suscripción activa y el importe del instante cotizado. El importe se
+ * recalcula con `createdAt`, no con el reloj de la confirmación, así que una
+ * cotización válida no se encarece ni se abarata por esperar.
+ */
+function assertUpgradeContract(
+  subscription: SubscriptionRecord,
+  quote: SubscriptionQuote,
+  now: Date,
+): void {
+  assertQuoteNotExpired(quote, now);
+
+  if (subscription.status !== SubscriptionStatus.active) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_NOT_ACTIVE',
+      'Solo una suscripción activa puede promover de plan.',
+    );
+  }
+
+  const sameCycle =
+    subscription.currentPeriodStart?.getTime() === quote.periodStart.getTime() &&
+    subscription.currentPeriodEnd?.getTime() === quote.periodEnd.getTime();
+  if (!sameCycle || subscription.planId !== quote.fromPlanId) {
+    throw new AppError(
+      409,
+      'QUOTE_OUTDATED',
+      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
+    );
+  }
+
+  const expected = quoteRemainingCycle({
+    currentPriceMinor: subscription.priceMinor,
+    targetPriceMinor:
+      requirePaidPlan(quote.toPlanId).prices[subscription.periodicity as Periodicity],
+    periodStart: quote.periodStart,
+    periodEnd: quote.periodEnd,
+    now: quote.createdAt,
+  });
+
+  if (expected.amountMinor !== quote.amountMinor) {
+    throw new AppError(
+      409,
+      'QUOTE_OUTDATED',
+      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
+    );
+  }
+}
+
+/** Un ciclo que ya terminó no se prorratea: el plan nuevo se contrata al renovar. */
+function assertQuoteNotExpired(quote: SubscriptionQuote, now: Date): void {
+  if (quote.periodEnd.getTime() <= now.getTime()) {
+    throw new AppError(
+      409,
+      'CYCLE_ALREADY_ENDED',
+      'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
+    );
+  }
+
+  if (isExpired(quote, now)) throw quoteExpired();
+}
+
+function isExpired(quote: SubscriptionQuote, now: Date): boolean {
+  return quote.expiresAt.getTime() <= now.getTime();
+}
+
+/**
+ * Un solo intento vivo por ascenso. Se filtra por el ciclo de la cotización:
+ * una sesión impaga de un ciclo anterior no congela el ascenso vigente, y un
+ * cobro de período (sin cotización) no participa.
+ */
+async function assertNoLiveUpgrade(
+  client: Prisma.TransactionClient,
+  subscriptionId: string,
+  quote: SubscriptionQuote,
+): Promise<void> {
+  const live = await client.subscriptionCharge.findFirst({
+    where: {
+      subscriptionId,
+      status: SubscriptionChargeStatus.pending,
+      quoteId: { not: null },
+      NOT: { quoteId: quote.id },
+      quote: { periodStart: quote.periodStart, periodEnd: quote.periodEnd },
+    },
+    select: { id: true },
+  });
+
+  if (live) throw upgradeAlreadyInProgress();
+}
+
+/** Cotización de la suscripción o 404. */
+async function requireQuote(
+  client: Pick<PrismaService, 'subscriptionQuote'>,
+  quoteId: string,
+  subscriptionId: string,
+): Promise<SubscriptionQuote> {
+  const quote = await client.subscriptionQuote.findFirst({
+    where: { id: quoteId, subscriptionId },
+  });
+
+  if (!quote) {
+    throw new AppError(404, 'QUOTE_NOT_FOUND', 'La cotización no existe.');
+  }
+
+  return quote;
+}
+
+/** Suscripción vigente por id, leída dentro del lock. */
+async function requireSubscriptionById(
+  tx: Prisma.TransactionClient,
+  subscriptionId: string,
+): Promise<SubscriptionRecord> {
+  const subscription = await tx.subscription.findUnique({
+    where: { id: subscriptionId },
+    include: SUBSCRIPTION_INCLUDE,
+  });
+
+  if (!subscription) {
+    throw new AppError(404, 'SUBSCRIPTION_NOT_FOUND', 'La sede no tiene una suscripción.');
+  }
+
+  return subscription;
+}
+
+function quoteExpired(): AppError {
+  return new AppError(
+    409,
+    'QUOTE_EXPIRED',
+    'La cotización caducó. Vuelve a cotizar el ascenso.',
+  );
+}
+
+function quoteAlreadyConfirmed(): AppError {
+  return new AppError(
+    409,
+    'QUOTE_ALREADY_CONFIRMED',
+    'La cotización ya fue confirmada.',
+  );
+}
+
+function quoteNotPayable(): AppError {
+  return new AppError(
+    409,
+    'QUOTE_NOT_PAYABLE',
+    'El cobro de la cotización no se completó. Vuelve a cotizar el ascenso.',
+  );
+}
+
+function upgradeCheckoutPending(): AppError {
+  return new AppError(
+    409,
+    'UPGRADE_CHECKOUT_PENDING',
+    'El checkout del ascenso se está abriendo. Reintenta en unos segundos.',
+  );
+}
+
+function upgradeAlreadyInProgress(): AppError {
+  return new AppError(
+    409,
+    'UPGRADE_ALREADY_IN_PROGRESS',
+    'Ya hay un ascenso con el pago abierto. Termínalo o espera a que caduque.',
+  );
+}
