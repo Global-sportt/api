@@ -32,7 +32,7 @@ import { StartSubscriptionDto } from './dto/start-subscription.dto';
 import { UpgradeQuoteDto } from './dto/upgrade-quote.dto';
 import { SubscriptionsService } from './subscriptions.service';
 
-@ApiTags('subscriptions')
+@ApiTags('subscriptions', 'Portal web')
 @ApiBearerAuth()
 @Controller('subscriptions')
 @UseGuards(AuthorizationGuard)

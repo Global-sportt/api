@@ -34,7 +34,7 @@ import { SendChatMessageDto } from './dto/send-chat-message.dto';
  * La frontera es el `playerId` del token, que el servicio aplica en cada
  * consulta; el PDP solo exige `chat:read`/`chat:send` con alcance `own`.
  */
-@ApiTags('chat')
+@ApiTags('chat', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/chat/thread')
 @UseGuards(AuthorizationGuard)
@@ -106,7 +106,7 @@ export class ClientChatThreadController {
  * El hilo es único por reserva y no se mezcla con el general. Se crea con el
  * primer mensaje; consultarlo no lo crea.
  */
-@ApiTags('chat')
+@ApiTags('chat', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('me/bookings/:bookingId/chat')
 @UseGuards(AuthorizationGuard)

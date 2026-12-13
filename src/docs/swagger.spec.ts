@@ -124,6 +124,8 @@ const SHARED_ROUTES = [
   ['/api/v1/me/bookings/{id}/card-payment', 'post'],
   ['/api/v1/establishments/{establishmentId}/payments/recaudo', 'get'],
   ['/api/v1/establishments/{establishmentId}/booking-notices', 'get'],
+  ['/api/v1/establishments/{establishmentId}/chat/thread', 'get'],
+  ['/api/v1/me/bookings/{bookingId}/chat', 'get'],
 ] as const;
 
 const PORTAL_ONLY_ROUTES = [
@@ -146,6 +148,8 @@ const EXPECTED_PERMISSIONS = [
     'get',
     'booking:read',
   ],
+  ['/api/v1/establishments/{establishmentId}/chat/thread', 'get', 'chat:read'],
+  ['/api/v1/me/bookings/{bookingId}/chat', 'get', 'chat:read'],
   [
     '/api/v1/establishments/{id}/transfer-key',
     'put',

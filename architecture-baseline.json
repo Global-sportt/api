@@ -9,12 +9,12 @@
   },
   "classes": {
     "src/config/app-config.service.ts#AppConfigService": {
-      "lines": 162,
-      "branches": 12,
-      "methods": 18
+      "lines": 225,
+      "branches": 20,
+      "methods": 23
     },
     "src/modules/auth/auth.controller.ts#AuthController": {
-      "lines": 348,
+      "lines": 354,
       "branches": 16,
       "methods": 16
     },
@@ -29,9 +29,9 @@
       "methods": 20
     },
     "src/modules/bookings/bookings.service.ts#BookingsService": {
-      "lines": 1433,
-      "branches": 95,
-      "methods": 30
+      "lines": 1543,
+      "branches": 107,
+      "methods": 32
     },
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService": {
       "lines": 681,
@@ -39,9 +39,9 @@
       "methods": 16
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
-      "lines": 693,
+      "lines": 706,
       "branches": 57,
-      "methods": 14
+      "methods": 15
     },
     "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService": {
       "lines": 734,
@@ -80,16 +80,16 @@
       "lines": 86
     },
     "src/modules/auth/services/auth.service.ts#AuthService.login": {
-      "lines": 92
+      "lines": 100
     },
     "src/modules/auth/services/session.service.ts#SessionService.refresh": {
-      "lines": 138
-    },
-    "src/modules/bookings/bookings.service.ts#BookingsService.insertBooking": {
       "lines": 144
     },
+    "src/modules/bookings/bookings.service.ts#BookingsService.insertBooking": {
+      "lines": 170
+    },
     "src/modules/bookings/bookings.service.ts#BookingsService.resolveBookableSlot": {
-      "lines": 133
+      "lines": 136
     },
     "src/modules/bookings/bookings.service.ts#BookingsService.sendPaymentLinkEmail": {
       "lines": 115
@@ -119,7 +119,7 @@
       "lines": 114
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
-      "lines": 104
+      "lines": 133
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114
@@ -162,6 +162,36 @@
     },
     "src/modules/subscriptions/subscriptions.service.ts#SubscriptionsService.start": {
       "lines": 93
+    },
+    "src/modules/bookings/booking-notices.service.ts#BookingNoticesService.createForBooking": {
+      "lines": 91
+    },
+    "src/modules/bookings/booking-reminders.service.ts#BookingRemindersService.dispatchDue": {
+      "lines": 81
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.createForPlayer": {
+      "lines": 82
+    },
+    "src/modules/bookings/bookings.service.ts#BookingsService.createForTenant": {
+      "lines": 88
+    },
+    "src/modules/bookings/establishment-notices.service.ts#EstablishmentNoticesService.notifyDayClosed": {
+      "lines": 81
+    },
+    "src/modules/bookings/notification-outbox.service.ts#NotificationOutboxService.deliverRow": {
+      "lines": 82
+    },
+    "src/modules/customers/customers.service.ts#CustomersService.listForEstablishment": {
+      "lines": 85
+    },
+    "src/modules/discounts/promotions.service.ts#PromotionsService.update": {
+      "lines": 92
+    },
+    "src/modules/portal/owner-onboarding.service.ts#OwnerOnboardingService.onboardOwner": {
+      "lines": 91
+    },
+    "src/modules/users/my-profile.service.ts#MyProfileService.update": {
+      "lines": 87
     }
   },
   "exceptions": []

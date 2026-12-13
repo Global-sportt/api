@@ -76,7 +76,7 @@ import { EventStandingsService } from './event-standings.service';
  * servicio filtra siempre por `establishmentId`. Una competencia de otra sede
  * responde 404.
  */
-@ApiTags('eventos')
+@ApiTags('eventos', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/eventos')
 @UseGuards(TenantGuard, AuthorizationGuard)

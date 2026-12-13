@@ -118,4 +118,38 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
     name: 'admin',
     description: 'Operaciones reservadas al platform-admin.',
   },
+  {
+    name: 'calls',
+    description:
+      'Convocatorias abiertas de jugadores: publicación, listado público y adhesión con cupo.',
+  },
+  {
+    name: 'chat',
+    description:
+      'Hilos de conversación por sede y por reserva, con sus avisos in-app y push.',
+  },
+  {
+    name: 'eventos',
+    description:
+      'Eventos deportivos de la sede: competencias, grupos, calendario, partidos y tabla de posiciones.',
+  },
+  {
+    name: 'news',
+    description: 'Noticias generales y de sede, con su estado de publicación.',
+  },
+  {
+    name: 'plans',
+    description:
+      'Planes y capacidades de la sede: contexto de permisos, capacidades y catálogo.',
+  },
+  {
+    name: 'shifts',
+    description:
+      'Turnos operativos por sede: apertura, cierre con foto, reapertura y responsable.',
+  },
+  {
+    name: 'subscriptions',
+    description:
+      'Suscripción de la sede: catálogo, plan vigente, ascenso/descenso, cobros y consentimientos.',
+  },
 ];
