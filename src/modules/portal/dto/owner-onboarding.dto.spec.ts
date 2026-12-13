@@ -39,4 +39,19 @@ describe('OwnerOnboardingDto', () => {
     expect(errors.map((error) => error.property)).toContain('establishment');
     expect(errors[0].constraints).toHaveProperty('isDefined');
   });
+
+  it('rechaza null en user o establishment sin lanzar dentro del validador', async () => {
+    for (const body of [
+      { user: null, establishment },
+      { user, establishment: null },
+      { user: null, establishment: null },
+    ]) {
+      const errors = await validate(plainToInstance(OwnerOnboardingDto, body));
+
+      expect(errors.length).toBeGreaterThan(0);
+      for (const error of errors) {
+        expect(error.constraints).toHaveProperty('isDefined');
+      }
+    }
+  });
 });

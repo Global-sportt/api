@@ -282,6 +282,61 @@ describe('PlanCapabilityGuard', () => {
     expect(resolver.resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
   });
 
+  it('la sede de la reserva manda sobre un establishmentId de query', async () => {
+    const resolver: ResolverMock = {
+      resolve: jest.fn().mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        plan: { id: 'free', name: 'Gratuito' },
+        capabilities: [],
+      }),
+    };
+    const prisma = buildPrisma();
+    const otherEstablishmentId = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    prisma.booking.findUnique.mockResolvedValue({
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    const { guard } = buildGuard(resolver, prisma);
+
+    await expectAppError(
+      guard.canActivate(
+        buildContext(
+          CapabilityController.prototype.create,
+          requestWith({
+            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+            query: { establishmentId: otherEstablishmentId },
+          }),
+        ),
+      ),
+      'CAPABILITY_DENIED',
+      403,
+    );
+
+    // El plan que decide es el de la sede de la reserva, no el de la query.
+    expect(resolver.resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
+    expect(resolver.resolve).not.toHaveBeenCalledWith(otherEstablishmentId);
+  });
+
+  it('no cae a la query cuando la reserva del path no existe', async () => {
+    const resolver: ResolverMock = { resolve: jest.fn() };
+    const prisma = buildPrisma();
+    const { guard } = buildGuard(resolver, prisma);
+
+    await expectAppError(
+      guard.canActivate(
+        buildContext(
+          CapabilityController.prototype.create,
+          requestWith({
+            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+            query: { establishmentId: ESTABLISHMENT_ID },
+          }),
+        ),
+      ),
+      'CAPABILITY_DENIED',
+      403,
+    );
+    expect(resolver.resolve).not.toHaveBeenCalled();
+  });
+
   it('deniega si la reserva del path no existe', async () => {
     const resolver: ResolverMock = { resolve: jest.fn() };
     const prisma = buildPrisma();

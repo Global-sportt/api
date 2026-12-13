@@ -50,7 +50,7 @@ export class MyBookingCallsController {
   @ApiOperation({
     summary: 'Lanzar una convocatoria sobre una reserva propia',
     description:
-      'Solo el jugador de la reserva, solo sobre una reserva confirmada, y solo si el plan de la sede incluye `convocatorias.lanzar` (si no, 403 CAPABILITY_DENIED antes del controlador). Descripción y cupos son obligatorios. Una reserva admite una sola convocatoria: el segundo intento responde 409.',
+      'Solo el jugador de la reserva (no quien la creó, si fue el personal), solo sobre una reserva confirmada, y solo si el plan de la sede de la reserva incluye `convocatorias.lanzar` (si no, 403 CAPABILITY_DENIED antes del controlador; un `establishmentId` en la query no cambia la sede evaluada). Descripción y cupos son obligatorios. Una reserva admite una sola convocatoria: el segundo intento responde 409.',
   })
   @ApiCreatedResponse({ description: 'Convocatoria creada.' })
   @ApiConflictResponse({
@@ -122,12 +122,12 @@ export class CallsController {
   @ApiOperation({
     summary: 'Adherirse a una convocatoria',
     description:
-      'Idempotente en la negación: repetir la adhesión responde 409 y no duplica la fila. El cupo se reserva con bloqueo de fila, así que dos peticiones simultáneas por el último cupo no lo superan. El organizador no ocupa cupo.',
+      'Idempotente en la negación: repetir la adhesión responde 409 y no duplica la fila. El cupo se reserva con bloqueo de fila, así que dos peticiones simultáneas por el último cupo no lo superan. Una convocatoria cuya reserva se canceló responde 409 `CALL_BOOKING_CANCELLED` y deja de listarse. El organizador no ocupa cupo.',
   })
   @ApiOkResponse({ description: 'Adhesión registrada; devuelve la convocatoria.' })
   @ApiConflictResponse({
     description:
-      'Ya adherido, sin cupos, convocatoria cerrada o el organizador intenta adherirse.',
+      'Ya adherido, sin cupos, convocatoria cerrada, reserva cancelada o el organizador intenta adherirse.',
   })
   @ApiNotFoundResponse({ description: 'La convocatoria no existe.' })
   join(

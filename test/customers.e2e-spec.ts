@@ -562,4 +562,21 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       'VALIDATION_ERROR',
     );
   });
+
+  it('rechaza birthDate null en /me/profile con 400 y conserva la fecha', async () => {
+    const response = await auth(
+      request(server()).patch('/api/v1/me/profile'),
+      'player',
+    )
+      .send({ birthDate: null })
+      .expect(400);
+
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+
+    const stored = await prisma.profile.findUnique({
+      where: { userId: users.player!.id },
+      select: { birthDate: true },
+    });
+    expect(stored?.birthDate?.toISOString().slice(0, 10)).toBe('1995-04-23');
+  });
 });

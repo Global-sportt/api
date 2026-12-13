@@ -168,6 +168,32 @@ describe('envSchema', () => {
     expect(complete.success).toBe(true);
   });
 
+  it('exige que el endpoint del almacenamiento sea solo el origen', () => {
+    const storage = {
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    };
+
+    for (const R2_ENDPOINT of [
+      'https://acct.r2.cloudflarestorage.com/bucket',
+      'https://acct.r2.cloudflarestorage.com?x=1',
+      'https://acct.r2.cloudflarestorage.com#frag',
+      'http://acct.r2.cloudflarestorage.com',
+    ]) {
+      expect(parse({ ...storage, R2_ENDPOINT }).success).toBe(false);
+    }
+
+    expect(
+      parse({
+        ...storage,
+        R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+      }).success,
+    ).toBe(true);
+  });
+
   it('acota la vida de la URL firmada y el tamaño máximo de imagen', () => {
     const storage = {
       R2_ACCOUNT_ID: 'acct',

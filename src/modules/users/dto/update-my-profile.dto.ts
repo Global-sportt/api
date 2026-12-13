@@ -1,5 +1,11 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 import {
   MEDIA_URL_MAX_LENGTH,
   MEDIA_URL_PATTERN,
@@ -17,7 +23,10 @@ export class UpdateMyProfileDto {
     example: '1995-04-23',
     description: 'Fecha de nacimiento en formato YYYY-MM-DD.',
   })
-  @IsOptional()
+  // `@IsOptional()` también omite `null`, que luego rompía `parseBirthDate`
+  // con un 500. Con `ValidateIf` solo se omite `undefined`: `null` se rechaza
+  // como 400, igual que una fecha con formato inválido.
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @Matches(/^\d{4}-\d{2}-\d{2}$/, {
     message: 'birthDate debe tener formato YYYY-MM-DD.',

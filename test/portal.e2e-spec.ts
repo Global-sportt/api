@@ -438,6 +438,27 @@ describe('Portal onboarding (e2e)', () => {
       const response = await postOnboarding(body).expect(400);
       expect(response.body.code).toBe('VALIDATION_ERROR');
     });
+
+    it('rechaza user o establishment nulos con 400 y sin crear cuenta', async () => {
+      const usersBefore = await prisma.user.count();
+
+      const nullEstablishment = onboardingBody({ nationalId: '1099000010' });
+      const email = (nullEstablishment.user as { email: string }).email;
+      (nullEstablishment as Record<string, unknown>).establishment = null;
+
+      const noEstablishment = await postOnboarding(nullEstablishment).expect(400);
+      expect(noEstablishment.body.code).toBe('VALIDATION_ERROR');
+      await expect(
+        prisma.user.findUnique({ where: { email }, select: { id: true } }),
+      ).resolves.toBeNull();
+
+      const nullUser = onboardingBody({ nationalId: '1099000011' });
+      (nullUser as Record<string, unknown>).user = null;
+
+      const noUser = await postOnboarding(nullUser).expect(400);
+      expect(noUser.body.code).toBe('VALIDATION_ERROR');
+      expect(await prisma.user.count()).toBe(usersBefore);
+    });
   });
 
   describe('POST /portal/establishments', () => {

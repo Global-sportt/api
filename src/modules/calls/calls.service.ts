@@ -77,51 +77,43 @@ type CallSummaryRow = Prisma.CallGetPayload<{ select: typeof CALL_SUMMARY_SELECT
 export class CallsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Lanza la convocatoria de una reserva propia. */
+  /**
+   * Lanza la convocatoria de una reserva propia.
+   *
+   * La reserva se bloquea (`FOR SHARE`) dentro de la transacción que crea la
+   * convocatoria: una cancelación concurrente espera a que esto termine y, si
+   * ya se canceló, la convocatoria no nace. La sede sale de la reserva, nunca
+   * del cuerpo ni de la query.
+   */
   async createForBooking(
     userId: string,
     bookingId: string,
     dto: CreateCallDto,
   ): Promise<CallResponse> {
     const { description, slots } = parseCallInput(dto);
-
-    const booking = await this.prisma.booking.findFirst({
-      where: { id: bookingId, createdByUserId: userId },
-      select: { id: true, establishmentId: true, status: true },
-    });
-
-    // Una reserva ajena responde igual que una inexistente: no se revela que
-    // existe la reserva de otro jugador.
-    if (!booking) {
-      throw new AppError(
-        404,
-        'BOOKING_NOT_FOUND',
-        'La reserva no existe o no te pertenece.',
-      );
-    }
-
-    if (booking.status !== BookingStatus.confirmed) {
-      throw new AppError(
-        409,
-        'CALL_BOOKING_NOT_CONFIRMED',
-        'Solo se puede lanzar una convocatoria sobre una reserva confirmada.',
-      );
-    }
-
     let createdId: string;
 
     try {
-      const created = await this.prisma.call.create({
-        data: {
-          establishmentId: booking.establishmentId,
-          bookingId: booking.id,
-          createdByUserId: userId,
-          description,
-          slots,
-        },
-        select: { id: true },
+      createdId = await this.prisma.$transaction(async (tx) => {
+        const booking = await lockPlayerBooking(tx, bookingId, userId);
+        if (!booking) throw bookingNotFound();
+        if (booking.status !== BookingStatus.confirmed) {
+          throw bookingNotConfirmed();
+        }
+
+        const created = await tx.call.create({
+          data: {
+            establishmentId: booking.establishment_id,
+            bookingId: booking.id,
+            createdByUserId: userId,
+            description,
+            slots,
+          },
+          select: { id: true },
+        });
+
+        return created.id;
       });
-      createdId = created.id;
     } catch (error: unknown) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -161,10 +153,11 @@ export class CallsService {
   /**
    * Listado de convocatorias abiertas para el jugador autenticado.
    *
-   * Solo `status = open`: una convocatoria cerrada o cancelada deja de
-   * aparecer aunque tenga cupos. Los cupos ya llenos siguen listados (el
-   * cliente ve `remainingSlots: 0` y no ofrece adherirse); filtrar por cupo
-   * exigiría comparar un agregado en SQL y rompería la página por cursor.
+   * Solo `status = open` y reservas confirmadas: una convocatoria cerrada,
+   * cancelada o cuya reserva ya no está vigente deja de aparecer aunque tenga
+   * cupos. Los cupos ya llenos siguen listados (el cliente ve
+   * `remainingSlots: 0` y no ofrece adherirse); filtrar por cupo exigiría
+   * comparar un agregado en SQL y rompería la página por cursor.
    *
    * Sin datos personales: el retorno no lleva `createdByUserId`, `bookingId`
    * ni la identidad de los participantes. Las banderas `joinedByMe` y
@@ -181,6 +174,7 @@ export class CallsService {
     const where: Prisma.CallWhereInput = {
       AND: [
         { status: CallStatus.open },
+        { booking: { is: { status: BookingStatus.confirmed } } },
         ...(query.establishmentId
           ? [{ establishmentId: query.establishmentId }]
           : []),
@@ -286,6 +280,13 @@ interface LockedCall {
   created_by_user_id: string;
   slots: number;
   status: CallStatus;
+  booking_status: BookingStatus;
+}
+
+interface LockedBooking {
+  id: string;
+  establishment_id: string;
+  status: BookingStatus;
 }
 
 /**
@@ -323,16 +324,22 @@ function parseCallInput(dto: CreateCallDto): {
   return { description, slots };
 }
 
-/** Lee la convocatoria con `FOR UPDATE` y rechaza inexistente o cerrada. */
+/**
+ * Lee la convocatoria con `FOR UPDATE` y rechaza inexistente, cerrada o con la
+ * reserva cancelada. Bloquea también la reserva: una cancelación concurrente
+ * espera y no deja adherirse a una convocatoria que ya no tiene partido.
+ */
 async function lockOpenCall(
   tx: Prisma.TransactionClient,
   callId: string,
 ): Promise<LockedCall> {
   const rows = await tx.$queryRaw<LockedCall[]>`
-    SELECT id, created_by_user_id, slots, status
-    FROM calls
-    WHERE id = ${callId}::uuid
-    FOR UPDATE
+    SELECT c.id, c.created_by_user_id, c.slots, c.status,
+           b.status AS booking_status
+    FROM calls c
+    JOIN bookings b ON b.id = c.booking_id
+    WHERE c.id = ${callId}::uuid
+    FOR UPDATE OF c, b
   `;
 
   const locked = rows[0];
@@ -349,7 +356,43 @@ async function lockOpenCall(
     );
   }
 
+  if (locked.booking_status === BookingStatus.cancelled) {
+    throw new AppError(
+      409,
+      'CALL_BOOKING_CANCELLED',
+      'La reserva de la convocatoria está cancelada.',
+    );
+  }
+
+  if (locked.booking_status !== BookingStatus.confirmed) {
+    throw new AppError(
+      409,
+      'CALL_BOOKING_NOT_CONFIRMED',
+      'La reserva de la convocatoria ya no está confirmada.',
+    );
+  }
+
   return locked;
+}
+
+/**
+ * Bloquea la reserva del jugador (`FOR SHARE`) para crear la convocatoria.
+ * El filtro por `player_id` es la regla de propiedad: el creador de la reserva
+ * puede ser el personal de la sede, pero convoca el jugador.
+ */
+async function lockPlayerBooking(
+  tx: Prisma.TransactionClient,
+  bookingId: string,
+  playerId: string,
+): Promise<LockedBooking | undefined> {
+  const rows = await tx.$queryRaw<LockedBooking[]>`
+    SELECT id, establishment_id, status
+    FROM bookings
+    WHERE id = ${bookingId}::uuid AND player_id = ${playerId}::uuid
+    FOR SHARE
+  `;
+
+  return rows[0];
 }
 
 /** Inserta la adhesión traduciendo la PK duplicada a 409. */
@@ -401,6 +444,22 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: [message] },
   ]);
+}
+
+function bookingNotFound(): AppError {
+  return new AppError(
+    404,
+    'BOOKING_NOT_FOUND',
+    'La reserva no existe o no te pertenece.',
+  );
+}
+
+function bookingNotConfirmed(): AppError {
+  return new AppError(
+    409,
+    'CALL_BOOKING_NOT_CONFIRMED',
+    'Solo se puede lanzar una convocatoria sobre una reserva confirmada.',
+  );
 }
 
 function clampCallsLimit(value: number | undefined): number {

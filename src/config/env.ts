@@ -43,6 +43,34 @@ const optionalHttpsUrl = z.preprocess(
     .optional(),
 );
 
+/**
+ * Endpoint del almacenamiento S3/R2: un origen https puro. El firmador
+ * construye `/<bucket>/<key>` sobre él, así que una ruta, query o fragmento
+ * firmaría una URL distinta de la configurada. Se rechaza al arrancar.
+ */
+const optionalStorageEndpoint = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z
+    .string()
+    .url()
+    .refine(isBareHttpsOrigin, {
+      message:
+        'debe ser una URL https sin query, fragmento ni ruta (solo el origen)',
+    })
+    .optional(),
+);
+
+function isBareHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return false;
+    if (url.search || url.hash) return false;
+    return url.pathname === '' || url.pathname === '/';
+  } catch {
+    return false;
+  }
+}
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -167,7 +195,7 @@ export const envSchema = z
     R2_ACCESS_KEY_ID: optionalString,
     R2_SECRET_ACCESS_KEY: optionalString,
     R2_PUBLIC_BASE_URL: optionalHttpsUrl,
-    R2_ENDPOINT: optionalHttpsUrl,
+    R2_ENDPOINT: optionalStorageEndpoint,
     R2_UPLOAD_URL_TTL_SECONDS: z.coerce
       .number()
       .int()

@@ -54,6 +54,41 @@ export function buildCanonicalUri(bucket: string, objectKey: string): string {
   return `/${encodeRfc3986(bucket)}/${segments.join('/')}`;
 }
 
+/**
+ * Valida el endpoint y devuelve su host.
+ *
+ * El path canónico lo construye esta función (`/<bucket>/<key>`), así que un
+ * endpoint con ruta, query o fragmento firmaría una URL que no corresponde al
+ * host real. Se rechaza aquí y en el esquema de entorno (falla al arrancar).
+ */
+function endpointHost(endpoint: string): string {
+  let url: URL;
+
+  try {
+    url = new URL(endpoint);
+  } catch {
+    throw new Error('El endpoint del almacenamiento debe ser una URL válida.');
+  }
+
+  if (url.protocol !== 'https:') {
+    throw new Error('El endpoint del almacenamiento debe ser https.');
+  }
+
+  if (url.search || url.hash) {
+    throw new Error(
+      'El endpoint del almacenamiento no puede incluir query ni fragmento.',
+    );
+  }
+
+  if (url.pathname !== '' && url.pathname !== '/') {
+    throw new Error(
+      'El endpoint del almacenamiento no puede incluir una ruta.',
+    );
+  }
+
+  return url.host;
+}
+
 export function presignR2Request(input: R2PresignInput): R2PresignedRequest {
   const ttl = Math.trunc(input.expiresInSeconds);
   if (!Number.isFinite(ttl) || ttl < 1 || ttl > MAX_EXPIRES_SECONDS) {
@@ -63,16 +98,13 @@ export function presignR2Request(input: R2PresignInput): R2PresignedRequest {
   }
 
   const endpoint = input.endpoint.replace(/\/+$/, '');
-  if (!/^https:\/\//i.test(endpoint)) {
-    throw new Error('El endpoint del almacenamiento debe ser https.');
-  }
+  const host = endpointHost(endpoint);
 
   const now = input.now ?? new Date();
   const amzDate = toAmzDate(now);
   const dateStamp = amzDate.slice(0, 8);
   const scope = `${dateStamp}/${REGION}/${SERVICE}/aws4_request`;
   const path = buildCanonicalUri(input.bucket, input.objectKey);
-  const host = new URL(endpoint).host;
 
   // `host` siempre se firma: es la cabecera que SigV4 espera en una URL
   // prefirmada. Las demás (content-type) las reenvía el cliente.

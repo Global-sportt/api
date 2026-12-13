@@ -109,6 +109,8 @@ describe('Noticias y convocatorias (e2e)', () => {
   let bookingA: string;
   let bookingB: string;
   let bookingPending: string;
+  let bookingOtherPlayer: string;
+  let bookingToCancel: string;
 
   beforeAll(async () => {
     const builder = Test.createTestingModule({ imports: [AppModule] });
@@ -233,6 +235,8 @@ describe('Noticias y convocatorias (e2e)', () => {
     async function createBooking(
       hour: number,
       status: BookingStatus = BookingStatus.confirmed,
+      playerId: string = users.playerA.id,
+      createdByUserId: string = users.playerA.id,
     ): Promise<string> {
       const startsAt = new Date(`${dateOnly}T${String(hour).padStart(2, '0')}:00:00.000Z`);
       const endsAt = new Date(startsAt.getTime() + 60 * 60 * 1000);
@@ -241,8 +245,8 @@ describe('Noticias y convocatorias (e2e)', () => {
           publicCode: `NC${hour}${suffix}`.slice(0, 20),
           establishmentId: establishments.A,
           spaceId: space.id,
-          playerId: users.playerA.id,
-          createdByUserId: users.playerA.id,
+          playerId,
+          createdByUserId,
           startsAt,
           endsAt,
           status,
@@ -262,6 +266,14 @@ describe('Noticias y convocatorias (e2e)', () => {
     bookingA = await createBooking(9);
     bookingB = await createBooking(10);
     bookingPending = await createBooking(11, BookingStatus.pending_payment);
+    // Creada por otro jugador pero jugada por playerB: convoca el jugador.
+    bookingOtherPlayer = await createBooking(
+      12,
+      BookingStatus.confirmed,
+      users.playerB.id,
+      users.playerA.id,
+    );
+    bookingToCancel = await createBooking(13);
   });
 
   afterAll(async () => {
@@ -584,6 +596,32 @@ describe('Noticias y convocatorias (e2e)', () => {
       expect(await prisma.call.count()).toBe(0);
     });
 
+    it('la capacidad se resuelve por la sede de la reserva aunque la query pida otra', async () => {
+      // B tiene premium; A sigue en básico. Si el guard atendiera la query, la
+      // petición pasaría y crearía la convocatoria en A con el plan de B.
+      await prisma.establishment.update({
+        where: { id: establishments.B },
+        data: { planId: 'premium' },
+      });
+
+      const response = await auth(
+        request(server())
+          .post(
+            `/api/v1/me/bookings/${bookingA}/call?establishmentId=${establishments.B}`,
+          )
+          .send({ description: 'Intento con el plan de otra sede.', slots: 2 }),
+        'playerA',
+      ).expect(403);
+
+      expect(response.body.code).toBe('CAPABILITY_DENIED');
+      expect(await prisma.call.count()).toBe(0);
+
+      await prisma.establishment.update({
+        where: { id: establishments.B },
+        data: { planId: 'free' },
+      });
+    });
+
     it('con premium, el jugador lanza la convocatoria sobre su reserva', async () => {
       await prisma.establishment.update({
         where: { id: establishments.A },
@@ -660,6 +698,67 @@ describe('Noticias y convocatorias (e2e)', () => {
 
       expect(response.body.code).toBe('CALL_ALREADY_EXISTS');
       expect(await prisma.call.count()).toBe(1);
+    });
+
+    it('exige el jugador real: quien creó la reserva no convoca si no juega', async () => {
+      // bookingOtherPlayer la creó playerA pero la juega playerB.
+      await auth(
+        request(server())
+          .post(`/api/v1/me/bookings/${bookingOtherPlayer}/call`)
+          .send({ description: 'Convocatoria del creador, no del jugador.', slots: 2 }),
+        'playerA',
+      ).expect(404);
+
+      expect(await prisma.call.count()).toBe(1);
+
+      const created = await auth(
+        request(server())
+          .post(`/api/v1/me/bookings/${bookingOtherPlayer}/call`)
+          .send({ description: 'Convocatoria del jugador de la reserva.', slots: 2 }),
+        'playerB',
+      ).expect(201);
+
+      expect(created.body).toMatchObject({
+        establishmentId: establishments.A,
+        bookingId: bookingOtherPlayer,
+        createdByUserId: users.playerB.id,
+      });
+    });
+
+    it('no admite adhesiones a una reserva cancelada y la saca del listado', async () => {
+      const created = await auth(
+        request(server())
+          .post(`/api/v1/me/bookings/${bookingToCancel}/call`)
+          .send({ description: 'Convocatoria que pierde su reserva.', slots: 2 }),
+        'playerA',
+      ).expect(201);
+
+      await prisma.booking.update({
+        where: { id: bookingToCancel },
+        data: { status: BookingStatus.cancelled },
+      });
+
+      const denied = await auth(
+        request(server()).post(`/api/v1/calls/${created.body.id}/join`),
+        'playerC',
+      ).expect(409);
+
+      expect(denied.body.code).toBe('CALL_BOOKING_CANCELLED');
+      expect(
+        await prisma.callParticipant.count({
+          where: { callId: created.body.id },
+        }),
+      ).toBe(0);
+
+      const list = await auth(
+        request(server()).get('/api/v1/calls?limit=50'),
+        'playerC',
+      ).expect(200);
+
+      const ids = (list.body.items as Array<{ id: string }>).map(
+        (row) => row.id,
+      );
+      expect(ids).not.toContain(created.body.id);
     });
 
     it('otro jugador la ve y se adhiere una sola vez', async () => {

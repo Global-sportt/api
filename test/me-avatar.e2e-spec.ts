@@ -103,6 +103,7 @@ interface UploadTicket {
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
+  sizeBytes: number;
 }
 
 interface FixtureUser {
@@ -226,9 +227,11 @@ function listCustomers(token: string): request.Test {
 
 async function uploadAvatar(token: string): Promise<UploadTicket> {
   const ticket = (await presignAvatar(token).expect(201)).body as UploadTicket;
+  // La firma cubre `content-length`: el cuerpo debe pesar exactamente lo
+  // declarado, como el archivo real que sube el navegador.
   const retention = await putPresigned(
     ticket.uploadUrl,
-    Buffer.from(`foto-${randomUUID()}`),
+    Buffer.alloc(ticket.sizeBytes, 1),
     'image/png',
   );
   expect(retention.status).toBe(200);
@@ -304,6 +307,9 @@ describeWithStorage('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)',
       new RegExp(`^users/${player.id}/avatar/[0-9a-f-]{36}\\.png$`),
     );
     expect(ticket.headers['Content-Type']).toBe('image/png');
+    // Cabecera prohibida para JS: no se pide, pero sigue firmada.
+    expect(ticket.headers).not.toHaveProperty('Content-Length');
+    expect(ticket.sizeBytes).toBe(512);
     expect(ticket.uploadUrl.startsWith(`${storage!.endpoint}/`)).toBe(true);
     expect(ticket.uploadUrl).toContain('X-Amz-Signature=');
     expect(ticket.publicUrl).toBe(`${storage!.endpoint}/${storage!.bucket}/${ticket.key}`);
@@ -311,10 +317,10 @@ describeWithStorage('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)',
     expect(new Date(ticket.expiresAt).getTime()).toBeGreaterThan(Date.now());
   });
 
-  it('rechaza una firma ausente, alterada o de otra key, y un tipo distinto', async () => {
+  it('rechaza una firma ausente, alterada o de otra key, y un tipo o tamaño distinto', async () => {
     const ticket = (await presignAvatar(player.token).expect(201))
       .body as UploadTicket;
-    const body = Buffer.from('foto-firmada');
+    const body = Buffer.alloc(ticket.sizeBytes, 7);
 
     // Sin la query de firma, el almacenamiento no acepta el PUT.
     const unsigned = ticket.uploadUrl.split('?')[0];
@@ -338,6 +344,27 @@ describeWithStorage('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)',
     expect((await putPresigned(ticket.uploadUrl, body, 'image/jpeg')).status).toBe(
       403,
     );
+
+    // `content-length` también: un cuerpo mayor o menor que el declarado no
+    // entra aunque la firma y el tipo sean correctos.
+    expect(
+      (
+        await putPresigned(
+          ticket.uploadUrl,
+          Buffer.alloc(ticket.sizeBytes + 1, 7),
+          'image/png',
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await putPresigned(
+          ticket.uploadUrl,
+          Buffer.alloc(ticket.sizeBytes - 1, 7),
+          'image/png',
+        )
+      ).status,
+    ).toBe(403);
 
     // La URL intacta sí sube y el objeto queda disponible en el dominio público.
     expect((await putPresigned(ticket.uploadUrl, body, 'image/png')).status).toBe(
