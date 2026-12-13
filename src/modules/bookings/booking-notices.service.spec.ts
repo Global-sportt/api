@@ -3,7 +3,6 @@ import {
   BookingNoticeKind,
   BookingNoticeRecipientRole,
   BookingNoticeStatus,
-  MembershipStatus,
   PaymentMethod,
 } from '@prisma/client';
 import type { AppLogger } from '../../common/logging/app-logger.service';

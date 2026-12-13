@@ -1,0 +1,873 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import {
+  BookingReminderStatus,
+  BookingStatus,
+  GroupScope,
+  NotificationPushKind,
+  PaymentMethod,
+  SpaceStatus,
+} from '@prisma/client';
+import request from 'supertest';
+import { AppModule } from '@/app.module';
+import { configureApp } from '@/app.setup';
+import { AppConfigService } from '@/config/app-config.service';
+import {
+  AUTHORIZATION_SERVICE,
+  PLAN_KIND,
+  type AuthorizationService,
+  type QueryPlan,
+} from '@/common/authz/authorization.types';
+import { wallClockToUtc } from '@/common/time/zoned-time';
+import { BookingRemindersService } from '@/modules/bookings/booking-reminders.service';
+import { PrismaService } from '@/prisma/prisma.service';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
+import { buildE2eRegisterBody } from './e2e-register-body';
+
+jest.setTimeout(120_000);
+
+const ORIGIN = 'http://localhost:5173';
+const PASSWORD = 'frase-segura-2026';
+const TIMEZONE = 'America/Bogota';
+
+interface TestUser {
+  userId: string;
+  email: string;
+  token: string;
+}
+
+interface EstablishmentBody {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+interface ShiftBody {
+  id: string;
+  establishmentId: string;
+  date: string;
+  startsAt: string;
+  endsAt: string;
+  status: 'open' | 'closed';
+  responsibleUserId: string;
+  openedByUserId: string;
+  closedAt: string | null;
+  closedByUserId: string | null;
+  closes: Array<{
+    id: string;
+    closedAt: string;
+    closedByUserId: string;
+    responsibleUserId: string;
+    reopenedAt: string | null;
+    reopenedByUserId: string | null;
+    bookingsCount: number;
+    noShowCount: number;
+    cancelledCount: number;
+    totalMinor: string;
+    adjustmentsTotalMinor: string;
+    currency: string;
+    paymentTotals: Array<{
+      paymentMethod: string;
+      bookingsCount: number;
+      totalMinor: string;
+    }>;
+    adjustments: Array<{
+      paymentMethod: string;
+      amountMinor: string;
+      reason: string;
+    }>;
+  }>;
+}
+
+interface Slot {
+  startsAt: string;
+  endsAt: string;
+}
+
+/** PDP double del run por defecto; con E2E_REAL_CERBOS=1 decide Cerbos. */
+function scopedPdp(): AuthorizationService {
+  return {
+    async can(principal, resourceKind, action, resource): Promise<boolean> {
+      const scope = principal.permissions[`${resourceKind}:${action}`];
+      if (!scope) return false;
+      if (scope === 'platform') return true;
+      if (scope === 'establishment') {
+        return (
+          typeof principal.establishmentId === 'string' &&
+          resource?.establishmentId === principal.establishmentId
+        );
+      }
+      if (scope === 'own') {
+        return resource?.playerId === principal.userId;
+      }
+      return false;
+    },
+    async plan(principal, resourceKind, action): Promise<QueryPlan> {
+      const scope = principal.permissions[`${resourceKind}:${action}`];
+      if (!scope) return { kind: PLAN_KIND.ALWAYS_DENIED };
+      if (scope === 'platform') return { kind: PLAN_KIND.ALWAYS_ALLOWED };
+      if (scope === 'establishment') {
+        return {
+          kind: PLAN_KIND.CONDITIONAL,
+          condition: {
+            expression: {
+              operator: 'eq',
+              operands: [
+                { value: principal.establishmentId ?? null },
+                { variable: 'request.resource.attr.establishmentId' },
+              ],
+            },
+          },
+        };
+      }
+      if (scope === 'own') {
+        return {
+          kind: PLAN_KIND.CONDITIONAL,
+          condition: {
+            expression: {
+              operator: 'eq',
+              operands: [
+                { value: principal.userId },
+                { variable: 'request.resource.attr.playerId' },
+              ],
+            },
+          },
+        };
+      }
+      return { kind: PLAN_KIND.ALWAYS_DENIED };
+    },
+  };
+}
+
+let app: INestApplication;
+let prisma: PrismaService;
+let reminders: BookingRemindersService;
+let ipCounter = 900;
+
+function server() {
+  return app.getHttpServer();
+}
+
+function nextIp(): string {
+  ipCounter += 1;
+  return `10.90.${Math.floor(ipCounter / 250)}.${(ipCounter % 250) + 1}`;
+}
+
+async function registerUser(label: string): Promise<TestUser> {
+  const ip = nextIp();
+  const email = `e2e-shifts-${label}-${Date.now()}-${ipCounter}@example.com`;
+
+  const registered = await request(server())
+    .post('/api/v1/auth/register')
+    .set('Origin', ORIGIN)
+    .set('X-Forwarded-For', ip)
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
+    .expect(201);
+
+  const verificationToken = registered.body?.dev?.verificationToken as
+    | string
+    | undefined;
+  expect(typeof verificationToken).toBe('string');
+
+  await request(server())
+    .post('/api/v1/auth/verify-email')
+    .set('Origin', ORIGIN)
+    .set('X-Forwarded-For', ip)
+    .send({ token: verificationToken })
+    .expect(200);
+
+  return login(email);
+}
+
+async function login(email: string): Promise<TestUser> {
+  const response = await request(server())
+    .post('/api/v1/auth/login')
+    .set('Origin', ORIGIN)
+    .set('X-Forwarded-For', nextIp())
+    .send({ email, password: PASSWORD })
+    .expect(200);
+
+  return {
+    userId: response.body.user.id as string,
+    email,
+    token: response.body.accessToken as string,
+  };
+}
+
+async function assignPlatformAdmin(userId: string): Promise<void> {
+  const group = await prisma.securityGroup.findFirst({
+    where: { establishmentId: null, slug: 'platform-admin' },
+    select: { id: true },
+  });
+
+  if (!group) {
+    throw new Error('Falta el grupo global platform-admin; ejecuta el seed.');
+  }
+
+  await prisma.userGlobalGroup.create({
+    data: { userId, groupId: group.id, groupScope: GroupScope.global },
+  });
+}
+
+function bearer(builder: request.Test, token: string): request.Test {
+  return builder.set('Authorization', `Bearer ${token}`).set('Origin', ORIGIN);
+}
+
+async function registerAdmin(): Promise<TestUser> {
+  const admin = await registerUser('admin');
+  await assignPlatformAdmin(admin.userId);
+  return login(admin.email);
+}
+
+async function createEstablishment(
+  adminToken: string,
+  name: string,
+  slug: string,
+  ownerUserId: string,
+): Promise<EstablishmentBody> {
+  const response = await bearer(
+    request(server())
+      .post('/api/v1/admin/establishments')
+      .send(
+        withE2eEstablishmentOnboarding({
+          name,
+          slug,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          transferKey: 'llave-transferencia-e2e',
+          ownerUserId,
+        }),
+      ),
+    adminToken,
+  ).expect(201);
+
+  return response.body as EstablishmentBody;
+}
+
+async function addStaff(
+  ownerToken: string,
+  establishmentId: string,
+  userId: string,
+): Promise<void> {
+  await bearer(
+    request(server())
+      .post(`/api/v1/establishments/${establishmentId}/memberships`)
+      .send({ userId, groupSlug: 'staff' }),
+    ownerToken,
+  ).expect(201);
+}
+
+async function createSpace(
+  establishmentId: string,
+  slug: string,
+  name: string,
+): Promise<string> {
+  const space = await prisma.space.create({
+    data: {
+      establishmentId,
+      name,
+      slug,
+      sport: 'futbol',
+      slotMinutes: 60,
+      bufferMinutes: 0,
+      status: SpaceStatus.active,
+      operatingHours: {
+        create: Array.from({ length: 7 }, (_, dayOfWeek) => ({
+          dayOfWeek,
+          opensAtMinutes: 8 * 60,
+          closesAtMinutes: 22 * 60,
+        })),
+      },
+      priceRules: {
+        create: [
+          {
+            dayOfWeek: null,
+            startsAtMinutes: 0,
+            endsAtMinutes: 1440,
+            amountMinor: 25_000n,
+            currency: 'COP',
+            priority: 0,
+          },
+        ],
+      },
+    },
+    select: { id: true },
+  });
+
+  return space.id;
+}
+
+function localDate(offsetDays: number): string {
+  const instant = new Date(Date.now() + offsetDays * 86_400_000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(instant);
+}
+
+function slotAt(date: string, hour: number, duration = 60): Slot {
+  return {
+    startsAt: wallClockToUtc(date, hour * 60, TIMEZONE).instant.toISOString(),
+    endsAt: wallClockToUtc(date, hour * 60 + duration, TIMEZONE).instant.toISOString(),
+  };
+}
+
+function openShift(
+  token: string,
+  establishmentId: string,
+  body: {
+    date: string;
+    startTime: string;
+    endTime: string;
+    responsibleUserId: string;
+  },
+): request.Test {
+  return bearer(
+    request(server())
+      .post(`/api/v1/establishments/${establishmentId}/shifts`)
+      .send(body),
+    token,
+  );
+}
+
+function closeShift(
+  token: string,
+  establishmentId: string,
+  shiftId: string,
+  body: Record<string, unknown> = {},
+): request.Test {
+  return bearer(
+    request(server())
+      .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/close`)
+      .send(body),
+    token,
+  );
+}
+
+function reopenShift(
+  token: string,
+  establishmentId: string,
+  shiftId: string,
+): request.Test {
+  return bearer(
+    request(server())
+      .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/reopen`)
+      .send({}),
+    token,
+  );
+}
+
+function reassignShift(
+  token: string,
+  establishmentId: string,
+  shiftId: string,
+  responsibleUserId: string,
+): request.Test {
+  return bearer(
+    request(server())
+      .patch(
+        `/api/v1/establishments/${establishmentId}/shifts/${shiftId}/responsible`,
+      )
+      .send({ responsibleUserId }),
+    token,
+  );
+}
+
+function listShifts(
+  token: string,
+  establishmentId: string,
+  from: string,
+  to: string,
+): request.Test {
+  return bearer(
+    request(server())
+      .get(`/api/v1/establishments/${establishmentId}/shifts`)
+      .query({ from, to }),
+    token,
+  );
+}
+
+function createOwnBooking(
+  token: string,
+  spaceId: string,
+  slot: Slot,
+): request.Test {
+  return bearer(
+    request(server())
+      .post('/api/v1/bookings')
+      .send({ spaceId, paymentMethod: PaymentMethod.cash, ...slot }),
+    token,
+  );
+}
+
+function closeDay(
+  token: string,
+  establishmentId: string,
+  date: string,
+  overrideOpenShifts?: boolean,
+): request.Test {
+  return bearer(
+    request(server())
+      .post(`/api/v1/establishments/${establishmentId}/day-closes`)
+      .send(
+        overrideOpenShifts === undefined
+          ? { date }
+          : { date, overrideOpenShifts },
+      ),
+    token,
+  );
+}
+
+async function insertBooking(
+  establishmentId: string,
+  input: {
+    spaceId: string;
+    playerId: string;
+    createdByUserId: string;
+    startsAt: Date;
+    endsAt: Date;
+    status?: BookingStatus;
+    publicCode: string;
+  },
+): Promise<string> {
+  const booking = await prisma.booking.create({
+    data: {
+      publicCode: input.publicCode,
+      establishmentId,
+      spaceId: input.spaceId,
+      playerId: input.playerId,
+      createdByUserId: input.createdByUserId,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      status: input.status ?? BookingStatus.confirmed,
+      paymentMethod: PaymentMethod.cash,
+      totalMinor: 25_000n,
+      currency: 'COP',
+    },
+    select: { id: true },
+  });
+
+  return booking.id;
+}
+
+describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => {
+  let admin: TestUser;
+  let owner1: TestUser;
+  let owner2: TestUser;
+  let staff1: TestUser;
+  let staff2: TestUser;
+  let playerA: TestUser;
+  let playerB: TestUser;
+  let e1: EstablishmentBody;
+  let e2: EstablishmentBody;
+  let s1: string;
+  let s2: string;
+
+  const day = localDate(3);
+  const shiftStart = slotAt(day, 10).startsAt;
+  const shiftEnd = slotAt(day, 14).startsAt;
+
+  let shift1Id: string;
+  let coveredBookingId: string;
+
+  beforeAll(async () => {
+    const builder = Test.createTestingModule({ imports: [AppModule] });
+
+    if (process.env.E2E_REAL_CERBOS !== '1') {
+      builder.overrideProvider(AUTHORIZATION_SERVICE).useValue(scopedPdp());
+    }
+
+    const moduleRef = await builder.compile();
+    app = moduleRef.createNestApplication();
+    configureApp(app, app.get(AppConfigService), { swagger: false });
+    await app.init();
+    prisma = app.get(PrismaService);
+    reminders = app.get(BookingRemindersService);
+
+    await prisma.booking.deleteMany();
+    await prisma.establishment.deleteMany();
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE TABLE "auth_events", "oauth_states", "refresh_tokens", "sessions", "verification_tokens", "oauth_accounts", "profiles", "users" RESTART IDENTITY CASCADE',
+    );
+
+    admin = await registerAdmin();
+    owner1 = await registerUser('owner1');
+    owner2 = await registerUser('owner2');
+    staff1 = await registerUser('staff1');
+    staff2 = await registerUser('staff2');
+    playerA = await registerUser('playerA');
+    playerB = await registerUser('playerB');
+
+    e1 = await createEstablishment(
+      admin.token,
+      'E2E Turnos Norte',
+      `e2e-shifts-norte-${Date.now()}`,
+      owner1.userId,
+    );
+    e2 = await createEstablishment(
+      admin.token,
+      'E2E Turnos Sur',
+      `e2e-shifts-sur-${Date.now()}`,
+      owner2.userId,
+    );
+
+    await addStaff(owner1.token, e1.id, staff1.userId);
+    await addStaff(owner1.token, e1.id, staff2.userId);
+    await addStaff(owner2.token, e2.id, staff1.userId);
+
+    s1 = await createSpace(e1.id, `sh-s1-${Date.now()}`, 'Cancha 1');
+    s2 = await createSpace(e1.id, `sh-s2-${Date.now()}`, 'Cancha 2');
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('abre un turno con hora local y lo expone en el listado', async () => {
+    const response = await openShift(owner1.token, e1.id, {
+      date: day,
+      startTime: '10:00',
+      endTime: '14:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+
+    const body = response.body as ShiftBody;
+    shift1Id = body.id;
+
+    expect(body).toMatchObject({
+      establishmentId: e1.id,
+      date: day,
+      status: 'open',
+      responsibleUserId: staff1.userId,
+      openedByUserId: owner1.userId,
+      closedAt: null,
+      closedByUserId: null,
+      closes: [],
+    });
+    expect(new Date(body.startsAt).toISOString()).toBe(shiftStart);
+    expect(new Date(body.endsAt).toISOString()).toBe(shiftEnd);
+
+    const list = await listShifts(staff1.token, e1.id, day, day).expect(200);
+    expect(
+      (list.body as ShiftBody[]).map((shift) => shift.id),
+    ).toContain(shift1Id);
+  });
+
+  it('rechaza el solape en la misma sede (GiST) y acepta turnos contiguos', async () => {
+    const overlap = await openShift(owner1.token, e1.id, {
+      date: day,
+      startTime: '11:00',
+      endTime: '12:00',
+      responsibleUserId: staff2.userId,
+    }).expect(409);
+    expect(overlap.body.code).toBe('SHIFT_OVERLAP');
+
+    const contiguous = await openShift(owner1.token, e1.id, {
+      date: day,
+      startTime: '14:00',
+      endTime: '18:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    expect((contiguous.body as ShiftBody).status).toBe('open');
+  });
+
+  it('rechaza el mismo responsable solapado en otra sede', async () => {
+    const crossTenant = await openShift(owner2.token, e2.id, {
+      date: day,
+      startTime: '10:00',
+      endTime: '12:00',
+      responsibleUserId: staff1.userId,
+    }).expect(409);
+    expect(crossTenant.body.code).toBe('SHIFT_OVERLAP');
+  });
+
+  it('exige un responsable que sea miembro activo de la sede', async () => {
+    const foreign = await openShift(owner2.token, e2.id, {
+      date: day,
+      startTime: '12:00',
+      endTime: '13:00',
+      responsibleUserId: playerA.userId,
+    }).expect(404);
+    expect(foreign.body.code).toBe('SHIFT_RESPONSIBLE_NOT_FOUND');
+  });
+
+  it('el Administrador de sede no puede abrir turnos, pero sí leerlos', async () => {
+    const denied = await openShift(staff1.token, e1.id, {
+      date: day,
+      startTime: '08:00',
+      endTime: '09:00',
+      responsibleUserId: staff1.userId,
+    }).expect(403);
+    expect(denied.body.code).toBe('PERMISSION_DENIED');
+
+    const readable = await listShifts(staff1.token, e1.id, day, day).expect(200);
+    expect(Array.isArray(readable.body)).toBe(true);
+  });
+
+  it('la reserva dentro del turno hereda el responsable vía trigger', async () => {
+    const slot = slotAt(day, 10);
+    const created = await createOwnBooking(playerB.token, s1, slot).expect(201);
+    coveredBookingId = created.body.id as string;
+
+    const stored = await prisma.booking.findUnique({
+      where: { id: coveredBookingId },
+      select: { responsibleAdminId: true },
+    });
+    expect(stored?.responsibleAdminId).toBe(staff1.userId);
+
+    // Fuera de todo turno abierto la foto queda nula.
+    const outsideSlot = slotAt(localDate(9), 16);
+    const outside = await createOwnBooking(playerB.token, s2, outsideSlot).expect(
+      201,
+    );
+    const outsideStored = await prisma.booking.findUnique({
+      where: { id: outside.body.id as string },
+      select: { responsibleAdminId: true },
+    });
+    expect(outsideStored?.responsibleAdminId).toBeNull();
+  });
+
+  it('cierra el turno y congela la foto con totales y método original', async () => {
+    const response = await closeShift(owner1.token, e1.id, shift1Id).expect(200);
+    const body = response.body as ShiftBody;
+
+    expect(body.status).toBe('closed');
+    expect(body.closedByUserId).toBe(owner1.userId);
+    expect(body.closes).toHaveLength(1);
+
+    const snapshot = body.closes[0];
+    expect(snapshot).toMatchObject({
+      responsibleUserId: staff1.userId,
+      bookingsCount: 1,
+      noShowCount: 0,
+      cancelledCount: 0,
+      totalMinor: '25000',
+      adjustmentsTotalMinor: '0',
+      currency: 'COP',
+      paymentTotals: [
+        { paymentMethod: 'cash', bookingsCount: 1, totalMinor: '25000' },
+      ],
+      adjustments: [],
+      reopenedAt: null,
+    });
+
+    const again = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    expect(again.body.code).toBe('SHIFT_ALREADY_CLOSED');
+  });
+
+  it('reabrir conserva la foto anterior y el siguiente cierre inserta otra', async () => {
+    const reopened = await reopenShift(owner1.token, e1.id, shift1Id).expect(200);
+    expect((reopened.body as ShiftBody).status).toBe('open');
+    expect(
+      (reopened.body as ShiftBody).closes[0].reopenedByUserId,
+    ).toBe(owner1.userId);
+
+    const closedAgain = await closeShift(owner1.token, e1.id, shift1Id).expect(
+      200,
+    );
+    const body = closedAgain.body as ShiftBody;
+    expect(body.closes).toHaveLength(2);
+    expect(body.closes[0].reopenedAt).toBeNull();
+    expect(body.closes[1].reopenedAt).not.toBeNull();
+
+    const again = await reopenShift(owner1.token, e1.id, shift1Id);
+    expect(again.status).toBe(200);
+  });
+
+  it('reasigna el responsable con auditoría y lo congela en el cierre', async () => {
+    const reassigned = await reassignShift(
+      owner1.token,
+      e1.id,
+      shift1Id,
+      staff2.userId,
+    ).expect(200);
+    expect((reassigned.body as ShiftBody).responsibleUserId).toBe(staff2.userId);
+
+    const audit = await prisma.shiftResponsibleChange.findMany({
+      where: { shiftId: shift1Id, establishmentId: e1.id },
+    });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      previousUserId: staff1.userId,
+      newUserId: staff2.userId,
+      changedByUserId: owner1.userId,
+    });
+
+    const closed = await closeShift(owner1.token, e1.id, shift1Id).expect(200);
+    const body = closed.body as ShiftBody;
+    expect(body.responsibleUserId).toBe(staff2.userId);
+    expect(body.closes[0].responsibleUserId).toBe(staff2.userId);
+  });
+
+  it('el cierre diario bloquea con turnos abiertos y el override del Dueño avisa solo al Dueño', async () => {
+    const blocked = await closeDay(staff1.token, e1.id, day).expect(409);
+    expect(blocked.body.code).toBe('DAY_HAS_OPEN_SHIFTS');
+
+    const notOwner = await closeDay(staff1.token, e1.id, day, true).expect(403);
+    expect(notOwner.body.code).toBe('SHIFT_OVERRIDE_FORBIDDEN');
+
+    const closed = await closeDay(owner1.token, e1.id, day, true).expect(201);
+    const dayCloseId = closed.body.id as string;
+
+    expect(closed.body).toMatchObject({
+      date: day,
+      establishmentId: e1.id,
+      shiftsCount: 1,
+      shiftsTotalMinor: '25000',
+      shiftAdjustmentsMinor: '0',
+      openShiftsCount: 1,
+    });
+
+    // Evento `cierre.dia_cerrado`: solo al Dueño, con enlace y snapshot.
+    const notices = await prisma.establishmentNotice.findMany({
+      where: { establishmentId: e1.id, dedupeKey: `day_close:${dayCloseId}` },
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      kind: 'day_closed',
+      recipientUserId: owner1.userId,
+      recipientRole: 'owner',
+      url: `/establecimientos/${e1.id}/cierres/${day}`,
+    });
+    expect(
+      (notices[0].payload as { event: string }).event,
+    ).toBe('cierre.dia_cerrado');
+
+    const pushes = await prisma.notificationPush.findMany({
+      where: {
+        establishmentId: e1.id,
+        kind: NotificationPushKind.day_closed,
+      },
+    });
+    expect(pushes.map((push) => push.recipientUserId)).toEqual([owner1.userId]);
+    expect(pushes[0].dedupeKey).toBe(`day_close:${dayCloseId}:${owner1.userId}`);
+
+    // Recalcular el día reabierto no vuelve a emitir el evento.
+    await bearer(
+      request(server()).post(
+        `/api/v1/establishments/${e1.id}/day-closes/${day}/reopen`,
+      ),
+      owner1.token,
+    ).expect(200);
+
+    const recomputed = await closeDay(owner1.token, e1.id, day, true).expect(200);
+    expect(recomputed.body.id).toBe(dayCloseId);
+
+    const after = await prisma.establishmentNotice.count({
+      where: { establishmentId: e1.id, dedupeKey: `day_close:${dayCloseId}` },
+    });
+    expect(after).toBe(1);
+  });
+
+  it('programa recordatorios solo al cliente, omite los pasados y los no vigentes', async () => {
+    const now = new Date();
+    const startsAt = new Date(now.getTime() + 2.5 * 60 * 60_000);
+    const bookingId = await insertBooking(e1.id, {
+      spaceId: s1,
+      playerId: playerA.userId,
+      createdByUserId: owner1.userId,
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+      publicCode: `SHIFT-REM-${Date.now()}`,
+    });
+
+    // -3 h ya pasó: solo quedan -1 h y el inicio.
+    const scheduled = await reminders.scheduleForBooking(bookingId, now);
+    expect(scheduled.kinds.sort()).toEqual(['h1', 'start']);
+
+    const rows = await prisma.bookingReminder.findMany({
+      where: { bookingId },
+      orderBy: { scheduledAt: 'asc' },
+    });
+    expect(rows.map((row) => row.kind).sort()).toEqual(['h1', 'start']);
+    expect(rows.every((row) => row.playerId === playerA.userId)).toBe(true);
+    expect(rows.every((row) => row.status === BookingReminderStatus.pending)).toBe(
+      true,
+    );
+
+    // El despacho del recordatorio de -1 h encola push solo para el cliente.
+    const dispatchAt = new Date(startsAt.getTime() - 60 * 60_000);
+    const summary = await reminders.dispatchDue(dispatchAt);
+    expect(summary.sent).toBeGreaterThanOrEqual(1);
+
+    const pushes = await prisma.notificationPush.findMany({
+      where: {
+        establishmentId: e1.id,
+        kind: NotificationPushKind.booking_reminder,
+      },
+    });
+    expect(pushes.length).toBeGreaterThanOrEqual(1);
+    expect(
+      pushes.every((push) => push.recipientUserId === playerA.userId),
+    ).toBe(true);
+    expect(
+      pushes.some((push) =>
+        push.dedupeKey.startsWith(
+          `booking_reminder:${rows.find((row) => row.kind === 'h1')?.id}`,
+        ),
+      ),
+    ).toBe(true);
+
+    const h1 = await prisma.bookingReminder.findFirst({
+      where: { bookingId, kind: 'h1' },
+      select: { status: true, sentAt: true },
+    });
+    expect(h1?.status).toBe(BookingReminderStatus.sent);
+    expect(h1?.sentAt).not.toBeNull();
+
+    // Una reserva cancelada no admite recordatorios y los pendientes se omiten.
+    const cancelledId = await insertBooking(e1.id, {
+      spaceId: s2,
+      playerId: playerA.userId,
+      createdByUserId: owner1.userId,
+      startsAt: new Date(now.getTime() + 4 * 60 * 60_000),
+      endsAt: new Date(now.getTime() + 5 * 60 * 60_000),
+      publicCode: `SHIFT-REM-CANCEL-${Date.now()}`,
+    });
+    const cancelledSchedule = await reminders.scheduleForBooking(cancelledId, now);
+    expect(cancelledSchedule.scheduled).toBeGreaterThan(0);
+
+    await prisma.booking.update({
+      where: { id: cancelledId },
+      data: { status: BookingStatus.cancelled },
+    });
+
+    const skipped = await prisma.bookingReminder.findFirst({
+      where: { bookingId: cancelledId, kind: 'h1' },
+      select: { scheduledAt: true },
+    });
+    await reminders.dispatchDue(
+      new Date((skipped?.scheduledAt ?? now).getTime() + 1_000),
+    );
+
+    const afterCancel = await prisma.bookingReminder.findMany({
+      where: { bookingId: cancelledId, kind: 'h1' },
+      select: { status: true, failureReason: true },
+    });
+    expect(afterCancel).toEqual([
+      { status: BookingReminderStatus.skipped, failureReason: 'BOOKING_CANCELLED' },
+    ]);
+
+    const cancelledPushes = await prisma.notificationPush.count({
+      where: {
+        kind: NotificationPushKind.booking_reminder,
+        dedupeKey: { contains: cancelledId },
+      },
+    });
+    expect(cancelledPushes).toBe(0);
+
+    // Una reserva que ya empezó no programa recordatorios.
+    const pastId = await insertBooking(e1.id, {
+      spaceId: s2,
+      playerId: playerA.userId,
+      createdByUserId: owner1.userId,
+      startsAt: new Date(now.getTime() - 6 * 60 * 60_000),
+      endsAt: new Date(now.getTime() - 5 * 60 * 60_000),
+      publicCode: `SHIFT-REM-PAST-${Date.now()}`,
+    });
+    const past = await reminders.scheduleForBooking(pastId, now);
+    expect(past).toEqual({ scheduled: 0, kinds: [] });
+  });
+});
