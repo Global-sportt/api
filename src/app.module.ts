@@ -26,6 +26,7 @@ import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 
@@ -60,6 +61,7 @@ import { CardPaymentsModule } from './modules/card-payments/card-payments.module
     BookingsModule,
     DashboardModule,
     CustomersModule,
+    ReportsModule,
     PaymentsModule,
     CardPaymentsModule,
   ],
