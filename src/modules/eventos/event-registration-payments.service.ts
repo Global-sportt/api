@@ -491,10 +491,12 @@ async function claimPaymentAttempt(
   input: ClaimInput,
 ): Promise<PaymentAttempt> {
   return prisma.$transaction(async (tx) => {
+    // `pg_advisory_xact_lock` devuelve `void`: sin el cast, Prisma no puede
+    // deserializar la columna y toda petición de cobro falla en Postgres real.
     await tx.$queryRaw`
       SELECT pg_advisory_xact_lock(
         hashtext(${`${PAYMENT_LOCK_NAMESPACE}:${input.registrationId}`})
-      )
+      )::text
     `;
 
     const open = await tx.registrationPayment.findFirst({
