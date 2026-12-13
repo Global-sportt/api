@@ -3,7 +3,11 @@ import { AppError } from '@/common/errors/app-error';
 import { toGatewayAmount } from '@/common/payments/card-totals';
 import type { DavipayConfig } from '@/config/app-config.service';
 import {
+  assertDavipayRecordMatches,
   parseDavipayConfirmation,
+  parseDavipayProviderRecord,
+  verificationUnavailable,
+  type DavipayProviderRecord,
   type GatewayConfirmation,
 } from './davipay.protocol';
 import type {
@@ -24,6 +28,8 @@ interface SessionResponse {
 const REQUEST_TIMEOUT_MS = 10_000;
 /** The provider token lives ~20 minutes; refresh well before that. */
 const TOKEN_TTL_MS = 10 * 60 * 1000;
+/** The validation record is a handful of fields; anything bigger is junk. */
+const VERIFICATION_MAX_BYTES = 64 * 1024;
 
 /**
  * DaviPay (ePayco) REST client.
@@ -90,6 +96,101 @@ export class DavipayClient implements PaymentGateway {
 
   parseConfirmation(payload: Record<string, unknown>): GatewayConfirmation {
     return parseDavipayConfirmation(payload, this.config);
+  }
+
+  /**
+   * Authenticates the result with the provider.
+   *
+   * The webhook signature does not cover `x_response` nor `x_id_invoice`, so a
+   * signed transaction can be replayed onto another invoice with any claimed
+   * outcome. The validation endpoint returns the provider's own record of the
+   * transaction; `assertDavipayRecordMatches` refuses it unless the result, the
+   * invoice, the transaction, the amount and the currency agree.
+   *
+   * Fails closed: without a configured (https) validation base in live mode —
+   * or when the provider cannot be asked — nothing is authenticated and the
+   * caller gets a retryable 502 with no mutation applied.
+   */
+  async verifyConfirmation(confirmation: GatewayConfirmation): Promise<void> {
+    const base = this.config.validationBaseUrl;
+    if (!base) {
+      if (this.config.testMode) {
+        // Sandbox: no real money moves and the provider record cannot be
+        // assumed to exist. The signature is the contract there.
+        this.logger.debug(
+          { event: 'davipay_verification_skipped', reference: confirmation.reference },
+          'Sin URL de validación configurada en modo de pruebas',
+        );
+        return;
+      }
+      throw verificationUnavailable('sin DAVIPAY_VALIDATION_BASE_URL configurada');
+    }
+
+    if (!confirmation.providerRef) {
+      throw verificationUnavailable('la confirmación no trae x_ref_payco');
+    }
+
+    const record = await this.fetchProviderRecord(confirmation.providerRef);
+    assertDavipayRecordMatches(confirmation, record);
+  }
+
+  /**
+   * Provider record for a reference. The host comes from configuration only:
+   * a URL carried by the webhook is never followed, and redirects are refused
+   * so a compromised reference cannot send the credentials to another host.
+   */
+  private async fetchProviderRecord(
+    providerRef: string,
+  ): Promise<DavipayProviderRecord | null> {
+    const url = `${this.config.validationBaseUrl}/validation/v1/reference/${encodeURIComponent(providerRef)}`;
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      this.logger.error(
+        { event: 'davipay_verification_unreachable', error: `${error}` },
+        'No se pudo consultar la validación de la pasarela',
+      );
+      throw verificationUnavailable('la pasarela no respondió');
+    }
+
+    if (!response.ok) {
+      this.logger.error(
+        { event: 'davipay_verification_failed', status: response.status },
+        'La validación de la pasarela respondió con error',
+      );
+      throw verificationUnavailable(`estado ${response.status}`);
+    }
+
+    const declaredLength = Number(response.headers?.get('content-length') ?? '');
+    if (Number.isFinite(declaredLength) && declaredLength > VERIFICATION_MAX_BYTES) {
+      throw verificationUnavailable('respuesta demasiado grande');
+    }
+
+    let body: string;
+    try {
+      body = await response.text();
+    } catch {
+      throw verificationUnavailable('respuesta ilegible');
+    }
+    if (body.length > VERIFICATION_MAX_BYTES) {
+      throw verificationUnavailable('respuesta demasiado grande');
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      throw verificationUnavailable('respuesta no es JSON');
+    }
+
+    return parseDavipayProviderRecord(parsed);
   }
 
   private async getToken(): Promise<string> {

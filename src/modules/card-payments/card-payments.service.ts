@@ -231,6 +231,11 @@ export class CardPaymentsService {
       );
     }
 
+    // `x_response` and `x_id_invoice` are not signed: the provider record is
+    // asked before the transaction so an unauthenticated result leaves the
+    // payment untouched and the webhook can be retried.
+    await this.gateway.verifyConfirmation(confirmation);
+
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         {

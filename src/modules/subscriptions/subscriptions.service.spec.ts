@@ -191,6 +191,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       amountMinor: 49_900n,
     }),
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn().mockResolvedValue(undefined),
   };
   const config = {
     davipayConfig: {

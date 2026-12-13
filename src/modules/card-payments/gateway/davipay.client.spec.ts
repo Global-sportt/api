@@ -4,6 +4,7 @@ import { DavipayClient } from './davipay.client';
 
 const CONFIG: DavipayConfig = {
   baseUrl: 'https://gateway.test',
+  validationBaseUrl: null,
   checkoutScriptUrl: 'https://gateway.test/checkout.js',
   publicKey: 'public-key',
   privateKey: 'private-key',

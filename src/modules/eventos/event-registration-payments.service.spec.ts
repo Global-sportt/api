@@ -15,6 +15,7 @@ const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 const DAVIPAY: DavipayConfig = {
   baseUrl: 'https://gateway.test',
+  validationBaseUrl: null,
   checkoutScriptUrl: 'https://checkout.test/script.js',
   publicKey: 'pub_test',
   privateKey: 'priv_test',

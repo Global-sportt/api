@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { AppError } from '@/common/errors/app-error';
 import type { DavipayConfig } from '@/config/app-config.service';
 import {
   parseDavipayConfirmation,
@@ -36,5 +37,22 @@ export class MockDavipayGateway implements PaymentGateway {
 
   parseConfirmation(payload: Record<string, unknown>): GatewayConfirmation {
     return parseDavipayConfirmation(payload, this.config);
+  }
+
+  /**
+   * No provider exists behind this double, so there is nothing to authenticate
+   * and no network call is made. It only stands in for a sandbox: asked to
+   * authenticate a live payment it fails closed like an unconfigured real
+   * client would, instead of silently approving money nobody can verify.
+   */
+  async verifyConfirmation(): Promise<void> {
+    if (this.config.testMode) return;
+
+    throw new AppError(
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+      'No se pudo autenticar el resultado con la pasarela.',
+      { reason: 'pasarela simulada en un entorno real', retryable: true },
+    );
   }
 }

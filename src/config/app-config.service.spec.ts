@@ -96,6 +96,7 @@ describe('AppConfigService — pagos con tarjeta', () => {
     expect(config.davipayConfig).toEqual({
       baseUrl: 'https://gateway.test',
       checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      validationBaseUrl: null,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',

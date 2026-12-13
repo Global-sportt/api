@@ -209,6 +209,11 @@ export class EventRegistrationPaymentsService {
       );
     }
 
+    // La firma no cubre el estado ni la factura: el registro del proveedor se
+    // consulta antes de abrir la transacción, así un resultado no autenticado
+    // deja el cobro intacto y el webhook puede reintentarse.
+    await this.gateway.verifyConfirmation(confirmation);
+
     // Aislamiento de conceptos: esta ruta solo cierra cobros de inscripción.
     // Una referencia de reserva (`cp_…`) responde 404 sin leer nada más.
     if (!confirmation.reference.startsWith(REGISTRATION_REFERENCE_PREFIX)) {

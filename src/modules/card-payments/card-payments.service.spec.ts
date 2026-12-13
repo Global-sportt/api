@@ -88,6 +88,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
   const gateway = {
     createCheckoutSession: jest.fn(),
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn().mockResolvedValue(undefined),
   };
 
   const config = {

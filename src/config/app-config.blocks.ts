@@ -6,6 +6,11 @@ import type { Env } from './env';
 export interface DavipayConfig {
   baseUrl: string;
   checkoutScriptUrl: string;
+  /**
+   * Base https del endpoint de validación del proveedor, o `null` si no se
+   * configuró. Sin ella no se puede autenticar el resultado de un pago real.
+   */
+  validationBaseUrl: string | null;
   publicKey: string;
   privateKey: string;
   customerId: string;
@@ -117,6 +122,7 @@ export function davipayConfigFor(env: Env): DavipayConfig | null {
   const {
     DAVIPAY_BASE_URL,
     DAVIPAY_CHECKOUT_SCRIPT_URL,
+    DAVIPAY_VALIDATION_BASE_URL,
     DAVIPAY_PUBLIC_KEY,
     DAVIPAY_PRIVATE_KEY,
     DAVIPAY_CUSTOMER_ID,
@@ -135,6 +141,9 @@ export function davipayConfigFor(env: Env): DavipayConfig | null {
   return {
     baseUrl: DAVIPAY_BASE_URL.replace(/\/$/, ''),
     checkoutScriptUrl: DAVIPAY_CHECKOUT_SCRIPT_URL,
+    validationBaseUrl: DAVIPAY_VALIDATION_BASE_URL
+      ? DAVIPAY_VALIDATION_BASE_URL.replace(/\/$/, '')
+      : null,
     publicKey: DAVIPAY_PUBLIC_KEY,
     privateKey: DAVIPAY_PRIVATE_KEY,
     customerId: DAVIPAY_CUSTOMER_ID,

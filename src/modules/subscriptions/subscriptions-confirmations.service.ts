@@ -78,6 +78,13 @@ export class SubscriptionConfirmationsService {
       );
     }
 
+    // The signature does not cover the invoice nor the result, so the previous
+    // checks only prove "someone signed this transaction". The provider's own
+    // record is asked before touching the charge: if the result cannot be
+    // authenticated the call throws (retryable, no mutation) and the period,
+    // the plan and the venue stay exactly as they were.
+    await this.gateway.verifyConfirmation(confirmation);
+
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);
       assertTransactionMatchesCharge(charge, confirmation);

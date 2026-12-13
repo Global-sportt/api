@@ -179,6 +179,7 @@ function buildHarness(
       testMode: true,
     }),
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn(async () => undefined),
   };
   const config = {
     davipayConfig: {
