@@ -7,8 +7,13 @@ import type {
 export const MAPBOX_FORWARD_URL =
   'https://api.mapbox.com/search/geocode/v6/forward';
 
-/** Address-level results only; country/region/postcode are too coarse. */
-const REJECTED_FEATURE_TYPES = new Set(['country', 'region', 'postcode']);
+/**
+ * A venue needs a street-level point: `address` (a numbered address) or
+ * `street`. `place`, `locality`, `district`, `postcode`, `region` and
+ * `country` describe an area, so their coordinates are the area centroid, not
+ * the venue (ADR-001: no invented fallback points).
+ */
+const ALLOWED_FEATURE_TYPES = new Set(['address', 'street']);
 const ALLOWED_CONFIDENCE = new Set(['exact', 'high', 'medium']);
 const ALLOWED_ACCURACY = new Set([
   'rooftop',
@@ -71,7 +76,10 @@ export function parseMapboxForwardResponse(
     sawCandidate = true;
 
     const featureType = properties.feature_type;
-    if (typeof featureType === 'string' && REJECTED_FEATURE_TYPES.has(featureType)) {
+    if (
+      typeof featureType === 'string' &&
+      !ALLOWED_FEATURE_TYPES.has(featureType)
+    ) {
       continue;
     }
 
@@ -125,7 +133,7 @@ export function buildMapboxForwardUrl(
   url.searchParams.set('country', options.country);
   url.searchParams.set('language', options.language ?? 'es');
   url.searchParams.set('permanent', 'true');
-  url.searchParams.set('types', 'address,street,place,locality');
+  url.searchParams.set('types', 'address,street');
   url.searchParams.set('access_token', options.apiKey);
   return url.toString();
 }
