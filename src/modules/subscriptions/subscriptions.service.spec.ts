@@ -111,7 +111,7 @@ interface Mocks {
   };
   tx: {
     $queryRaw: jest.Mock;
-    subscription: { update: jest.Mock };
+    subscription: { update: jest.Mock; updateMany: jest.Mock };
     subscriptionPeriod: { create: jest.Mock; update: jest.Mock };
     subscriptionCharge: { create: jest.Mock; update: jest.Mock };
     subscriptionQuote: { update: jest.Mock };
@@ -126,7 +126,10 @@ interface Mocks {
 function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
   const tx: Mocks['tx'] = {
     $queryRaw: jest.fn(),
-    subscription: { update: jest.fn() },
+    subscription: {
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: { create: jest.fn(), update: jest.fn() },
     subscriptionQuote: { update: jest.fn() },
@@ -1240,9 +1243,11 @@ describe('SubscriptionsService — proceso diario', () => {
 
     const summary = await service.runDailyBilling(NOW);
 
-    // Vencimiento, evento y vuelta a Free en la misma transacción.
-    expect(tx.subscription.update).toHaveBeenCalledWith({
-      where: { id: SUBSCRIPTION_ID },
+    // Vencimiento, evento y vuelta a Free en la misma transacción. El cambio de
+    // estado es condicional a `active`: dos ejecuciones solapadas no duplican
+    // ni el evento ni la vuelta a Free.
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: SUBSCRIPTION_ID, status: 'active' },
       data: {
         status: 'expired',
         nextChargeAt: null,

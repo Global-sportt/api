@@ -234,6 +234,14 @@ export class SubscriptionConfirmationsService {
       });
     }
 
+    // A rejected *upgrade* is not a payment failure of the subscription: the
+    // venue keeps the plan it is paying for. What must not survive is the
+    // scheduled change and the quote, or the next renewal would apply a plan
+    // nobody paid for.
+    if (charge.quote_id) {
+      return this.rejectUpgrade(tx, charge, confirmation, rejected);
+    }
+
     const pausedStatus =
       charge.subscription_status === SubscriptionStatus.expired
         ? SubscriptionStatus.expired
@@ -268,6 +276,52 @@ export class SubscriptionConfirmationsService {
       chargeStatus: rejected,
       subscriptionStatus: pausedStatus,
       appliedPlanId: FREE_PLAN_ID,
+      alreadyProcessed: false,
+    };
+  }
+
+  /**
+   * Rejected upgrade: the charge and the quote die, the scheduled change is
+   * dropped and the subscription keeps the plan it already pays for.
+   *
+   * Downgrading the venue here would punish it for a failed upgrade it never
+   * had, and leaving `pendingPlanId` behind would promote it on the next
+   * renewal without a payment.
+   */
+  private async rejectUpgrade(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    rejected: SubscriptionChargeStatus,
+  ): Promise<SubscriptionConfirmationResult> {
+    await tx.subscriptionQuote.update({
+      where: { id: charge.quote_id! },
+      data: { status: SubscriptionQuoteStatus.expired },
+    });
+    await tx.subscription.update({
+      where: { id: charge.subscription_id },
+      data: { pendingPlanId: null, pendingPlanEffectiveAt: null },
+    });
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'upgrade_rejected',
+        actorUserId: null,
+        metadata: {
+          reference: confirmation.reference,
+          providerStatus: confirmation.rawStatus,
+        },
+      },
+    });
+
+    return {
+      reference: confirmation.reference,
+      chargeStatus: rejected,
+      subscriptionStatus: charge.subscription_status,
+      appliedPlanId: effectivePlanId(
+        charge.subscription_status,
+        charge.plan_id,
+      ),
       alreadyProcessed: false,
     };
   }
@@ -385,9 +439,10 @@ export class SubscriptionConfirmationsService {
         pendingPlanId: null,
         pendingPlanEffectiveAt: null,
         cancelAtPeriodEnd: false,
-        ...(charge.current_period_end
-          ? { nextChargeAt: charge.current_period_end }
-          : {}),
+        // A late approval (the cycle already ended, or a subscription with no
+        // period at all) still has to be billed: anchoring the next charge at
+        // the confirmation instant avoids an active plan that never charges.
+        nextChargeAt: charge.current_period_end ?? now,
       },
     });
 
