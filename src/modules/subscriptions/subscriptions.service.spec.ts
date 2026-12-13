@@ -638,6 +638,53 @@ describe('SubscriptionsService — alta', () => {
     ).rejects.toMatchObject({ code: 'SUBSCRIPTION_ALREADY_EXISTS' });
   });
 
+  it('recontrata una suscripción vencida reabriendo la misma fila', async () => {
+    const { service, prisma } = buildService(
+      subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
+    );
+    const reopened = {
+      subscription: { update: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }) },
+      subscriptionPeriod: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        create: jest.fn().mockResolvedValue({ id: 'period-new' }),
+      },
+      subscriptionCharge: {
+        create: jest.fn().mockResolvedValue({ id: 'charge-new', reference: 'sub_ref' }),
+      },
+    };
+    prisma.$transaction = jest.fn(async (callback: (client: unknown) => unknown) =>
+      callback(reopened),
+    );
+
+    const view = await service.start(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      { planId: 'premium', periodicity: 'yearly' },
+      NOW,
+    );
+
+    expect(reopened.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: SUBSCRIPTION_ID },
+        data: expect.objectContaining({
+          planId: 'premium',
+          status: SubscriptionStatus.pending_payment,
+          periodicity: 'yearly',
+          priceMinor: 959_040n,
+        }),
+      }),
+    );
+    // El período que dejó abierto el contrato anterior no se cobra otra vez.
+    expect(reopened.subscriptionPeriod.updateMany).toHaveBeenCalledWith({
+      where: {
+        subscriptionId: SUBSCRIPTION_ID,
+        status: { in: ['pending', 'failed'] },
+      },
+      data: { status: 'skipped' },
+    });
+    expect(view.subscriptionId).toBe(SUBSCRIPTION_ID);
+  });
+
   it('concurrencia: la violación de unicidad del alta se traduce a 409', async () => {
     const { service, prisma } = buildService(null);
     prisma.$transaction = jest.fn().mockRejectedValue({ code: 'P2002' });

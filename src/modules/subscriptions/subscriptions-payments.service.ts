@@ -3,6 +3,7 @@ import {
   SubscriptionChargeStatus,
   SubscriptionPeriodStatus,
   SubscriptionStatus,
+  type Prisma,
 } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { AppConfigService } from '@/config/app-config.service';
@@ -55,6 +56,10 @@ export class SubscriptionPaymentsService {
   /**
    * `POST .../subscription`: first contract. Opens a checkout session for the
    * first period; the plan stays Free until the gateway confirms the payment.
+   *
+   * A venue whose subscription expired contracts again on the same row: the
+   * establishment keeps one subscription, so the expired one is reopened
+   * instead of answering `SUBSCRIPTION_ALREADY_EXISTS` forever.
    */
   async start(
     establishmentId: string,
@@ -65,7 +70,7 @@ export class SubscriptionPaymentsService {
     const plan = requirePaidPlan(input.planId);
     const priceMinor = plan.prices[input.periodicity];
     requireGateway(this.config);
-    await this.assertNoSubscription(establishmentId);
+    const reusable = await this.findContractable(establishmentId);
 
     const periodEnd = addPeriod(now, input.periodicity);
     const reference = `sub_${randomUUID()}`;
@@ -80,6 +85,7 @@ export class SubscriptionPaymentsService {
 
     try {
       const created = await this.createFirstContract(establishmentId, {
+        reusableId: reusable?.id ?? null,
         planId: plan.id,
         periodicity: input.periodicity,
         priceMinor,
@@ -181,12 +187,38 @@ export class SubscriptionPaymentsService {
   }
 
   /**
+   * One subscription per venue. An expired one can be contracted again (the
+   * same row is reopened); anything else answers 409 before charging.
+   */
+  private async findContractable(
+    establishmentId: string,
+  ): Promise<{ id: string } | null> {
+    const existing = await this.prisma.subscription.findUnique({
+      where: { establishmentId },
+      select: { id: true, status: true },
+    });
+    if (!existing) return null;
+    if (existing.status === SubscriptionStatus.expired) {
+      return { id: existing.id };
+    }
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_ALREADY_EXISTS',
+      'La sede ya tiene una suscripción. Usa la sesión de pago o el cambio de plan.',
+    );
+  }
+
+  /**
    * Subscription, first period and first charge in one transaction: without the
    * charge the session would be untraceable and the webhook would 404.
+   *
+   * Re-contracting reopens the expired row and closes whatever period the old
+   * contract left open, so the new period is the one the venue owes.
    */
   private async createFirstContract(
     establishmentId: string,
     input: {
+      reusableId: string | null;
       planId: string;
       periodicity: Periodicity;
       priceMinor: bigint;
@@ -197,18 +229,21 @@ export class SubscriptionPaymentsService {
     },
   ): Promise<{ subscriptionId: string; charge: { id: string; reference: string } }> {
     return this.prisma.$transaction(async (tx) => {
-      const subscription = await tx.subscription.create({
-        data: {
-          establishmentId,
-          planId: input.planId,
-          status: SubscriptionStatus.pending_payment,
-          periodicity: input.periodicity,
-          priceMinor: input.priceMinor,
-          currency: DEFAULT_CURRENCY,
-          nextChargeAt: input.periodEnd,
-        },
-        select: { id: true },
-      });
+      const subscription =
+        input.reusableId === null
+          ? await tx.subscription.create({
+              data: {
+                establishmentId,
+                planId: input.planId,
+                status: SubscriptionStatus.pending_payment,
+                periodicity: input.periodicity,
+                priceMinor: input.priceMinor,
+                currency: DEFAULT_CURRENCY,
+                nextChargeAt: input.periodEnd,
+              },
+              select: { id: true },
+            })
+          : await reopenExpiredContract(tx, input.reusableId, input);
 
       const period = await tx.subscriptionPeriod.create({
         data: {
@@ -357,4 +392,56 @@ export class SubscriptionPaymentsService {
       throw error;
     }
   }
+}
+
+/** Datos de un contrato nuevo que reabre una suscripción vencida. */
+type ContractOpening = {
+  planId: string;
+  periodicity: Periodicity;
+  priceMinor: bigint;
+  periodEnd: Date;
+};
+
+/**
+ * Reabre la suscripción vencida para un contrato nuevo, dentro de la
+ * transacción de quien llama: el plan, la periodicidad y el precio son los del
+ * alta y los períodos que el contrato anterior dejó abiertos dejan de deberse.
+ */
+async function reopenExpiredContract(
+  tx: Prisma.TransactionClient,
+  subscriptionId: string,
+  input: ContractOpening,
+): Promise<{ id: string }> {
+  const subscription = await tx.subscription.update({
+    where: { id: subscriptionId },
+    data: {
+      planId: input.planId,
+      status: SubscriptionStatus.pending_payment,
+      periodicity: input.periodicity,
+      priceMinor: input.priceMinor,
+      currency: DEFAULT_CURRENCY,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      nextChargeAt: input.periodEnd,
+      autoRenew: true,
+      cancelAtPeriodEnd: false,
+      pendingPlanId: null,
+      pendingPlanEffectiveAt: null,
+      pausedAt: null,
+      lastFailureAt: null,
+    },
+    select: { id: true },
+  });
+
+  await tx.subscriptionPeriod.updateMany({
+    where: {
+      subscriptionId: subscription.id,
+      status: {
+        in: [SubscriptionPeriodStatus.pending, SubscriptionPeriodStatus.failed],
+      },
+    },
+    data: { status: SubscriptionPeriodStatus.skipped },
+  });
+
+  return subscription;
 }
