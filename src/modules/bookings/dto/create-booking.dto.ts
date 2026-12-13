@@ -30,7 +30,8 @@ export class CreateBookingDto {
 
   @ApiProperty({
     format: 'date-time',
-    description: 'Inicio de la franja (ISO-8601).',
+    description:
+      'Inicio elegido de la reserva (ISO-8601). Debe coincidir con el inicio de una franja generada por la grilla y el día debe estar habilitado.',
     example: '2026-11-28T14:00:00.000Z',
   })
   @IsISO8601({ strict: true })
@@ -38,8 +39,9 @@ export class CreateBookingDto {
 
   @ApiProperty({
     format: 'date-time',
-    description: 'Fin de la franja (ISO-8601).',
-    example: '2026-11-28T15:00:00.000Z',
+    description:
+      'Fin elegido de la reserva (ISO-8601). Debe ser posterior al inicio y coincidir con el fin de una franja generada. Si abarca varias franjas consecutivas, el servidor suma sus precios y conserva la duración exacta.',
+    example: '2026-11-28T16:00:00.000Z',
   })
   @IsISO8601({ strict: true })
   endsAt!: string;

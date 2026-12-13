@@ -1523,6 +1523,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         localDate: '2030-01-15',
         timezone: TIMEZONE,
         startsAtIso: requested.startsAt,
+        endsAtIso: requested.endsAt,
         allSlots: [
           slot(14 * 60),
           requested,
@@ -1562,6 +1563,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         localDate: '2030-01-15',
         timezone: TIMEZONE,
         startsAtIso: requested.startsAt,
+        endsAtIso: requested.endsAt,
         allSlots: [requested],
       });
 
@@ -1844,6 +1846,46 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(result.booking.totalMinor).toBe('31000');
       expect(insertValues(tx)).toContain(31_000n);
       expect(insertValues(tx)).not.toContain(20_000n);
+    });
+
+    it('acepta una reserva extendida: suma las franjas y conserva la duración elegida', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const first = slotAt(startsAt, '30000');
+      const second = slotAt(
+        new Date(startsAt.getTime() + 60 * 60_000),
+        '25000',
+      );
+      openOwnAgenda(prisma, slots, [first, second]);
+      const tx = installTx(
+        prisma,
+        bookingRow({
+          startsAt: new Date(first.startsAt),
+          endsAt: new Date(second.endsAt),
+          totalMinor: 55_000n,
+        }),
+      );
+
+      const result = await service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: first.startsAt,
+        endsAt: second.endsAt,
+      });
+
+      expect(result.booking.totalMinor).toBe('55000');
+      const values = insertValues(tx);
+      // El importe persistido es la suma de las dos franjas, nunca el de una.
+      expect(values).toContain(55_000n);
+      expect(values).not.toContain(30_000n);
+      // El fin elegido se guarda tal cual: la reserva no se recorta a una hora.
+      expect(
+        values.some(
+          (value) =>
+            value instanceof Date &&
+            value.getTime() === new Date(second.endsAt).getTime(),
+        ),
+      ).toBe(true);
     });
   });
 

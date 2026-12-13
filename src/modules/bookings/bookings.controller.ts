@@ -62,7 +62,7 @@ export class BookingsController {
   @ApiOperation({
     summary: 'Crear una reserva propia (jugador autenticado)',
     description:
-      'El jugador y el precio se resuelven en el servidor. Un Idempotency-Key repetido devuelve 200 con el estado actual.',
+      'El jugador y el precio se resuelven en el servidor. El inicio y el fin se eligen sobre la grilla: si la reserva abarca varias franjas consecutivas, el servidor suma sus precios y conserva la duración exacta. Un Idempotency-Key repetido devuelve 200 con el estado actual.',
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
@@ -215,7 +215,7 @@ export class EstablishmentBookingsController {
   @ApiOperation({
     summary: 'Crear una reserva para un jugador (tenant)',
     description:
-      'staff/owner reserva para un jugador activo del establecimiento del path. El precio se resuelve en el servidor.',
+      'staff/owner reserva para un jugador activo del establecimiento del path. El precio se resuelve en el servidor y el inicio/fin elegidos pueden cubrir varias franjas consecutivas de la grilla.',
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
