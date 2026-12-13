@@ -18,6 +18,13 @@ Reglas que hacen la reversión delicada:
    `assertCatalogMatches` informa cada diferencia, incluida `sobra en la base:
    <code>` para los códigos que la imagen anterior no conoce. Por eso **arrancar
    la imagen previa sola falla** después de reconciliar la base con la nueva.
+4. **La base no se "arregla" a mano.** Permisos, concesiones, datos y la tabla
+   `_prisma_migrations` deben volver juntos y desde el mismo respaldo. Borrar
+   filas de `permissions`/`security_group_permissions` o editar
+   `_prisma_migrations` en producción deja la base sin auditoría, con el
+   ledger desincronizado del esquema real y con el preflight fallando en el
+   sentido contrario (`falta en la base: <code>`). Si hace falta revertir, se
+   restaura el respaldo coordinado.
 
 ## Antes de desplegar (obligatorio)
 
@@ -37,99 +44,52 @@ npm run db:verify-constraints
 Orden: `authz:reconcile` antes de `migrate deploy` y antes de arrancar la API.
 El arranque valida el catálogo, no las migraciones.
 
-## Reversión: dos rutas
+## Reversión: restaurar el respaldo coordinado
 
-### Ruta A — restaurar el snapshot (preferida)
+La única reversión soportada es **restaurar el snapshot previo** de forma
+coordinada. No se borran permisos ni datos a mano y no se edita
+`_prisma_migrations` en producción: el respaldo trae esquema, catálogo,
+concesiones, datos y ledger consistentes entre sí, que es exactamente lo que la
+imagen anterior espera.
 
-Úsala cuando la release cambió datos, backfills, constraints o borró filas; es la
-única que devuelve el esquema exacto que la imagen anterior espera.
-
-```bash
-# 1. Sacar la imagen nueva de rotación (balanceador/ASG) y esperar el drenaje
-# 2. Restaurar la base completa
-pg_restore --clean --if-exists --no-owner --dbname "$DATABASE_URL" pre-release.dump
-# 3. Arrancar la imagen anterior con su propio entorno
-# 4. Verificar (ver checklist)
-```
-
-Tras restaurar, la tabla `_prisma_migrations` es la del snapshot: no hace falta
-tocar nada más.
-
-### Ruta B — reversión quirúrgica sin snapshot
-
-Solo si las migraciones nuevas son aditivas (columnas/tablas nuevas, sin
-backfill destructivo) y no hay datos nuevos que perder. Pasos, en este orden:
+### Procedimiento
 
 ```bash
-# 0. Snapshot de emergencia antes de tocar nada
+# 1. Acordar la ventana con el dueño de la release y sacar la imagen nueva de
+#    rotación (balanceador/ASG); esperar el drenaje.
+# 2. Detener toda escritura (API, workers y cron) y respaldar la base actual:
 pg_dump --format=custom "$DATABASE_URL" > rollback-pre.dump
 
-# 1. Parar la imagen nueva (nada escribe mientras se reconcilia hacia atrás)
+# 3. Restaurar el snapshot previo (esquema, permisos, datos y ledger juntos)
+pg_restore --clean --if-exists --no-owner --dbname "$DATABASE_URL" pre-release.dump
+
+# 4. Arrancar la imagen anterior con su propio entorno
+# 5. Verificar (checklist siguiente)
 ```
 
-**1. Códigos de permiso que la imagen anterior no conoce.** La lista exacta sale
-del propio código anterior, que es el oráculo:
+Tras restaurar, `_prisma_migrations` es la del snapshot: no se toca. Si el
+respaldo no está disponible o la restauración no es viable, se detiene el
+despliegue y se escala al dueño de la release; **no** se sustituye por borrados
+manuales de `permissions`/`security_group_permissions` ni por un `DELETE` en
+`_prisma_migrations`.
 
-```bash
-git checkout <tag-o-sha-anterior>
-npm run authz:check || true   # imprime "sobra en la base: <code>" por cada uno
-```
+### Por qué no se revierte "quirúrgicamente" en producción
 
-Con esa lista, borrar concesiones y códigos en una sola transacción (la FK
-`security_group_permissions.permission_id` es `ON DELETE CASCADE`, pero el
-`DELETE` explícito deja el conteo auditable):
-
-```sql
-BEGIN;
-DELETE FROM security_group_permissions
- WHERE permission_id IN (
-   SELECT id FROM permissions WHERE code IN ('user:block', 'shift:close', 'plan:manage')
- );
-DELETE FROM permissions WHERE code IN ('user:block', 'shift:close', 'plan:manage');
-COMMIT;
-```
-
-No borres códigos que la imagen anterior **sí** conoce: el preflight también
-falla con `falta en la base: <code>`.
-
-**2. Constraints que la release estrechó.** Cada migración deja su inverso en el
-propio archivo. Ejemplo de este bloque
-(`20261213211000_shifts_closed_interval_exclusion`): la exclusión volvía a mirar
-todos los estados y la anterior solo los turnos abiertos.
-
-```sql
-ALTER TABLE "shifts" DROP CONSTRAINT "shifts_no_establishment_overlap";
-ALTER TABLE "shifts"
-  ADD CONSTRAINT "shifts_no_establishment_overlap"
-  EXCLUDE USING gist (
-    "establishment_id" WITH =,
-    tstzrange("starts_at", "ends_at", '[)') WITH &&
-  )
-  WHERE ("status" = 'open');
-```
-
-Ejecuta el inverso **y** retira la fila de la migración, o el próximo
-`migrate deploy` de la imagen nueva creerá que ya está aplicada:
-
-```sql
-DELETE FROM _prisma_migrations
- WHERE migration_name = '20261213211000_shifts_closed_interval_exclusion';
-```
-
-`npx prisma migrate resolve --rolled-back <migración>` sirve para una migración
-**fallida**, no para una aplicada con éxito: no la uses aquí.
-
-**3. Invalidar la caché de autorización** (la versión es una fila única y las
-instancias la releen; sin esto una instancia puede servir permisos ya borrados
-hasta el TTL):
-
-```sql
-UPDATE authorization_versions SET version = version + 1, updated_at = now() WHERE id = 1;
-```
-
-**4. Arrancar la imagen anterior y verificar** (checklist siguiente). El
-`AuthzCatalogPreflight` es la garantía: si la base quedó con códigos de más, la
-API no arranca y el log dice exactamente cuáles.
+- El reconcile de permisos es aditivo: tras reconciliar con la imagen nueva, la
+  base tiene códigos que la imagen anterior no conoce y el preflight la rechaza.
+  La lista sale del código anterior (`git checkout <tag-anterior>` +
+  `npm run authz:check` imprime `sobra en la base: <code>`), pero esa lista sirve
+  para **planear la restauración**, no para borrar filas a mano.
+- Las constraints que la release estrechó tienen su inverso documentado en el
+  propio archivo de la migración (por ejemplo
+  `20261214213000_shifts_closed_interval_exclusion`), pero aplicar ese inverso
+  a mano deja el ledger mintiendo: la fila sigue aplicada mientras el esquema ya
+  no coincide, y el siguiente `migrate deploy` no la vuelve a ejecutar.
+- `npx prisma migrate resolve --rolled-back <migración>` solo sirve para una
+  migración **fallida**, nunca para una aplicada con éxito.
+- Borrar datos o permisos sin respaldo es irreversible y no queda auditado. Si
+  de verdad hace falta una reversión parcial, se prepara como una migración
+  compensatoria revisada, con su propio respaldo y ventana coordinada.
 
 ## Checklist de verificación post-reversión
 
