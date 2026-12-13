@@ -616,6 +616,23 @@ describe('Cierre diario: totales, consulta y bloqueo operativo (e2e)', () => {
     expect(player.body.code).toBe('TENANT_FORBIDDEN');
   });
 
+  it('exige autenticación en el buzón de avisos (401 sin token)', async () => {
+    // Contraparte del 403: sin token la ruta no filtra el buzón de nadie.
+    const anonymous = await request(server())
+      .get(`/api/v1/establishments/${e1.id}/day-close-notices`)
+      .set('Origin', ORIGIN)
+      .expect(401);
+    expect(anonymous.body.code).toBe('UNAUTHENTICATED');
+
+    const forged = await bearer(
+      request(server()).get(
+        `/api/v1/establishments/${e1.id}/day-close-notices`,
+      ),
+      'token-invalido',
+    ).expect(401);
+    expect(forged.body.code).toBe('INVALID_TOKEN');
+  });
+
   it('consulta el cierre por fecha y por rango', async () => {
     const detail = await getDayClose(staff1.token, e1.id, day).expect(200);
     expect((detail.body as DayCloseBody).totalMinor).toBe('100000');
