@@ -1051,6 +1051,7 @@ describe('SubscriptionsService — proceso diario', () => {
   function dueRow(overrides: Record<string, unknown> = {}) {
     return {
       id: SUBSCRIPTION_ID,
+      establishmentId: ESTABLISHMENT_ID,
       planId: 'basic',
       periodicity: 'monthly',
       priceMinor: 49_900n,
@@ -1122,7 +1123,7 @@ describe('SubscriptionsService — proceso diario', () => {
   });
 
   it('descenso a Free al vencer: expira sin cobrar', async () => {
-    const { service, prisma, gateway } = buildService();
+    const { service, prisma, tx, gateway } = buildService();
     prisma.subscription.findMany.mockResolvedValue([
       dueRow({
         cancelAtPeriodEnd: true,
@@ -1133,7 +1134,8 @@ describe('SubscriptionsService — proceso diario', () => {
 
     const summary = await service.runDailyBilling(NOW);
 
-    expect(prisma.subscription.update).toHaveBeenCalledWith({
+    // Vencimiento, evento y vuelta a Free en la misma transacción.
+    expect(tx.subscription.update).toHaveBeenCalledWith({
       where: { id: SUBSCRIPTION_ID },
       data: {
         status: 'expired',
@@ -1143,6 +1145,12 @@ describe('SubscriptionsService — proceso diario', () => {
         autoRenew: false,
       },
     });
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'free' },
+    });
+    expect(prisma.subscription.update).not.toHaveBeenCalled();
+    expect(prisma.establishment.update).not.toHaveBeenCalled();
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
     expect(summary).toMatchObject({ expired: 1, charged: 0 });
   });

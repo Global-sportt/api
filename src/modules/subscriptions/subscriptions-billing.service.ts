@@ -165,29 +165,37 @@ export class SubscriptionBillingService {
     );
   }
 
-  /** End of cycle without renewal: expired, no next charge, venue back to Free. */
+  /**
+   * End of cycle without renewal: expired, no next charge, venue back to Free.
+   *
+   * The status flip, its event and the establishment's plan go in one
+   * transaction: a crash between them would leave the venue paying nothing
+   * while still holding the paid plan's capabilities.
+   */
   private async expireAndFree(subscription: DueSubscription): Promise<void> {
-    await this.prisma.subscription.update({
-      where: { id: subscription.id },
-      data: {
-        status: SubscriptionStatus.expired,
-        nextChargeAt: null,
-        pendingPlanId: null,
-        pendingPlanEffectiveAt: null,
-        autoRenew: false,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          status: SubscriptionStatus.expired,
+          nextChargeAt: null,
+          pendingPlanId: null,
+          pendingPlanEffectiveAt: null,
+          autoRenew: false,
+        },
+      });
+      await logSubscriptionEvent(
+        tx,
+        subscription.id,
+        'subscription_expired',
+        null,
+      );
+      await syncEstablishmentPlan(
+        tx,
+        subscription.establishmentId,
+        FREE_PLAN_ID,
+      );
     });
-    await logSubscriptionEvent(
-      this.prisma,
-      subscription.id,
-      'subscription_expired',
-      null,
-    );
-    await syncEstablishmentPlan(
-      this.prisma,
-      subscription.establishmentId,
-      FREE_PLAN_ID,
-    );
   }
 
   /**

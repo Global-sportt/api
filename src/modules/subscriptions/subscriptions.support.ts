@@ -112,13 +112,13 @@ export async function requireSubscription(
 }
 
 export async function logSubscriptionEvent(
-  prisma: PrismaService,
+  client: Pick<PrismaService, 'subscriptionEvent'>,
   subscriptionId: string,
   type: string,
   actorUserId: string | null,
   metadata?: Prisma.InputJsonValue,
 ): Promise<void> {
-  await prisma.subscriptionEvent.create({
+  await client.subscriptionEvent.create({
     data: { subscriptionId, type, actorUserId, ...(metadata ? { metadata } : {}) },
   });
 }
