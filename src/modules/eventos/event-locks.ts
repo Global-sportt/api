@@ -21,7 +21,12 @@ export async function lockCompetition(
 ): Promise<void> {
   // `$executeRaw`: la función devuelve `void`, que `$queryRaw` no sabe
   // deserializar; el `SELECT` basta para tomar el candado de la transacción.
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${competitionId}))`;
+  //
+  // El id llega como texto y PostgreSQL acepta la misma UUID en mayúsculas o
+  // minúsculas, pero `hashtext` distingue mayúsculas: `A1B2…` y `a1b2…`
+  // tomaban candados distintos y las dos operaciones no se serializaban. El
+  // paso por `uuid` normaliza a la forma canónica antes de calcular la clave.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${competitionId}::uuid::text))`;
 }
 
 /**
@@ -35,9 +40,13 @@ export async function lockRegistrations(
   const ids = [...new Set(registrationIds)];
   if (ids.length === 0) return;
 
+  // `ORDER BY id`: dos transacciones que bloquean el mismo conjunto en otro
+  // orden se esperarían en cruz (interbloqueo). Mismo criterio que la
+  // asignación de grupos, para que todas tomen las filas en el mismo orden.
   await tx.$queryRaw`
     SELECT id FROM registrations
     WHERE id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
+    ORDER BY id
     FOR UPDATE
   `;
 }
