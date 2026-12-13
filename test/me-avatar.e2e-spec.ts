@@ -278,7 +278,10 @@ describeWithStorage('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)',
   });
 
   afterAll(async () => {
-    if (prisma) {
+    // Solo se borra la sede creada por esta suite: si `beforeAll` falló antes
+    // de asignarla, `id: undefined` haría que Prisma omitiera el filtro y
+    // borrara todas las sedes de la base de pruebas.
+    if (prisma && establishmentId) {
       await prisma.establishment.deleteMany({ where: { id: establishmentId } });
       await prisma.user.deleteMany({
         where: { id: { in: [player?.id, other?.id, owner?.id].filter(Boolean) } },
