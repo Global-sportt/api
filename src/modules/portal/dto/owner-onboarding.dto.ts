@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsDefined,
   IsEmail,
   IsString,
   Matches,
@@ -67,11 +68,13 @@ export class OnboardingOwnerDto {
  */
 export class OwnerOnboardingDto {
   @ApiProperty({ type: OnboardingOwnerDto })
+  @IsDefined({ message: 'El bloque user es obligatorio.' })
   @ValidateNested()
   @Type(() => OnboardingOwnerDto)
   user!: OnboardingOwnerDto;
 
   @ApiProperty({ type: PortalEstablishmentDto })
+  @IsDefined({ message: 'El bloque establishment es obligatorio.' })
   @ValidateNested()
   @Type(() => PortalEstablishmentDto)
   establishment!: PortalEstablishmentDto;
