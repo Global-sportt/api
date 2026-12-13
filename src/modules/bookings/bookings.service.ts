@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   BookingNoticeKind,
   BookingStatus,
@@ -24,10 +24,7 @@ import {
 } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
 import { AppConfigService } from '@/config/app-config.service';
-import type {
-  GeneratedSlot,
-  SlotScheduleException,
-} from '@/modules/spaces/slot-generator.types';
+import type { SlotScheduleException } from '@/modules/spaces/slot-generator.types';
 import { SlotsService } from '@/modules/spaces/slots.service';
 import {
   computeBookingRequestHash,
@@ -230,12 +227,6 @@ export interface AgendaResponse {
 
 @Injectable()
 export class BookingsService {
-  /**
-   * Autoridad de persistencia del alta. Se construye con las mismas
-   * dependencias cuando el contenedor no la inyecta, para que la clase siga
-   * siendo usable con el constructor posicional de los specs.
-   */
-  private readonly inserts: BookingInsertService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -250,12 +241,8 @@ export class BookingsService {
     private readonly bookingReminders: BookingRemindersService,
     private readonly config: AppConfigService,
     private readonly discountCodes: DiscountCodesService,
-    @Optional() insertService?: BookingInsertService,
-  ) {
-    this.inserts =
-      insertService ??
-      new BookingInsertService(prisma, config, discountCodes, logger);
-  }
+    private readonly inserts: BookingInsertService,
+  ) {}
 
   /**
    * `POST /bookings`: a player books for themself. The controller always

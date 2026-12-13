@@ -34,7 +34,7 @@ import type { BookingNotificationsService } from './booking-notifications.servic
 import type { BookingNoticesService } from './booking-notices.service';
 import type { BookingRemindersService } from './booking-reminders.service';
 import { computeBookingRequestHash } from './booking-idempotency';
-import type { BookingInsertService } from './booking-insert.service';
+import { BookingInsertService } from './booking-insert.service';
 import {
   BOOKING_START_TOLERANCE_MS,
   BookingsService,
@@ -144,6 +144,13 @@ function buildService(): ServiceMocks {
   const reminders = {
     scheduleForBooking: jest.fn().mockResolvedValue({ scheduled: 0, kinds: [] }),
   };
+  const config = { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService;
+  const inserts = new BookingInsertService(
+    prisma as unknown as PrismaService,
+    config,
+    discountCodes as unknown as DiscountCodesService,
+    logger as unknown as AppLogger,
+  );
 
   const service = new BookingsService(
     prisma as unknown as PrismaService,
@@ -154,13 +161,14 @@ function buildService(): ServiceMocks {
     notifications as unknown as BookingNotificationsService,
     notices as unknown as BookingNoticesService,
     reminders as unknown as BookingRemindersService,
-    { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
+    config,
     discountCodes as unknown as DiscountCodesService,
+    inserts,
   );
 
   return {
     service,
-    inserts: (service as unknown as { inserts: BookingInsertService }).inserts,
+    inserts,
     prisma,
     slots,
     permissions,
