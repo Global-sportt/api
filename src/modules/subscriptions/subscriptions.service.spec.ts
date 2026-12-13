@@ -791,6 +791,28 @@ describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
       data: { status: 'expired' },
     });
   });
+
+  it('confirmar minutos después no recalcula el importe con el reloj', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue({
+      ...quote,
+      expiresAt: new Date(NOW.getTime() + 30 * 60 * 1000),
+    });
+    tx.subscriptionCharge.create.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_q',
+    });
+
+    const view = await service.confirmUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      QUOTE_ID,
+      true,
+      new Date(NOW.getTime() + 10 * 60 * 1000),
+    );
+
+    expect(view.amountMinor).toBe('24193');
+  });
 });
 
 describe('SubscriptionsService — webhook', () => {

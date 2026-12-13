@@ -245,7 +245,6 @@ export class SubscriptionLifecycleService {
       subscription,
       quote,
       target.prices[subscription.periodicity as Periodicity],
-      now,
     );
 
     const reference = `sub_${randomUUID()}`;
@@ -333,19 +332,23 @@ export class SubscriptionLifecycleService {
   /**
    * The stored amount must still match the cycle: a quote priced on an older
    * period cannot be charged.
+   *
+   * The recomputation uses the instant the quote was priced (`createdAt`), not
+   * the confirmation clock: prorating again with the wall clock would shrink
+   * the amount with every minute between quoting and confirming and turn a
+   * still-valid quote into `QUOTE_OUTDATED`.
    */
   private assertQuoteAmountCurrent(
     subscription: SubscriptionRecord,
     quote: SubscriptionQuote,
     targetPriceMinor: bigint,
-    now: Date,
   ): void {
     const expected = quoteRemainingCycle({
       currentPriceMinor: subscription.priceMinor,
       targetPriceMinor,
       periodStart: quote.periodStart,
       periodEnd: quote.periodEnd,
-      now,
+      now: quote.createdAt,
     });
     if (expected.amountMinor !== quote.amountMinor) {
       throw new AppError(
