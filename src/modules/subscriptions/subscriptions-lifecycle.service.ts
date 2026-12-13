@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  SubscriptionChargeStatus,
   SubscriptionQuoteStatus,
   SubscriptionStatus,
   type SubscriptionQuote,
@@ -90,7 +91,7 @@ export class SubscriptionLifecycleService {
       );
     }
 
-    const cycle = this.requireCurrentCycle(subscription);
+    const cycle = requireCurrentCycle(subscription);
     const quote = quoteRemainingCycle({
       currentPriceMinor: subscription.priceMinor,
       targetPriceMinor: target.prices[subscription.periodicity as Periodicity],
@@ -131,6 +132,10 @@ export class SubscriptionLifecycleService {
       amountMinor: quote.amountMinor.toString(),
       remainingDays: quote.remainingDays,
     });
+
+    // One live quote per upgrade: two valid quotes for the same ascenso would
+    // let the client open two checkouts for the same cycle.
+    await this.closeStaleQuotes(subscription.id, created.id);
 
     return {
       id: created.id,
@@ -235,8 +240,12 @@ export class SubscriptionLifecycleService {
       );
     }
 
-    await this.assertQuoteChargeable(subscription, quote, now);
+    await assertQuoteChargeable(this.prisma, subscription, quote, now);
     const target = requirePaidPlan(quote.toPlanId);
+
+    // A second checkout for the same ascenso would let the venue pay twice for
+    // one cycle: whoever already has a live attempt keeps it.
+    await assertNoLiveUpgrade(this.prisma, subscription.id, quote.id);
 
     const reference = `sub_${randomUUID()}`;
     const session = await openCheckout(
@@ -276,6 +285,22 @@ export class SubscriptionLifecycleService {
     );
   }
 
+  /**
+   * Expires the quotes the new one replaced. A stale quote that stays `pending`
+   * is a second valid checkout for the same ascenso, and the venue could pay
+   * the upgrade twice for one cycle.
+   */
+  private async closeStaleQuotes(subscriptionId: string, quoteId: string): Promise<void> {
+    await this.prisma.subscriptionQuote.updateMany({
+      where: {
+        subscriptionId,
+        status: SubscriptionQuoteStatus.pending,
+        NOT: { id: quoteId },
+      },
+      data: { status: SubscriptionQuoteStatus.expired },
+    });
+  }
+
   /** Subscription of the establishment, active or 409. */
   private async requireActiveSubscription(
     establishmentId: string,
@@ -288,141 +313,13 @@ export class SubscriptionLifecycleService {
     return subscription;
   }
 
-  /** Both ends of the contracted cycle or 409: without a period there is no prorate. */
-  private requireCurrentCycle(
-    subscription: SubscriptionRecord,
-  ): { start: Date; end: Date } {
-    if (
-      subscription.currentPeriodStart === null ||
-      subscription.currentPeriodEnd === null
-    ) {
-      throw new AppError(
-        409,
-        'SUBSCRIPTION_WITHOUT_PERIOD',
-        'La suscripción no tiene un período vigente.',
-      );
-    }
-    return { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd };
-  }
-
   /**
-   * The quote can still be charged: it is inside its TTL, the subscription is
-   * active, the cycle and the plan are the ones it was priced for, and the
-   * amount matches what it recorded when it was quoted.
-   */
-  private async assertQuoteChargeable(
-    subscription: SubscriptionRecord,
-    quote: SubscriptionQuote,
-    now: Date,
-  ): Promise<void> {
-    await this.assertQuoteUsable(quote, now);
-
-    if (subscription.status !== SubscriptionStatus.active) {
-      throw new AppError(
-        409,
-        'SUBSCRIPTION_NOT_ACTIVE',
-        'Solo una suscripción activa puede promover de plan.',
-      );
-    }
-
-    this.assertQuoteMatchesContract(subscription, quote, now);
-    this.assertQuoteAmountCurrent(
-      subscription,
-      quote,
-      requirePaidPlan(quote.toPlanId).prices[
-        subscription.periodicity as Periodicity
-      ],
-    );
-  }
-
-  /**
-   * A quote is only worth the cycle and the plan it was priced for.
+   * One charge per quote, in the same transaction. The unique index on
+   * `quote_id` serializes double clicks.
    *
-   * The amount is frozen at the pricing instant, so the honest failure modes
-   * are genuine changes: the cycle it was priced for already ended (the prorate
-   * no longer exists), the subscription moved to another cycle, or it is no
-   * longer on the plan the quote upgrades from. Charging any of those would
-   * take money for time the venue is not buying.
-   */
-  private assertQuoteMatchesContract(
-    subscription: SubscriptionRecord,
-    quote: SubscriptionQuote,
-    now: Date,
-  ): void {
-    if (quote.periodEnd.getTime() <= now.getTime()) {
-      throw new AppError(
-        409,
-        'CYCLE_ALREADY_ENDED',
-        'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
-      );
-    }
-
-    const sameCycle =
-      subscription.currentPeriodStart?.getTime() === quote.periodStart.getTime() &&
-      subscription.currentPeriodEnd?.getTime() === quote.periodEnd.getTime();
-    if (!sameCycle || subscription.planId !== quote.fromPlanId) {
-      throw new AppError(
-        409,
-        'QUOTE_OUTDATED',
-        'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
-      );
-    }
-  }
-
-  /** A quote past its TTL is marked expired before answering 409. */
-  private async assertQuoteUsable(
-    quote: SubscriptionQuote,
-    now: Date,
-  ): Promise<void> {
-    if (
-      quote.status !== SubscriptionQuoteStatus.pending ||
-      quote.expiresAt.getTime() <= now.getTime()
-    ) {
-      await this.prisma.subscriptionQuote.update({
-        where: { id: quote.id },
-        data: { status: SubscriptionQuoteStatus.expired },
-      });
-      throw new AppError(
-        409,
-        'QUOTE_EXPIRED',
-        'La cotización caducó. Vuelve a cotizar el ascenso.',
-      );
-    }
-  }
-
-  /**
-   * The stored amount must still match the cycle: a quote priced on an older
-   * period cannot be charged.
-   *
-   * The recomputation uses the instant the quote was priced (`createdAt`), not
-   * the confirmation clock: prorating again with the wall clock would shrink
-   * the amount with every minute between quoting and confirming and turn a
-   * still-valid quote into `QUOTE_OUTDATED`.
-   */
-  private assertQuoteAmountCurrent(
-    subscription: SubscriptionRecord,
-    quote: SubscriptionQuote,
-    targetPriceMinor: bigint,
-  ): void {
-    const expected = quoteRemainingCycle({
-      currentPriceMinor: subscription.priceMinor,
-      targetPriceMinor,
-      periodStart: quote.periodStart,
-      periodEnd: quote.periodEnd,
-      now: quote.createdAt,
-    });
-    if (expected.amountMinor !== quote.amountMinor) {
-      throw new AppError(
-        409,
-        'QUOTE_OUTDATED',
-        'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
-      );
-    }
-  }
-
-  /**
-   * One charge per quote and the pending plan scheduled for now, in the same
-   * transaction. The unique index on `quote_id` serializes double clicks.
+   * Nothing is scheduled on the subscription here: an upgrade exists only once
+   * the money is confirmed, so an unpaid attempt cannot overwrite the plan
+   * change the venue scheduled for the end of its own cycle.
    */
   private async openUpgradeCharge(
     subscription: SubscriptionRecord,
@@ -453,17 +350,168 @@ export class SubscriptionLifecycleService {
         },
       });
 
-      await tx.subscription.update({
-        where: { id: subscription.id },
-        data: {
-          pendingPlanId: quote.toPlanId,
-          pendingPlanEffectiveAt: now,
-          cancelAtPeriodEnd: false,
-        },
-      });
-
       return created;
     });
+  }
+}
+
+/** Both ends of the contracted cycle or 409: without a period there is no prorate. */
+function requireCurrentCycle(
+  subscription: SubscriptionRecord,
+): { start: Date; end: Date } {
+  if (
+    subscription.currentPeriodStart === null ||
+    subscription.currentPeriodEnd === null
+  ) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_WITHOUT_PERIOD',
+      'La suscripción no tiene un período vigente.',
+    );
+  }
+  return { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd };
+}
+
+/**
+ * The quote can still be charged: it is inside its TTL, the subscription is
+ * active, the cycle and the plan are the ones it was priced for, and the
+ * amount matches what it recorded when it was quoted.
+ */
+async function assertQuoteChargeable(
+  prisma: PrismaService,
+  subscription: SubscriptionRecord,
+  quote: SubscriptionQuote,
+  now: Date,
+): Promise<void> {
+  await assertQuoteUsable(prisma, quote, now);
+
+  if (subscription.status !== SubscriptionStatus.active) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_NOT_ACTIVE',
+      'Solo una suscripción activa puede promover de plan.',
+    );
+  }
+
+  assertQuoteMatchesContract(subscription, quote, now);
+  assertQuoteAmountCurrent(
+    subscription,
+    quote,
+    requirePaidPlan(quote.toPlanId).prices[subscription.periodicity as Periodicity],
+  );
+}
+
+/**
+ * A quote is only worth the cycle and the plan it was priced for.
+ *
+ * The amount is frozen at the pricing instant, so the honest failure modes
+ * are genuine changes: the cycle it was priced for already ended (the prorate
+ * no longer exists), the subscription moved to another cycle, or it is no
+ * longer on the plan the quote upgrades from. Charging any of those would
+ * take money for time the venue is not buying.
+ */
+function assertQuoteMatchesContract(
+  subscription: SubscriptionRecord,
+  quote: SubscriptionQuote,
+  now: Date,
+): void {
+  if (quote.periodEnd.getTime() <= now.getTime()) {
+    throw new AppError(
+      409,
+      'CYCLE_ALREADY_ENDED',
+      'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
+    );
+  }
+
+  const sameCycle =
+    subscription.currentPeriodStart?.getTime() === quote.periodStart.getTime() &&
+    subscription.currentPeriodEnd?.getTime() === quote.periodEnd.getTime();
+  if (!sameCycle || subscription.planId !== quote.fromPlanId) {
+    throw new AppError(
+      409,
+      'QUOTE_OUTDATED',
+      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
+    );
+  }
+}
+
+/** A quote past its TTL is marked expired before answering 409. */
+async function assertQuoteUsable(
+  prisma: PrismaService,
+  quote: SubscriptionQuote,
+  now: Date,
+): Promise<void> {
+  if (
+    quote.status !== SubscriptionQuoteStatus.pending ||
+    quote.expiresAt.getTime() <= now.getTime()
+  ) {
+    await prisma.subscriptionQuote.update({
+      where: { id: quote.id },
+      data: { status: SubscriptionQuoteStatus.expired },
+    });
+    throw new AppError(
+      409,
+      'QUOTE_EXPIRED',
+      'La cotización caducó. Vuelve a cotizar el ascenso.',
+    );
+  }
+}
+
+/**
+ * The stored amount must still match the cycle: a quote priced on an older
+ * period cannot be charged.
+ *
+ * The recomputation uses the instant the quote was priced (`createdAt`), not
+ * the confirmation clock: prorating again with the wall clock would shrink
+ * the amount with every minute between quoting and confirming and turn a
+ * still-valid quote into `QUOTE_OUTDATED`.
+ */
+function assertQuoteAmountCurrent(
+  subscription: SubscriptionRecord,
+  quote: SubscriptionQuote,
+  targetPriceMinor: bigint,
+): void {
+  const expected = quoteRemainingCycle({
+    currentPriceMinor: subscription.priceMinor,
+    targetPriceMinor,
+    periodStart: quote.periodStart,
+    periodEnd: quote.periodEnd,
+    now: quote.createdAt,
+  });
+  if (expected.amountMinor !== quote.amountMinor) {
+    throw new AppError(
+      409,
+      'QUOTE_OUTDATED',
+      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
+    );
+  }
+}
+
+/**
+ * One open checkout per ascenso: two quotes for the same cycle must not let the
+ * venue pay twice. The live attempt keeps its session; the other quote has to
+ * wait until it is resolved or expires.
+ */
+async function assertNoLiveUpgrade(
+  prisma: PrismaService,
+  subscriptionId: string,
+  quoteId: string,
+): Promise<void> {
+  const live = await prisma.subscriptionCharge.findFirst({
+    where: {
+      subscriptionId,
+      status: SubscriptionChargeStatus.pending,
+      quoteId: { not: null },
+      NOT: { quoteId },
+    },
+    select: { id: true },
+  });
+  if (live) {
+    throw new AppError(
+      409,
+      'UPGRADE_ALREADY_IN_PROGRESS',
+      'Ya hay un ascenso con el pago abierto. Termínalo o espera a que caduque.',
+    );
   }
 }
 
@@ -483,8 +531,11 @@ async function requireQuote(
 }
 
 /**
- * Repeating a confirmation returns the session already opened for the quote
- * instead of charging twice.
+ * Repeating a confirmation returns the *live* session already opened for the
+ * quote instead of charging twice. A session whose payment was already decided
+ * is never handed back: returning a rejected checkout invites the venue to pay
+ * again on a charge that can no longer be applied, and returning a paid one
+ * would take the money twice.
  */
 async function replayConfirmedQuote(
   prisma: PrismaService,
@@ -494,26 +545,47 @@ async function replayConfirmedQuote(
 ): Promise<SubscriptionCheckoutView> {
   const charge = await prisma.subscriptionCharge.findUnique({
     where: { quoteId: quote.id },
-    select: { id: true, reference: true, checkoutSessionId: true },
+    select: {
+      id: true,
+      reference: true,
+      checkoutSessionId: true,
+      status: true,
+    },
   });
 
-  if (charge?.checkoutSessionId) {
-    return checkoutView(
-      subscriptionId,
-      charge,
-      {
-        sessionId: charge.checkoutSessionId,
-        checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
-        testMode: gatewayConfig.testMode,
-      },
-      quote.amountMinor,
-      quote.currency,
+  if (charge === null || charge.checkoutSessionId === null) {
+    throw new AppError(
+      409,
+      'QUOTE_ALREADY_CONFIRMED',
+      'La cotización ya fue confirmada.',
     );
   }
 
-  throw new AppError(
-    409,
-    'QUOTE_ALREADY_CONFIRMED',
-    'La cotización ya fue confirmada.',
+  if (charge.status === SubscriptionChargeStatus.paid) {
+    throw new AppError(
+      409,
+      'QUOTE_ALREADY_APPLIED',
+      'La cotización ya se pagó y el plan está aplicado.',
+    );
+  }
+
+  if (charge.status !== SubscriptionChargeStatus.pending) {
+    throw new AppError(
+      409,
+      'QUOTE_NOT_PAYABLE',
+      'El cobro de la cotización no se completó. Vuelve a cotizar el ascenso.',
+    );
+  }
+
+  return checkoutView(
+    subscriptionId,
+    charge,
+    {
+      sessionId: charge.checkoutSessionId,
+      checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
+      testMode: gatewayConfig.testMode,
+    },
+    quote.amountMinor,
+    quote.currency,
   );
 }

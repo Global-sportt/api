@@ -95,12 +95,16 @@ function webhookRow(overrides: Row = {}): Row {
     periodicity: 'monthly',
     pending_plan_id: 'premium',
     pending_plan_effective_at: PRICED_AT,
+    current_period_start: CYCLE_START,
     current_period_end: CYCLE_END,
     paused_at: null,
     period_starts_at: null,
     period_ends_at: null,
     period_plan_id: null,
+    period_status: null,
     to_plan_id: 'premium',
+    quote_period_start: CYCLE_START,
+    quote_period_end: CYCLE_END,
     ...overrides,
   };
 }
@@ -163,6 +167,7 @@ function buildHarness(
         ...data,
       })),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
@@ -415,16 +420,14 @@ describe('Webhook — ascenso rechazado o tardío', () => {
       where: { id: 'charge-1' },
       data: expect.objectContaining({ status: 'declined' }),
     });
-    // La cotización no puede reutilizarse y el cambio programado se descarta:
-    // sin esto, la renovación siguiente aplicaría el plan sin haberlo cobrado.
+    // La cotización no puede reutilizarse. La suscripción no se toca: un
+    // ascenso que nunca se pagó no puede cancelar la baja que la sede programó
+    // para el fin de su propio ciclo.
     expect(tx.subscriptionQuote.update).toHaveBeenCalledWith({
       where: { id: QUOTE_ID },
       data: { status: 'expired' },
     });
-    expect(tx.subscription.update).toHaveBeenCalledWith({
-      where: { id: SUBSCRIPTION_ID },
-      data: { pendingPlanId: null, pendingPlanEffectiveAt: null },
-    });
+    expect(tx.subscription.update).not.toHaveBeenCalled();
     expect(tx.establishment.update).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       chargeStatus: 'declined',
