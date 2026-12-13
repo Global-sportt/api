@@ -120,7 +120,14 @@ case "$cmd" in
     rm -f "$STUB_DOCKER_STATE/container-$name"
     ;;
   start) printf 'started\\n' ;;
-  exec) exit 0 ;;
+  exec)
+    case "$*" in
+      *pg_extension*)
+        if [ -n "\${STUB_EXT_SCHEMA:-}" ]; then printf '%s\\n' "$STUB_EXT_SCHEMA"; fi
+        ;;
+    esac
+    exit 0
+    ;;
   logs) printf 'stub logs\\n' ;;
   *) exit 1 ;;
 esac
@@ -174,6 +181,8 @@ function runScript(
       ...process.env,
       PATH: `${box.bin}:${process.env.PATH ?? ''}`,
       CU_TEST_STATE_DIR: box.stateDir,
+      CU_TEST_PORT: '54347',
+      CU_TEST_CONTAINER: CONTAINER,
       STUB_DOCKER_LOG: box.log,
       STUB_DOCKER_STATE: box.dockerState,
       STUB_DOCKER_PORT: '54347',
@@ -274,6 +283,55 @@ describe('scripts/cu-test-env.sh', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('se conserva');
     expect(existsSync(join(box.stateDir, 'postgres.env'))).toBe(true);
+  });
+
+  it('suite fija btree_gist en public antes de migrar', () => {
+    expect(runScript(box, ['up']).status).toBe(0);
+
+    const result = runScript(box, ['suite', 'smoke']);
+
+    expect(result.status).toBe(0);
+    expect(dockerLog(box)).toContain(
+      'CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA public',
+    );
+  });
+
+  it('reset devuelve la extensión compartida a public antes del DROP', () => {
+    expect(runScript(box, ['up']).status).toBe(0);
+    expect(runScript(box, ['suite', 'smoke']).status).toBe(0);
+
+    const result = runScript(box, ['reset', 'smoke'], {
+      STUB_EXT_SCHEMA: 'cu_otra',
+    });
+
+    expect(result.status).toBe(0);
+    const log = dockerLog(box);
+    const moved = log.indexOf('ALTER EXTENSION btree_gist SET SCHEMA public');
+    const dropped = log.indexOf('DROP SCHEMA IF EXISTS "cu_smoke" CASCADE');
+    expect(moved).toBeGreaterThanOrEqual(0);
+    expect(dropped).toBeGreaterThan(moved);
+  });
+
+  it('down conserva archivos ajenos dentro de su propio estado', () => {
+    expect(runScript(box, ['up']).status).toBe(0);
+    expect(runScript(box, ['suite', 'smoke']).status).toBe(0);
+    const extra = join(box.stateDir, 'nota-ajena.txt');
+    writeFileSync(extra, 'no borrar\n');
+
+    const result = runScript(box, ['down']);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('conserva archivos');
+    expect(existsSync(extra)).toBe(true);
+    expect(readFileSync(extra, 'utf8')).toBe('no borrar\n');
+    expect(existsSync(join(box.stateDir, 'postgres.env'))).toBe(false);
+    expect(existsSync(join(box.stateDir, '.owner'))).toBe(false);
+    expect(existsSync(join(box.stateDir, 'suite-smoke.env'))).toBe(false);
+    expect(existsSync(join(box.stateDir, 'lock'))).toBe(false);
+    expect(existsSync(join(box.dockerState, `container-${CONTAINER}`))).toBe(
+      false,
+    );
+    expect(existsSync(join(box.dockerState, `volume-${VOLUME}`))).toBe(false);
   });
 
   it('down elimina contenedor, volumen y estado cuando son propios', () => {
@@ -386,7 +444,8 @@ describe('scripts/cu-test-env.sh', () => {
     const log = dockerLog(box);
     expect(log).toContain('DROP SCHEMA IF EXISTS "cu_smoke" CASCADE');
     expect(log).toContain('CREATE SCHEMA "cu_smoke"');
-    expect(log).not.toContain('public');
+    expect(log).not.toContain('DROP SCHEMA IF EXISTS "public"');
+    expect(log).not.toContain('CREATE SCHEMA "public"');
     expect(log).not.toContain('cu_bench');
   });
 
@@ -422,6 +481,8 @@ describe('scripts/cu-test-env.sh', () => {
           ...process.env,
           PATH: `${box.bin}:${process.env.PATH ?? ''}`,
           CU_TEST_STATE_DIR: box.stateDir,
+          CU_TEST_PORT: '54347',
+          CU_TEST_CONTAINER: CONTAINER,
           STUB_DOCKER_LOG: box.log,
           STUB_DOCKER_STATE: box.dockerState,
           STUB_DOCKER_PORT: '54347',

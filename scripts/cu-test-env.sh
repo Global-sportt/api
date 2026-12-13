@@ -32,6 +32,11 @@
 #     rechaza si es un enlace simbólico o de otro usuario (nada en /tmp).
 #   - `down` conserva `.cu-test/` (credenciales) si Docker falla a mitad:
 #     primero elimina contenedor y volumen, y solo entonces borra el estado.
+#     Del estado solo elimina los ficheros que creó este script; cualquier
+#     contenido ajeno se conserva y el directorio no se borra.
+#   - La extensión `btree_gist` se fija en `public` antes de migrar: es de la
+#     base, y si viviera dentro del esquema de una suite, `reset` la borraría
+#     con CASCADE y arrastraría constraints de las otras suites.
 #   - `reset` solo reinicia suites registradas por este checkout y solo el
 #     esquema anotado en su archivo `suite-<nombre>.env` (nunca `public` ni
 #     otro esquema, aunque la base sea compartida).
@@ -260,6 +265,20 @@ wait_ready() {
   die "PostgreSQL no respondió en ${tries}s; revisa 'docker logs $CONTAINER'"
 }
 
+# `btree_gist` es una extensión de la BASE, no del esquema. Si la instala la
+# primera suite, `DROP SCHEMA ... CASCADE` de `reset` la borra y arrastra las
+# constraints de exclusión de las demás suites. Se fija en `public` antes de
+# migrar para que borrar el esquema de una suite no toque a las otras.
+ensure_shared_extension() {
+  local current
+  current="$(pg_exec -q -tA -c "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'btree_gist'" | tr -d '[:space:]')"
+  if [ -z "$current" ]; then
+    pg_exec -q -c "CREATE EXTENSION IF NOT EXISTS btree_gist SCHEMA public" >/dev/null
+  elif [ "$current" != "public" ]; then
+    pg_exec -q -c "ALTER EXTENSION btree_gist SET SCHEMA public" >/dev/null
+  fi
+}
+
 cmd_up() {
   need docker
   need openssl
@@ -337,6 +356,7 @@ cmd_suite() {
   schema="$(suite_schema "$suite")"
 
   pg_exec -q -c "CREATE SCHEMA IF NOT EXISTS \"$schema\"" >/dev/null
+  ensure_shared_extension
 
   local env_file
   env_file="$(suite_env_file "$suite")"
@@ -416,6 +436,10 @@ cmd_reset() {
 
   # Mismo lock que `run`: no se reinicia un esquema con una suite en marcha.
   lock_acquire "$LOCK_TIMEOUT"
+  # La extensión compartida vive en `public`: si una versión anterior la dejó
+  # dentro de este esquema, se saca antes del DROP para no arrastrar las
+  # constraints de las otras suites por CASCADE.
+  ensure_shared_extension
   pg_exec -q -c "DROP SCHEMA IF EXISTS \"$schema\" CASCADE" >/dev/null
   pg_exec -q -c "CREATE SCHEMA \"$schema\"" >/dev/null
   printf 'suite %s reiniciada (%s vacío)\n' "$suite" "$schema"
@@ -438,6 +462,24 @@ cmd_status() {
     return 1
   fi
   docker exec "$CONTAINER" pg_isready -U "$DB_USER" -d "$DB_NAME" || true
+}
+
+# Elimina solo los ficheros que crea este script dentro del estado; `down`
+# nunca hace `rm -rf` del directorio, así que conserva notas, resultados u
+# otros artefactos ajenos que el usuario haya dejado ahí.
+remove_own_state_files() {
+  local file
+  for file in "$PG_ENV_FILE" "$OWNER_MARKER" "$STATE_DIR/bench-results.json"; do
+    if [ -e "$file" ] || [ -L "$file" ]; then rm -f -- "$file"; fi
+  done
+  for file in "$STATE_DIR"/suite-*.env; do
+    if [ -e "$file" ]; then rm -f -- "$file"; fi
+  done
+  case "$LOCK_FILE" in
+    "$STATE_DIR"/*)
+      if [ -e "$LOCK_FILE" ] || [ -L "$LOCK_FILE" ]; then rm -f -- "$LOCK_FILE"; fi
+      ;;
+  esac
 }
 
 cmd_down() {
@@ -469,9 +511,13 @@ cmd_down() {
     require_own_state_dir
     [ "$STATE_DIR" != "/" ] && [ -n "$STATE_DIR" ] ||
       die "ruta de estado inválida: '$STATE_DIR'; no borro nada"
-    rm -rf -- "$STATE_DIR" ||
-      die "no se pudo borrar '$STATE_DIR'; revísalo a mano"
-    removed="${removed}${removed:+, }estado=$STATE_DIR"
+    remove_own_state_files
+    if rmdir -- "$STATE_DIR" 2>/dev/null; then
+      removed="${removed}${removed:+, }estado=$STATE_DIR"
+    else
+      printf 'aviso: %s conserva archivos que no creó este script; revísalos y elimínalo a mano\n' \
+        "$STATE_DIR" >&2
+    fi
   fi
 
   printf 'recursos eliminados: %s\n' "${removed:-ninguno}"
