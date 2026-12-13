@@ -191,7 +191,7 @@
       "lines": 91
     },
     "src/modules/users/my-profile.service.ts#MyProfileService.update": {
-      "lines": 87
+      "lines": 102
     }
   },
   "exceptions": []
