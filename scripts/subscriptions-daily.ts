@@ -10,28 +10,18 @@
  *   npm run subscriptions:daily
  *   npm run subscriptions:daily -- --dry-run   (evalúa y no escribe nada)
  *
- * `--dry-run` recorre el mismo conjunto de vencidas y devuelve el mismo
- * resumen, pero no crea períodos, cobros ni eventos, ni abre sesiones de pago.
+ * Arranca únicamente `SubscriptionsDailyModule`, el contexto mínimo de
+ * facturación, no `AppModule`: así no se levantan los trabajadores de reservas
+ * (avisos, caducidad, recordatorios, reintentos) cuyos temporizadores podían
+ * escribir o despachar durante la simulación.
  */
-import { NestFactory } from '@nestjs/core';
-import { AppModule } from '../src/app.module';
-import { SubscriptionsService } from '../src/modules/subscriptions/subscriptions.service';
+import { runSubscriptionsDaily } from '../src/modules/subscriptions/subscriptions-daily.command';
 
 async function main(): Promise<void> {
-  const app = await NestFactory.createApplicationContext(AppModule, {
-    logger: ['error', 'warn'],
-  });
-
-  try {
-    const dryRun = process.argv.includes('--dry-run');
-    const subscriptions = app.get(SubscriptionsService);
-    const summary = await subscriptions.runDailyBilling(new Date(), { dryRun });
-    process.stdout.write(
-      `${JSON.stringify({ event: 'subscriptions_daily', dryRun, ...summary })}\n`,
-    );
-  } finally {
-    await app.close();
-  }
+  const result = await runSubscriptionsDaily({ argv: process.argv.slice(2) });
+  process.stdout.write(
+    `${JSON.stringify({ event: 'subscriptions_daily', ...result })}\n`,
+  );
 }
 
 main().catch((error: unknown) => {
