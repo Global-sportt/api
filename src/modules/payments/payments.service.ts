@@ -402,6 +402,7 @@ function toPaymentLedgerEntry(row: PaymentLedgerMovementRow): PaymentLedgerEntry
     status: row.status,
     paymentMethod: row.paymentMethod,
     totalMinor: row.totalMinor.toString(),
+    discountMinor: row.discountMinor.toString(),
     currency: row.currency,
     // `updatedAt` is the last status change; for a cancelled row it is the
     // cancellation timestamp. The schema does not store a dedicated column.
