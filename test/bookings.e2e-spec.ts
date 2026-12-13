@@ -9,10 +9,9 @@ import { AppConfigService } from '@/config/app-config.service';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHORIZATION_SERVICE,
-  PLAN_KIND,
   type AuthorizationService,
-  type QueryPlan,
 } from '@/common/authz/authorization.types';
+import { buildE2eAuthzService } from './e2e-authz-double';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import {
   MailerService,
@@ -79,57 +78,7 @@ interface AvailabilityBody {
  * uses the real Cerbos PDP with E2E_REAL_CERBOS=1.
  */
 function scopedPdp(): AuthorizationService {
-  return {
-    async can(principal, resourceKind, action, resource): Promise<boolean> {
-      const scope = principal.permissions[`${resourceKind}:${action}`];
-      if (!scope) return false;
-      if (scope === 'platform') return true;
-      if (scope === 'establishment') {
-        return (
-          typeof principal.establishmentId === 'string' &&
-          resource?.establishmentId === principal.establishmentId
-        );
-      }
-      if (scope === 'own') {
-        return resource?.playerId === principal.userId;
-      }
-      return false;
-    },
-    async plan(principal, resourceKind, action): Promise<QueryPlan> {
-      const scope = principal.permissions[`${resourceKind}:${action}`];
-      if (!scope) return { kind: PLAN_KIND.ALWAYS_DENIED };
-      if (scope === 'platform') return { kind: PLAN_KIND.ALWAYS_ALLOWED };
-      if (scope === 'establishment') {
-        return {
-          kind: PLAN_KIND.CONDITIONAL,
-          condition: {
-            expression: {
-              operator: 'eq',
-              operands: [
-                { value: principal.establishmentId ?? null },
-                { variable: 'request.resource.attr.establishmentId' },
-              ],
-            },
-          },
-        };
-      }
-      if (scope === 'own') {
-        return {
-          kind: PLAN_KIND.CONDITIONAL,
-          condition: {
-            expression: {
-              operator: 'eq',
-              operands: [
-                { value: principal.userId },
-                { variable: 'request.resource.attr.playerId' },
-              ],
-            },
-          },
-        };
-      }
-      return { kind: PLAN_KIND.ALWAYS_DENIED };
-    },
-  };
+  return buildE2eAuthzService();
 }
 
 interface SentBookingEmail {
