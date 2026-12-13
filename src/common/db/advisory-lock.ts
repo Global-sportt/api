@@ -22,5 +22,7 @@ export async function lockEstablishmentDay(
   establishmentId: string,
   localDate: string,
 ): Promise<void> {
-  await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${establishmentId}), hashtext(${localDate}))`;
+  // `pg_advisory_xact_lock` devuelve `void`, que Prisma no puede deserializar:
+  // el cast a texto mantiene la llamada tipada y descartable.
+  await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${establishmentId}), hashtext(${localDate}))::text`;
 }
