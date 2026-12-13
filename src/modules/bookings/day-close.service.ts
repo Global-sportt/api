@@ -1,7 +1,13 @@
-import { Injectable } from '@nestjs/common';
-import { BookingStatus, Prisma } from '@prisma/client';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { BookingStatus, Prisma, ShiftStatus } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
+import {
+  AUTHORIZATION_SERVICE,
+  AUTHZ_PERMISSION_RESOLVER,
+  type AuthorizationService,
+  type PermissionResolver,
+} from '@/common/authz/authorization.types';
 import {
   getZonedDateTimeParts,
   isValidDateOnly,
@@ -10,6 +16,7 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { isUniqueViolation } from './booking-errors';
 import type { ListDayClosesQueryDto } from './dto/day-close.dto';
+import { EstablishmentNoticesService } from './establishment-notices.service';
 
 /** Rango máximo que un listado de cierres puede abarcar, en días inclusivos. */
 export const DAY_CLOSE_MAX_RANGE_DAYS = 92;
@@ -68,14 +75,40 @@ export interface DayCloseResponse {
   noShowCount: number;
   cancelledCount: number;
   totalMinor: string;
+  shiftsCount: number;
+  shiftsTotalMinor: string;
+  shiftAdjustmentsMinor: string;
+  openShiftsCount: number;
   currency: string;
   spaceTotals: DayCloseSpaceTotalResponse[];
+}
+
+export interface DayShiftAggregate {
+  shiftsCount: number;
+  shiftsTotalMinor: bigint;
+  shiftAdjustmentsMinor: bigint;
+  openShiftsCount: number;
+}
+
+export interface CloseDayOptions {
+  /** Dueño/plataforma: permite cerrar el día dejando turnos abiertos. */
+  overrideOpenShifts?: boolean;
 }
 
 export interface CloseDayResult {
   dayClose: DayCloseResponse;
   /** False when the snapshot of a reopened day was recalculated. */
   created: boolean;
+}
+
+interface PersistDayCloseInput {
+  actorId: string;
+  establishmentId: string;
+  localDate: string;
+  establishment: { timezone: string; currency: string };
+  snapshot: DaySnapshot;
+  shifts: DayShiftAggregate;
+  closedAt: Date;
 }
 
 type DayCloseWithTotals = Prisma.DayCloseGetPayload<{
@@ -129,6 +162,46 @@ export function summarizeDayBookings(
     spaces: [...perSpace.values()].sort((a, b) =>
       a.spaceId.localeCompare(b.spaceId),
     ),
+  };
+}
+
+/**
+ * Agrega los turnos del día local para el cierre diario. Solo cuentan las
+ * fotos vigentes (no reabiertas); los turnos abiertos se informan aparte para
+ * poder bloquear el cierre o exigir override del dueño.
+ */
+export async function summarizeDayShifts(
+  prisma: Pick<PrismaService, 'shift' | 'shiftClose'>,
+  establishmentId: string,
+  localDate: string,
+): Promise<DayShiftAggregate> {
+  const shiftDate = dateOnlyToUtc(localDate);
+  const [openShiftsCount, closes] = await Promise.all([
+    prisma.shift.count({
+      where: {
+        establishmentId,
+        date: shiftDate,
+        status: ShiftStatus.open,
+      },
+    }),
+    prisma.shiftClose.findMany({
+      where: {
+        establishmentId,
+        reopenedAt: null,
+        shift: { date: shiftDate },
+      },
+      select: { totalMinor: true, adjustmentsTotalMinor: true },
+    }),
+  ]);
+
+  return {
+    shiftsCount: closes.length,
+    shiftsTotalMinor: closes.reduce((total, row) => total + row.totalMinor, 0n),
+    shiftAdjustmentsMinor: closes.reduce(
+      (total, row) => total + row.adjustmentsTotalMinor,
+      0n,
+    ),
+    openShiftsCount,
   };
 }
 
@@ -193,6 +266,13 @@ export class DayCloseService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    private readonly notices: EstablishmentNoticesService,
+    @Optional()
+    @Inject(AUTHZ_PERMISSION_RESOLVER)
+    private readonly permissions?: PermissionResolver,
+    @Optional()
+    @Inject(AUTHORIZATION_SERVICE)
+    private readonly authorization?: AuthorizationService,
   ) {}
 
   /**
@@ -204,22 +284,10 @@ export class DayCloseService {
     actorId: string,
     establishmentId: string,
     date: string,
+    options: CloseDayOptions = {},
   ): Promise<CloseDayResult> {
     const localDate = requireDateOnly(date, 'date');
-
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { id: establishmentId },
-      select: { timezone: true, currency: true },
-    });
-
-    if (!establishment) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe.',
-      );
-    }
-
+    const establishment = await this.loadEstablishment(establishmentId);
     const bounds = localDayBounds(localDate, establishment.timezone);
     const rows = await this.prisma.booking.findMany({
       where: {
@@ -230,75 +298,36 @@ export class DayCloseService {
     });
 
     const snapshot = summarizeDayBookings(rows);
-    const closedAt = new Date();
+    const shifts = await summarizeDayShifts(
+      this.prisma,
+      establishmentId,
+      localDate,
+    );
 
+    if (shifts.openShiftsCount > 0) {
+      if (!options.overrideOpenShifts) {
+        throw new AppError(
+          409,
+          'DAY_HAS_OPEN_SHIFTS',
+          `Hay ${shifts.openShiftsCount} turno(s) abierto(s); ciérralos o usa el override del dueño.`,
+        );
+      }
+
+      await this.assertOverrideAllowed(actorId, establishmentId);
+    }
+
+    const closedAt = new Date();
     let result: { row: DayCloseWithTotals; created: boolean };
 
     try {
-      result = await this.prisma.$transaction(async (tx) => {
-        const existing = await tx.dayClose.findUnique({
-          where: {
-            establishmentId_date: {
-              establishmentId,
-              date: dateOnlyToUtc(localDate),
-            },
-          },
-          select: { id: true, reopenedAt: true },
-        });
-
-        if (existing && existing.reopenedAt === null) {
-          throw dayAlreadyClosed(localDate);
-        }
-
-        const spaceTotals = snapshot.spaces.map((space) => ({
-          spaceId: space.spaceId,
-          bookingsCount: space.bookingsCount,
-          noShowCount: space.noShowCount,
-          totalMinor: space.totalMinor,
-        }));
-
-        if (existing) {
-          await tx.dayCloseSpaceTotal.deleteMany({
-            where: { dayCloseId: existing.id },
-          });
-
-          const row = await tx.dayClose.update({
-            where: { id: existing.id },
-            data: {
-              closedAt,
-              closedByUserId: actorId,
-              reopenedAt: null,
-              reopenedByUserId: null,
-              bookingsCount: snapshot.bookingsCount,
-              noShowCount: snapshot.noShowCount,
-              cancelledCount: snapshot.cancelledCount,
-              totalMinor: snapshot.totalMinor,
-              currency: establishment.currency,
-              spaceTotals: { create: spaceTotals },
-            },
-            include: { spaceTotals: true },
-          });
-
-          return { row, created: false };
-        }
-
-        const row = await tx.dayClose.create({
-          data: {
-            establishmentId,
-            date: dateOnlyToUtc(localDate),
-            closedAt,
-            closedByUserId: actorId,
-            bookingsCount: snapshot.bookingsCount,
-            noShowCount: snapshot.noShowCount,
-            cancelledCount: snapshot.cancelledCount,
-            totalMinor: snapshot.totalMinor,
-            currency: establishment.currency,
-            spaceTotals: { create: spaceTotals },
-          },
-          include: { spaceTotals: true },
-        });
-
-        return { row, created: true };
+      result = await this.persistDayClose({
+        actorId,
+        establishmentId,
+        localDate,
+        establishment,
+        snapshot,
+        shifts,
+        closedAt,
       });
     } catch (error) {
       // Dos cierres concurrentes compiten por (establishment_id, date): el
@@ -316,8 +345,40 @@ export class DayCloseService {
       cancelledCount: snapshot.cancelledCount,
       totalMinor: snapshot.totalMinor.toString(),
       spaces: snapshot.spaces.length,
+      shiftsCount: shifts.shiftsCount,
+      shiftsTotalMinor: shifts.shiftsTotalMinor.toString(),
+      openShiftsCount: shifts.openShiftsCount,
       reclose: !result.created,
     });
+
+    // Evento `cierre.dia_cerrado` para el Dueño: idempotente por cierre
+    // (`dayCloseId`), así que recalcular un día reabierto no lo reemite. Un
+    // fallo del aviso no revierte un cierre ya persistido.
+    try {
+      await this.notices.notifyDayClosed({
+        dayCloseId: result.row.id,
+        establishmentId,
+        establishmentName: establishment.name,
+        date: localDate,
+        bookingsCount: snapshot.bookingsCount,
+        noShowCount: snapshot.noShowCount,
+        cancelledCount: snapshot.cancelledCount,
+        totalMinor: snapshot.totalMinor,
+        currency: establishment.currency,
+        spaceTotals: snapshot.spaces,
+      });
+    } catch (error) {
+      this.logger.raw.error(
+        {
+          event: 'establishment_notice.failed',
+          noticeKind: 'day_closed',
+          establishmentId,
+          date: localDate,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'establishment_notice_failed',
+      );
+    }
 
     return {
       dayClose: toDayCloseResponse(result.row),
@@ -444,6 +505,140 @@ export class DayCloseService {
     return toDayCloseResponse(row);
   }
 
+  private async loadEstablishment(
+    establishmentId: string,
+  ): Promise<{ name: string; timezone: string; currency: string }> {
+    const establishment = await this.prisma.establishment.findUnique({
+      where: { id: establishmentId },
+      select: { name: true, timezone: true, currency: true },
+    });
+
+    if (!establishment) {
+      throw new AppError(
+        404,
+        'ESTABLISHMENT_NOT_FOUND',
+        'El establecimiento no existe.',
+      );
+    }
+
+    return establishment;
+  }
+
+  private async persistDayClose(
+    input: PersistDayCloseInput,
+  ): Promise<{ row: DayCloseWithTotals; created: boolean }> {
+    const { actorId, establishmentId, localDate, snapshot, shifts, closedAt } =
+      input;
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.dayClose.findUnique({
+        where: {
+          establishmentId_date: {
+            establishmentId,
+            date: dateOnlyToUtc(localDate),
+          },
+        },
+        select: { id: true, reopenedAt: true },
+      });
+
+      if (existing && existing.reopenedAt === null) {
+        throw dayAlreadyClosed(localDate);
+      }
+
+      const shiftTotals = {
+        shiftsCount: shifts.shiftsCount,
+        shiftsTotalMinor: shifts.shiftsTotalMinor,
+        shiftAdjustmentsMinor: shifts.shiftAdjustmentsMinor,
+        openShiftsCount: shifts.openShiftsCount,
+      };
+      const spaceTotals = snapshot.spaces.map((space) => ({
+        spaceId: space.spaceId,
+        bookingsCount: space.bookingsCount,
+        noShowCount: space.noShowCount,
+        totalMinor: space.totalMinor,
+      }));
+
+      if (existing) {
+        await tx.dayCloseSpaceTotal.deleteMany({
+          where: { dayCloseId: existing.id },
+        });
+
+        const row = await tx.dayClose.update({
+          where: { id: existing.id },
+          data: {
+            closedAt,
+            closedByUserId: actorId,
+            reopenedAt: null,
+            reopenedByUserId: null,
+            bookingsCount: snapshot.bookingsCount,
+            noShowCount: snapshot.noShowCount,
+            cancelledCount: snapshot.cancelledCount,
+            totalMinor: snapshot.totalMinor,
+            ...shiftTotals,
+            currency: input.establishment.currency,
+            spaceTotals: { create: spaceTotals },
+          },
+          include: { spaceTotals: true },
+        });
+
+        return { row, created: false };
+      }
+
+      const row = await tx.dayClose.create({
+        data: {
+          establishmentId,
+          date: dateOnlyToUtc(localDate),
+          closedAt,
+          closedByUserId: actorId,
+          bookingsCount: snapshot.bookingsCount,
+          noShowCount: snapshot.noShowCount,
+          cancelledCount: snapshot.cancelledCount,
+          totalMinor: snapshot.totalMinor,
+          ...shiftTotals,
+          currency: input.establishment.currency,
+          spaceTotals: { create: spaceTotals },
+        },
+        include: { spaceTotals: true },
+      });
+
+      return { row, created: true };
+    });
+  }
+
+  /**
+   * El override de turnos abiertos es una capacidad de dueño/plataforma.
+   * `day:close` lo comparten staff y dueño, así que la comprobación extra va
+   * contra el mismo PDP con `establishment:update`.
+   */
+  private async assertOverrideAllowed(
+    actorId: string,
+    establishmentId: string,
+  ): Promise<void> {
+    if (!this.permissions || !this.authorization) {
+      throw new AppError(
+        403,
+        'SHIFT_OVERRIDE_FORBIDDEN',
+        'Solo el dueño puede cerrar el día con turnos abiertos.',
+      );
+    }
+
+    const principal = await this.permissions.resolve(actorId, establishmentId);
+    const allowed = await this.authorization.can(
+      principal,
+      'establishment',
+      'update',
+      { establishmentId },
+    );
+
+    if (!allowed) {
+      throw new AppError(
+        403,
+        'SHIFT_OVERRIDE_FORBIDDEN',
+        'Solo el dueño puede cerrar el día con turnos abiertos.',
+      );
+    }
+  }
+
   private audit(event: string, fields: Record<string, unknown>): void {
     this.logger.raw.info(
       {
@@ -500,6 +695,10 @@ function toDayCloseResponse(row: DayCloseWithTotals): DayCloseResponse {
     noShowCount: row.noShowCount,
     cancelledCount: row.cancelledCount,
     totalMinor: row.totalMinor.toString(),
+    shiftsCount: row.shiftsCount,
+    shiftsTotalMinor: row.shiftsTotalMinor.toString(),
+    shiftAdjustmentsMinor: row.shiftAdjustmentsMinor.toString(),
+    openShiftsCount: row.openShiftsCount,
     currency: row.currency,
     spaceTotals: [...row.spaceTotals]
       .sort((a, b) => a.spaceId.localeCompare(b.spaceId))

@@ -26,10 +26,12 @@ import { EstablishmentsModule } from './modules/establishments/establishments.mo
 import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { ShiftsModule } from './modules/shifts/shifts.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
+import { ChatModule } from './modules/chat/chat.module';
 import { CreditsModule } from './modules/credits/credits.module';
 import { DiscountsModule } from './modules/discounts/discounts.module';
 import { UploadsModule } from './modules/uploads/uploads.module';
@@ -65,11 +67,13 @@ import { LeadsModule } from './modules/leads/leads.module';
     EstablishmentsModule,
     SpacesModule,
     BookingsModule,
+    ShiftsModule,
     DashboardModule,
     CustomersModule,
     ReportsModule,
     PaymentsModule,
     CardPaymentsModule,
+    ChatModule,
     CreditsModule,
     DiscountsModule,
     UploadsModule,

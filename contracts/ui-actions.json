@@ -104,6 +104,36 @@
       "permission": "payment:settle"
     },
     {
+      "id": "shift.close",
+      "resource": "shift",
+      "action": "close",
+      "permission": "shift:close"
+    },
+    {
+      "id": "shift.open",
+      "resource": "shift",
+      "action": "open",
+      "permission": "shift:open"
+    },
+    {
+      "id": "shift.read",
+      "resource": "shift",
+      "action": "read",
+      "permission": "shift:read"
+    },
+    {
+      "id": "shift.reassign",
+      "resource": "shift",
+      "action": "reassign",
+      "permission": "shift:reassign"
+    },
+    {
+      "id": "shift.reopen",
+      "resource": "shift",
+      "action": "reopen",
+      "permission": "shift:reopen"
+    },
+    {
       "id": "space.create",
       "resource": "space",
       "action": "create",

@@ -27,6 +27,11 @@ const ACTIONS = {
   'credit.close': ['credit', 'manage', 'credit:manage'],
   'day.close': ['day', 'close', 'day:close'],
   'day.reopen': ['day', 'close', 'day:close'],
+  'shift.read': ['shift', 'read', 'shift:read'],
+  'shift.open': ['shift', 'open', 'shift:open'],
+  'shift.close': ['shift', 'close', 'shift:close'],
+  'shift.reopen': ['shift', 'reopen', 'shift:reopen'],
+  'shift.reassign': ['shift', 'reassign', 'shift:reassign'],
   'establishment.update': ['establishment', 'update', 'establishment:update'],
   'establishment.transfer-key': [
     'establishment',

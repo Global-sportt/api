@@ -1,5 +1,6 @@
 import { AppConfigService } from '@/config/app-config.service';
 import {
+  BookingNoticeKind,
   BookingStatus,
   EstablishmentStatus,
   PaymentMethod,
@@ -31,6 +32,7 @@ import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
+import type { BookingRemindersService } from './booking-reminders.service';
 import { computeBookingRequestHash } from './booking-idempotency';
 import {
   BOOKING_START_TOLERANCE_MS,
@@ -95,6 +97,7 @@ interface ServiceMocks {
     notifyPaymentReminder: jest.Mock;
   };
   notices: { createForBooking: jest.Mock };
+  reminders: { scheduleForBooking: jest.Mock };
   logger: { raw: { info: jest.Mock }; error: jest.Mock };
   discountCodes: {
     resolveForBooking: jest.Mock;
@@ -135,6 +138,9 @@ function buildService(): ServiceMocks {
     resolveForBooking: jest.fn(),
     claimForBooking: jest.fn().mockResolvedValue(undefined),
   };
+  const reminders = {
+    scheduleForBooking: jest.fn().mockResolvedValue({ scheduled: 0, kinds: [] }),
+  };
 
   return {
     service: new BookingsService(
@@ -145,6 +151,7 @@ function buildService(): ServiceMocks {
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
+      reminders as unknown as BookingRemindersService,
       { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
       discountCodes as unknown as DiscountCodesService,
     ),
@@ -154,6 +161,7 @@ function buildService(): ServiceMocks {
     authorization,
     notifications,
     notices,
+    reminders,
     logger,
     discountCodes,
   };
@@ -1291,8 +1299,26 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
       );
     });
 
+    it('approve programa los recordatorios del cliente', async () => {
+      const { service, prisma, reminders } = buildService();
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      installTransition(prisma, {
+        ...row,
+        status: BookingStatus.confirmed,
+      });
+
+      await service.approve(USER_ID, ESTABLISHMENT_ID, BOOKING_ID);
+
+      expect(reminders.scheduleForBooking).toHaveBeenCalledWith(BOOKING_ID);
+    });
+
     it('deny cancela, audita booking.denied y avisa la cancelación', async () => {
-      const { service, prisma, logger, notifications } = buildService();
+      const { service, prisma, logger, notifications, notices } = buildService();
       const row = bookingRow({ status: BookingStatus.confirmed });
       openDay(prisma);
       prisma.booking.findFirst.mockResolvedValue(row);
@@ -1306,6 +1332,10 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         'booking.denied',
       );
       expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
+      expect(notices.createForBooking).toHaveBeenCalledWith(
+        BOOKING_ID,
+        BookingNoticeKind.cancelled,
+      );
     });
   });
 
@@ -2132,7 +2162,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
     it('cancela una reserva confirmada futura y audita booking.cancelled', async () => {
       const row = bookingRow({ status: BookingStatus.confirmed });
-      const { service, prisma, tx, logger, notifications } =
+      const { service, prisma, tx, logger, notifications, notices } =
         cancellationHarness(row);
 
       const result = await service.cancelMine(USER_ID, BOOKING_ID);
@@ -2171,6 +2201,10 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
         'booking.cancelled',
       );
       expect(notifications.notifyCancelled).toHaveBeenCalledWith(BOOKING_ID);
+      expect(notices.createForBooking).toHaveBeenCalledWith(
+        BOOKING_ID,
+        BookingNoticeKind.cancelled,
+      );
     });
 
     it('cancela un hold que todavía no venció', async () => {

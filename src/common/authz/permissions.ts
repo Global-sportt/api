@@ -192,6 +192,37 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    /**
+     * Leer el chat cliente ↔ sede. El cliente solo su propio hilo (`own`); el
+     * personal y el dueño, la bandeja de su sede (`establishment`).
+     */
+    code: 'chat:read',
+    resource: 'chat',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Enviar mensajes de chat. El alcance `establishment` autoriza a responder
+     * en la sede; la regla de objeto del servicio limita los hilos de reserva
+     * al responsable de la reserva o al dueño.
+     */
+    code: 'chat:send',
+    resource: 'chat',
+    action: 'send',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
     code: 'report:read',
     resource: 'report',
     action: 'read',
@@ -241,6 +272,18 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: false,
   },
+  /**
+   * Turnos operativos por sede. Leer el cuadrante lo puede hacer también
+   * `staff`; abrir, cerrar, reabrir y reasignar responsable quedan para dueño
+   * y plataforma (la política Cerbos distingue reabrir/reasignar).
+   */
+  {
+    code: 'shift:read',
+    resource: 'shift',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
   {
     /**
      * Abrir un crédito, registrar abonos y cerrarlo. Es sensible porque crea
@@ -249,6 +292,34 @@ export const PERMISSION_CATALOG = [
     code: 'credit:manage',
     resource: 'credit',
     action: 'manage',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:open',
+    resource: 'shift',
+    action: 'open',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:close',
+    resource: 'shift',
+    action: 'close',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reopen',
+    resource: 'shift',
+    action: 'reopen',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reassign',
+    resource: 'shift',
+    action: 'reassign',
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
@@ -289,6 +360,8 @@ export const PLAYER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'chat:read',
+  'chat:send',
 ];
 
 export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES];
@@ -317,7 +390,14 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'day:close',
   'credit:read',
   'credit:manage',
+  'shift:read',
+  'shift:open',
+  'shift:close',
+  'shift:reopen',
+  'shift:reassign',
   'user:block',
+  'chat:read',
+  'chat:send',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -335,4 +415,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'day:close',
   'credit:read',
   'credit:manage',
+  'shift:read',
+  'chat:read',
+  'chat:send',
 ];

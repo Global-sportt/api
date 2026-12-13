@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  BookingNoticeKind,
   BookingStatus,
   EstablishmentStatus,
   PaymentMethod,
@@ -32,6 +33,7 @@ import {
 } from './booking-idempotency';
 import { BookingNotificationsService } from './booking-notifications.service';
 import { BookingNoticesService } from './booking-notices.service';
+import { BookingRemindersService } from './booking-reminders.service';
 import {
   assertBookingTransition,
   replayErrorForBooking,
@@ -302,6 +304,7 @@ export class BookingsService {
     private readonly logger: AppLogger,
     private readonly notifications: BookingNotificationsService,
     private readonly bookingNotices: BookingNoticesService,
+    private readonly bookingReminders: BookingRemindersService,
     private readonly config: AppConfigService,
     private readonly discountCodes: DiscountCodesService,
   ) {}
@@ -386,6 +389,9 @@ export class BookingsService {
       // committed. The service never throws, so it cannot turn a persisted
       // booking into an error response.
       await this.bookingNotices.createForBooking(result.booking.id);
+      // Recordatorios del cliente (-3 h, -1 h, inicio). El servicio omite las
+      // reservas que no están confirmadas y los horarios ya pasados.
+      await this.scheduleReminders(result.booking.id);
     }
 
     return result;
@@ -476,6 +482,9 @@ export class BookingsService {
       // committed. The service never throws, so it cannot turn a persisted
       // booking into an error response.
       await this.bookingNotices.createForBooking(result.booking.id);
+      // Recordatorios del cliente (-3 h, -1 h, inicio). El servicio omite las
+      // reservas que no están confirmadas y los horarios ya pasados.
+      await this.scheduleReminders(result.booking.id);
     }
 
     return result;
@@ -637,6 +646,12 @@ export class BookingsService {
     });
 
     void this.notifications.notifyCancelled(updated.id);
+    // La cancelación es un hecho distinto de la creación: genera su propio
+    // aviso persistente (kind = cancelled) con el mismo contenido de push.
+    await this.bookingNotices.createForBooking(
+      updated.id,
+      BookingNoticeKind.cancelled,
+    );
 
     return toBookingResponse(updated);
   }
@@ -1195,9 +1210,36 @@ export class BookingsService {
 
     if (updated.status === BookingStatus.cancelled) {
       void this.notifications.notifyCancelled(updated.id);
+      // Aviso interno propio de la cancelación (incluye la denegación, que es
+      // la misma transición a `cancelled`).
+      await this.bookingNotices.createForBooking(
+        updated.id,
+        BookingNoticeKind.cancelled,
+      );
+    }
+
+    if (updated.status === BookingStatus.confirmed) {
+      // Aprobar desde el aviso confirma la reserva: programa sus recordatorios.
+      await this.scheduleReminders(updated.id);
     }
 
     return toBookingResponse(updated);
+  }
+
+  /** Programa recordatorios sin romper la operación que los origina. */
+  private async scheduleReminders(bookingId: string): Promise<void> {
+    try {
+      await this.bookingReminders.scheduleForBooking(bookingId);
+    } catch (error) {
+      this.logger.raw.error(
+        {
+          event: 'booking_reminder.schedule_failed',
+          bookingId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'booking_reminder_schedule_failed',
+      );
+    }
   }
 
   private async findSpaceForOwnBooking(
