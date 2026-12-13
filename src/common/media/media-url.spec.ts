@@ -1,12 +1,35 @@
 import {
   buildPublicMediaUrl,
   isStoredMediaUrl,
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+  normalizeMediaUrlInput,
   parseMediaBase,
 } from './media-url';
 
 const BASE = 'https://cdn.example.com/media/';
 
 describe('media-url', () => {
+  it('comparte la forma y el tope de las imágenes editables', () => {
+    expect(MEDIA_URL_MAX_LENGTH).toBe(500);
+    expect(MEDIA_URL_PATTERN.test('https://cdn.example.com/a.jpg')).toBe(true);
+    expect(MEDIA_URL_PATTERN.test('/static/space-covers/padel.jpg')).toBe(true);
+    // `//host` es una URL de red, no un asset empaquetado.
+    expect(MEDIA_URL_PATTERN.test('//cdn.example.com/a.jpg')).toBe(false);
+    expect(MEDIA_URL_PATTERN.test('http://cdn.example.com/a.jpg')).toBe(false);
+    expect(MEDIA_URL_PATTERN.test('javascript:alert(1)')).toBe(false);
+    expect(MEDIA_URL_PATTERN.test('/a.jpg con espacio')).toBe(false);
+  });
+
+  it('normaliza la entrada de una imagen: recorta y vacío es null', () => {
+    expect(normalizeMediaUrlInput('  https://cdn.example.com/a.jpg ')).toBe(
+      'https://cdn.example.com/a.jpg',
+    );
+    expect(normalizeMediaUrlInput('')).toBeNull();
+    expect(normalizeMediaUrlInput('   ')).toBeNull();
+    expect(normalizeMediaUrlInput(null)).toBeNull();
+  });
+
   it('normaliza la base https y descarta credenciales o http', () => {
     expect(parseMediaBase(BASE)).toBe('https://cdn.example.com/media');
     expect(parseMediaBase('http://cdn.example.com')).toBeNull();

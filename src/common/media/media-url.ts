@@ -6,7 +6,33 @@
  * host arbitrario que el cliente elija. Mientras el almacenamiento no esté
  * configurado se acepta cualquier https, para no romper despliegues previos;
  * los assets empaquetados (`/static/...`) siguen permitidos siempre.
+ *
+ * Todas las URL de imagen editables comparten la misma regla y el mismo tope:
+ * la foto de la sede (`imageUrl`), el logo (`logoUrl`), el banner
+ * (`bannerUrl`), la foto de perfil del cliente (`avatarUrl`) y la imagen de
+ * presentación de una cancha (`presentationImageUrl`).
  */
+
+/** Tope de longitud de cualquier URL de imagen editable. */
+export const MEDIA_URL_MAX_LENGTH = 500;
+
+/**
+ * Forma aceptada en los DTO: una URL `https` absoluta o un asset empaquetado
+ * que empieza por `/` (nunca `//host`). El origen concreto se valida después
+ * contra el dominio configurado con `isStoredMediaUrl`.
+ */
+export const MEDIA_URL_PATTERN = /^(https:\/\/[^\s]+|\/(?!\/)[^\s]*)$/;
+
+/**
+ * Normaliza la entrada de un campo de imagen: recorta y mapea vacío a `null`
+ * (limpiar la imagen), sin decidir todavía si la URL es aceptable.
+ */
+export function normalizeMediaUrlInput(value: string | null): string | null {
+  if (value === null) return null;
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 /** Base normalizada (sin `/` final) o `null` si no hay una base utilizable. */
 export function parseMediaBase(raw: string | null | undefined): string | null {

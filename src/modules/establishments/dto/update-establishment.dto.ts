@@ -9,6 +9,13 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import {
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+} from '@/common/media/media-url';
+
+/** Mismo patrón que la restricción `establishments_brand_color_check`. */
+export const BRAND_COLOR_PATTERN = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 /**
  * Partial update of the tenant establishment profile.
@@ -122,15 +129,86 @@ export class UpdateEstablishmentDto {
 
   @ApiPropertyOptional({
     example: 'https://cdn.example.com/establishments/<id>/profile/<uuid>.jpg',
-    maxLength: 500,
+    maxLength: MEDIA_URL_MAX_LENGTH,
     nullable: true,
     description:
       'Foto principal de la sede. Debe ser la URL pública devuelta por POST /establishments/:id/uploads/images.',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(MEDIA_URL_MAX_LENGTH)
+  @Matches(MEDIA_URL_PATTERN, {
+    message:
+      'imageUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+  })
   imageUrl?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'Canchas de fútbol 5 y pádel en el norte de Bogotá.',
+    maxLength: 2000,
+    nullable: true,
+    description: 'Descripción pública de la sede.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  description?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'https://cdn.example.com/establishments/<id>/profile/logo.png',
+    maxLength: MEDIA_URL_MAX_LENGTH,
+    nullable: true,
+    description:
+      'Logo del branding público. Misma regla que imageUrl: dominio de imágenes configurado o asset empaquetado.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MEDIA_URL_MAX_LENGTH)
+  @Matches(MEDIA_URL_PATTERN, {
+    message:
+      'logoUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+  })
+  logoUrl?: string | null;
+
+  @ApiPropertyOptional({
+    example: 'https://cdn.example.com/establishments/<id>/profile/banner.png',
+    maxLength: MEDIA_URL_MAX_LENGTH,
+    nullable: true,
+    description:
+      'Banner del branding público. Misma regla que imageUrl y logoUrl.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(MEDIA_URL_MAX_LENGTH)
+  @Matches(MEDIA_URL_PATTERN, {
+    message:
+      'bannerUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+  })
+  bannerUrl?: string | null;
+
+  @ApiPropertyOptional({
+    example: '#082b55',
+    nullable: true,
+    description: 'Color primario del branding en hexadecimal (#rgb o #rrggbb).',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(BRAND_COLOR_PATTERN, {
+    message: 'primaryColor debe ser un color hexadecimal #rgb o #rrggbb.',
+  })
+  primaryColor?: string | null;
+
+  @ApiPropertyOptional({
+    example: '#087cc1',
+    nullable: true,
+    description: 'Color secundario del branding en hexadecimal (#rgb o #rrggbb).',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(BRAND_COLOR_PATTERN, {
+    message: 'secondaryColor debe ser un color hexadecimal #rgb o #rrggbb.',
+  })
+  secondaryColor?: string | null;
 
   @ApiPropertyOptional({
     example: true,

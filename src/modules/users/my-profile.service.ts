@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
-import { isStoredMediaUrl } from '@/common/media/media-url';
+import {
+  isStoredMediaUrl,
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+  normalizeMediaUrlInput,
+} from '@/common/media/media-url';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -56,7 +61,23 @@ export class MyProfileService {
     }
 
     if (dto.avatarUrl !== undefined) {
-      const avatarUrl = normalizeAvatarUrl(dto.avatarUrl);
+      const avatarUrl = normalizeMediaUrlInput(dto.avatarUrl);
+      if (avatarUrl !== null && avatarUrl.length > MEDIA_URL_MAX_LENGTH) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          `avatarUrl no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
+          [{ field: 'avatarUrl', constraints: ['maxLength'] }],
+        );
+      }
+      if (avatarUrl !== null && !MEDIA_URL_PATTERN.test(avatarUrl)) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'avatarUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+          [{ field: 'avatarUrl', constraints: ['matches'] }],
+        );
+      }
       if (
         avatarUrl !== null &&
         !isStoredMediaUrl(avatarUrl, this.config.r2Config?.publicBaseUrl)
@@ -109,12 +130,4 @@ export class MyProfileService {
       phone: profile.phone,
     };
   }
-}
-
-/** `null` y cadena vacía limpian la foto; el resto se recorta. */
-function normalizeAvatarUrl(value: string | null): string | null {
-  if (value === null) return null;
-
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
 }

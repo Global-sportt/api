@@ -995,6 +995,122 @@ describe('EstablishmentsService', () => {
       );
     });
 
+    it('edita el branding autorizado: logo, banner, colores y descripción', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      const branding = {
+        description: 'Canchas de fútbol 5 y pádel en el norte de Bogotá.',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+        primaryColor: '#082b55',
+        secondaryColor: '#087cc1',
+      };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        ...branding,
+      });
+
+      const result = await service.update('owner-1', ESTABLISHMENT.id, branding);
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: branding }),
+      );
+      expect(result).toMatchObject(branding);
+    });
+
+    it('aplica la misma regla de imagen a imageUrl, logoUrl, bannerUrl y avatar', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl: '/static/sede.jpg',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        imageUrl: '/static/sede.jpg',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            imageUrl: '/static/sede.jpg',
+            logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+            bannerUrl:
+              'https://cdn.example.com/establishments/e1/profile/banner.png',
+          },
+        }),
+      );
+    });
+
+    it('rechaza branding de un dominio ajeno, con esquema inválido o URL larga', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+
+      for (const payload of [
+        { logoUrl: 'https://otro.example.com/logo.png' },
+        { bannerUrl: 'https://cdn.example.com.evil.test/banner.png' },
+        { logoUrl: '//cdn.example.com/logo.png' },
+        { bannerUrl: 'http://cdn.example.com/banner.png' },
+        { imageUrl: `https://cdn.example.com/${'x'.repeat(500)}.jpg` },
+      ]) {
+        await expectAppError(
+          service.update('owner-1', ESTABLISHMENT.id, payload),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza colores de branding fuera del patrón hexadecimal', async () => {
+      for (const payload of [
+        { primaryColor: 'azul' },
+        { secondaryColor: '#12345' },
+        { primaryColor: '#1234567' },
+      ]) {
+        await expectAppError(
+          service.update('owner-1', ESTABLISHMENT.id, payload),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('limpia el branding con null o cadena vacía', async () => {
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        description: null,
+        logoUrl: null,
+        bannerUrl: null,
+        primaryColor: null,
+        secondaryColor: null,
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        description: '   ',
+        logoUrl: '',
+        bannerUrl: null,
+        primaryColor: '  ',
+        secondaryColor: null,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: {
+            description: null,
+            logoUrl: null,
+            bannerUrl: null,
+            primaryColor: null,
+            secondaryColor: null,
+          },
+        }),
+      );
+    });
+
     it('rechaza textos por encima del límite del contrato', async () => {
       await expectAppError(
         service.update('owner-1', ESTABLISHMENT.id, {

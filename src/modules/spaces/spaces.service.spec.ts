@@ -251,6 +251,30 @@ describe('SpacesService', () => {
     expect(prisma.space.update).not.toHaveBeenCalled();
   });
 
+  it('rechaza una foto de cancha con forma inválida (protocol-relative o http)', async () => {
+    prisma.establishment.findUnique.mockResolvedValue({
+      id: ESTABLISHMENT_ID,
+      timezone: 'America/Bogota',
+      currency: 'COP',
+    });
+    prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
+
+    for (const presentationImageUrl of [
+      '//cdn.example.com/a.jpg',
+      'http://cdn.example.com/a.jpg',
+    ]) {
+      await expectAppError(
+        service.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
+          presentationImageUrl,
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+    }
+
+    expect(prisma.space.update).not.toHaveBeenCalled();
+  });
+
   it('devuelve 400 VALIDATION_ERROR con una fecha imposible', async () => {
     await expectAppError(
       service.getPublicAvailability('slug', '2026-02-30'),

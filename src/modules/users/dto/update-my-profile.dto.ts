@@ -1,5 +1,9 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import {
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+} from '@/common/media/media-url';
 
 /**
  * Datos de perfil que el propio cliente puede editar.
@@ -23,10 +27,16 @@ export class UpdateMyProfileDto {
   @ApiPropertyOptional({
     example: 'https://cdn.example.com/users/<id>/avatar/<uuid>.jpg',
     nullable: true,
-    maxLength: 500,
+    maxLength: MEDIA_URL_MAX_LENGTH,
+    description:
+      'Foto de perfil. Misma regla que las imágenes del perfil de la sede.',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(MEDIA_URL_MAX_LENGTH)
+  @Matches(MEDIA_URL_PATTERN, {
+    message:
+      'avatarUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+  })
   avatarUrl?: string | null;
 }

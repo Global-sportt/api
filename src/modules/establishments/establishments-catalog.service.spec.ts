@@ -37,6 +37,7 @@ type VenueRow = {
   description: string | null;
   address: string | null;
   city: string | null;
+  imageUrl: string | null;
   latitude: unknown;
   longitude: unknown;
   geocodingStatus: GeocodingStatus;
@@ -66,6 +67,7 @@ function venue(overrides: Partial<VenueRow> = {}): VenueRow {
     description: 'Sede con dos canchas.',
     address,
     city,
+    imageUrl: null,
     latitude: 4.65,
     longitude: -74.05,
     geocodingStatus: GeocodingStatus.ok,
@@ -119,6 +121,7 @@ describe('EstablishmentsCatalogService.listPublic', () => {
           primaryColor: '#082b55',
           secondaryColor: null,
           bannerUrl: null,
+          imageUrl: null,
           photoUrl: '/static/space-covers/futbol.jpg',
         },
       ],
@@ -210,6 +213,37 @@ describe('EstablishmentsCatalogService.listPublic', () => {
     expect(page.items[0]).toMatchObject({ distanceKm: null });
   });
 
+  it('la portada cae a la foto de la sede y luego al logo cuando no hay canchas', async () => {
+    const sinPortada = [space({ presentationImageUrl: null })];
+    const { service } = build([
+      venue({
+        id: 'foto',
+        slug: 'foto',
+        imageUrl: '/brands/sede.jpg',
+        spaces: sinPortada,
+      }),
+      venue({
+        id: 'logo',
+        slug: 'logo',
+        logoUrl: '/brands/logo.png',
+        spaces: sinPortada,
+      }),
+    ]);
+
+    const page = await service.listPublic({});
+
+    // Con foto de cancha gana la cancha; sin ella, la foto de la sede; sin
+    // foto de sede, el logo.
+    expect(page.items.find((item) => item.id === 'foto')).toMatchObject({
+      imageUrl: '/brands/sede.jpg',
+      photoUrl: '/brands/sede.jpg',
+    });
+    expect(page.items.find((item) => item.id === 'logo')).toMatchObject({
+      imageUrl: null,
+      photoUrl: '/brands/logo.png',
+    });
+  });
+
   it('rechaza latitude sin longitude', async () => {
     const { service } = build([venue()]);
 
@@ -227,6 +261,7 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
       venue({
         logoUrl: '/brands/norte.png',
         bannerUrl: '/brands/norte-banner.png',
+        imageUrl: '/brands/norte-sede.jpg',
         spaces: [
           space(),
           space({
@@ -249,6 +284,7 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
       id: 'e1',
       logoUrl: '/brands/norte.png',
       bannerUrl: '/brands/norte-banner.png',
+      imageUrl: '/brands/norte-sede.jpg',
       primaryColor: '#082b55',
       description: 'Sede con dos canchas.',
       sports: ['futbol', 'padel'],

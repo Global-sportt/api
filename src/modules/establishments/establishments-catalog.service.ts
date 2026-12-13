@@ -45,6 +45,7 @@ const publicCatalogSelect = {
   description: true,
   address: true,
   city: true,
+  imageUrl: true,
   latitude: true,
   longitude: true,
   geocodingStatus: true,
@@ -100,6 +101,9 @@ export interface PublicVenueSummary {
   primaryColor: string | null;
   secondaryColor: string | null;
   bannerUrl: string | null;
+  /** Foto principal de la sede (misma URL que edita `imageUrl`). */
+  imageUrl: string | null;
+  /** Portada: primera foto de cancha, o la foto de la sede, o el logo. */
   photoUrl: string | null;
 }
 
@@ -130,6 +134,7 @@ export interface PublicVenueDetail {
   distanceKm: number | null;
   sports: string[];
   photos: string[];
+  imageUrl: string | null;
   logoUrl: string | null;
   primaryColor: string | null;
   secondaryColor: string | null;
@@ -391,7 +396,8 @@ function toSummary(
     primaryColor: row.primaryColor,
     secondaryColor: row.secondaryColor,
     bannerUrl: row.bannerUrl,
-    photoUrl: photos[0] ?? null,
+    imageUrl: row.imageUrl,
+    photoUrl: photos[0] ?? row.imageUrl ?? row.logoUrl,
   };
 }
 
@@ -423,6 +429,7 @@ function toDetail(
         : null,
     sports: collectSports(row.spaces),
     photos: collectPhotos(row.spaces),
+    imageUrl: row.imageUrl,
     logoUrl: row.logoUrl,
     primaryColor: row.primaryColor,
     secondaryColor: row.secondaryColor,

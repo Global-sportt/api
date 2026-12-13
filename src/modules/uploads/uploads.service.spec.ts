@@ -53,6 +53,8 @@ describe('UploadsService', () => {
   let prisma: {
     membership: { findUnique: jest.Mock };
     space: { findFirst: jest.Mock };
+    profile: { update: jest.Mock; upsert: jest.Mock };
+    establishment: { update: jest.Mock };
   };
   let logger: { raw: { info: jest.Mock } };
   let permissions: { resolve: jest.Mock };
@@ -63,6 +65,8 @@ describe('UploadsService', () => {
     prisma = {
       membership: { findUnique: jest.fn() },
       space: { findFirst: jest.fn() },
+      profile: { update: jest.fn(), upsert: jest.fn() },
+      establishment: { update: jest.fn() },
     };
     logger = { raw: { info: jest.fn() } };
     permissions = { resolve: jest.fn().mockResolvedValue({ isPlatformAdmin: false }) };
@@ -344,5 +348,42 @@ describe('UploadsService', () => {
     );
     expect(prisma.membership.findUnique).not.toHaveBeenCalled();
     expect(prisma.space.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('la foto del cliente en el portal no escribe el perfil del operador ni la sede', async () => {
+    // El cliente sube su avatar con su propio token: la key queda acotada a su
+    // usuario y el servicio no toca la membresía ni la sede del operador.
+    const ticket = await service.presignAvatar(OTHER_OWNER_ID, {
+      contentType: 'image/jpeg',
+      sizeBytes: 256,
+    });
+
+    expect(ticket.key).toMatch(
+      new RegExp(`^users/${OTHER_OWNER_ID}/avatar/[0-9a-f-]{36}\\.jpg$`),
+    );
+    expect(prisma.membership.findUnique).not.toHaveBeenCalled();
+    expect(prisma.space.findFirst).not.toHaveBeenCalled();
+    expect(prisma.profile.update).not.toHaveBeenCalled();
+    expect(prisma.profile.upsert).not.toHaveBeenCalled();
+    expect(prisma.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('la imagen de sede se acota a la sede y no escribe perfiles', async () => {
+    prisma.membership.findUnique.mockResolvedValue(membership(SYSTEM_KEY_OWNER));
+
+    const ticket = await service.presignEstablishmentImage(
+      OWNER_ID,
+      ESTABLISHMENT_ID,
+      { contentType: 'image/png', sizeBytes: 256, kind: 'establishment' },
+    );
+
+    expect(ticket.key).toMatch(
+      new RegExp(`^establishments/${ESTABLISHMENT_ID}/profile/[0-9a-f-]{36}\\.png$`),
+    );
+    // Firmar la carga no persiste la foto: el perfil se edita en PATCH
+    // /establishments/:id, nunca como efecto de subir un archivo.
+    expect(prisma.profile.update).not.toHaveBeenCalled();
+    expect(prisma.profile.upsert).not.toHaveBeenCalled();
+    expect(prisma.establishment.update).not.toHaveBeenCalled();
   });
 });

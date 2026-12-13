@@ -81,6 +81,29 @@ export class EstablishmentResponseDto {
   })
   imageUrl!: string | null;
 
+  @ApiPropertyOptional({ nullable: true, maxLength: 2000 })
+  description!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Logo del branding público.',
+  })
+  logoUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Banner del branding público.',
+  })
+  bannerUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#082b55' })
+  primaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#087cc1' })
+  secondaryColor!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }
@@ -157,7 +180,15 @@ export class PublicVenueSummaryDto {
   @ApiPropertyOptional({
     nullable: true,
     maxLength: 500,
-    description: 'Foto principal de la sede; primera imagen de sus canchas activas.',
+    description: 'Foto principal de la sede, editable en el perfil del tenant.',
+  })
+  imageUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Portada del listado: primera foto de cancha, o la foto de la sede, o el logo.',
   })
   photoUrl!: string | null;
 }

@@ -17,7 +17,12 @@ import {
 } from '@/common/authz/permissions';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
-import { isStoredMediaUrl } from '@/common/media/media-url';
+import {
+  isStoredMediaUrl,
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+  normalizeMediaUrlInput,
+} from '@/common/media/media-url';
 import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { TenantRequestContext } from '@/common/types/express';
 import { AppConfigService } from '@/config/app-config.service';
@@ -25,6 +30,7 @@ import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
+import { BRAND_COLOR_PATTERN } from './dto/update-establishment.dto';
 import {
   ESTABLISHMENT_LIFECYCLE_STATUSES,
   type EstablishmentLifecycleStatus,
@@ -46,9 +52,14 @@ const establishmentSelect = {
   currency: true,
   address: true,
   city: true,
+  description: true,
   latitude: true,
   longitude: true,
   geocodingStatus: true,
+  logoUrl: true,
+  primaryColor: true,
+  secondaryColor: true,
+  bannerUrl: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
@@ -74,6 +85,22 @@ const PROFILE_TEXT_LIMITS = {
   rules: 4000,
   paymentReminderMessageTemplate: 500,
 } as const;
+
+/** Mismo tope que la restricción `establishments_description_length_check`. */
+const ESTABLISHMENT_DESCRIPTION_MAX_LENGTH = 2000;
+
+/**
+ * Imágenes editables del perfil de la sede. Las tres comparten la regla de
+ * `isStoredMediaUrl`: dominio público configurado del almacenamiento o asset
+ * empaquetado (`/static/...`), con `MEDIA_URL_MAX_LENGTH` como tope.
+ */
+const ESTABLISHMENT_MEDIA_FIELDS = ['imageUrl', 'logoUrl', 'bannerUrl'] as const;
+
+/** Colores del branding, validados con el patrón de la restricción de base. */
+const ESTABLISHMENT_BRAND_COLOR_FIELDS = [
+  'primaryColor',
+  'secondaryColor',
+] as const;
 
 const membershipSelect = {
   id: true,
@@ -360,19 +387,33 @@ export class EstablishmentsService {
       changedFields.push('paymentReminderMessageTemplate');
     }
 
-    if (dto.imageUrl !== undefined) {
-      const imageUrl = normalizeProfileText(dto.imageUrl, 'imageUrl', 500);
-      if (
-        imageUrl !== null &&
-        !isStoredMediaUrl(imageUrl, this.config?.r2Config?.publicBaseUrl)
-      ) {
-        throw validationError(
-          'imageUrl',
-          'imageUrl debe ser una URL https del dominio de imágenes configurado.',
-        );
-      }
-      data.imageUrl = imageUrl;
-      changedFields.push('imageUrl');
+    // Branding público y foto de la sede: una sola regla para todas las
+    // imágenes (dominio configurado o asset empaquetado) y los colores con el
+    // mismo patrón que la restricción de base de datos. La edición viaja por
+    // este endpoint, que exige `establishment:update` sobre la sede.
+    for (const field of ESTABLISHMENT_MEDIA_FIELDS) {
+      if (dto[field] === undefined) continue;
+      data[field] = normalizeEstablishmentMediaUrl(
+        field,
+        dto[field],
+        this.config?.r2Config?.publicBaseUrl,
+      );
+      changedFields.push(field);
+    }
+
+    for (const field of ESTABLISHMENT_BRAND_COLOR_FIELDS) {
+      if (dto[field] === undefined) continue;
+      data[field] = normalizeBrandColor(field, dto[field]);
+      changedFields.push(field);
+    }
+
+    if (dto.description !== undefined) {
+      data.description = normalizeProfileText(
+        dto.description,
+        'description',
+        ESTABLISHMENT_DESCRIPTION_MAX_LENGTH,
+      );
+      changedFields.push('description');
     }
 
     if (changedFields.length === 0) {
@@ -1057,6 +1098,60 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: [message] },
   ]);
+}
+
+/**
+ * Valida y normaliza una URL de imagen del perfil. Misma regla que la foto de
+ * perfil del cliente y que la imagen de presentación de una cancha.
+ */
+function normalizeEstablishmentMediaUrl(
+  field: (typeof ESTABLISHMENT_MEDIA_FIELDS)[number],
+  value: string | null,
+  base: string | null | undefined,
+): string | null {
+  const url = normalizeMediaUrlInput(value);
+  if (url === null) return null;
+
+  if (url.length > MEDIA_URL_MAX_LENGTH) {
+    throw validationError(
+      field,
+      `${field} no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
+    );
+  }
+
+  if (!MEDIA_URL_PATTERN.test(url)) {
+    throw validationError(
+      field,
+      `${field} debe ser una URL https o un asset empaquetado que empieza por /.`,
+    );
+  }
+
+  if (!isStoredMediaUrl(url, base)) {
+    throw validationError(
+      field,
+      `${field} debe ser una URL https del dominio de imágenes configurado.`,
+    );
+  }
+
+  return url;
+}
+
+/** Color hexadecimal `#rgb` o `#rrggbb`; vacío limpia el color. */
+function normalizeBrandColor(
+  field: (typeof ESTABLISHMENT_BRAND_COLOR_FIELDS)[number],
+  value: string | null,
+): string | null {
+  const color = normalizeMediaUrlInput(value);
+  if (color === null) return null;
+
+  if (!BRAND_COLOR_PATTERN.test(color)) {
+    throw validationError(
+      field,
+      `${field} debe ser un color hexadecimal #rgb o #rrggbb.`,
+    );
+  }
+
+  return color;
 }
 
 /**

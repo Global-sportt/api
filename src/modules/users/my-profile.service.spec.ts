@@ -26,13 +26,19 @@ async function expectAppError(
 }
 
 describe('MyProfileService', () => {
-  let prisma: { profile: { upsert: jest.Mock } };
+  let prisma: {
+    profile: { upsert: jest.Mock };
+    establishment: { update: jest.Mock };
+  };
   let logger: { raw: { info: jest.Mock } };
   let config: { r2Config: R2Config | null };
   let service: MyProfileService;
 
   beforeEach(() => {
-    prisma = { profile: { upsert: jest.fn() } };
+    prisma = {
+      profile: { upsert: jest.fn() },
+      establishment: { update: jest.fn() },
+    };
     logger = { raw: { info: jest.fn() } };
     config = { r2Config: STORAGE };
     service = new MyProfileService(
@@ -126,6 +132,44 @@ describe('MyProfileService', () => {
 
     await expectAppError(
       service.update(USER_ID, { birthDate: '2999-01-01' }),
+      400,
+      'VALIDATION_ERROR',
+    );
+
+    expect(prisma.profile.upsert).not.toHaveBeenCalled();
+  });
+
+  it('sólo escribe el perfil del usuario autenticado, nunca la sede del operador', async () => {
+    prisma.profile.upsert.mockResolvedValue({
+      displayName: 'Ana',
+      birthDate: null,
+      avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+      phone: null,
+    });
+
+    await service.update(USER_ID, {
+      avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+    });
+
+    expect(prisma.profile.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { userId: USER_ID } }),
+    );
+    // El userId sale del token: ni la sede ni el perfil de un operador se
+    // tocan al guardar la foto del cliente.
+    expect(prisma.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza una foto con forma inválida o demasiado larga', async () => {
+    await expectAppError(
+      service.update(USER_ID, { avatarUrl: '//cdn.example.com/a.jpg' }),
+      400,
+      'VALIDATION_ERROR',
+    );
+
+    await expectAppError(
+      service.update(USER_ID, {
+        avatarUrl: `https://cdn.example.com/${'x'.repeat(500)}.jpg`,
+      }),
       400,
       'VALIDATION_ERROR',
     );
