@@ -10,6 +10,7 @@ import {
 } from '@/common/authz/authorize.decorator';
 import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
+import type { CardPaymentConfirmationsService } from './card-payment-confirmations.service';
 import {
   EstablishmentCardPaymentsController,
   MyCardPaymentsController,
@@ -183,20 +184,18 @@ describe('DavipayWebhookController', () => {
     );
   });
 
-  it('delega body y query en la confirmación del servicio', async () => {
-    const handleConfirmation = jest
-      .fn()
-      .mockResolvedValue({ reference: 'cp_1' });
+  it('delega body y query en la confirmación que programa recordatorios', async () => {
+    const confirm = jest.fn().mockResolvedValue({ reference: 'cp_1' });
     const controller = new DavipayWebhookController({
-      handleConfirmation,
-    } as unknown as CardPaymentsService);
+      confirm,
+    } as unknown as CardPaymentConfirmationsService);
     const payload = { x_ref_payco: '1' };
 
     await controller.confirmPost(payload);
     await controller.confirmGet(payload);
 
-    expect(handleConfirmation).toHaveBeenNthCalledWith(1, payload);
-    expect(handleConfirmation).toHaveBeenNthCalledWith(2, payload);
+    expect(confirm).toHaveBeenNthCalledWith(1, payload);
+    expect(confirm).toHaveBeenNthCalledWith(2, payload);
   });
 });
 
