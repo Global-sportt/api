@@ -7,7 +7,14 @@ function validationError(field: string, message: string): AppError {
   ]);
 }
 
-export function parseBirthDate(raw: string): Date {
+export function parseBirthDate(raw: unknown): Date {
+  if (typeof raw !== 'string') {
+    throw validationError(
+      'birthDate',
+      'birthDate debe ser una fecha válida en formato YYYY-MM-DD.',
+    );
+  }
+
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
   if (!match) {
     throw validationError(
