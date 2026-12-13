@@ -11,6 +11,7 @@ import { SpacesModule } from '@/modules/spaces/spaces.module';
 import { BookingNotificationsService } from './booking-notifications.service';
 import { EstablishmentBookingNoticesController } from './booking-notices.controller';
 import { BookingNoticesService } from './booking-notices.service';
+import { EstablishmentDayCloseNoticesController } from './day-close-notices.controller';
 import { BookingRemindersService } from './booking-reminders.service';
 import { BookingsExpiryService } from './bookings-expiry.service';
 import {
@@ -37,6 +38,7 @@ import {
     EstablishmentBookingsController,
     EstablishmentAgendaController,
     EstablishmentBookingNoticesController,
+    EstablishmentDayCloseNoticesController,
     DayCloseController,
   ],
   providers: [

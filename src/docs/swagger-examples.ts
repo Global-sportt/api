@@ -182,6 +182,21 @@ export const PAYMENTS_RECAUDO_EXAMPLE = {
   },
 } as const;
 
+/** 200 body of `GET /establishments/:establishmentId/day-close-notices`. */
+export const DAY_CLOSE_NOTICES_EXAMPLE = {
+  items: [
+    {
+      id: 'b6d9a0f4-1c2e-4a7b-9f30-5d8c6e2a1b47',
+      date: '2026-12-12',
+      establishmentId: ESTABLISHMENT_ID,
+      title: 'Cierre del 2026-12-12',
+      body: '12 reservas · 1 no-show · 2 canceladas · $ 540.000',
+      url: `/establecimientos/${ESTABLISHMENT_ID}/cierres/2026-12-12`,
+      createdAt: '2026-12-13T05:00:01.000Z',
+    },
+  ],
+} as const;
+
 /** 200 body of `GET /establishments/:establishmentId/booking-notices`. */
 export const BOOKING_NOTICES_EXAMPLE = [
   {

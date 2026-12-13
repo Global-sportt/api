@@ -131,6 +131,7 @@ const SHARED_ROUTES = [
 const PORTAL_ONLY_ROUTES = [
   ['/api/v1/me/establishments', 'post'],
   ['/api/v1/establishments/{id}/transfer-key', 'put'],
+  ['/api/v1/establishments/{establishmentId}/day-close-notices', 'get'],
 ] as const;
 
 /** Catalogue permission enforced by Cerbos and published as `x-permission`. */
@@ -147,6 +148,11 @@ const EXPECTED_PERMISSIONS = [
     '/api/v1/establishments/{establishmentId}/booking-notices',
     'get',
     'booking:read',
+  ],
+  [
+    '/api/v1/establishments/{establishmentId}/day-close-notices',
+    'get',
+    'day:close',
   ],
   ['/api/v1/establishments/{establishmentId}/chat/thread', 'get', 'chat:read'],
   ['/api/v1/me/bookings/{bookingId}/chat', 'get', 'chat:read'],
@@ -388,6 +394,44 @@ describe('Swagger contract sections', () => {
     );
     expect(example?.[0]?.recipient?.role).toEqual(
       expect.stringMatching(/^(staff|owner)$/),
+    );
+  });
+
+  it('documents the day-close notice with date, amount summary and exact close link', () => {
+    const operation = operationAt(
+      document,
+      '/api/v1/establishments/{establishmentId}/day-close-notices',
+      'get',
+    );
+    const example = responseBody(operation, '200') as
+      | {
+          items?: Array<{
+            id?: string;
+            date?: string;
+            establishmentId?: string;
+            title?: string;
+            body?: string;
+            url?: string;
+            createdAt?: string;
+          }>;
+        }
+      | undefined;
+    const item = example?.items?.[0];
+
+    expect(example?.items).toHaveLength(1);
+    expect(Object.keys(item ?? {}).sort()).toEqual([
+      'body',
+      'createdAt',
+      'date',
+      'establishmentId',
+      'id',
+      'title',
+      'url',
+    ]);
+    expect(item?.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(item?.body).toContain('reservas');
+    expect(item?.url).toBe(
+      `/establecimientos/${item?.establishmentId}/cierres/${item?.date}`,
     );
   });
 });

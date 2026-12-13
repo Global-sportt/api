@@ -65,6 +65,20 @@ interface DayCloseBody {
   }>;
 }
 
+interface DayCloseNoticeBody {
+  id: string;
+  date: string;
+  establishmentId: string;
+  title: string;
+  body: string;
+  url: string;
+  createdAt: string;
+}
+
+interface DayCloseNoticeListBody {
+  items: DayCloseNoticeBody[];
+}
+
 /**
  * PDP double for the default run. With `E2E_REAL_CERBOS=1` the real Cerbos
  * process at 127.0.0.1:3592 evaluates the same policies.
@@ -371,6 +385,19 @@ function listDayCloses(
   );
 }
 
+function listDayCloseNotices(
+  token: string,
+  establishmentId: string,
+  query: Record<string, unknown> = {},
+): request.Test {
+  return bearer(
+    request(server())
+      .get(`/api/v1/establishments/${establishmentId}/day-close-notices`)
+      .query(query),
+    token,
+  );
+}
+
 function reopenDay(
   token: string,
   establishmentId: string,
@@ -402,6 +429,7 @@ describe('Cierre diario: totales, consulta y bloqueo operativo (e2e)', () => {
   let b4: string;
   let b5: string;
   let b7: string;
+  let firstNoticeId: string;
 
   beforeAll(async () => {
     const builder = Test.createTestingModule({ imports: [AppModule] });
@@ -532,6 +560,60 @@ describe('Cierre diario: totales, consulta y bloqueo operativo (e2e)', () => {
         { spaceId: s2, bookingsCount: 1, noShowCount: 1, totalMinor: '25000' },
       ]),
     );
+  });
+
+  it('expone el aviso de cierre al Dueño con fecha, resumen y enlace exacto', async () => {
+    const response = await listDayCloseNotices(owner1.token, e1.id).expect(
+      200,
+    );
+    const body = response.body as DayCloseNoticeListBody;
+
+    expect(body.items).toHaveLength(1);
+    const item = body.items[0] as DayCloseNoticeBody;
+    firstNoticeId = item.id;
+    expect(item).toMatchObject({
+      date: day,
+      establishmentId: e1.id,
+      title: `Cierre del ${day}`,
+      url: `/establecimientos/${e1.id}/cierres/${day}`,
+    });
+    // El resumen de importes persistido viaja en el cuerpo del aviso.
+    expect(item.body).toContain('4 reservas');
+    expect(item.body).toContain('1 no-show');
+    expect(item.body).toContain('100.000');
+    expect(item.createdAt).toEqual(expect.any(String));
+    expect(Object.keys(item).sort()).toEqual([
+      'body',
+      'createdAt',
+      'date',
+      'establishmentId',
+      'id',
+      'title',
+      'url',
+    ]);
+  });
+
+  it('no expone al staff un aviso dirigido al Dueño', async () => {
+    const response = await listDayCloseNotices(staff1.token, e1.id).expect(
+      200,
+    );
+
+    expect(response.body).toEqual({ items: [] });
+  });
+
+  it('aísla el buzón por usuario y por sede', async () => {
+    const otherOwner = await listDayCloseNotices(owner2.token, e1.id).expect(
+      403,
+    );
+    expect(otherOwner.body.code).toBe('TENANT_FORBIDDEN');
+
+    const otherVenue = await listDayCloseNotices(owner1.token, e2.id).expect(
+      403,
+    );
+    expect(otherVenue.body.code).toBe('TENANT_FORBIDDEN');
+
+    const player = await listDayCloseNotices(playerA.token, e1.id).expect(403);
+    expect(player.body.code).toBe('TENANT_FORBIDDEN');
   });
 
   it('consulta el cierre por fecha y por rango', async () => {
@@ -705,6 +787,21 @@ describe('Cierre diario: totales, consulta y bloqueo operativo (e2e)', () => {
     expect(blocked.body.code).toBe('DAY_CLOSED');
   });
 
+  it('recalcular un día reabierto no duplica el aviso de cierre', async () => {
+    const response = await listDayCloseNotices(owner1.token, e1.id).expect(200);
+    const body = response.body as DayCloseNoticeListBody;
+
+    // El mismo `dedupe_key` por cierre y destinatario: la relectura conserva
+    // una sola fila con el id emitido en el primer cierre.
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]?.id).toBe(firstNoticeId);
+    expect(body.items[0]).toMatchObject({
+      date: day,
+      establishmentId: e1.id,
+      url: `/establecimientos/${e1.id}/cierres/${day}`,
+    });
+  });
+
   it('la base rechaza duplicados de cierre y de total por espacio', async () => {
     const close = await prisma.dayClose.findUniqueOrThrow({
       where: {
@@ -759,5 +856,10 @@ describe('Cierre diario: totales, consulta y bloqueo operativo (e2e)', () => {
       400,
     );
     expect(badPath.body.code).toBe('VALIDATION_ERROR');
+
+    const badLimit = await listDayCloseNotices(owner1.token, e1.id, {
+      limit: 101,
+    }).expect(400);
+    expect(badLimit.body.code).toBe('VALIDATION_ERROR');
   });
 });

@@ -7,6 +7,7 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   DAY_CLOSED_EVENT,
+  DAY_CLOSE_NOTICES_DEFAULT_LIMIT,
   EstablishmentNoticesService,
   dayCloseUrl,
 } from './establishment-notices.service';
@@ -50,6 +51,7 @@ function buildService() {
 
   const prisma = {
     membership: { findMany: jest.fn().mockResolvedValue([]) },
+    establishmentNotice: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
     ),
@@ -200,5 +202,113 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
       }),
       'establishment_notice_skipped',
     );
+  });
+});
+
+describe('EstablishmentNoticesService — bandeja de cierres', () => {
+  const NOTICE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const ACTOR_ID = OWNER_ID;
+
+  function noticeRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: NOTICE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+      title: `Cierre del ${DATE}`,
+      body: '12 reservas · 1 no-show · 2 canceladas · $ 540.000',
+      payload: { event: DAY_CLOSED_EVENT, date: DATE },
+      createdAt: new Date('2026-12-13T05:00:01.000Z'),
+      ...overrides,
+    };
+  }
+
+  it('filtra por destinatario actual, sede y tipo de aviso', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishmentNotice.findMany.mockResolvedValue([noticeRow()]);
+
+    await service.listDayClosedForRecipient(ACTOR_ID, ESTABLISHMENT_ID);
+
+    expect(prisma.establishmentNotice.findMany).toHaveBeenCalledWith({
+      where: {
+        recipientUserId: ACTOR_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        kind: EstablishmentNoticeKind.day_closed,
+      },
+      select: {
+        id: true,
+        establishmentId: true,
+        title: true,
+        body: true,
+        payload: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: DAY_CLOSE_NOTICES_DEFAULT_LIMIT,
+    });
+  });
+
+  it('mapea fecha, resumen y enlace exacto del cierre', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishmentNotice.findMany.mockResolvedValue([noticeRow()]);
+
+    const response = await service.listDayClosedForRecipient(
+      ACTOR_ID,
+      ESTABLISHMENT_ID,
+    );
+
+    expect(response).toEqual({
+      items: [
+        {
+          id: NOTICE_ID,
+          date: DATE,
+          establishmentId: ESTABLISHMENT_ID,
+          title: `Cierre del ${DATE}`,
+          body: '12 reservas · 1 no-show · 2 canceladas · $ 540.000',
+          url: `/establecimientos/${ESTABLISHMENT_ID}/cierres/${DATE}`,
+          createdAt: '2026-12-13T05:00:01.000Z',
+        },
+      ],
+    });
+    expect(response.items[0]?.url).toBe(dayCloseUrl(ESTABLISHMENT_ID, DATE));
+  });
+
+  it('respeta el límite solicitado', async () => {
+    const { service, prisma } = buildService();
+
+    await service.listDayClosedForRecipient(ACTOR_ID, ESTABLISHMENT_ID, 5);
+
+    expect(prisma.establishmentNotice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 5 }),
+    );
+  });
+
+  it('deja la bandeja vacía para quien no es destinatario (staff)', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishmentNotice.findMany.mockResolvedValue([]);
+
+    const response = await service.listDayClosedForRecipient(
+      'staff-user',
+      ESTABLISHMENT_ID,
+    );
+
+    expect(response).toEqual({ items: [] });
+    expect(prisma.establishmentNotice.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ recipientUserId: 'staff-user' }),
+      }),
+    );
+  });
+
+  it('no publica un aviso con fecha corrupta', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishmentNotice.findMany.mockResolvedValue([
+      noticeRow({ payload: { event: DAY_CLOSED_EVENT, date: '12/12/2026' } }),
+    ]);
+
+    const response = await service.listDayClosedForRecipient(
+      ACTOR_ID,
+      ESTABLISHMENT_ID,
+    );
+
+    expect(response).toEqual({ items: [] });
   });
 });

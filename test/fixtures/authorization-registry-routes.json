@@ -50,6 +50,11 @@
     "permission": "booking:read"
   },
   {
+    "key": "GET /establishments/:establishmentId/day-close-notices",
+    "policy": "authorize",
+    "permission": "day:close"
+  },
+  {
     "key": "PATCH /admin/establishments/:id/status",
     "policy": "authorize",
     "permission": "establishment:suspend"
