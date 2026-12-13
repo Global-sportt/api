@@ -213,6 +213,47 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
     ]);
   });
 
+  it('no suma monedas distintas en el resumen: solo la moneda de la sede', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findMany.mockResolvedValue([
+      bookingRow({
+        id: 'cop-cash',
+        paymentMethod: PaymentMethod.cash,
+        totalMinor: 30_000n,
+        currency: 'COP',
+      }),
+      // Reserva histórica en otra moneda: se lista, no se acumula.
+      bookingRow({
+        id: 'usd-cash',
+        paymentMethod: PaymentMethod.cash,
+        totalMinor: 1_250n,
+        currency: 'USD',
+      }),
+    ]);
+
+    const report = await service.getMonthlyReport(
+      ACTOR_ID,
+      ESTABLISHMENT_ID,
+      { month: '2026-12' },
+    );
+
+    expect(report.period.currency).toBe('COP');
+    expect(report.summary.nonCancelled).toEqual({
+      count: 1,
+      amountMinor: '30000',
+      byPaymentMethod: {
+        cash: { count: 1, amountMinor: '30000' },
+        transfer: { count: 0, amountMinor: '0' },
+        card: { count: 0, amountMinor: '0' },
+      },
+    });
+    expect(report.bookings.map((booking) => booking.id)).toEqual([
+      'cop-cash',
+      'usd-cash',
+    ]);
+    expect(report.bookings[1].currency).toBe('USD');
+  });
+
   it('expone cancha, fecha y horario locales, cliente y original/descuento/final', async () => {
     const { service, prisma } = buildService();
     prisma.booking.findMany.mockResolvedValue([bookingRow()]);
