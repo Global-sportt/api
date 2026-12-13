@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { BookingStatus, CallStatus, Prisma } from '@prisma/client';
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
@@ -26,13 +27,23 @@ function callRow(overrides: Record<string, unknown> = {}) {
 
 type TxMock = {
   $queryRaw: jest.Mock;
-  callParticipant: { findUnique: jest.Mock; count: jest.Mock; create: jest.Mock };
+  callParticipant: {
+    findUnique: jest.Mock;
+    findMany: jest.Mock;
+    count: jest.Mock;
+    create: jest.Mock;
+  };
 };
 
 type PrismaMock = {
   booking: { findFirst: jest.Mock };
-  call: { findUnique: jest.Mock; create: jest.Mock };
-  callParticipant: { findUnique: jest.Mock; count: jest.Mock; create: jest.Mock };
+  call: { findUnique: jest.Mock; findMany: jest.Mock; create: jest.Mock };
+  callParticipant: {
+    findUnique: jest.Mock;
+    findMany: jest.Mock;
+    count: jest.Mock;
+    create: jest.Mock;
+  };
   $transaction: jest.Mock;
 };
 
@@ -48,6 +59,7 @@ function buildTx(overrides: Partial<TxMock> = {}): TxMock {
     ]),
     callParticipant: {
       findUnique: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn().mockResolvedValue({ callId: CALL_ID, userId: OTHER_ID }),
       ...overrides.callParticipant,
@@ -67,6 +79,7 @@ function buildPrisma(tx: TxMock = buildTx()): PrismaMock {
     },
     call: {
       findUnique: jest.fn().mockResolvedValue(callRow()),
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue({ id: CALL_ID }),
     },
     callParticipant: tx.callParticipant,
@@ -254,5 +267,148 @@ describe('CallsService.join', () => {
     const { service } = buildService(buildPrisma(tx));
 
     await expectAppError(service.join(CALL_ID, OTHER_ID), 'CALL_NOT_FOUND', 404);
+  });
+});
+
+function callSummaryRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: CALL_ID,
+    establishmentId: ESTABLISHMENT_ID,
+    createdByUserId: USER_ID,
+    description: 'Faltan dos para el partido del sábado.',
+    slots: 2,
+    status: CallStatus.open,
+    createdAt: new Date('2026-12-13T10:00:00.000Z'),
+    _count: { participants: 0 },
+    ...overrides,
+  };
+}
+
+describe('CallsService.listOpen', () => {
+  it('lista solo abiertas y no devuelve datos personales', async () => {
+    const prisma = buildPrisma();
+    prisma.call.findMany.mockResolvedValue([
+      callSummaryRow({ _count: { participants: 1 } }),
+    ]);
+    const { service } = buildService(prisma);
+
+    const page = await service.listOpen(OTHER_ID, { limit: 10 });
+
+    expect(prisma.call.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { AND: [{ status: CallStatus.open }] },
+        take: 11,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+    );
+
+    expect(page.items).toEqual([
+      {
+        id: CALL_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        description: 'Faltan dos para el partido del sábado.',
+        slots: 2,
+        status: CallStatus.open,
+        joinedCount: 1,
+        remainingSlots: 1,
+        createdAt: '2026-12-13T10:00:00.000Z',
+        joinedByMe: false,
+        organizedByMe: false,
+      },
+    ]);
+    // Sin identidades: ni organizador, ni reserva, ni participantes.
+    expect(page.items[0]).not.toHaveProperty('createdByUserId');
+    expect(page.items[0]).not.toHaveProperty('bookingId');
+    expect(page.items[0]).not.toHaveProperty('participants');
+  });
+
+  it('acota por sede cuando se pide', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await service.listOpen(USER_ID, { limit: 5, establishmentId: ESTABLISHMENT_ID });
+
+    expect(prisma.call.findMany.mock.calls[0][0].where).toEqual({
+      AND: [
+        { status: CallStatus.open },
+        { establishmentId: ESTABLISHMENT_ID },
+      ],
+    });
+  });
+
+  it('marca lo propio y lo ya adherido sin consultar si la página está vacía', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    const page = await service.listOpen(USER_ID, {});
+
+    expect(page.items).toEqual([]);
+    expect(page.nextCursor).toBeNull();
+    expect(page.hasMore).toBe(false);
+    expect(prisma.callParticipant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('calcula joinedByMe y organizedByMe para el solicitante', async () => {
+    const prisma = buildPrisma();
+    prisma.call.findMany.mockResolvedValue([
+      callSummaryRow({ id: CALL_ID }),
+      callSummaryRow({ id: OTHER_ID, createdByUserId: OTHER_ID }),
+    ]);
+    prisma.callParticipant.findMany.mockResolvedValue([{ callId: OTHER_ID }]);
+    const { service } = buildService(prisma);
+
+    const page = await service.listOpen(USER_ID, { limit: 10 });
+
+    expect(prisma.callParticipant.findMany).toHaveBeenCalledWith({
+      where: { userId: USER_ID, callId: { in: [CALL_ID, OTHER_ID] } },
+      select: { callId: true },
+    });
+    expect(page.items.map((item) => item.organizedByMe)).toEqual([true, false]);
+    expect(page.items.map((item) => item.joinedByMe)).toEqual([false, true]);
+  });
+
+  it('pagina con cursor descendente sobre (createdAt, id)', async () => {
+    const prisma = buildPrisma();
+    prisma.call.findMany.mockResolvedValue([
+      callSummaryRow({ id: CALL_ID }),
+      callSummaryRow({
+        id: OTHER_ID,
+        createdAt: new Date('2026-12-13T09:00:00.000Z'),
+      }),
+    ]);
+    const { service } = buildService(prisma);
+
+    const first = await service.listOpen(USER_ID, { limit: 1 });
+
+    expect(first.hasMore).toBe(true);
+    expect(first.nextCursor).toEqual(expect.any(String));
+
+    prisma.call.findMany.mockResolvedValue([]);
+    await service.listOpen(USER_ID, {
+      limit: 1,
+      cursor: first.nextCursor as string,
+    });
+
+    expect(prisma.call.findMany.mock.calls[1][0].where.AND).toEqual(
+      expect.arrayContaining([
+        {
+          OR: [
+            { createdAt: { lt: new Date('2026-12-13T10:00:00.000Z') } },
+            {
+              createdAt: new Date('2026-12-13T10:00:00.000Z'),
+              id: { lt: CALL_ID },
+            },
+          ],
+        },
+      ]),
+    );
+  });
+
+  it('rechaza un cursor que no es opaco', async () => {
+    const { service } = buildService();
+
+    await expect(
+      service.listOpen(USER_ID, { cursor: 'no-es-un-cursor' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -144,6 +144,48 @@
       "sensitive": false
     },
     {
+      "code": "eventos:create",
+      "resource": "eventos",
+      "action": "create",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "eventos:manage",
+      "resource": "eventos",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "eventos:read",
+      "resource": "eventos",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "eventos:register",
+      "resource": "eventos",
+      "action": "register",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "membership:manage",
       "resource": "membership",
       "action": "manage",
@@ -337,7 +379,9 @@
       "booking:read",
       "call:create",
       "call:join",
-      "call:read"
+      "call:read",
+      "eventos:read",
+      "eventos:register"
     ],
     "staff": [
       "booking:cancel",
@@ -347,6 +391,9 @@
       "booking:read",
       "day:close",
       "establishment:read",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
       "news:read",
       "payment:read",
       "price:read",
@@ -364,6 +411,9 @@
       "establishment:read",
       "establishment:transfer-key",
       "establishment:update",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
       "membership:manage",
       "membership:read",
       "news:create",
@@ -395,6 +445,10 @@
       "establishment:suspend",
       "establishment:transfer-key",
       "establishment:update",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
+      "eventos:register",
       "membership:manage",
       "membership:read",
       "news:create",

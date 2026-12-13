@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -25,8 +26,9 @@ import { PlanCapabilityGuard } from '@/common/plans/plan-capability.guard';
 import { RequiresCapability } from '@/common/plans/requires-capability.decorator';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { CallsService } from './calls.service';
-import type { CallResponse } from './calls.types';
+import type { CallResponse, CallSummaryPageResponse } from './calls.types';
 import { CreateCallDto } from './dto/create-call.dto';
+import { ListCallsQueryDto } from './dto/list-calls-query.dto';
 
 /**
  * Convocatorias de un jugador sobre sus propias reservas.
@@ -82,6 +84,22 @@ export class MyBookingCallsController {
 @UseGuards(AuthorizationGuard)
 export class CallsController {
   constructor(private readonly calls: CallsService) {}
+
+  @Get()
+  @Authorize('call', 'read')
+  @ApiOperation({
+    summary: 'Listar convocatorias abiertas',
+    description:
+      'Requiere `call:read`. Solo convocatorias con estado `open`, de la más reciente a la más antigua, paginadas con `limit` y `cursor`. No devuelve datos personales: ni el organizador, ni la reserva, ni las identidades de los participantes; solo los conteos de cupos y si el solicitante ya está dentro (`joinedByMe`) o la organizó (`organizedByMe`).',
+  })
+  @ApiOkResponse({ description: 'Página de convocatorias abiertas.' })
+  @ApiForbiddenResponse({ description: 'Sin permiso call:read.' })
+  list(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Query() query: ListCallsQueryDto,
+  ): Promise<CallSummaryPageResponse> {
+    return this.calls.listOpen(user.userId, query);
+  }
 
   @Get(':callId')
   @Authorize('call', 'read')

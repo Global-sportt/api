@@ -508,25 +508,39 @@ model PlanBenefit {
   @@map("plan_benefits")
 }
 
-/// Noticia publicada. `establishment_id` nulo es una noticia general de la
-/// plataforma (solo el Maestro la publica); con valor, es una noticia de esa
-/// sede y exige la capacidad `noticias.crear` del plan contratado.
+/// Noticia de la plataforma (sin sede) o de una sede.
+///
+/// Con `establishment_id` nulo es general y solo la publica el Maestro; con
+/// valor pertenece a esa sede y exige la capacidad `noticias.crear` del plan.
+/// `status` y `ends_at` existen para que el feed público pueda servir solo
+/// contenido activo y vigente: una noticia inactiva (moderación) o caducada no
+/// sale nunca por `/public/news`. `ends_at` nulo significa sin caducidad.
 model News {
-  id              String   @id @default(uuid()) @db.Uuid
-  establishmentId String?  @map("establishment_id") @db.Uuid
-  authorId        String   @map("author_id") @db.Uuid
-  title           String   @db.VarChar(160)
-  body            String   @db.VarChar(5000)
-  publishedAt     DateTime @default(now()) @map("published_at") @db.Timestamptz(6)
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id              String     @id @default(uuid()) @db.Uuid
+  establishmentId String?    @map("establishment_id") @db.Uuid
+  authorId        String     @map("author_id") @db.Uuid
+  title           String     @db.VarChar(160)
+  body            String     @db.VarChar(5000)
+  status          NewsStatus @default(active)
+  publishedAt     DateTime   @default(now()) @map("published_at") @db.Timestamptz(6)
+  endsAt          DateTime?  @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment Establishment? @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   author        User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   @@index([establishmentId, publishedAt])
   @@index([publishedAt])
+  @@index([status, publishedAt])
   @@map("news")
+}
+
+/// Visibilidad de una noticia. `inactive` la saca del feed público sin borrar
+/// el contenido; la caducidad se expresa aparte con `ends_at`.
+enum NewsStatus {
+  active
+  inactive
 }
 
 model Space {

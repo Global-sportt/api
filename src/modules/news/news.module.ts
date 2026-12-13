@@ -4,19 +4,25 @@ import { PlanCapabilitiesModule } from '@/common/plans/plan-capabilities.module'
 import {
   EstablishmentNewsController,
   GeneralNewsController,
+  PublicNewsController,
 } from './news.controller';
 import { NewsService } from './news.service';
 
 /**
- * Noticias generales y de sede.
+ * Noticias generales, de sede y feed público.
  *
  * `GeneralNewsController` sirve el muro de plataforma; `EstablishmentNewsController`
  * sirve las noticias de una sede y exige la capacidad `noticias.crear` para
- * publicar.
+ * publicar; `PublicNewsController` sirve el feed anónimo de la landing con solo
+ * contenido activo y vigente.
  */
 @Module({
   imports: [AuthzModule, PlanCapabilitiesModule],
-  controllers: [GeneralNewsController, EstablishmentNewsController],
+  controllers: [
+    PublicNewsController,
+    GeneralNewsController,
+    EstablishmentNewsController,
+  ],
   providers: [NewsService],
   exports: [NewsService],
 })

@@ -24,3 +24,31 @@ export interface CallResponse {
   createdAt: string;
   participants: CallParticipantResponse[];
 }
+
+/**
+ * Convocatoria en el listado abierto.
+ *
+ * Sin datos personales: no viaja `bookingId`, ni `createdByUserId`, ni la
+ * identidad de los participantes. `joinedByMe` y `organizedByMe` describen al
+ * solicitante, no a terceros, y le sirven a la app para no ofrecer "adherirme"
+ * en su propia convocatoria o donde ya está.
+ */
+export interface CallSummaryResponse {
+  id: string;
+  establishmentId: string;
+  description: string;
+  slots: number;
+  status: 'open' | 'closed' | 'cancelled';
+  joinedCount: number;
+  remainingSlots: number;
+  createdAt: string;
+  joinedByMe: boolean;
+  organizedByMe: boolean;
+}
+
+/** Página de convocatorias abiertas con cursor opaco. */
+export interface CallSummaryPageResponse {
+  items: CallSummaryResponse[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}

@@ -196,6 +196,14 @@
     "permission": "news:create"
   },
   {
+    "key": "GET /public/news",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/news/:id",
+    "policy": "public"
+  },
+  {
     "key": "GET /establishments/:establishmentId/news",
     "policy": "authorize",
     "permission": "news:read"
@@ -209,6 +217,11 @@
     "key": "POST /me/bookings/:bookingId/call",
     "policy": "authorize",
     "permission": "call:create"
+  },
+  {
+    "key": "GET /calls",
+    "policy": "authorize",
+    "permission": "call:read"
   },
   {
     "key": "GET /calls/:callId",
