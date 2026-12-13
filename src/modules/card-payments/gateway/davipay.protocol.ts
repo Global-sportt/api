@@ -88,6 +88,161 @@ function parseAmountMinor(raw: string | null, currency: string | null): bigint |
 }
 
 /**
+ * Provider's own record of a transaction, as answered by the validation
+ * endpoint (`GET /validation/v1/reference/{ref_payco}`).
+ *
+ * The signature covers `x_ref_payco`, `x_transaction_id`, the amount and the
+ * currency only: neither the invoice (`x_id_invoice`) nor the result
+ * (`x_response`) is signed, so a caller can attach any invoice and claim any
+ * outcome over a real signed transaction. This record is the provider's own
+ * account of the transaction and the only thing that authenticates both.
+ */
+export interface DavipayProviderRecord {
+  reference: string | null;
+  providerRef: string | null;
+  providerTransactionId: string | null;
+  rawStatus: string | null;
+  status: GatewayPaymentStatus | null;
+  amountMinor: bigint | null;
+  currency: string | null;
+  test: boolean | null;
+}
+
+/** Fields the record must carry before it can authenticate anything. */
+const AUTHENTICATING_FIELDS = [
+  'reference',
+  'providerRef',
+  'providerTransactionId',
+  'status',
+  'amountMinor',
+  'currency',
+] as const;
+
+/** ePayco answers `{ success, data: { x_* } }`; a bare record is accepted too. */
+function providerPayload(body: unknown): Payload | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+
+  const envelope = body as Payload;
+  if (envelope.success === false) return null;
+
+  const data = envelope.data;
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
+    return data as Payload;
+  }
+  if ('x_response' in envelope || 'x_ref_payco' in envelope) return envelope;
+  return null;
+}
+
+/**
+ * Normalises the validation payload. `null` means the provider did not answer
+ * with a usable record: nothing can be authenticated from it.
+ */
+export function parseDavipayProviderRecord(
+  body: unknown,
+): DavipayProviderRecord | null {
+  const data = providerPayload(body);
+  if (!data) return null;
+
+  const rawStatus = readString(data, 'x_response');
+  const testFlag = readString(data, 'x_test_request');
+  const currency = readString(data, 'x_currency_code');
+
+  return {
+    reference: readString(data, 'x_id_invoice'),
+    providerRef: readString(data, 'x_ref_payco'),
+    providerTransactionId: readString(data, 'x_transaction_id'),
+    rawStatus,
+    status: rawStatus ? (STATUS_MAP[rawStatus] ?? null) : null,
+    amountMinor: parseAmountMinor(readString(data, 'x_amount'), currency),
+    currency,
+    test: testFlag === null ? null : testFlag === 'true',
+  };
+}
+
+/**
+ * Compares the provider's record with the confirmation being applied.
+ *
+ * - A record that cannot authenticate anything (absent, unparsable or missing
+ *   a required field) throws a retryable 502: the caller keeps the charge as it
+ *   is and the provider can deliver the webhook again.
+ * - A record that contradicts the confirmation is a forged or crossed webhook
+ *   and throws 409; it must not move a payment, a period or a plan.
+ */
+export function assertDavipayRecordMatches(
+  confirmation: GatewayConfirmation,
+  record: DavipayProviderRecord | null,
+): void {
+  if (!record) {
+    throw verificationUnavailable('sin registro del proveedor');
+  }
+  for (const field of AUTHENTICATING_FIELDS) {
+    if (record[field] === null) {
+      throw verificationUnavailable(`el registro no trae ${field}`);
+    }
+  }
+
+  const mismatched = mismatchedField(confirmation, record);
+  if (mismatched) {
+    throw new AppError(
+      409,
+      'GATEWAY_VERIFICATION_MISMATCH',
+      'La pasarela no confirma la transacción recibida.',
+      { field: mismatched, retryable: false },
+    );
+  }
+}
+
+/** The field that contradicts the confirmation, or null when everything agrees. */
+function mismatchedField(
+  confirmation: GatewayConfirmation,
+  record: DavipayProviderRecord,
+): string | null {
+  if (record.reference !== confirmation.reference) return 'x_id_invoice';
+  if (record.providerTransactionId !== confirmation.providerTransactionId) {
+    return 'x_transaction_id';
+  }
+  if (
+    confirmation.providerRef !== null &&
+    record.providerRef !== confirmation.providerRef
+  ) {
+    return 'x_ref_payco';
+  }
+  // An approval the provider still reports as pending is not a forgery to
+  // reject forever, just a result that cannot be authenticated yet.
+  if (confirmation.status === 'approved' && record.status === 'pending') {
+    throw verificationUnavailable('el proveedor aún reporta la transacción como pendiente');
+  }
+  if (record.status !== confirmation.status) return 'x_response';
+  if (
+    confirmation.amountMinor !== null &&
+    record.amountMinor !== confirmation.amountMinor
+  ) {
+    return 'x_amount';
+  }
+  if (
+    confirmation.currency !== null &&
+    record.currency !== null &&
+    record.currency.toUpperCase() !== confirmation.currency.toUpperCase()
+  ) {
+    return 'x_currency_code';
+  }
+  if (record.test !== null && record.test !== confirmation.test) {
+    return 'x_test_request';
+  }
+  return null;
+}
+
+/** Retryable failure: no mutation, the provider may deliver the webhook again. */
+export function verificationUnavailable(reason: string): AppError {
+  return new AppError(
+    502,
+    'GATEWAY_VERIFICATION_UNAVAILABLE',
+    'No se pudo autenticar el resultado con la pasarela.',
+    { reason, retryable: true },
+  );
+}
+
+/**
  * Validates and normalises a provider confirmation. Throws 400 for a bad
  * signature or an unusable payload; the caller decides what to do with it.
  */

@@ -18,6 +18,7 @@ import type {
   GatewayConfirmation,
   GatewayPaymentStatus,
 } from '@/modules/card-payments/gateway/davipay.protocol';
+import { requireAuthenticGatewayResult } from '@/modules/card-payments/gateway/gateway-confirmation.guard';
 import { RegistrationCardPaymentResponseDto } from './dto/registration.dto';
 import { EventRegistrationsService } from './event-registrations.service';
 
@@ -201,13 +202,13 @@ export class EventRegistrationPaymentsService {
     const gatewayConfig = this.requireGatewayConfig();
     const confirmation = this.gateway.parseConfirmation(payload);
 
-    if (confirmation.test && !gatewayConfig.testMode) {
-      throw new AppError(
-        400,
-        'GATEWAY_TEST_TRANSACTION',
-        'Transacción de pruebas recibida en un entorno real.',
-      );
-    }
+    // Transacción de pruebas en modo real, y resultado autenticado con el
+    // proveedor: la firma no cubre la factura ni el estado.
+    await requireAuthenticGatewayResult(
+      this.gateway,
+      confirmation,
+      gatewayConfig.testMode,
+    );
 
     // Aislamiento de conceptos: esta ruta solo cierra cobros de inscripción.
     // Una referencia de reserva (`cp_…`) responde 404 sin leer nada más.

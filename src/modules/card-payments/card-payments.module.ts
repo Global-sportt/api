@@ -42,6 +42,10 @@ class DisabledGateway implements PaymentGateway {
   parseConfirmation(): never {
     return this.unavailable();
   }
+
+  verifyConfirmation(): Promise<never> {
+    return Promise.resolve(this.unavailable());
+  }
 }
 
 @Module({

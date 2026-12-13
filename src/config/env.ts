@@ -44,11 +44,11 @@ const optionalHttpsUrl = z.preprocess(
 );
 
 /**
- * Endpoint del almacenamiento S3/R2: un origen https puro. El firmador
- * construye `/<bucket>/<key>` sobre él, así que una ruta, query o fragmento
- * firmaría una URL distinta de la configurada. Se rechaza al arrancar.
+ * Origen https puro: sin ruta, query ni fragmento. El consumidor construye la
+ * ruta sobre él (claves del almacenamiento, validación de la pasarela), así que
+ * cualquier sufijo configurado apuntaría a otro sitio. Se rechaza al arrancar.
  */
-const optionalStorageEndpoint = z.preprocess(
+const optionalHttpsOrigin = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
   z
     .string()
@@ -187,6 +187,12 @@ export const envSchema = z
     DAVIPAY_PRIVATE_KEY: optionalString,
     DAVIPAY_CUSTOMER_ID: optionalString,
     DAVIPAY_P_KEY: optionalString,
+    // Base https del endpoint de validación (`GET /validation/v1/reference/{ref}`).
+    // La firma del webhook NO cubre `x_response` ni `x_id_invoice`: solo este
+    // registro, que devuelve el proveedor, autentica el resultado. Sin ella, en
+    // modo real no se autentica nada y el webhook responde 502 reintentable
+    // dejando el cobro como estaba (nunca se cae al host del webhook).
+    DAVIPAY_VALIDATION_BASE_URL: optionalHttpsOrigin,
 
     // Object storage (Cloudflare R2, API compatible con S3). La API sólo firma
     // URLs de carga: no crea buckets ni habla con el proveedor.
@@ -195,7 +201,7 @@ export const envSchema = z
     R2_ACCESS_KEY_ID: optionalString,
     R2_SECRET_ACCESS_KEY: optionalString,
     R2_PUBLIC_BASE_URL: optionalHttpsUrl,
-    R2_ENDPOINT: optionalStorageEndpoint,
+    R2_ENDPOINT: optionalHttpsOrigin,
     R2_UPLOAD_URL_TTL_SECONDS: z.coerce
       .number()
       .int()

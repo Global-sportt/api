@@ -10,6 +10,7 @@ import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
 import type { GatewayConfirmation } from '@/modules/card-payments/gateway/davipay.protocol';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
+import { requireAuthenticGatewayResult } from '@/modules/card-payments/gateway/gateway-confirmation.guard';
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   effectivePlanId,
@@ -68,15 +69,13 @@ export class SubscriptionConfirmationsService {
     const gatewayConfig = requireGateway(this.config);
     const confirmation = this.gateway.parseConfirmation(payload);
 
-    // Live mode never applies a sandbox payment: the provider flags them with
-    // `x_test_request` and a test approval would hand out a paid plan for free.
-    if (confirmation.test && !gatewayConfig.testMode) {
-      throw new AppError(
-        400,
-        'GATEWAY_TEST_TRANSACTION',
-        'Transacción de pruebas recibida en un entorno real.',
-      );
-    }
+    // Sandbox transaction in live mode, and the result authenticated with the
+    // provider: the signature does not cover the invoice nor the outcome.
+    await requireAuthenticGatewayResult(
+      this.gateway,
+      confirmation,
+      gatewayConfig.testMode,
+    );
 
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);

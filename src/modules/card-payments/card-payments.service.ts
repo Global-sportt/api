@@ -20,6 +20,7 @@ import {
   type PaymentGateway,
 } from './gateway/payment-gateway.types';
 import type { GatewayPaymentStatus } from './gateway/davipay.protocol';
+import { requireAuthenticGatewayResult } from './gateway/gateway-confirmation.guard';
 import type { CreateCardPaymentDto } from './dto/create-card-payment.dto';
 import type { CreateSettlementDto } from './dto/create-settlement.dto';
 import type { ListCardPaymentsQueryDto } from './dto/list-card-payments-query.dto';
@@ -223,13 +224,13 @@ export class CardPaymentsService {
     const gatewayConfig = this.requireGatewayConfig();
     const confirmation = this.gateway.parseConfirmation(payload);
 
-    if (confirmation.test && !gatewayConfig.testMode) {
-      throw new AppError(
-        400,
-        'GATEWAY_TEST_TRANSACTION',
-        'Transacción de pruebas recibida en un entorno real.',
-      );
-    }
+    // Sandbox transaction in live mode, and the result authenticated with the
+    // provider (the signature does not cover the invoice nor the outcome).
+    await requireAuthenticGatewayResult(
+      this.gateway,
+      confirmation,
+      gatewayConfig.testMode,
+    );
 
     return this.prisma.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<

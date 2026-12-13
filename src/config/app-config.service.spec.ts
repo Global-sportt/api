@@ -18,6 +18,7 @@ const CARD_KEYS = [
   'DAVIPAY_TEST_MODE',
   'DAVIPAY_BASE_URL',
   'DAVIPAY_CHECKOUT_SCRIPT_URL',
+  'DAVIPAY_VALIDATION_BASE_URL',
   'DAVIPAY_PUBLIC_KEY',
   'DAVIPAY_PRIVATE_KEY',
   'DAVIPAY_CUSTOMER_ID',
@@ -96,6 +97,7 @@ describe('AppConfigService — pagos con tarjeta', () => {
     expect(config.davipayConfig).toEqual({
       baseUrl: 'https://gateway.test',
       checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      validationBaseUrl: null,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -104,6 +106,38 @@ describe('AppConfigService — pagos con tarjeta', () => {
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     });
+  });
+
+  it('normaliza la base de validación del proveedor', () => {
+    applyEnv({
+      DAVIPAY_ENABLED: 'true',
+      DAVIPAY_PUBLIC_KEY: 'pub',
+      DAVIPAY_PRIVATE_KEY: 'priv',
+      DAVIPAY_CUSTOMER_ID: 'customer',
+      DAVIPAY_P_KEY: 'pkey',
+      DAVIPAY_BASE_URL: 'https://gateway.test',
+      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://gateway.test/checkout.js',
+      DAVIPAY_VALIDATION_BASE_URL: 'https://validation.test/',
+    });
+
+    expect(new AppConfigService().davipayConfig?.validationBaseUrl).toBe(
+      'https://validation.test',
+    );
+  });
+
+  it('sin base de validación el modo real queda sin autenticación configurada', () => {
+    applyEnv({
+      DAVIPAY_ENABLED: 'true',
+      DAVIPAY_PUBLIC_KEY: 'pub',
+      DAVIPAY_PRIVATE_KEY: 'priv',
+      DAVIPAY_CUSTOMER_ID: 'customer',
+      DAVIPAY_P_KEY: 'pkey',
+      DAVIPAY_BASE_URL: 'https://gateway.test',
+      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://gateway.test/checkout.js',
+      DAVIPAY_VALIDATION_BASE_URL: undefined,
+    });
+
+    expect(new AppConfigService().davipayConfig?.validationBaseUrl).toBeNull();
   });
 
   it('construye la URL pública de la API sin doble barra', () => {

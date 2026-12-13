@@ -44,7 +44,11 @@ interface Mocks {
     settlement: { create: jest.Mock; update: jest.Mock; findFirst: jest.Mock };
   };
   logger: { raw: { info: jest.Mock; warn: jest.Mock } };
-  gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
+  gateway: {
+    createCheckoutSession: jest.Mock;
+    parseConfirmation: jest.Mock;
+    verifyConfirmation: jest.Mock;
+  };
 }
 
 function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
@@ -88,6 +92,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
   const gateway = {
     createCheckoutSession: jest.fn(),
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn().mockResolvedValue(undefined),
   };
 
   const config = {
@@ -343,6 +348,70 @@ describe('CardPaymentsService — confirmación del gateway', () => {
       400,
       'GATEWAY_TEST_TRANSACTION',
     );
+  });
+
+  it('no aplica un resultado que la pasarela no autentica', async () => {
+    const { service, gateway, prisma, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        502,
+        'GATEWAY_VERIFICATION_UNAVAILABLE',
+        'No se pudo autenticar el resultado con la pasarela.',
+        { retryable: true },
+      ),
+    );
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.bookingPayment.update).not.toHaveBeenCalled();
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza con 409 la confirmación que la pasarela contradice', async () => {
+    const { service, gateway, prisma } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        409,
+        'GATEWAY_VERIFICATION_MISMATCH',
+        'La pasarela no confirma la transacción recibida.',
+        { field: 'x_id_invoice' },
+      ),
+    );
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      409,
+      'GATEWAY_VERIFICATION_MISMATCH',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('verifica con la pasarela antes de abrir la transacción', async () => {
+    const { service, gateway, prisma, tx } = buildMocks();
+    const parsed = confirmation();
+    gateway.parseConfirmation.mockReturnValue(parsed);
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: new Date(NOW.getTime() + 5 * 60_000),
+        },
+      ]);
+
+    await service.handleConfirmation({}, NOW);
+
+    expect(gateway.verifyConfirmation).toHaveBeenCalledWith(parsed);
+    expect(
+      gateway.verifyConfirmation.mock.invocationCallOrder[0],
+    ).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
   });
 
   it('no procesa una referencia desconocida', async () => {

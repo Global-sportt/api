@@ -61,6 +61,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       };
     },
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn(async () => undefined),
   };
 
   const logger = {

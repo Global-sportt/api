@@ -37,4 +37,19 @@ export interface PaymentGateway {
    * AppError when the payload cannot be trusted.
    */
   parseConfirmation(payload: Record<string, unknown>): GatewayConfirmation;
+
+  /**
+   * Authenticates the *result* with the provider, which the signature does not
+   * cover: `x_response` and `x_id_invoice` are not signed, so a real signed
+   * transaction can be replayed onto another invoice with any claimed outcome.
+   *
+   * Must resolve only when the provider's own record of the transaction agrees
+   * on result, invoice, transaction, amount and currency. Implementations throw
+   * a 409 `GATEWAY_VERIFICATION_MISMATCH` when the record contradicts the
+   * confirmation, and a retryable 502 `GATEWAY_VERIFICATION_UNAVAILABLE` when
+   * the result cannot be authenticated (no configuration, unreachable, or an
+   * unusable record). Callers invoke it before applying anything: a throw must
+   * leave every row untouched so the webhook can be retried.
+   */
+  verifyConfirmation(confirmation: GatewayConfirmation): Promise<void>;
 }
