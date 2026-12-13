@@ -147,6 +147,30 @@ Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountM
 
 Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
 
+## Subscriptions
+
+| Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| GET | `/subscriptions/plans` | Bearer | — | 200 catálogo (precio por periodicidad y límites); 401 |
+| GET | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:read` | — | 200 estado/plan vigente; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`), `periodicity` (`monthly`/`quarterly`/`yearly`) | 201 con `checkout`; 400; 403; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/payment-session` | Bearer + Tenant; `establishment:update` | — | 201 con `checkout`; 403; 404; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/upgrade-quote` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`) | 201 cotización; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/upgrade` | Bearer + Tenant; `establishment:update` | `quoteId`, `confirmed: true` | 201 con `checkout`; 400; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/downgrade` | Bearer + Tenant; `establishment:update` | `planId` (`free`/`basic`/`premium`) | 201 estado; 403; 404; 409 |
+| GET | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:read` | — | 200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:update` | `type` (`stored_reference`/`masked_card_data`) | 201; 400; 403; 404 |
+| DELETE | `/establishments/:establishmentId/subscription/consents/:type` | Bearer + Tenant; `establishment:update` | — | 200; 403; 404 |
+| POST/DELETE | `/establishments/:establishmentId/subscription/auto-charge-consent` | Bearer + Tenant; `establishment:update` | — | 201/200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/payment-method` | Bearer + Tenant; `establishment:update` | `tokenReference?`, `maskedCard?` | 403 sin consentimiento; 501 sin tokenización del proveedor |
+| GET/POST | `/webhooks/davipay/subscriptions` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 409 |
+
+El plan solo se aplica con un pago confirmado: el alta y el ascenso devuelven
+la sesión de checkout y mantienen los límites Free hasta el webhook. `pending`
+no pausa; un rechazo definitivo pausa y aplica Free; un pago confirmado
+restaura. El proceso diario (`npm run subscriptions:daily`) es idempotente y
+crea como máximo un cobro automático por período.
+
 ## Health
 
 | Método | Ruta | Auth | Respuesta |

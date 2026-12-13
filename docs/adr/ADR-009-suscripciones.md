@@ -1,0 +1,49 @@
+# ADR-009 — Suscripciones comerciales de la sede
+
+- Estado: propuesto
+- Fecha: 2026-12-13
+
+## Contexto
+
+Las sedes necesitan contratar un plan de pago, promoverlo o bajarlo sin
+duplicar el catálogo de planes ni inventar contratos del proveedor de pagos.
+El checkout DaviPay ya verificado en este repositorio solo expone dos
+operaciones: crear una sesión de checkout y confirmar el pago por webhook
+firmado. No hay cargo recurrente ni tokenización en ese contrato.
+
+## Decisión
+
+1. **Un plan vigente por sede.** `subscriptions.establishment_id` es único.
+   El histórico vive en `subscription_periods`, `subscription_charges`,
+   `subscription_quotes` y `subscription_events`.
+2. **No duplicar el CU de planes.** `plan_id` usa los identificadores
+   `free`/`basic`/`premium` del catálogo de planes. Este CU aporta precio por
+   periodicidad y límites comerciales; no reescribe `establishments.plan_id`
+   ni las capacidades, que siguen siendo autoridad de aquel CU.
+3. **Cobro por período con la sesión existente.** Cada período abre una sesión
+   de checkout; el dinero y el plan solo cambian con un webhook confirmado.
+   Sin tokenización verificada no existe cargo server-side: el endpoint de
+   método de pago responde 501 en lugar de inventar una llamada.
+4. **Idempotencia por construcción.** Período único por `(suscripción,
+   inicio)`, cargo automático único por `(período, intento)` y transacción
+   única por cargo. El proceso diario solo crea el intento 1; un reintento
+   manual es un intento nuevo y explícito.
+5. **Estados honestos.** `pending` no pausa; un rechazo definitivo pausa y
+   aplica los límites Free; un pago confirmado restaura el plan contratado.
+6. **Consentimientos separados.** El cobro automático es revocable y se guarda
+   en la suscripción; almacenar referencia tokenizada o dígitos enmascarados
+   exige otro consentimiento, y revocarlo borra el dato.
+7. **Ascenso en dos pasos.** La cotización prorratea el resto del ciclo y no
+   cobra; la activación exige `confirmed: true` y el plan se aplica al
+   confirmarse el pago. El descenso se programa para el fin del ciclo pagado.
+
+## Consecuencias
+
+- La migración declara las FK a `establishments` y `users` a mano para no
+  reescribir modelos que otro CU está tocando; Prisma no las conoce.
+- Mientras el CU de planes no esté en `develop`, la activación no actualiza
+  `establishments.plan_id`; queda como brecha de integración documentada.
+- No hay scheduler interno: el cron externo ejecuta
+  `npm run subscriptions:daily`, idempotente por diseño.
+- Los precios y límites del catálogo son valores iniciales en código; Negocio
+  debe confirmarlos.
