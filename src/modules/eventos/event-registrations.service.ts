@@ -103,7 +103,7 @@ export class EventRegistrationsService {
       include: REGISTRATION_INCLUDE,
     });
 
-    return this.toRegistration(registration);
+    return toRegistrationDto(registration);
   }
 
   /**
@@ -127,7 +127,7 @@ export class EventRegistrationsService {
       include: REGISTRATION_INCLUDE,
     });
 
-    return this.toRegistration(registration);
+    return toRegistrationDto(registration);
   }
 
   async list(
@@ -151,7 +151,7 @@ export class EventRegistrationsService {
     });
 
     return registrations.map((registration) => ({
-      ...this.toRegistration(registration),
+      ...toRegistrationDto(registration),
       teamName: registration.team?.name ?? null,
       playerName: displayNameOf(registration),
     }));
@@ -176,7 +176,7 @@ export class EventRegistrationsService {
       take: limit,
     });
 
-    return registrations.map((registration) => this.toMyRegistration(registration));
+    return registrations.map((registration) => toMyRegistrationDto(registration));
   }
 
   async updateStatus(
@@ -425,47 +425,48 @@ export class EventRegistrationsService {
       include: REGISTRATION_INCLUDE,
     });
 
-    return this.toRegistration(registration);
+    return toRegistrationDto(registration);
   }
 
-  private toRegistration(registration: RegistrationRecord): RegistrationDto {
-    return {
-      id: registration.id,
-      competitionId: registration.competitionId,
-      teamId: registration.teamId,
-      userId: registration.userId,
-      status: registration.status,
-      paymentMethod: registration.paymentMethod,
-      amountMinor: registration.amountMinor.toString(),
-      currency: registration.currency,
-      paidAt: registration.paidAt?.toISOString() ?? null,
-      groupId: registration.groupId,
-      createdAt: registration.createdAt.toISOString(),
-      updatedAt: registration.updatedAt.toISOString(),
-    };
-  }
+}
 
-  private toMyRegistration(
-    registration: MyRegistrationRecord,
-  ): MyRegistrationDto {
-    return {
-      id: registration.id,
-      competitionId: registration.competitionId,
-      teamId: registration.teamId,
-      userId: registration.userId,
-      status: registration.status,
-      paymentMethod: registration.paymentMethod,
-      amountMinor: registration.amountMinor.toString(),
-      currency: registration.currency,
-      paidAt: registration.paidAt?.toISOString() ?? null,
-      groupId: registration.groupId,
-      createdAt: registration.createdAt.toISOString(),
-      updatedAt: registration.updatedAt.toISOString(),
-      competitionName: registration.competition.name,
-      sportCode: registration.competition.sport.code,
-      teamName: registration.team?.name ?? null,
-    };
-  }
+function toRegistrationDto(registration: RegistrationRecord): RegistrationDto {
+  return {
+    id: registration.id,
+    competitionId: registration.competitionId,
+    teamId: registration.teamId,
+    userId: registration.userId,
+    status: registration.status,
+    paymentMethod: registration.paymentMethod,
+    amountMinor: registration.amountMinor.toString(),
+    currency: registration.currency,
+    paidAt: registration.paidAt?.toISOString() ?? null,
+    groupId: registration.groupId,
+    createdAt: registration.createdAt.toISOString(),
+    updatedAt: registration.updatedAt.toISOString(),
+  };
+}
+
+function toMyRegistrationDto(
+  registration: MyRegistrationRecord,
+): MyRegistrationDto {
+  return {
+    id: registration.id,
+    competitionId: registration.competitionId,
+    teamId: registration.teamId,
+    userId: registration.userId,
+    status: registration.status,
+    paymentMethod: registration.paymentMethod,
+    amountMinor: registration.amountMinor.toString(),
+    currency: registration.currency,
+    paidAt: registration.paidAt?.toISOString() ?? null,
+    groupId: registration.groupId,
+    createdAt: registration.createdAt.toISOString(),
+    updatedAt: registration.updatedAt.toISOString(),
+    competitionName: registration.competition.name,
+    sportCode: registration.competition.sport.code,
+    teamName: registration.team?.name ?? null,
+  };
 }
 
 function initialStatus(registrationFeeMinor: bigint): {
