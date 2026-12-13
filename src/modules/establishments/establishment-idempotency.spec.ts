@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { GeocodingStatus, type PrismaClient } from '@prisma/client';
 import type { ParsedCreateEstablishment } from './establishment-create.helpers';
 import { executeEstablishmentCreation } from './establishment-idempotency';
 import type { CreatedEstablishment } from './establishments.service';
@@ -22,6 +22,14 @@ const created: CreatedEstablishment = {
   slug: input.slug,
   address: input.address,
   city: input.city,
+  description: null,
+  logoUrl: null,
+  primaryColor: null,
+  secondaryColor: null,
+  bannerUrl: null,
+  latitude: null,
+  longitude: null,
+  geocodingStatus: GeocodingStatus.pending,
   contactEmail: input.contactEmail,
   contactPhone: input.contactPhone,
   timezone: 'America/Bogota',
@@ -29,6 +37,7 @@ const created: CreatedEstablishment = {
   cancellationPolicy: null,
   usagePolicy: null,
   rules: null,
+  imageUrl: null,
   transferKey: input.transferKey,
   paymentReminderMessageTemplate: null,
   status: 'active',

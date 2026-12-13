@@ -60,6 +60,11 @@ import { VerificationTokenService } from './services/verification-token.service'
     AuthService,
     MailerService,
     AdminUsersService,
+    // Portal onboarding: same password policy, verification token and audit
+    // trail as `/auth/register`.
+    PasswordService,
+    VerificationTokenService,
+    AuthEventsService,
   ],
 })
 export class AuthModule {}

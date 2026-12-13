@@ -2,7 +2,7 @@ import { envSchema } from './env';
 
 const base = {
   NODE_ENV: 'test',
-  DATABASE_URL: 'postgresql://reservas:reservas@127.0.0.1:5432/reservas_test',
+  DATABASE_URL: 'postgresql://reservas:***@127.0.0.1:5432/reservas_test',
   JWT_ACCESS_SECRET: 'x'.repeat(40),
   PII_HASH_SECRET: 'y'.repeat(24),
 };
@@ -139,6 +139,83 @@ describe('envSchema', () => {
     if (result.success) {
       expect(result.data.JWT_AUDIENCE).toBe('reservas-web');
       expect(result.data.JWT_AUDIENCE_MOBILE).toBe('reservas-mobile');
+    }
+  });
+
+  it('exige las cinco piezas del almacenamiento o ninguna', () => {
+    const partial = parse({
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    });
+    expect(partial.success).toBe(false);
+    if (!partial.success) {
+      expect(
+        partial.error.issues.some(
+          (issue) => issue.path[0] === 'R2_SECRET_ACCESS_KEY',
+        ),
+      ).toBe(true);
+    }
+
+    const complete = parse({
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    });
+    expect(complete.success).toBe(true);
+  });
+
+  it('acota la vida de la URL firmada y el tamaño máximo de imagen', () => {
+    const storage = {
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    };
+
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '30' }).success).toBe(
+      false,
+    );
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '901' }).success).toBe(
+      false,
+    );
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '900' }).success).toBe(
+      true,
+    );
+    expect(parse({ ...storage, R2_MAX_IMAGE_BYTES: '99' }).success).toBe(false);
+    expect(
+      parse({ ...storage, R2_PUBLIC_BASE_URL: 'http://cdn.example.com' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('valida la base del portal y trata la cadena vacía como no configurada', () => {
+    const configured = parse({ PORTAL_PUBLIC_URL: 'https://globalsport.com' });
+    expect(configured.success).toBe(true);
+    if (configured.success) {
+      expect(configured.data.PORTAL_PUBLIC_URL).toBe(
+        'https://globalsport.com',
+      );
+    }
+
+    const blank = parse({ PORTAL_PUBLIC_URL: '' });
+    expect(blank.success).toBe(true);
+    if (blank.success) {
+      expect(blank.data.PORTAL_PUBLIC_URL).toBeUndefined();
+    }
+
+    const invalid = parse({ PORTAL_PUBLIC_URL: 'globalsport.com' });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(
+        invalid.error.issues.some(
+          (issue) => issue.path[0] === 'PORTAL_PUBLIC_URL',
+        ),
+      ).toBe(true);
     }
   });
 });

@@ -113,6 +113,55 @@ describe('MailerService booking emails', () => {
     );
     expect(message.html).toContain('Pagar reserva');
     expect(message.html).toContain(encodeURIComponent(bookingId));
+    // El enlace de pago va una sola vez por cuerpo: ya existía y no se duplica.
+    expect(message.text.match(/\/pagar\/reserva\//g)).toHaveLength(1);
+    expect(message.text).toContain(
+      '¿Tienes dudas? Consulta las preguntas frecuentes: http://localhost:5173/faq',
+    );
+    expect(message.html.match(/\/pagar\/reserva\//g)).toHaveLength(2);
+    expect(message.html.match(/href="http:\/\/localhost:5173\/faq"/g)).toHaveLength(1);
+  });
+
+  it('usa PORTAL_PUBLIC_URL como base de la FAQ y del pago cuando está configurada', async () => {
+    const { service, sendMail } = buildMailer({
+      PORTAL_PUBLIC_URL: 'https://globalsport.com',
+    });
+    const bookingId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+    await service.sendBookingPaymentLinkEmail(
+      'jugador@example.com',
+      bookingId,
+      details,
+    );
+
+    const message = sentMessage(sendMail);
+    expect(message.text).toContain(
+      `https://globalsport.com/pagar/reserva/${bookingId}`,
+    );
+    expect(message.text).toContain(
+      '¿Tienes dudas? Consulta las preguntas frecuentes: https://globalsport.com/faq',
+    );
+    expect(message.text).not.toContain('localhost:5173');
+  });
+
+  it('omite el enlace de pago cuando el id no es un UUID de reserva', async () => {
+    const { service, sendMail } = buildMailer();
+
+    await service.sendBookingPaymentLinkEmail(
+      'jugador@example.com',
+      '../../panel/configuracion',
+      details,
+    );
+
+    const message = sentMessage(sendMail);
+    expect(message.text).not.toContain('pagar/reserva');
+    expect(message.text).not.toContain('panel/configuracion');
+    expect(message.text).toContain(
+      'Completa el pago desde el portal del establecimiento.',
+    );
+    expect(message.html).not.toContain('Pagar reserva');
+    // La FAQ sigue siendo un enlace informativo válido.
+    expect(message.html).toContain('href="http://localhost:5173/faq"');
   });
 
   it('includes the address and cancellation policy rows when present', async () => {
@@ -133,6 +182,10 @@ describe('MailerService booking emails', () => {
     expect(message.html).toContain('Dirección');
     expect(message.html).toContain('Calle 12 #34-56');
     expect(message.html).toContain('Política de cancelación');
+    // La reserva sin pago pendiente no lleva enlace de pago, pero sí la FAQ.
+    expect(message.text).not.toContain('pagar/reserva');
+    expect(message.text.match(/preguntas frecuentes/g)).toHaveLength(1);
+    expect(message.html.match(/href="http:\/\/localhost:5173\/faq"/g)).toHaveLength(1);
   });
 
   it('omits both rows when the fields are null, undefined or blank', async () => {
@@ -188,6 +241,9 @@ describe('MailerService transactional views', () => {
       'http://localhost:5173/verify-email?token=tok-1',
     );
     expect(message.text).toContain('24 horas');
+    expect(message.text).toContain(
+      '¿Tienes dudas? Consulta las preguntas frecuentes: http://localhost:5173/faq',
+    );
     expect(message.html).toContain('Verificar mi correo');
     expect(message.html).toContain(
       'Deporte, diversión y bienestar en un solo lugar',

@@ -29,10 +29,10 @@ export interface ParsedCreateEstablishment {
   slug: string;
   ownerUserId: string;
   transferKey: string;
-  address: string;
-  city: string;
-  contactPhone: string;
-  contactEmail: string;
+  address: string | null;
+  city: string | null;
+  contactPhone: string | null;
+  contactEmail: string | null;
   sport: string;
   presentationImageUrl: string;
   timezone?: string;

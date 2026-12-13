@@ -31,6 +31,9 @@ npm-debug.log*
 .stryker-tmp/
 reports/mutation/
 
+# Entorno PostgreSQL efímero de pruebas (.cu-test/ contiene credenciales 0600)
+.cu-test/
+
 # Sistema
 .DS_Store
 Thumbs.db

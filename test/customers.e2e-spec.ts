@@ -71,6 +71,7 @@ interface CustomerBody {
   displayName: string | null;
   email: string;
   phone: string | null;
+  avatarUrl: string | null;
   bookingsCount: number;
   totalSpentMinor: string;
   currency: string;
@@ -430,29 +431,34 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
 
     // Ranking: player A has two non-cancelled bookings (the cancelled one in
     // E1 must not count) and player B one; the accumulated value excludes the
-    // cancelled booking too.
-    expect(body).toEqual([
-      {
-        id: playerIds.a,
-        displayName: 'Jugador Fiel',
-        email: users.player!.email,
-        phone: '****4567',
-        bookingsCount: 2,
-        totalSpentMinor: '100000',
-        currency: 'COP',
-        lastBookingAt: at('2026-10-12', 9).toISOString(),
-      },
-      {
-        id: playerIds.b,
-        displayName: 'Cliente Dos',
-        email: expect.any(String),
-        phone: null,
-        bookingsCount: 1,
-        totalSpentMinor: '50000',
-        currency: 'COP',
-        lastBookingAt: at('2026-09-15', 18).toISOString(),
-      },
-    ]);
+    // cancelled booking too. `byId` sorts the expectation by the randomized
+    // UUID so the assertion does not assume playerIds.a < playerIds.b.
+    expect(byId(body)).toEqual(
+      [
+        {
+          id: playerIds.a,
+          displayName: 'Jugador Fiel',
+          email: users.player!.email,
+          phone: '****4567',
+          avatarUrl: null,
+          bookingsCount: 2,
+          totalSpentMinor: '100000',
+          currency: 'COP',
+          lastBookingAt: at('2026-10-12', 9).toISOString(),
+        },
+        {
+          id: playerIds.b,
+          displayName: 'Cliente Dos',
+          email: expect.any(String),
+          phone: null,
+          avatarUrl: null,
+          bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
+          lastBookingAt: at('2026-09-15', 18).toISOString(),
+        },
+      ].sort((left, right) => left.id.localeCompare(right.id)),
+    );
 
     expect(body.map((customer) => customer.id)).toEqual([
       playerIds.a,

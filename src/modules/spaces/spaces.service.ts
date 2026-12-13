@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   BookingStatus,
   EstablishmentStatus,
@@ -6,7 +6,14 @@ import {
   SpaceStatus,
 } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
+import {
+  isStoredMediaUrl,
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+  normalizeMediaUrlInput,
+} from '@/common/media/media-url';
 import { isValidDateOnly } from '@/common/time/zoned-time';
+import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { CreateSpaceDto } from './dto/create-space.dto';
 import type { ListSpacesQueryDto } from './dto/list-spaces-query.dto';
@@ -135,6 +142,7 @@ export class SpacesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly slots: SlotsService,
+    @Optional() private readonly config?: AppConfigService,
   ) {}
 
   async listSpaces(
@@ -278,21 +286,10 @@ export class SpacesService {
     }
 
     if (dto.presentationImageUrl !== undefined) {
-      if (dto.presentationImageUrl === null) {
-        data.presentationImageUrl = null;
-      } else {
-        const url = dto.presentationImageUrl.trim();
-        if (!url) {
-          data.presentationImageUrl = null;
-        } else if (url.length > 500) {
-          throw validationError(
-            'presentationImageUrl',
-            'presentationImageUrl no puede superar 500 caracteres.',
-          );
-        } else {
-          data.presentationImageUrl = url;
-        }
-      }
+      data.presentationImageUrl = normalizeSpaceImageUrl(
+        dto.presentationImageUrl,
+        this.config?.r2Config?.publicBaseUrl,
+      );
     }
 
     if (dto.slotMinutes !== undefined) data.slotMinutes = dto.slotMinutes;
@@ -578,6 +575,42 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: ['required'] },
   ]);
+}
+
+/**
+ * Imagen de presentación de una cancha: misma regla que las imágenes del
+ * perfil de la sede (`imageUrl`, `logoUrl`, `bannerUrl`). Vacío o `null`
+ * limpian la portada.
+ */
+function normalizeSpaceImageUrl(
+  value: string | null,
+  base: string | null | undefined,
+): string | null {
+  const url = normalizeMediaUrlInput(value);
+  if (url === null) return null;
+
+  if (url.length > MEDIA_URL_MAX_LENGTH) {
+    throw validationError(
+      'presentationImageUrl',
+      `presentationImageUrl no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
+    );
+  }
+
+  if (!MEDIA_URL_PATTERN.test(url)) {
+    throw validationError(
+      'presentationImageUrl',
+      'presentationImageUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+    );
+  }
+
+  if (!isStoredMediaUrl(url, base)) {
+    throw validationError(
+      'presentationImageUrl',
+      'presentationImageUrl debe ser una URL https del dominio de imágenes configurado.',
+    );
+  }
+
+  return url;
 }
 
 function spaceSlugConflict(slug: string): AppError {

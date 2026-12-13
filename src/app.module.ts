@@ -32,6 +32,8 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 import { CreditsModule } from './modules/credits/credits.module';
 import { DiscountsModule } from './modules/discounts/discounts.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
+import { PortalModule } from './modules/portal/portal.module';
 
 @Module({
   imports: [
@@ -69,6 +71,8 @@ import { DiscountsModule } from './modules/discounts/discounts.module';
     CardPaymentsModule,
     CreditsModule,
     DiscountsModule,
+    UploadsModule,
+    PortalModule,
   ],
   providers: [
     {

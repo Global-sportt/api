@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * A player with at least one non-cancelled booking at the establishment.
@@ -30,13 +30,21 @@ export class EstablishmentCustomerDto {
   })
   phone!: string | null;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Foto de perfil que el cliente cargó en el portal (`me/profile`). Null si no la definió; la ficha la usa como avatar.',
+  })
+  avatarUrl!: string | null;
+
   @ApiProperty({
     example: 4,
     description:
       'Cantidad de reservas no canceladas del cliente en el establecimiento.',
   })
   bookingsCount!: number;
-
   @ApiProperty({
     example: '200000',
     description:
