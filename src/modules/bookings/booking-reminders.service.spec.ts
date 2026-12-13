@@ -21,12 +21,18 @@ const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
 const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 interface PrismaMock {
+  $transaction: jest.Mock;
   booking: { findUnique: jest.Mock };
   bookingReminder: {
     createMany: jest.Mock;
     findMany: jest.Mock;
     updateMany: jest.Mock;
   };
+}
+
+interface TransactionMock {
+  $queryRaw: jest.Mock;
+  bookingReminder: { updateMany: jest.Mock };
 }
 
 function buildBooking(overrides: Record<string, unknown> = {}) {
@@ -74,7 +80,21 @@ function dueReminder(overrides: Record<string, unknown> = {}) {
 }
 
 function buildService(options: { enqueueError?: Error } = {}) {
+  // La transacción del despacho: el mock ejecuta el callback con un cliente
+  // propio para poder distinguir las escrituras que van dentro de la `tx`.
+  const tx: TransactionMock = {
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([
+        { id: BOOKING_ID, status: BookingStatus.confirmed, starts_at: dueBookingRow().startsAt },
+      ]),
+    bookingReminder: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+  };
+
   const prisma: PrismaMock = {
+    $transaction: jest.fn((run: (client: TransactionMock) => Promise<unknown>) =>
+      run(tx),
+    ),
     booking: { findUnique: jest.fn() },
     bookingReminder: {
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -98,6 +118,7 @@ function buildService(options: { enqueueError?: Error } = {}) {
       outbox as unknown as NotificationOutboxService,
     ),
     prisma,
+    tx,
     outbox,
     logger,
   };
@@ -191,7 +212,7 @@ describe('BookingRemindersService — programación', () => {
 
 describe('BookingRemindersService — despacho', () => {
   it('despacha solo los recordatorios vencidos al cliente', async () => {
-    const { service, prisma, outbox } = buildService();
+    const { service, prisma, tx, outbox } = buildService();
     prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
 
     const summary = await service.dispatchDue(NOW);
@@ -206,7 +227,7 @@ describe('BookingRemindersService — despacho', () => {
       }),
     );
     expect(outbox.enqueue).toHaveBeenCalledWith(
-      expect.anything(),
+      tx,
       expect.objectContaining({
         kind: 'booking_reminder',
         dedupeKey: `booking_reminder:${REMINDER_ID}`,
@@ -221,7 +242,7 @@ describe('BookingRemindersService — despacho', () => {
         }),
       }),
     );
-    expect(prisma.bookingReminder.updateMany).toHaveBeenCalledWith({
+    expect(tx.bookingReminder.updateMany).toHaveBeenCalledWith({
       where: { id: REMINDER_ID, status: BookingReminderStatus.pending },
       data: expect.objectContaining({
         status: BookingReminderStatus.sent,
@@ -359,3 +380,111 @@ describe('BookingRemindersService — despacho', () => {
     expect(summary.failed).toBe(1);
   });
 });
+
+describe('BookingRemindersService — entrega transaccional', () => {
+  it('encola el push y persiste el envío en la misma transacción', async () => {
+    const { service, prisma, tx, outbox } = buildService();
+    prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
+
+    await service.dispatchDue(NOW);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // El encolado recibe el cliente de la transacción, no el servicio Prisma.
+    expect(outbox.enqueue.mock.calls[0][0]).toBe(tx);
+    expect(tx.bookingReminder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: BookingReminderStatus.sent }),
+      }),
+    );
+    // Fuera de la transacción no queda ninguna escritura de entrega.
+    expect(prisma.bookingReminder.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('si el encolado falla no deja la entrega persistida', async () => {
+    const { service, prisma, tx } = buildService({
+      enqueueError: new Error('outbox caído'),
+    });
+    prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
+
+    const summary = await service.dispatchDue(NOW);
+
+    expect(tx.bookingReminder.updateMany).not.toHaveBeenCalled();
+    expect(prisma.bookingReminder.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: BookingReminderStatus.pending,
+          failureReason: 'Error',
+        }),
+      }),
+    );
+    expect(summary.retried).toBe(1);
+  });
+
+  it('revalida al despachar: una cancelación posterior al listado no envía', async () => {
+    const { service, prisma, tx, outbox } = buildService();
+    prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
+    tx.$queryRaw.mockResolvedValue([
+      {
+        id: BOOKING_ID,
+        status: BookingStatus.cancelled,
+        starts_at: dueBookingRow().startsAt,
+      },
+    ]);
+
+    const summary = await service.dispatchDue(NOW);
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(tx.bookingReminder.updateMany).toHaveBeenCalledWith({
+      where: { id: REMINDER_ID, status: BookingReminderStatus.pending },
+      data: {
+        status: BookingReminderStatus.skipped,
+        failureReason: 'BOOKING_CANCELLED',
+      },
+    });
+    expect(summary).toEqual({ sent: 0, skipped: 1, retried: 0, failed: 0 });
+  });
+
+  it('revalida el inicio: el -3 h de una reserva ya empezada se omite', async () => {
+    const { service, prisma, tx, outbox } = buildService();
+    prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
+    tx.$queryRaw.mockResolvedValue([
+      {
+        id: BOOKING_ID,
+        status: BookingStatus.confirmed,
+        // La reserva se adelantó después de programar el recordatorio.
+        starts_at: new Date('2026-12-13T11:00:00.000Z'),
+      },
+    ]);
+
+    const summary = await service.dispatchDue(NOW);
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(tx.bookingReminder.updateMany).toHaveBeenCalledWith({
+      where: { id: REMINDER_ID, status: BookingReminderStatus.pending },
+      data: {
+        status: BookingReminderStatus.skipped,
+        failureReason: 'REMINDER_IN_PAST',
+      },
+    });
+    expect(summary.skipped).toBe(1);
+  });
+
+  it('una reserva que ya no existe no se envía', async () => {
+    const { service, prisma, tx, outbox } = buildService();
+    prisma.bookingReminder.findMany.mockResolvedValue([dueReminder()]);
+    tx.$queryRaw.mockResolvedValue([]);
+
+    const summary = await service.dispatchDue(NOW);
+
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    expect(tx.bookingReminder.updateMany).toHaveBeenCalledWith({
+      where: { id: REMINDER_ID, status: BookingReminderStatus.pending },
+      data: {
+        status: BookingReminderStatus.skipped,
+        failureReason: 'BOOKING_MISSING',
+      },
+    });
+    expect(summary.skipped).toBe(1);
+  });
+});
+
