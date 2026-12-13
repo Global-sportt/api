@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -20,6 +21,7 @@ import { AuthenticatedOnly } from '@/common/authz/authenticated-only.decorator';
 import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import { PlanCapabilityGuard } from '@/common/plans/plan-capability.guard';
 import { RequiresCapability } from '@/common/plans/requires-capability.decorator';
@@ -27,7 +29,51 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { CreateNewsDto } from './dto/create-news.dto';
 import { ListNewsQueryDto } from './dto/list-news-query.dto';
 import { NewsService } from './news.service';
-import type { NewsPageResponse, NewsResponse } from './news.types';
+import type {
+  NewsPageResponse,
+  NewsResponse,
+  PublicNewsPageResponse,
+  PublicNewsResponse,
+} from './news.types';
+
+/**
+ * Feed público de noticias.
+ *
+ * Lo consume la landing y el portal sin sesión, así que es `@Public()`: no lee
+ * token ni exige membresía. La visibilidad la decide el servicio (noticia
+ * activa, publicada, vigente y de sede activa) y la respuesta nunca incluye
+ * `authorId`.
+ */
+@ApiTags('news', 'Portal web')
+@Controller('public/news')
+export class PublicNewsController {
+  constructor(private readonly news: NewsService) {}
+
+  @Get()
+  @Public()
+  @ApiOperation({
+    summary: 'Listar las noticias públicas vigentes',
+    description:
+      'No requiere autenticación. Solo noticias activas, publicadas y vigentes: las generales y las de sedes activas. De la más reciente a la más antigua, paginado con `limit` y `cursor` (`items`, `nextCursor`, `hasMore`).',
+  })
+  @ApiOkResponse({ description: 'Página del feed público.' })
+  list(@Query() query: ListNewsQueryDto): Promise<PublicNewsPageResponse> {
+    return this.news.listPublic(query);
+  }
+
+  @Get(':id')
+  @Public()
+  @ApiOperation({
+    summary: 'Consultar una noticia pública',
+    description:
+      'No requiere autenticación. Responde 404 tanto si la noticia no existe como si está inactiva, caducada o pertenece a una sede no activa: el motivo no se revela en una ruta anónima.',
+  })
+  @ApiOkResponse({ description: 'Noticia pública.' })
+  @ApiNotFoundResponse({ description: 'No visible o inexistente.' })
+  get(@Param('id', new ParseUUIDPipe()) id: string): Promise<PublicNewsResponse> {
+    return this.news.getPublicById(id);
+  }
+}
 
 /**
  * Noticias generales de la plataforma.

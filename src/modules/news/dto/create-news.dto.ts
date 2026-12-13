@@ -1,6 +1,12 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsISO8601,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 /**
  * Alta de una noticia.
@@ -32,4 +38,22 @@ export class CreateNewsDto {
   @MinLength(1, { message: 'body no puede estar vacío.' })
   @MaxLength(5000, { message: 'body no puede superar 5000 caracteres.' })
   body!: string;
+
+  /**
+   * Fin de vigencia en ISO-8601. Opcional: sin valor la noticia no caduca y
+   * sigue en el feed público. Debe ser futura; una noticia que nace caducada
+   * nunca se vería.
+   */
+  @ApiPropertyOptional({
+    description:
+      'Fin de vigencia ISO-8601 (futuro). Se omite si la noticia no caduca.',
+    type: String,
+    format: 'date-time',
+  })
+  @IsOptional()
+  @IsISO8601(
+    { strict: true },
+    { message: 'endsAt debe ser una fecha ISO-8601 válida.' },
+  )
+  endsAt?: string;
 }
