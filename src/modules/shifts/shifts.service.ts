@@ -229,12 +229,9 @@ export class ShiftsService {
     });
 
     const snapshot = summarizeShiftBookings(rows);
-    const adjustments = (dto.adjustments ?? []).map((adjustment) => ({
-      paymentMethod: adjustment.paymentMethod,
-      amountMinor: BigInt(adjustment.amountMinor),
-      reason: adjustment.reason,
-    }));
+    const adjustments = closeAdjustments(dto);
     const closedAt = new Date();
+    let responsibleUserId = shift.responsibleUserId;
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -249,13 +246,15 @@ export class ShiftsService {
 
         if (changed.count === 0) throw shiftAlreadyClosed();
 
+        responsibleUserId = await readCloseResponsible(tx, shiftId);
+
         await tx.shiftClose.create({
           data: {
             shiftId,
             establishmentId,
             closedAt,
             closedByUserId: actor.userId,
-            responsibleUserId: shift.responsibleUserId,
+            responsibleUserId,
             bookingsCount: snapshot.bookingsCount,
             noShowCount: snapshot.noShowCount,
             cancelledCount: snapshot.cancelledCount,
@@ -276,7 +275,7 @@ export class ShiftsService {
       actorId: actor.userId,
       establishmentId,
       shiftId,
-      responsibleUserId: shift.responsibleUserId,
+      responsibleUserId,
       bookingsCount: snapshot.bookingsCount,
       cancelledCount: snapshot.cancelledCount,
       totalMinor: snapshot.totalMinor.toString(),
@@ -440,6 +439,34 @@ export class ShiftsService {
   private audit(event: string, fields: Record<string, unknown>): void {
     this.logger.raw.info({ event, ...fields, decision: 'allow' }, event);
   }
+}
+
+/** Ajustes de cierre con el importe ya convertido a `bigint`. */
+function closeAdjustments(dto: CloseShiftDto) {
+  return (dto.adjustments ?? []).map((adjustment) => ({
+    paymentMethod: adjustment.paymentMethod,
+    amountMinor: BigInt(adjustment.amountMinor),
+    reason: adjustment.reason,
+  }));
+}
+
+/**
+ * Responsable vigente del turno, leído dentro de la transacción de cierre: si
+ * se reasignó mientras se cerraba, la foto guarda al que estaba vigente en el
+ * cierre, no al de la primera consulta.
+ */
+async function readCloseResponsible(
+  tx: Prisma.TransactionClient,
+  shiftId: string,
+): Promise<string> {
+  const row = await tx.shift.findUnique({
+    where: { id: shiftId },
+    select: { responsibleUserId: true },
+  });
+
+  if (!row) throw shiftNotFound();
+
+  return row.responsibleUserId;
 }
 
 function toShiftResponse(row: ShiftWithCloses): ShiftResponse {

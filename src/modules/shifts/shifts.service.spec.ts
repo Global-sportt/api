@@ -145,6 +145,7 @@ interface PrismaMock {
     create: jest.Mock;
     findMany: jest.Mock;
     findFirst: jest.Mock;
+    findUnique: jest.Mock;
     updateMany: jest.Mock;
   };
   shiftClose: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
@@ -165,6 +166,7 @@ function buildService(): {
       create: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
       updateMany: jest.fn(),
     },
     shiftClose: {
@@ -320,6 +322,9 @@ describe('ShiftsService.close', () => {
       },
     ]);
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shift.findUnique.mockResolvedValue({
+      responsibleUserId: RESPONSIBLE_ID,
+    });
     prisma.shiftClose.create.mockResolvedValue({ id: CLOSE_ID });
 
     const result = await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
@@ -394,6 +399,34 @@ describe('ShiftsService.close', () => {
       expect.objectContaining({ event: 'shift.closed' }),
       'shift.closed',
     );
+  });
+
+  it('la foto toma el responsable vigente dentro de la transacción', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        ...shiftRow(),
+        establishment: { currency: 'COP' },
+      })
+      .mockResolvedValueOnce(closedShiftRow());
+    prisma.booking.findMany.mockResolvedValue([]);
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    // Se reasignó entre la lectura inicial y el cierre: la foto debe guardar
+    // al responsable que sigue vigente al cerrar.
+    prisma.shift.findUnique.mockResolvedValue({
+      responsibleUserId: NEW_RESPONSIBLE_ID,
+    });
+    prisma.shiftClose.create.mockResolvedValue({ id: CLOSE_ID });
+
+    await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {});
+
+    expect(prisma.shift.findUnique).toHaveBeenCalledWith({
+      where: { id: SHIFT_ID },
+      select: { responsibleUserId: true },
+    });
+    expect(prisma.shiftClose.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ responsibleUserId: NEW_RESPONSIBLE_ID }),
+    });
   });
 
   it('rechaza cerrar un turno ya cerrado con 409', async () => {
