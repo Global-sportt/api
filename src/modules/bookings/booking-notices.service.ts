@@ -84,43 +84,11 @@ export class BookingNoticesService {
         return;
       }
 
-      const noticeId = await this.prisma.$transaction(async (tx) => {
-        const notice = await tx.bookingNotice.create({
-          data: {
-            ...noticeContent(booking, kind),
-            status: BookingNoticeStatus.delivered,
-            attempts: 1,
-          },
-          select: { id: true },
-        });
-
-        await tx.bookingNoticeDelivery.createMany({
-          data: recipients.map((recipient) => ({
-            noticeId: notice.id,
-            establishmentId: booking.establishmentId,
-            recipientUserId: recipient.userId,
-            recipientRole: recipient.role,
-            status: BookingNoticeDeliveryStatus.delivered,
-            attempts: 1,
-          })),
-        });
-
-        // El push se congela en la misma transacción que el aviso: sin
-        // dispositivo la fila queda `skipped_no_device` y el aviso sigue en la
-        // bandeja. `dedupeKey` hace idempotente cualquier reenvío.
-        const message = bookingNoticePushMessage(booking, kind);
-        for (const recipient of recipients) {
-          await this.outbox.enqueue(tx, {
-            establishmentId: booking.establishmentId,
-            kind: 'booking_notice',
-            dedupeKey: `booking_notice:${booking.id}:${kind}:${recipient.userId}`,
-            recipientUserId: recipient.userId,
-            message,
-          });
-        }
-
-        return notice.id;
-      });
+      const noticeId = await this.persistDeliveredNotice(
+        booking,
+        recipients,
+        kind,
+      );
 
       this.logger.raw.info(
         {
@@ -142,6 +110,52 @@ export class BookingNoticesService {
       this.logFailure(bookingId, errorName, undefined, kind);
       await this.recordUnexpectedFailure(bookingId, errorName, kind);
     }
+  }
+
+  /**
+   * El aviso y sus filas de push se escriben en la misma transacción: sin
+   * dispositivo la fila queda `skipped_no_device` y el aviso sigue en la
+   * bandeja. `dedupeKey` hace idempotente cualquier reenvío.
+   */
+  private async persistDeliveredNotice(
+    booking: NoticeBooking,
+    recipients: NoticeRecipient[],
+    kind: BookingNoticeKind,
+  ): Promise<string> {
+    return this.prisma.$transaction(async (tx) => {
+      const notice = await tx.bookingNotice.create({
+        data: {
+          ...noticeContent(booking, kind),
+          status: BookingNoticeStatus.delivered,
+          attempts: 1,
+        },
+        select: { id: true },
+      });
+
+      await tx.bookingNoticeDelivery.createMany({
+        data: recipients.map((recipient) => ({
+          noticeId: notice.id,
+          establishmentId: booking.establishmentId,
+          recipientUserId: recipient.userId,
+          recipientRole: recipient.role,
+          status: BookingNoticeDeliveryStatus.delivered,
+          attempts: 1,
+        })),
+      });
+
+      const message = bookingNoticePushMessage(booking, kind);
+      for (const recipient of recipients) {
+        await this.outbox.enqueue(tx, {
+          establishmentId: booking.establishmentId,
+          kind: 'booking_notice',
+          dedupeKey: `booking_notice:${booking.id}:${kind}:${recipient.userId}`,
+          recipientUserId: recipient.userId,
+          message,
+        });
+      }
+
+      return notice.id;
+    });
   }
 
   /**

@@ -219,54 +219,72 @@ export class BookingRemindersService
       }
 
       try {
-        await this.outbox.enqueue(this.prisma, {
-          establishmentId: row.establishmentId,
-          kind: 'booking_reminder',
-          dedupeKey: `booking_reminder:${row.id}`,
-          recipientUserId: row.playerId,
-          message: bookingReminderPushMessage(row.booking, row.kind),
-        });
-
-        // El contenido ya está persistido en el outbox: el recordatorio queda
-        // enviado aunque el transporte lo reintente después.
-        await this.prisma.bookingReminder.updateMany({
-          where: { id: row.id, status: BookingReminderStatus.pending },
-          data: {
-            status: BookingReminderStatus.sent,
-            attempts: { increment: 1 },
-            sentAt: now,
-            failureReason: null,
-            nextAttemptAt: null,
-          },
-        });
-
+        await this.deliverReminder(row, now);
         summary.sent += 1;
       } catch (error) {
-        const attempts = row.attempts + 1;
-        const exhausted = attempts >= MAX_REMINDER_ATTEMPTS;
-        const failureReason =
-          error instanceof Error ? error.name : 'UnknownError';
-
-        await this.prisma.bookingReminder.updateMany({
-          where: { id: row.id, status: BookingReminderStatus.pending },
-          data: {
-            status: exhausted
-              ? BookingReminderStatus.failed
-              : BookingReminderStatus.pending,
-            attempts,
-            failureReason,
-            nextAttemptAt: exhausted
-              ? null
-              : new Date(now.getTime() + retryDelayMs(attempts)),
-          },
-        });
-
+        const exhausted = await this.recordDispatchFailure(row, error, now);
         if (exhausted) summary.failed += 1;
         else summary.retried += 1;
       }
     }
 
     return summary;
+  }
+
+  /**
+   * Encola el push y marca el recordatorio como enviado. El contenido ya está
+   * persistido en el outbox, así que el recordatorio queda enviado aunque el
+   * transporte lo reintente después.
+   */
+  private async deliverReminder(row: DueReminder, now: Date): Promise<void> {
+    await this.outbox.enqueue(this.prisma, {
+      establishmentId: row.establishmentId,
+      kind: 'booking_reminder',
+      dedupeKey: `booking_reminder:${row.id}`,
+      recipientUserId: row.playerId,
+      message: bookingReminderPushMessage(row.booking, row.kind),
+    });
+
+    await this.prisma.bookingReminder.updateMany({
+      where: { id: row.id, status: BookingReminderStatus.pending },
+      data: {
+        status: BookingReminderStatus.sent,
+        attempts: { increment: 1 },
+        sentAt: now,
+        failureReason: null,
+        nextAttemptAt: null,
+      },
+    });
+  }
+
+  /**
+   * Registra el fallo del envío con backoff. Devuelve `true` cuando se
+   * agotaron los intentos y la fila queda `failed`.
+   */
+  private async recordDispatchFailure(
+    row: DueReminder,
+    error: unknown,
+    now: Date,
+  ): Promise<boolean> {
+    const attempts = row.attempts + 1;
+    const exhausted = attempts >= MAX_REMINDER_ATTEMPTS;
+    const failureReason = error instanceof Error ? error.name : 'UnknownError';
+
+    await this.prisma.bookingReminder.updateMany({
+      where: { id: row.id, status: BookingReminderStatus.pending },
+      data: {
+        status: exhausted
+          ? BookingReminderStatus.failed
+          : BookingReminderStatus.pending,
+        attempts,
+        failureReason,
+        nextAttemptAt: exhausted
+          ? null
+          : new Date(now.getTime() + retryDelayMs(attempts)),
+      },
+    });
+
+    return exhausted;
   }
 
   private async markSkipped(
