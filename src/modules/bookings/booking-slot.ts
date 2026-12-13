@@ -1,4 +1,28 @@
 import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
+import { AppError } from '@/common/errors/app-error';
+
+/**
+ * Máximo de un `BIGINT` con signo de PostgreSQL, que es el tipo de
+ * `bookings.total_minor`. Un total por encima no es un importe: PostgreSQL lo
+ * rechaza al insertar y la petición terminaría en un 500.
+ */
+export const BOOKING_TOTAL_MAX_MINOR = 9_223_372_036_854_775_807n;
+
+/**
+ * El total de una reserva de varias franjas se persiste en `BIGINT`. Comprobarlo
+ * antes del INSERT convierte el desbordamiento en una validación de la petición
+ * en lugar de un error interno de la base.
+ */
+export function assertBookableTotal(priceMinor: string): void {
+  if (BigInt(priceMinor) > BOOKING_TOTAL_MAX_MINOR) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'La reserva supera el importe máximo admitido; reduce el número de franjas.',
+      [{ field: 'endsAt', constraints: ['maxTotalMinor'] }],
+    );
+  }
+}
 
 export interface BookingRange {
   startsAt: Date | string;
@@ -80,6 +104,10 @@ export function findRequestedRange(
     if (slot.currency !== currency) return null;
     totalMinor += BigInt(slot.priceMinor);
   }
+
+  // El total de varias franjas se persiste en `BIGINT`: si no cabe, la petición
+  // es inválida y nunca llega al INSERT (donde sería un error interno).
+  assertBookableTotal(totalMinor.toString());
 
   return {
     slots: covered,

@@ -1,5 +1,8 @@
 import { generateSlots } from '@/modules/spaces/slot-generator';
+import { AppError } from '@/common/errors/app-error';
 import {
+  assertBookableTotal,
+  BOOKING_TOTAL_MAX_MINOR,
   findAlternativeSlots,
   findRequestedRange,
   rangesOverlap,
@@ -250,5 +253,22 @@ describe('booking slot validation', () => {
         ],
       ),
     ).toBe(true);
+  });
+
+  it('acepta el total exacto del máximo BIGINT y rechaza uno mayor', () => {
+    expect(() => assertBookableTotal('0')).not.toThrow();
+    expect(() =>
+      assertBookableTotal(BOOKING_TOTAL_MAX_MINOR.toString()),
+    ).not.toThrow();
+
+    // El desbordamiento es una validación de la petición, no un 500 de SQL.
+    try {
+      assertBookableTotal((BOOKING_TOTAL_MAX_MINOR + 1n).toString());
+      throw new Error('se esperaba VALIDATION_ERROR');
+    } catch (error) {
+      expect(error).toBeInstanceOf(AppError);
+      expect((error as AppError).getStatus()).toBe(400);
+      expect((error as AppError).code).toBe('VALIDATION_ERROR');
+    }
   });
 });
