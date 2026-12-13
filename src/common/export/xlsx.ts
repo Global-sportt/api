@@ -5,10 +5,10 @@ import { deflateRawSync } from 'node:zlib';
  *
  * Escribe un paquete OOXML real (ZIP + workbook + worksheet + styles) con
  * celdas `inlineStr` para texto, `<v>` numérico para importes y fechas, y
- * formatos de número reales (`yyyy-mm-dd`, `#,##0.00`). No usa fórmulas: una
- * cadena que empiece por `=`, `+`, `-`, `@`, tabulador o retorno de carro se
- * neutraliza con un apóstrofo para que una hoja exportada no se convierta en
- * fórmula al abrirla o reimportarla.
+ * formatos de número reales (`yyyy-mm-dd` e importes con los decimales de su
+ * moneda). No usa fórmulas: una cadena que empiece por `=`, `+`, `-`, `@`,
+ * tabulador o retorno de carro se neutraliza con un apóstrofo para que una
+ * hoja exportada no se convierta en fórmula al abrirla o reimportarla.
  */
 
 export type XlsxColumnKind = 'text' | 'date' | 'money' | 'number';
@@ -20,12 +20,23 @@ export interface XlsxColumn {
   width?: number;
 }
 
+/**
+ * Celda monetaria: el importe ya está en la unidad mayor de la moneda y
+ * `decimals` son los decimales con los que se escribe y se muestra. Un
+ * `number` suelto en una columna `money` se interpreta con dos decimales.
+ */
+export interface XlsxMoneyCell {
+  amount: number;
+  decimals: number;
+}
+
 export type XlsxCellValue =
   | string
   | number
   | null
   | undefined
-  | { date: string };
+  | { date: string }
+  | XlsxMoneyCell;
 
 export interface XlsxSheetInput {
   sheetName: string;
@@ -37,6 +48,15 @@ const STYLE_DEFAULT = 0;
 const STYLE_DATE = 1;
 const STYLE_MONEY = 2;
 const STYLE_HEADER = 3;
+/** Formatos de importe por decimales de la moneda (0, 1, 3 y 4). */
+const STYLE_MONEY_BY_DECIMALS: Readonly<Record<number, number>> = {
+  0: 4,
+  1: 5,
+  3: 6,
+  4: 7,
+};
+const DEFAULT_MONEY_DECIMALS = 2;
+const MAX_MONEY_DECIMALS = 4;
 
 const MAX_SHEET_NAME_LENGTH = 31;
 const ZIP_DOS_DATE_1980_01_01 = 0x0021;
@@ -73,19 +93,28 @@ export function buildXlsx(input: XlsxSheetInput): Buffer {
 }
 
 /**
- * Neutraliza una cadena para que nunca sea interpretada como fórmula. Se aplica
- * a todo texto exportado, incluidos nombres y cédulas.
+ * Neutraliza una cadena para que nunca sea interpretada como fórmula y la deja
+ * dentro del juego de caracteres válido de XML 1.0. Se aplica a todo texto
+ * exportado, incluidos nombres, cédulas y el nombre de la hoja: un carácter de
+ * control (o un surrogate suelto) invalida el paquete y Excel rechaza el
+ * archivo completo.
  */
 export function sanitizeSpreadsheetText(value: string): string {
-  const withoutControlCharacters = value.replace(
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,
-    '',
-  );
+  const withoutControlCharacters = value.replace(INVALID_XML_CHARACTERS, '');
 
   return /^[=+\-@\t\r]/.test(withoutControlCharacters)
     ? `'${withoutControlCharacters}`
     : withoutControlCharacters;
 }
+
+/**
+ * Caracteres que XML 1.0 no admite en un documento: los de control salvo
+ * tabulador, salto de línea y retorno de carro, los surrogates sueltos y
+ * U+FFFE/U+FFFF. Los caracteres fuera del BMP (emoji incluidos) sí son válidos
+ * y se conservan.
+ */
+const INVALID_XML_CHARACTERS =
+  /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 
 export function excelDateSerial(date: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
@@ -169,26 +198,71 @@ function buildCell(
   }
 
   if (column.kind === 'money' || column.kind === 'number') {
-    const numeric = typeof value === 'number' ? value : Number(value);
+    const money = column.kind === 'money' ? toMoneyCell(value) : null;
+    const numeric = money ? money.amount : toNumeric(value);
     if (!Number.isFinite(numeric)) {
       throw new Error(`Valor numérico inválido para XLSX en ${reference}.`);
     }
-    const style = column.kind === 'money' ? STYLE_MONEY : STYLE_DEFAULT;
-    const rendered =
-      column.kind === 'money' ? numeric.toFixed(2) : String(numeric);
-    return `<c r="${reference}" s="${style}"><v>${rendered}</v></c>`;
+
+    if (!money) {
+      return `<c r="${reference}" s="${STYLE_DEFAULT}"><v>${String(numeric)}</v></c>`;
+    }
+
+    const decimals = normalizeMoneyDecimals(money.decimals);
+    const style = decimals === DEFAULT_MONEY_DECIMALS
+      ? STYLE_MONEY
+      : (STYLE_MONEY_BY_DECIMALS[decimals] ?? STYLE_MONEY);
+    // `toFixed` con los decimales de la moneda: el valor guardado es exacto en
+    // la unidad mayor y no pierde los decimales que el formato no muestra.
+    return `<c r="${reference}" s="${style}"><v>${numeric.toFixed(decimals)}</v></c>`;
   }
 
-  const text =
-    typeof value === 'object' && 'date' in value
-      ? value.date
-      : typeof value === 'number'
-        ? String(value)
-        : value;
+  const text = cellText(value);
 
   return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(
     sanitizeSpreadsheetText(text),
   )}</t></is></c>`;
+}
+
+/**
+ * Importe de una columna `money`: acepta la celda explícita (con los decimales
+ * de su moneda) o un número suelto, que se escribe con dos decimales.
+ */
+function toMoneyCell(value: XlsxCellValue): XlsxMoneyCell | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') {
+    return { amount: value, decimals: DEFAULT_MONEY_DECIMALS };
+  }
+  return isMoneyCell(value) ? value : null;
+}
+
+function toNumeric(value: XlsxCellValue): number {
+  if (typeof value === 'number') return value;
+  if (isMoneyCell(value)) return value.amount;
+  return Number(value);
+}
+
+function isMoneyCell(value: XlsxCellValue): value is XlsxMoneyCell {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'amount' in value &&
+    typeof (value as XlsxMoneyCell).amount === 'number'
+  );
+}
+
+function normalizeMoneyDecimals(decimals: number): number {
+  return Number.isInteger(decimals) && decimals >= 0 && decimals <= MAX_MONEY_DECIMALS
+    ? decimals
+    : DEFAULT_MONEY_DECIMALS;
+}
+
+/** Texto de una celda de texto: fecha, importe, número o cadena. */
+function cellText(value: string | number | { date: string } | XlsxMoneyCell): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number') return String(value);
+  if ('date' in value) return value.date;
+  return value.amount.toFixed(normalizeMoneyDecimals(value.decimals));
 }
 
 function cellReference(columnIndex: number, rowNumber: number): string {
@@ -214,7 +288,9 @@ function escapeXml(value: string): string {
 }
 
 function sanitizeSheetName(value: string): string {
-  const cleaned = value.replace(/[\[\]:*?/\\]/g, ' ').trim();
+  const cleaned = sanitizeSpreadsheetText(value)
+    .replace(/[\[\]:*?/\\]/g, ' ')
+    .trim();
   const safe = cleaned.length > 0 ? cleaned : 'Hoja1';
   return safe.slice(0, MAX_SHEET_NAME_LENGTH);
 }
@@ -347,9 +423,13 @@ const WORKBOOK_RELS_XML =
 const STYLES_XML =
   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
   '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-  '<numFmts count="2">' +
+  '<numFmts count="6">' +
   '<numFmt numFmtId="164" formatCode="yyyy-mm-dd"/>' +
   '<numFmt numFmtId="165" formatCode="#,##0.00"/>' +
+  '<numFmt numFmtId="166" formatCode="#,##0"/>' +
+  '<numFmt numFmtId="167" formatCode="#,##0.0"/>' +
+  '<numFmt numFmtId="168" formatCode="#,##0.000"/>' +
+  '<numFmt numFmtId="169" formatCode="#,##0.0000"/>' +
   '</numFmts>' +
   '<fonts count="2">' +
   '<font><sz val="11"/><name val="Calibri"/><family val="2"/></font>' +
@@ -361,11 +441,15 @@ const STYLES_XML =
   '</fills>' +
   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-  '<cellXfs count="4">' +
+  '<cellXfs count="8">' +
   '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
   '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
   '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
   '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+  '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="168" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
+  '<xf numFmtId="169" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
   '</cellXfs>' +
   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
   '</styleSheet>';

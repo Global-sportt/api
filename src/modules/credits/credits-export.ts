@@ -1,4 +1,8 @@
-import type { XlsxCellValue, XlsxColumn } from '@/common/export/xlsx';
+import type {
+  XlsxCellValue,
+  XlsxColumn,
+  XlsxMoneyCell,
+} from '@/common/export/xlsx';
 import { localDateOf, localTimeOf } from './credits-range';
 import type { CreditListItemDto } from './credits.types';
 
@@ -36,9 +40,9 @@ export function buildCreditExportRows(
       credit.bookingPublicCode,
       { date: localDateOf(startsAt, timezone) },
       `${localTimeOf(startsAt, timezone)}–${localTimeOf(endsAt, timezone)}`,
-      minorToMajor(credit.totalMinor, credit.currency),
-      minorToMajor(credit.paidMinor, credit.currency),
-      minorToMajor(credit.balanceMinor, credit.currency),
+      moneyCell(credit.totalMinor, credit.currency),
+      moneyCell(credit.paidMinor, credit.currency),
+      moneyCell(credit.balanceMinor, credit.currency),
       credit.status === 'paid' ? 'Pagado' : 'Pendiente',
     ];
   });
@@ -52,6 +56,18 @@ export function buildCreditExportRows(
 export function minorToMajor(minor: string, currency: string): number {
   const digits = fractionDigits(currency);
   return Number(minor) / 10 ** digits;
+}
+
+/**
+ * Celda de importe: el valor en la unidad mayor y los decimales de la moneda,
+ * para que la hoja escriba y muestre exactamente esos decimales (COP entero,
+ * USD dos, etc.) en lugar de forzar dos en todas las monedas.
+ */
+export function moneyCell(minor: string, currency: string): XlsxMoneyCell {
+  return {
+    amount: minorToMajor(minor, currency),
+    decimals: fractionDigits(currency),
+  };
 }
 
 function fractionDigits(currency: string): number {
