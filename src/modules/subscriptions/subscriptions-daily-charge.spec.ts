@@ -91,7 +91,7 @@ function buildStore(
       // ya leyó otra ejecución.
       return charge === undefined ? null : { ...charge };
     },
-    async create({ data }: { data: Omit<StoredCharge, 'id' | 'status' | 'checkoutSessionId' | 'updatedAt'> }) {
+    async create({ data }: { data: Omit<StoredCharge, 'id' | 'status' | 'checkoutSessionId'> }) {
       store.calls.push('charge.create');
       const taken = store.charges.some(
         (charge) => charge.periodId === data.periodId && charge.attempt === data.attempt,
@@ -103,7 +103,9 @@ function buildStore(
         ...data,
         status: SubscriptionChargeStatus.pending,
         checkoutSessionId: null,
-        updatedAt: store.clock,
+        // La reserva puede traer su propio `updatedAt` (el reloj de la
+        // pasada); si no, se fecha con el del servidor, como Prisma.
+        updatedAt: data.updatedAt ?? store.clock,
       };
       store.charges.push(charge);
       return { id: charge.id, reference: charge.reference };
@@ -137,7 +139,11 @@ function buildStore(
       store.calls.push('charge.update');
       const charge = store.charges.find((row) => row.id === where.id);
       if (!charge) throw new Error(`charge ${where.id} not found`);
-      Object.assign(charge, data, { updatedAt: store.clock });
+      Object.assign(charge, data, {
+        // Prisma respeta el `updatedAt` explícito; el reloj del servidor solo
+        // se usa cuando la escritura no lo trae.
+        updatedAt: data.updatedAt ?? store.clock,
+      });
       return charge;
     },
   };
@@ -479,6 +485,32 @@ describe('cobro diario — apertura del intento', () => {
         }),
       }),
     ]);
+  });
+
+  it('fecha la reserva con el reloj de la pasada, no con el del servidor', async () => {
+    // El reloj del servidor de base va muy por detrás del reloj inyectado: si
+    // la reserva naciera con el reloj del servidor, `now - updatedAt` superaría
+    // el margen al instante y una segunda pasada la reclamaría como muerta,
+    // abriendo una segunda sesión para el mismo período.
+    const { prisma, store } = buildStore();
+    const { gateway, sessions } = buildGateway();
+    const runNow = new Date(NOW.getTime() + 30 * 86_400_000);
+
+    const outcome = await openDailyChargeAttempt(
+      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+        now: runNow,
+      },
+    );
+
+    expect(outcome).toBe('charged');
+    expect(sessions).toHaveLength(1);
+    expect(store.charges[0].updatedAt).toEqual(runNow);
+    expect(isReclaimableReservation(store.charges[0], runNow)).toBe(false);
   });
 
   it('dos pasadas simultáneas abren una sola sesión', async () => {

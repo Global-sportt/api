@@ -287,6 +287,11 @@ async function reserveAttempt(
         reference: dailyChargeReference(input.period.id),
         amountMinor: input.period.amountMinor,
         currency: input.period.currency,
+        // La reserva nace con el reloj de esta pasada, no con el del servidor
+        // de base: el margen de reclamo se calcula contra `now` y un desfase
+        // entre ambos relojes convertiría una reserva recién creada en
+        // «muerta», abriendo una segunda sesión para el mismo período.
+        updatedAt: input.now,
       },
       select: { id: true, reference: true },
     });
@@ -336,6 +341,9 @@ async function recordSession(
         // Una reserva reclamada vuelve a estar viva: hay sesión para pagar.
         status: SubscriptionChargeStatus.pending,
         checkoutSessionId: sessionId,
+        // Mismo reloj que la reserva: `updatedAt` es lo que mide el margen
+        // de reclamo de la siguiente pasada.
+        updatedAt: input.now,
       },
     });
     await logSubscriptionEvent(
@@ -367,7 +375,9 @@ async function markAttemptFailed(
     await deps.prisma.$transaction(async (tx) => {
       await tx.subscriptionCharge.update({
         where: { id: claimed.id },
-        data: { status: SubscriptionChargeStatus.failed },
+        // El intento fallido fecha su `updatedAt` con el reloj de la pasada,
+        // igual que la reserva: el margen de reclamo se mide contra `now`.
+        data: { status: SubscriptionChargeStatus.failed, updatedAt: input.now },
       });
       await logSubscriptionEvent(
         tx,
