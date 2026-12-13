@@ -507,6 +507,67 @@ describe('Créditos HTTP (cuentas por cobrar, concurrencia y XLSX)', () => {
     ).expect(201);
   });
 
+  it('usa el importe final con descuento y nunca cierra con saldo', async () => {
+    const discounted = await prisma.booking.create({
+      data: {
+        publicCode: `CR-${randomUUID().slice(0, 12).toUpperCase()}`,
+        establishmentId: e1,
+        spaceId: spaceE1,
+        playerId: users.player!.id,
+        createdByUserId: users.staffE1!.id,
+        startsAt: new Date(Date.now() + 259_200_000),
+        endsAt: new Date(Date.now() + 262_800_000),
+        status: BookingStatus.completed,
+        paymentMethod: PaymentMethod.cash,
+        totalMinor: 90_000n,
+        discountCode: 'VERANO10',
+        discountPercent: 10,
+        discountMinor: 10_000n,
+        currency: 'COP',
+      },
+      select: { id: true },
+    });
+
+    const credit = await openCredit(discounted.id);
+    const detail = await auth(
+      request(server()).get(`/api/v1/establishments/${e1}/credits/${credit.id}`),
+      users.staffE1!,
+    ).expect(200);
+
+    // El crédito congela el total final (90 000), no la tarifa base (100 000).
+    expect(detail.body.totalMinor).toBe('90000');
+    expect(detail.body.balanceMinor).toBe('90000');
+    expect(detail.body.status).toBe('open');
+
+    const over = await auth(
+      request(server())
+        .post(`/api/v1/establishments/${e1}/credits/${credit.id}/payments`)
+        .send({ amountMinor: 90_001, paymentMethod: PaymentMethod.cash }),
+      users.staffE1!,
+    ).expect(409);
+    expect(over.body.code).toBe('CREDIT_PAYMENT_EXCEEDS_BALANCE');
+    expect(over.body.details.balanceMinor).toBe('90000');
+
+    const partial = await auth(
+      request(server())
+        .post(`/api/v1/establishments/${e1}/credits/${credit.id}/payments`)
+        .send({ amountMinor: 89_999, paymentMethod: PaymentMethod.cash }),
+      users.staffE1!,
+    ).expect(201);
+    expect(partial.body.status).toBe('open');
+    expect(partial.body.closedAt).toBeNull();
+
+    const closing = await auth(
+      request(server())
+        .post(`/api/v1/establishments/${e1}/credits/${credit.id}/payments`)
+        .send({ amountMinor: 1, paymentMethod: PaymentMethod.cash }),
+      users.staffE1!,
+    ).expect(201);
+    expect(closing.body.status).toBe('paid');
+    expect(closing.body.balanceMinor).toBe('0');
+    expect(closing.body.closedAt).toEqual(expect.any(String));
+  });
+
   it('exporta un XLSX real con los textos neutralizados contra fórmulas', async () => {
     const exportCredit = await openCredit(
       (
