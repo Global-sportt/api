@@ -178,11 +178,16 @@ Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor
 | GET | `/eventos/equipos/:teamId/solicitudes` | Bearer; `eventos:register` own | `status?` | 200; 403; 404 |
 | PATCH | `/eventos/equipos/:teamId/solicitudes/:requestId` | Bearer; `eventos:register` own | `status` (`approved`/`rejected`) | 200; 400; 403; 404; 409 |
 | POST | `/eventos/inscripciones/:registrationId/pago-davipay` | Bearer; `eventos:register` own | — | 201 con `checkout`; 403; 404; 409; 503 |
+| GET/POST | `/webhooks/davipay/eventos` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 409; 503 |
 | GET | `/me/eventos/inscripciones` | Bearer; `eventos:read` own | `status?`, `limit?` | 200; 403 |
 | GET | `/me/eventos/notificaciones` | Bearer; `eventos:read` own | `unreadOnly?`, `limit?` | 200; 400; 403 |
 | PATCH | `/me/eventos/notificaciones/:notificationId/leida` | Bearer; `eventos:read` own | — | 200; 403; 404 |
 
-Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. El pago es **por equipo**: el líder paga y solo entonces el equipo puede sumar integrantes. La tabla se calcula en vivo con el orden puntos → GF → menor GC → total de tarjetas, también en pádel/tenis. El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments; la confirmación por webhook de una inscripción queda pendiente (ADR-007).
+Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. El pago es **por equipo**: el líder paga y solo entonces el equipo puede sumar integrantes. La tabla se calcula en vivo con el orden puntos → GF → menor GC → total de tarjetas, también en pádel/tenis.
+
+Toda ruta de administración de torneos —acciones **y consultas**: grupos, inscripciones, pago manual, partidos, resultados, tabla y calendario— repite en el servicio la comprobación de gestión de la sede antes de ejecutar: permiso de grupo `eventos:manage` (o plataforma) y capacidad `eventos.gestionar` del plan de la sede. Un actor sin gestión recibe 403 `VENUE_FORBIDDEN`; una sede sin la capacidad, 403 `CAPABILITY_DENIED`, y no se escribe nada. La comprobación es por sede: una competencia multisede exige el permiso y el plan de cada sede implicada.
+
+El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments y la confirmación llega a `/webhooks/davipay/eventos`: valida la misma firma, referencia, comercio, moneda y monto, es idempotente por `x_transaction_id` y serializa reintentos concurrentes con `SELECT … FOR UPDATE` sobre el cobro y la inscripción. Cada concepto cierra solo sus cobros: una referencia `cp_` en el webhook de inscripciones (o una `evt_` en el de reservas) responde 404. Un monto que no concilia o una inscripción cancelada **no** se confirman: el cobro queda `pending` con la transacción del proveedor registrada, para soporte y devolución.
 
 ## Subscriptions
 
