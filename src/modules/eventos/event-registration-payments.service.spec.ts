@@ -4,6 +4,7 @@ import type { AppConfigService, DavipayConfig } from '@/config/app-config.servic
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { MockDavipayGateway } from '@/modules/card-payments/gateway/mock-davipay.gateway';
+import type { RegistrationCardPaymentResponseDto } from './dto/registration.dto';
 import { EventRegistrationPaymentsService } from './event-registration-payments.service';
 import type { EventRegistrationsService } from './event-registrations.service';
 
@@ -58,6 +59,8 @@ function lockedPayment(overrides: Record<string, unknown> = {}) {
     id: PAYMENT_ID,
     registration_id: REGISTRATION_ID,
     status: 'pending',
+    provider_session_id: 'session-1',
+    provider_ref: null,
     provider_transaction_id: null,
     amount_minor: 50000n,
     currency: 'COP',
@@ -214,12 +217,13 @@ describe('EventRegistrationPaymentsService', () => {
       });
     });
 
-    it('crea la sesión con la referencia idempotente y el monto en unidades mínimas', async () => {
+    it('crea el intento antes del checkout y guarda la sesión en la misma fila', async () => {
       const { service, prisma, gateway, registrations } = buildService();
       registrations.assertPayer.mockResolvedValue(registration());
       prisma.registrationPayment.findFirst.mockResolvedValue(null);
-      prisma.registrationPayment.create.mockResolvedValue(
-        payment({ providerSessionId: 'session-new' }),
+      prisma.registrationPayment.create.mockImplementation(
+        async ({ data }: { data: Record<string, unknown> }) =>
+          payment({ ...data, providerSessionId: null }),
       );
 
       const result = await service.startCard(ACTOR_ID, REGISTRATION_ID);
@@ -232,16 +236,183 @@ describe('EventRegistrationPaymentsService', () => {
         responseUrl: `https://app.test/eventos/inscripciones/${REGISTRATION_ID}`,
         confirmationUrl: 'https://api.test/api/v1/webhooks/davipay/eventos',
       });
+      // La fila nace sin sesión: el reclamo existe antes de llamar al proveedor.
       expect(prisma.registrationPayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           registrationId: REGISTRATION_ID,
-          providerSessionId: 'session-new',
           amountMinor: 50000n,
           currency: 'COP',
         }),
       });
+      const created = prisma.registrationPayment.create.mock.calls[0][0].data;
+      expect(created.providerSessionId).toBeUndefined();
+      expect(
+        prisma.registrationPayment.create.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        (gateway.createCheckoutSession as jest.Mock).mock.invocationCallOrder[0],
+      );
+      expect(prisma.registrationPayment.update).toHaveBeenCalledWith({
+        where: { id: PAYMENT_ID },
+        data: { providerSessionId: 'session-new' },
+      });
       expect(result.checkout.sessionId).toBe('session-new');
       expect(result.amountMinor).toBe('50000');
+    });
+
+    it('rechaza con 409 si otro cobro de la inscripción está en vuelo', async () => {
+      const { service, prisma, gateway, registrations } = buildService();
+      registrations.assertPayer.mockResolvedValue(registration());
+      prisma.registrationPayment.findFirst.mockResolvedValue(
+        payment({ providerSessionId: null, updatedAt: new Date() }),
+      );
+
+      await expect(
+        service.startCard(ACTOR_ID, REGISTRATION_ID),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_PAYMENT_IN_PROGRESS',
+        status: 409,
+      });
+      expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+      expect(prisma.registrationPayment.create).not.toHaveBeenCalled();
+    });
+
+    it('reutiliza la fila y la referencia vencida para no duplicar la factura', async () => {
+      const { service, prisma, gateway, registrations } = buildService();
+      registrations.assertPayer.mockResolvedValue(registration());
+      prisma.registrationPayment.findFirst.mockResolvedValue(
+        payment({
+          providerSessionId: null,
+          updatedAt: new Date(Date.now() - 10 * 60_000),
+        }),
+      );
+      prisma.registrationPayment.update.mockResolvedValue(
+        payment({ providerSessionId: null }),
+      );
+
+      await service.startCard(ACTOR_ID, REGISTRATION_ID);
+
+      expect(prisma.registrationPayment.create).not.toHaveBeenCalled();
+      expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+        expect.objectContaining({ reference: 'evt_fixed' }),
+      );
+    });
+
+    it('abre una sola sesión cuando dos peticiones pagan a la vez', async () => {
+      // El bloqueo por inscripción serializa las transacciones: la segunda ve
+      // la fila que la primera dejó con sesión y la reutiliza.
+      interface SimRow {
+        id: string;
+        reference: string;
+        providerSessionId: string | null;
+        amountMinor: bigint;
+        currency: string;
+        status: string;
+        createdAt: Date;
+        updatedAt: Date;
+      }
+      interface SimPrisma {
+        registrationPayment: {
+          findFirst: jest.Mock;
+          create: jest.Mock;
+          update: jest.Mock;
+        };
+        $queryRaw: jest.Mock;
+        $transaction: jest.Mock;
+      }
+      const state: { row: SimRow | null } = { row: null };
+      let previous: Promise<void> = Promise.resolve();
+
+      const prisma: SimPrisma = {
+        registrationPayment: {
+          findFirst: jest.fn(async () => state.row),
+          create: jest.fn(
+            async ({ data }: { data: Record<string, unknown> }): Promise<SimRow> => {
+              state.row = {
+                ...(data as unknown as Partial<SimRow>),
+                id: PAYMENT_ID,
+                status: 'pending',
+                providerSessionId: null,
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              } as SimRow;
+              return state.row;
+            },
+          ),
+          update: jest.fn(
+            async ({ data }: { data: Record<string, unknown> }): Promise<SimRow> => {
+              state.row = { ...(state.row as SimRow), ...data } as SimRow;
+              return state.row;
+            },
+          ),
+        },
+        $queryRaw: jest.fn(async () => []),
+        $transaction: jest.fn(
+          async (operation: (tx: unknown) => Promise<unknown>) => {
+            const waitFor = previous;
+            let release!: () => void;
+            previous = new Promise<void>((resolve) => (release = resolve));
+            await waitFor;
+            try {
+              return await operation(prisma);
+            } finally {
+              release();
+            }
+          },
+        ),
+      };
+      const gateway = new MockDavipayGateway(DAVIPAY);
+      const createCheckoutSession = jest
+        .spyOn(gateway, 'createCheckoutSession')
+        .mockImplementation(async ({ reference }) => {
+          // La sesión se crea con la referencia que ya está en la fila.
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          return {
+            sessionId: `session-${reference}`,
+            checkoutScriptUrl: 'https://checkout.test/script.js',
+            testMode: true,
+            amountMinor: 50000n,
+          };
+        });
+      const service = new EventRegistrationPaymentsService(
+        prisma as unknown as PrismaService,
+        gateway,
+        {
+          davipayConfig: DAVIPAY,
+          env: { WEB_APP_URL: 'https://app.test' },
+          apiPublicUrl: 'https://api.test/api/v1',
+        } as unknown as AppConfigService,
+        {
+          assertPayer: jest.fn().mockResolvedValue(registration()),
+        } as unknown as EventRegistrationsService,
+        { raw: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } } as unknown as AppLogger,
+      );
+
+      const settled = await Promise.allSettled([
+        service.startCard(ACTOR_ID, REGISTRATION_ID),
+        service.startCard(ACTOR_ID, REGISTRATION_ID),
+      ]);
+
+      expect(createCheckoutSession).toHaveBeenCalledTimes(1);
+      expect(prisma.registrationPayment.create).toHaveBeenCalledTimes(1);
+
+      // Uno abre el cobro y el otro recibe 409: nunca dos sesiones ni dos filas.
+      const fulfilled = settled.filter(
+        (result): result is PromiseFulfilledResult<RegistrationCardPaymentResponseDto> =>
+          result.status === 'fulfilled',
+      );
+      const rejected = settled.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0].reason as { code?: string }).code).toBe(
+        'REGISTRATION_PAYMENT_IN_PROGRESS',
+      );
+
+      // El reintento del que perdió reutiliza la sesión ya abierta.
+      const retry = await service.startCard(ACTOR_ID, REGISTRATION_ID);
+      expect(retry.checkout.sessionId).toBe(fulfilled[0].value.checkout.sessionId);
+      expect(createCheckoutSession).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -474,7 +645,9 @@ describe('EventRegistrationPaymentsService', () => {
       expect(prisma.registrationPayment.update).toHaveBeenCalledTimes(1);
     });
 
-    it('rechaza una segunda transacción sobre la misma referencia', async () => {
+    it('define el caso de transacción distinta sobre un cobro pendiente', async () => {
+      // Un cobro pendiente no cambia de transacción: serían dos cargos para una
+      // sola factura. No se sobrescribe nada y queda para conciliación.
       const { service, prisma } = buildService();
       prisma.$queryRaw.mockResolvedValue([
         lockedPayment({ provider_transaction_id: 'tx-otra' }),
@@ -482,9 +655,95 @@ describe('EventRegistrationPaymentsService', () => {
 
       await expect(
         service.handleConfirmation(confirmationPayload(), NOW),
+      ).rejects.toMatchObject({
+        code: 'REGISTRATION_TRANSACTION_MISMATCH',
+        status: 409,
+      });
+      expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza otra transacción sobre una referencia ya pagada', async () => {
+      const { service, prisma } = buildService();
+      prisma.$queryRaw.mockResolvedValue([
+        lockedPayment({ status: 'paid', provider_transaction_id: 'tx-otra' }),
+      ]);
+
+      await expect(
+        service.handleConfirmation(confirmationPayload(), NOW),
       ).rejects.toMatchObject({ code: 'REGISTRATION_REFERENCE_REUSED', status: 409 });
       expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
       expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('confirma cuando la Aceptada llega después del aviso Pendiente', async () => {
+      // El primer aviso solo guardó la transacción: el cobro sigue pendiente y
+      // una aprobación posterior con la misma transacción sí cierra el pago.
+      const { service, prisma } = buildService();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          lockedPayment({
+            status: 'pending',
+            provider_ref: 'ref-1',
+            provider_transaction_id: 'tx-1',
+          }),
+        ])
+        .mockResolvedValueOnce([
+          { id: REGISTRATION_ID, status: RegistrationStatus.pending_payment, paid_at: null },
+        ]);
+
+      const result = await service.handleConfirmation(confirmationPayload(), NOW);
+
+      expect(result).toMatchObject({
+        paymentStatus: 'paid',
+        registrationStatus: RegistrationStatus.confirmed,
+        alreadyProcessed: false,
+      });
+      expect(prisma.registration.update).toHaveBeenCalledWith({
+        where: { id: REGISTRATION_ID },
+        data: {
+          status: RegistrationStatus.confirmed,
+          paymentMethod: PaymentMethod.card,
+          paidAt: NOW,
+        },
+      });
+    });
+
+    it('no confirma una Aceptada que no trae importe firmado', async () => {
+      const { service, prisma } = buildService();
+      prisma.$queryRaw.mockResolvedValue([lockedPayment()]);
+      const payload = confirmationPayload();
+      delete (payload as Record<string, string>).x_amount;
+      (payload as Record<string, string>).x_signature = signatureFor({
+        ...(payload as Record<string, string>),
+        x_amount: '',
+      });
+
+      const result = await service.handleConfirmation(payload, NOW);
+
+      expect(result.paymentStatus).toBe('pending');
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza un cobro sin sesión de checkout solo si no concilia', async () => {
+      // Sin sesión no hay checkout nuestro, pero el aviso concilia por monto y
+      // moneda firmados: se confirma y queda la traza para soporte.
+      const { service, prisma, logger } = buildService();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([lockedPayment({ provider_session_id: null })])
+        .mockResolvedValueOnce([
+          { id: REGISTRATION_ID, status: RegistrationStatus.pending_payment, paid_at: null },
+        ]);
+
+      const result = await service.handleConfirmation(confirmationPayload(), NOW);
+
+      expect(result.paymentStatus).toBe('paid');
+      expect(logger.raw.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'registration_payment_confirmed_without_session',
+        }),
+        'registration_payment_confirmed_without_session',
+      );
     });
 
     it('traduce la transacción del proveedor reutilizada por otro cobro', async () => {

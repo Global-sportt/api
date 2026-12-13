@@ -27,6 +27,16 @@ import { EventRegistrationsService } from './event-registrations.service';
  */
 export const REGISTRATION_REFERENCE_PREFIX = 'evt_';
 
+/**
+ * Ventana durante la cual un intento sin sesión de checkout se considera en
+ * vuelo. Pasada la ventana se da por abandonado (proceso caído antes de
+ * guardar la sesión) y otro intento puede reutilizar la misma fila.
+ */
+export const PAYMENT_CLAIM_TTL_MS = 60_000;
+
+/** Namespace del bloqueo por inscripción (advisory lock de Postgres). */
+const PAYMENT_LOCK_NAMESPACE = 'registration-payment';
+
 const STATUS_BY_GATEWAY: Record<GatewayPaymentStatus, RegistrationPaymentStatus> = {
   approved: RegistrationPaymentStatus.paid,
   declined: RegistrationPaymentStatus.declined,
@@ -46,11 +56,22 @@ interface LockedPayment {
   id: string;
   registration_id: string;
   status: RegistrationPaymentStatus;
+  provider_session_id: string | null;
+  provider_ref: string | null;
   provider_transaction_id: string | null;
   amount_minor: bigint;
   currency: string;
   registration_status: RegistrationStatus;
   paid_at: Date | null;
+}
+
+/** Intento de cobro reclamado para una inscripción. */
+interface PaymentAttempt {
+  id: string;
+  reference: string;
+  providerSessionId: string | null;
+  amountMinor: bigint;
+  currency: string;
 }
 
 /**
@@ -74,6 +95,16 @@ interface LockedPayment {
  * Unidades: `toGatewayAmount`/`fromGatewayAmount` (card-totals) usan exponente 0
  * para COP, así que el monto de la inscripción viaja en pesos enteros y vuelve
  * igual; no hay `/100` que aplicar ni reintroducir.
+ *
+ * Límite del contrato del proveedor: la firma cubre `customerId`, `pKey`,
+ * `x_ref_payco`, `x_transaction_id`, `x_amount` y `x_currency_code`, pero **no**
+ * `x_id_invoice` (la referencia) ni `x_response` (el estado). Por eso el cobro
+ * se ata al aviso con lo que sí está firmado: monto y moneda exactos, y una
+ * transacción/`ref_payco` que la base acepta para un solo cobro (`@unique`); el
+ * estado solo confirma cuando es `approved`. Un emisor que tenga un payload
+ * firmado válido del mismo monto podría redirigirlo a otra referencia de
+ * inscripción: cerrar ese hueco exige que el proveedor firme también la factura
+ * y el estado (cambio de contrato), no un cambio en esta API.
  */
 @Injectable()
 export class EventRegistrationPaymentsService {
@@ -121,41 +152,42 @@ export class EventRegistrationPaymentsService {
 
     this.requireGatewayConfig();
 
-    // Reintentar "pagar" no debe abrir dos cobros: se reutiliza el intento vivo.
-    const existing = await this.prisma.registrationPayment.findFirst({
-      where: {
-        registrationId,
-        status: RegistrationPaymentStatus.pending,
-        providerSessionId: { not: null },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (existing?.providerSessionId) {
-      return this.toStartResponse(existing);
-    }
-
-    const reference = `${REGISTRATION_REFERENCE_PREFIX}${randomUUID()}`;
-    const session = await this.gateway.createCheckoutSession({
-      reference,
+    // Un intento por inscripción: el reclamo es atómico (bloqueo por
+    // inscripción) y ocurre ANTES de abrir el checkout, así que dos peticiones
+    // simultáneas no crean dos cobros ni dos sesiones. Un reintento secuencial
+    // reutiliza el intento vivo con su sesión.
+    const attempt = await claimPaymentAttempt(this.prisma, {
+      registrationId,
       amountMinor: registration.amountMinor,
       currency: registration.currency,
+      now: new Date(),
+    });
+
+    if (attempt.providerSessionId) {
+      return this.toStartResponse(attempt);
+    }
+
+    const session = await this.gateway.createCheckoutSession({
+      reference: attempt.reference,
+      amountMinor: attempt.amountMinor,
+      currency: attempt.currency,
       description: `Inscripción ${registrationId}`,
       responseUrl: `${this.config.env.WEB_APP_URL}/eventos/inscripciones/${registrationId}`,
       confirmationUrl: `${this.config.apiPublicUrl}/webhooks/davipay/eventos`,
     });
 
-    const payment = await this.prisma.registrationPayment.create({
-      data: {
-        registrationId,
-        reference,
-        providerSessionId: session.sessionId,
-        amountMinor: registration.amountMinor,
-        currency: registration.currency,
-      },
+    // La fila ya existe con la referencia que viajó como factura: la sesión se
+    // guarda en ella. Si la llamada falla, el intento queda sin sesión y se
+    // puede reintentar cuando vence la ventana.
+    await this.prisma.registrationPayment.update({
+      where: { id: attempt.id },
+      data: { providerSessionId: session.sessionId },
     });
 
-    return this.toStartResponse(payment);
+    return this.toStartResponse({
+      ...attempt,
+      providerSessionId: session.sessionId,
+    });
   }
 
   /**
@@ -199,14 +231,16 @@ export class EventRegistrationPaymentsService {
   ): Promise<RegistrationPaymentConfirmation> {
     const payment = await this.lockPayment(tx, confirmation.reference);
 
-    if (payment.provider_transaction_id !== null) {
+    // La transacción firmada tiene que ser la del cobro antes de decidir nada.
+    assertSameTransaction(payment, confirmation);
+
+    // Cobro ya cerrado (pagado, rechazado o fallido): reintento del webhook,
+    // idempotente. Un cobro `pending` NO cae aquí a propósito: una 'Aceptada'
+    // posterior a un 'Pendiente' llega con la misma transacción, todavía no
+    // confirmó nada y sí debe cerrar el pago.
+    if (isFinalPayment(payment.status)) {
       return this.replay(tx, payment, confirmation);
     }
-
-    const amountMatches =
-      confirmation.amountMinor === null ||
-      (confirmation.amountMinor === payment.amount_minor &&
-        (confirmation.currency === null || confirmation.currency === payment.currency));
 
     if (confirmation.status !== 'approved') {
       return this.store(
@@ -217,19 +251,36 @@ export class EventRegistrationPaymentsService {
       );
     }
 
-    if (!amountMatches) {
+    if (!reconciles(payment, confirmation)) {
       return this.store(tx, payment, confirmation, payment.status, {
         event: 'registration_payment_amount_mismatch',
         expectedMinor: payment.amount_minor.toString(),
+        expectedCurrency: payment.currency,
         receivedMinor: confirmation.amountMinor?.toString() ?? null,
+        receivedCurrency: confirmation.currency,
       });
+    }
+
+    if (payment.provider_session_id === null) {
+      // El cobro no llegó a abrir checkout: el aviso concilia por monto y
+      // moneda firmados, pero no hay sesión que lo respalde. El dinero es real,
+      // así que se confirma y queda la traza para soporte.
+      this.logger.raw.warn(
+        {
+          event: 'registration_payment_confirmed_without_session',
+          reference: confirmation.reference,
+          registrationId: payment.registration_id,
+        },
+        'registration_payment_confirmed_without_session',
+      );
     }
 
     return this.confirmPaid(tx, payment, confirmation, now);
   }
 
   /**
-   * Misma transacción del proveedor: reintento del webhook, no se reprocesa.
+   * Misma transacción del proveedor sobre un cobro ya cerrado: reintento del
+   * webhook, no se reprocesa.
    *
    * El estado de la inscripción se relee: la fila del cobro pudo esperar al
    * `FOR UPDATE` de otra confirmación y el `JOIN` del bloqueo trae el estado
@@ -240,14 +291,6 @@ export class EventRegistrationPaymentsService {
     payment: LockedPayment,
     confirmation: GatewayConfirmation,
   ): Promise<RegistrationPaymentConfirmation> {
-    if (payment.provider_transaction_id !== confirmation.providerTransactionId) {
-      throw new AppError(
-        409,
-        'REGISTRATION_REFERENCE_REUSED',
-        'La referencia ya fue confirmada por otra transacción.',
-      );
-    }
-
     const registration = await tx.registration.findUnique({
       where: { id: payment.registration_id },
       select: { status: true },
@@ -333,6 +376,8 @@ export class EventRegistrationPaymentsService {
         p.id,
         p.registration_id,
         p.status,
+        p.provider_session_id,
+        p.provider_ref,
         p.provider_transaction_id,
         p.amount_minor,
         p.currency,
@@ -424,11 +469,153 @@ export class EventRegistrationPaymentsService {
   }
 }
 
+interface ClaimInput {
+  registrationId: string;
+  amountMinor: bigint;
+  currency: string;
+  now: Date;
+}
+
+/**
+ * Reclama el intento de cobro de una inscripción dentro de una transacción que
+ * bloquea por `registrationId` (`pg_advisory_xact_lock`). Devuelve el intento
+ * pendiente —con o sin sesión— o crea uno nuevo.
+ *
+ * - Intento con sesión: se reutiliza (reintento secuencial del jugador).
+ * - Intento sin sesión y fresco: otra petición lo está abriendo → 409.
+ * - Intento sin sesión y vencido: se reutiliza la misma fila y la misma
+ *   referencia, que es la factura que el proveedor ya conoce.
+ */
+async function claimPaymentAttempt(
+  prisma: PrismaService,
+  input: ClaimInput,
+): Promise<PaymentAttempt> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`
+      SELECT pg_advisory_xact_lock(
+        hashtext(${`${PAYMENT_LOCK_NAMESPACE}:${input.registrationId}`})
+      )
+    `;
+
+    const open = await tx.registrationPayment.findFirst({
+      where: {
+        registrationId: input.registrationId,
+        status: RegistrationPaymentStatus.pending,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (open?.providerSessionId) return open;
+
+    if (open) {
+      const fresh =
+        input.now.getTime() - open.updatedAt.getTime() < PAYMENT_CLAIM_TTL_MS;
+      if (fresh) throw paymentInProgress();
+
+      // Renueva la ventana: el reclamo vuelve a ser exclusivo para esta
+      // petición mientras abre el checkout de la misma referencia.
+      return tx.registrationPayment.update({
+        where: { id: open.id },
+        data: { updatedAt: input.now },
+      });
+    }
+
+    return tx.registrationPayment.create({
+      data: {
+        registrationId: input.registrationId,
+        reference: `${REGISTRATION_REFERENCE_PREFIX}${randomUUID()}`,
+        amountMinor: input.amountMinor,
+        currency: input.currency,
+      },
+    });
+  });
+}
+
+/** El monto y la moneda firmados deben estar presentes y coincidir. */
+function reconciles(
+  payment: LockedPayment,
+  confirmation: GatewayConfirmation,
+): boolean {
+  return (
+    confirmation.amountMinor !== null &&
+    confirmation.currency !== null &&
+    confirmation.amountMinor === payment.amount_minor &&
+    confirmation.currency === payment.currency
+  );
+}
+
+/** Estados del cobro ya cerrados: solo ahí es seguro responder idempotente. */
+const FINAL_PAYMENT_STATUSES: RegistrationPaymentStatus[] = [
+  RegistrationPaymentStatus.paid,
+  RegistrationPaymentStatus.declined,
+  RegistrationPaymentStatus.failed,
+];
+
+function isFinalPayment(status: RegistrationPaymentStatus): boolean {
+  return FINAL_PAYMENT_STATUSES.includes(status);
+}
+
+/**
+ * La transacción firmada por el proveedor debe ser la del cobro: un cobro
+ * cerrado no cambia de transacción y uno pendiente tampoco (serían dos cargos
+ * para una sola factura). El desajuste no se resuelve solo: queda para
+ * conciliación humana.
+ */
+function assertSameTransaction(
+  payment: LockedPayment,
+  confirmation: GatewayConfirmation,
+): void {
+  if (
+    payment.provider_transaction_id !== null &&
+    payment.provider_transaction_id !== confirmation.providerTransactionId
+  ) {
+    throw transactionMismatch(payment.status);
+  }
+
+  if (
+    payment.provider_ref !== null &&
+    confirmation.providerRef !== null &&
+    payment.provider_ref !== confirmation.providerRef
+  ) {
+    throw transactionMismatch(payment.status);
+  }
+}
+
 function registrationPaymentNotFound(): AppError {
   return new AppError(
     404,
     'REGISTRATION_PAYMENT_NOT_FOUND',
     'La referencia no corresponde a un pago de inscripción.',
+  );
+}
+
+/** Otra petición está abriendo el checkout de esta inscripción. */
+function paymentInProgress(): AppError {
+  return new AppError(
+    409,
+    'REGISTRATION_PAYMENT_IN_PROGRESS',
+    'Ya hay un pago en curso para esta inscripción; espera la sesión de checkout.',
+  );
+}
+
+/**
+ * El aviso firmado no corresponde a la transacción del cobro: un cobro cerrado
+ * no cambia de transacción y uno pendiente tampoco (habría dos cargos para una
+ * sola factura). Queda para conciliación humana.
+ */
+function transactionMismatch(status: RegistrationPaymentStatus): AppError {
+  if (status === RegistrationPaymentStatus.pending) {
+    return new AppError(
+      409,
+      'REGISTRATION_TRANSACTION_MISMATCH',
+      'El cobro pendiente ya está atado a otra transacción del proveedor; queda para conciliación.',
+    );
+  }
+
+  return new AppError(
+    409,
+    'REGISTRATION_REFERENCE_REUSED',
+    'La referencia ya fue confirmada por otra transacción.',
   );
 }
 
