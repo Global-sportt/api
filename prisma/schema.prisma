@@ -156,6 +156,9 @@ model User {
   news                    News[]
   callsCreated            Call[]                  @relation("CallCreatedBy")
   callParticipations      CallParticipant[]       @relation("CallParticipantUser")
+  subscriptionConsentsGranted SubscriptionConsent[] @relation("SubscriptionConsentGrantedBy")
+  subscriptionConsentsRevoked SubscriptionConsent[] @relation("SubscriptionConsentRevokedBy")
+  subscriptionEvents      SubscriptionEvent[]     @relation("SubscriptionEventActor")
   teamsLed                Team[]                  @relation("TeamLeader")
   teamMemberships         TeamMember[]
   teamJoinRequests        TeamJoinRequest[]
@@ -403,6 +406,7 @@ model Establishment {
   settlements        Settlement[]
   news               News[]
   calls              Call[]
+  subscription       Subscription?
   competitions       Competition[]
   competitionVenues  CompetitionVenue[]
   matchSchedules     MatchSchedule[]
@@ -1384,6 +1388,8 @@ model Subscription {
   createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
   periods  SubscriptionPeriod[]
   charges  SubscriptionCharge[]
   quotes   SubscriptionQuote[]
@@ -1490,7 +1496,9 @@ model SubscriptionConsent {
   revokedAt       DateTime?               @map("revoked_at") @db.Timestamptz(6)
   revokedByUserId String?                 @map("revoked_by_user_id") @db.Uuid
 
-  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  subscription  Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  grantedBy     User         @relation("SubscriptionConsentGrantedBy", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+  revokedBy     User?        @relation("SubscriptionConsentRevokedBy", fields: [revokedByUserId], references: [id], onDelete: SetNull)
 
   @@index([subscriptionId, type, revokedAt])
   @@map("subscription_consents")
@@ -1507,6 +1515,7 @@ model SubscriptionEvent {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("SubscriptionEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
 
   @@index([subscriptionId, createdAt])
   @@map("subscription_events")

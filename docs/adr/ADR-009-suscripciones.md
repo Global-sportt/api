@@ -39,8 +39,10 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
 
 ## Consecuencias
 
-- La migración declara las FK a `establishments` y `users` a mano para no
-  reescribir modelos que otro CU está tocando; Prisma no las conoce.
+- Las FK a `establishments` y `users` se declararon a mano mientras los CU de
+  planes y eventos no estaban integrados. Con la integración cerrada, el
+  esquema las modela (`Subscription.establishment`, consentimientos y bitácora
+  con `User`) y `check-migration-drift.sh` queda sin deriva.
 - La activación sincroniza `establishments.plan_id` en la misma transacción que
   el webhook: un pago confirmado enciende el plan contratado, un rechazo
   definitivo o el fin de ciclo sin renovación dejan la sede en `free`, y un
