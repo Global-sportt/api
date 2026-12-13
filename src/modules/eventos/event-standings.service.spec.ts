@@ -314,6 +314,38 @@ describe('EventStandingsService', () => {
     expect(table.rows).toHaveLength(1);
   });
 
+  it('conserva la clasificación de la fase anterior cuando el equipo avanzó de grupo', async () => {
+    const { service, prisma } = buildService();
+    prisma.competition.findFirst.mockResolvedValue({
+      id: COMPETITION_ID,
+      modality: 'teams',
+      sport: { code: 'futbol', name: 'Fútbol' },
+    });
+    // El filtro por el grupo de la fase anterior ya no devuelve las
+    // inscripciones: ambas avanzaron a un grupo de la fase siguiente.
+    prisma.registration.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([registration(A, 'Alfa'), registration(B, 'Beta')]);
+    prisma.match.findMany.mockResolvedValue([match(A, B, result(2, 1))]);
+
+    const table = await service.get(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+      groupId: GROUP_ID,
+    });
+
+    expect(table.rows.map((row) => row.competitorName)).toEqual([
+      'Alfa',
+      'Beta',
+    ]);
+    expect(table.rows[0]).toMatchObject({ played: 1, points: 3, goalsFor: 2 });
+    expect(table.rows[1]).toMatchObject({ played: 1, points: 0, goalsFor: 1 });
+    // Las filas que faltaban se piden por los participantes del partido.
+    expect(prisma.registration.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { in: [A, B] } }),
+      }),
+    );
+  });
+
   it('filtra por fase cuando no hay groupId', async () => {
     const { service, prisma } = buildService();
     prisma.competition.findFirst.mockResolvedValue({

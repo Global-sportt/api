@@ -11,6 +11,7 @@ import {
 } from './dto/match.dto';
 import { competitionScope } from './event-venue-scope';
 import { EventVenueAccessService } from './event-venue-access.service';
+import { lockRegistrations } from './event-locks';
 
 const MATCH_INCLUDE = {
   result: true,
@@ -45,21 +46,29 @@ export class EventMatchesService {
     this.assertDifferentRegistrations(dto);
     await this.assertGroupBelongsToCompetition(dto.groupId, competitionId);
 
-    const registrations = await this.loadMatchRegistrations(dto, competitionId);
-    this.assertMatchableRegistrations(
-      registrations,
-      competition.modality === 'teams',
-    );
+    const match = await this.prisma.$transaction(async (tx) => {
+      // El estado y el grupo de las inscripciones se leen con la fila
+      // bloqueada: una cancelación concurrente no puede confirmarse entre la
+      // lectura y el `INSERT` del partido.
+      await lockRegistrations(tx, [dto.homeRegistrationId, dto.awayRegistrationId]);
 
-    const match = await this.prisma.match.create({
-      data: {
-        competitionId,
-        groupId: dto.groupId,
-        homeRegistrationId: dto.homeRegistrationId,
-        awayRegistrationId: dto.awayRegistrationId,
-        scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : null,
-      },
-      include: MATCH_INCLUDE,
+      const registrations = await this.loadMatchRegistrations(tx, dto, competitionId);
+      this.assertMatchableRegistrations(
+        registrations,
+        competition.modality === 'teams',
+      );
+      this.assertRegistrationsInGroup(registrations, dto.groupId);
+
+      return tx.match.create({
+        data: {
+          competitionId,
+          groupId: dto.groupId,
+          homeRegistrationId: dto.homeRegistrationId,
+          awayRegistrationId: dto.awayRegistrationId,
+          scheduledAt: dto.scheduledAt ? new Date(dto.scheduledAt) : null,
+        },
+        include: MATCH_INCLUDE,
+      });
     });
 
     return this.toMatch(match);
@@ -196,19 +205,32 @@ export class EventMatchesService {
   }
 
   private loadMatchRegistrations(
+    tx: Prisma.TransactionClient,
     dto: CreateMatchDto,
     competitionId: string,
   ): Promise<
-    Array<{ id: string; status: string; teamId: string | null; userId: string | null }>
+    Array<{
+      id: string;
+      status: string;
+      teamId: string | null;
+      userId: string | null;
+      groupId: string | null;
+    }>
   > {
-    return this.prisma.registration.findMany({
+    return tx.registration.findMany({
       where: {
         id: {
           in: [dto.homeRegistrationId, dto.awayRegistrationId],
         },
         competitionId,
       },
-      select: { id: true, status: true, teamId: true, userId: true },
+      select: {
+        id: true,
+        status: true,
+        teamId: true,
+        userId: true,
+        groupId: true,
+      },
     });
   }
 
@@ -247,6 +269,26 @@ export class EventMatchesService {
         409,
         'REGISTRATION_MODALITY_MISMATCH',
         'La modalidad de la competencia no coincide con la inscripción.',
+      );
+    }
+  }
+
+  /**
+   * Las dos inscripciones del partido tienen que estar en el grupo que se
+   * indica. Un partido con `groupId` de A y participantes de B no lo encuentra
+   * ninguna de las dos tablas al registrar el resultado.
+   */
+  private assertRegistrationsInGroup(
+    registrations: Array<{ groupId: string | null }>,
+    groupId: string | undefined,
+  ): void {
+    if (!groupId) return;
+
+    if (registrations.some((registration) => registration.groupId !== groupId)) {
+      throw new AppError(
+        409,
+        'REGISTRATION_NOT_IN_GROUP',
+        'Las dos inscripciones del partido deben pertenecer al grupo indicado.',
       );
     }
   }

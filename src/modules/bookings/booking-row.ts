@@ -29,6 +29,8 @@ export const bookingSelect = {
   lastPaymentLinkEmailAt: true,
   createdAt: true,
   updatedAt: true,
+  /// Bloque de partido que ocupa esta reserva (null si es una reserva normal).
+  matchSchedule: { select: { id: true } },
 } satisfies Prisma.BookingSelect;
 
 export type BookingRow = Prisma.BookingGetPayload<{ select: typeof bookingSelect }>;

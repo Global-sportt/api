@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { CompetitionVisibility } from '@prisma/client';
+import { CompetitionVisibility, Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -11,6 +11,20 @@ import { EventVenueAccessService } from './event-venue-access.service';
 
 const FOOTBALL_CODE = 'futbol';
 const VISIBLE_STATUSES = ['published', 'in_progress', 'finished'] as const;
+
+/** Datos de una fila: la inscripción y su nombre para la tabla. */
+const ROW_SELECT = {
+  id: true,
+  teamId: true,
+  userId: true,
+  team: { select: { name: true } },
+  user: {
+    select: {
+      email: true,
+      profile: { select: { displayName: true } },
+    },
+  },
+} satisfies Prisma.RegistrationSelect;
 
 interface StandingAccumulator {
   registrationId: string;
@@ -144,18 +158,7 @@ export class EventStandingsService {
         status: 'confirmed',
         ...groupFilter,
       },
-      select: {
-        id: true,
-        teamId: true,
-        userId: true,
-        team: { select: { name: true } },
-        user: {
-          select: {
-            email: true,
-            profile: { select: { displayName: true } },
-          },
-        },
-      },
+      select: ROW_SELECT,
     });
 
     const rows = new Map<string, StandingAccumulator>();
@@ -200,6 +203,8 @@ export class EventStandingsService {
       orderBy: { createdAt: 'asc' },
     });
 
+    await this.includeMatchParticipants(competitionId, matches, rows);
+
     for (const match of matches) {
       const home = rows.get(match.homeRegistrationId);
       const away = rows.get(match.awayRegistrationId);
@@ -209,6 +214,40 @@ export class EventStandingsService {
         applyFootball(home, away, match.result);
       } else {
         applyRacket(home, away, match.result);
+      }
+    }
+  }
+
+  /**
+   * Un equipo que avanzó de fase conserva sus partidos en el grupo anterior
+   * aunque su `groupId` ya apunte al grupo de la fase nueva. Sus filas entran
+   * desde los partidos del grupo filtrado, así la clasificación histórica no
+   * pierde participantes ni resultados.
+   */
+  private async includeMatchParticipants(
+    competitionId: string,
+    matches: Array<{ homeRegistrationId: string; awayRegistrationId: string }>,
+    rows: Map<string, StandingAccumulator>,
+  ): Promise<void> {
+    const missing = [
+      ...new Set(
+        matches.flatMap((match) => [
+          match.homeRegistrationId,
+          match.awayRegistrationId,
+        ]),
+      ),
+    ].filter((registrationId) => !rows.has(registrationId));
+
+    if (missing.length === 0) return;
+
+    const registrations = await this.prisma.registration.findMany({
+      where: { id: { in: missing }, competitionId, status: 'confirmed' },
+      select: ROW_SELECT,
+    });
+
+    for (const registration of registrations) {
+      if (!rows.has(registration.id)) {
+        rows.set(registration.id, emptyRow(registration));
       }
     }
   }

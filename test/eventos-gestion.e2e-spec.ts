@@ -445,6 +445,34 @@ describe('Gestión de torneos por sede (e2e)', () => {
     expect(response.body.name).toBe('Grupo HTTP pagado');
   });
 
+  it('por HTTP: edita la ventana de la competencia y rechaza un fin anterior al inicio', async () => {
+    const patchCompetition = (body: Record<string, unknown>) =>
+      request(server())
+        .patch(
+          `/api/v1/establishments/${paidEstablishmentId}/eventos/competencias/${paidCompetitionId}`,
+        )
+        .set('Authorization', `Bearer ${ownerPaid.token}`)
+        .set('Origin', ORIGIN)
+        .send(body);
+
+    // El PATCH valida las fechas contra la competencia releída bajo el candado.
+    const updated = await patchCompetition({
+      startsAt: '2027-05-01T10:00:00.000Z',
+      endsAt: '2027-05-10T10:00:00.000Z',
+    }).expect(200);
+
+    expect(updated.body.startsAt).toBe('2027-05-01T10:00:00.000Z');
+    expect(updated.body.endsAt).toBe('2027-05-10T10:00:00.000Z');
+
+    await patchCompetition({ startsAt: '2027-05-20T10:00:00.000Z' }).expect(400);
+
+    const stored = await prisma.competition.findUniqueOrThrow({
+      where: { id: paidCompetitionId },
+      select: { startsAt: true },
+    });
+    expect(stored.startsAt?.toISOString()).toBe('2027-05-01T10:00:00.000Z');
+  });
+
   it('por HTTP: un jugador sin eventos:manage recibe 403 antes del servicio', async () => {
     const response = await request(server())
       .patch(

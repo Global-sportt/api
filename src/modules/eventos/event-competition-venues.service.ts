@@ -52,16 +52,19 @@ export class EventCompetitionVenuesService {
   }
 
   /**
-   * Sincroniza las sedes participantes de una competencia existente. La
-   * primaria no se puede quitar; una sede con bloques de calendario tampoco,
-   * porque borrarla dejaría partidos sin sede.
+   * Sincroniza las sedes participantes de una competencia existente dentro de
+   * la transacción del llamador, que ya tomó el candado de la competencia. La
+   * primaria no se puede quitar; una sede con bloques de esta competencia
+   * tampoco, porque borrarla dejaría partidos sin sede.
    */
-  async buildVenueUpdate(
+  async syncVenues(
+    tx: Prisma.TransactionClient,
     actorId: string,
     primaryId: string,
+    competitionId: string,
     current: Array<{ establishmentId: string; isPrimary: boolean }>,
     requested: string[],
-  ): Promise<Prisma.CompetitionVenueUpdateManyWithoutCompetitionNestedInput> {
+  ): Promise<void> {
     const nextIds = await this.resolveVenues(actorId, primaryId, requested);
     const currentIds = new Set(current.map((venue) => venue.establishmentId));
     const nextIdSet = new Set(nextIds);
@@ -70,36 +73,53 @@ export class EventCompetitionVenuesService {
     const added = nextIds.filter((id) => !currentIds.has(id));
 
     if (removed.length > 0) {
-      for (const venueId of removed) {
-        await this.venues.assertManages(actorId, venueId);
-      }
+      await this.requireRemovable(tx, actorId, competitionId, removed);
 
-      const scheduled = await this.prisma.matchSchedule.count({
-        where: { establishmentId: { in: removed } },
+      // Solo las sedes participantes de ESTA competencia y no primarias: el
+      // `competitionId` acota el borrado a las filas que se están editando.
+      await tx.competitionVenue.deleteMany({
+        where: {
+          competitionId,
+          establishmentId: { in: removed },
+          isPrimary: false,
+        },
       });
-      if (scheduled > 0) {
-        throw new AppError(
-          409,
-          'VENUE_HAS_SCHEDULE',
-          'La sede tiene partidos programados; reubícalos antes de quitarla de la competencia.',
-        );
-      }
     }
 
-    return {
-      ...(removed.length > 0
-        ? {
-            deleteMany: {
-              establishmentId: { in: removed },
-              isPrimary: false,
-            },
-          }
-        : {}),
-      ...(added.length > 0
-        ? {
-            create: added.map((establishmentId) => ({ establishmentId })),
-          }
-        : {}),
-    };
+    if (added.length > 0) {
+      await tx.competitionVenue.createMany({
+        data: added.map((establishmentId) => ({
+          competitionId,
+          establishmentId,
+        })),
+      });
+    }
+  }
+
+  /** Una sede con bloques de esta competencia no se puede quitar. */
+  private async requireRemovable(
+    tx: Prisma.TransactionClient,
+    actorId: string,
+    competitionId: string,
+    removed: string[],
+  ): Promise<void> {
+    for (const venueId of removed) {
+      await this.venues.assertManages(actorId, venueId);
+    }
+
+    const scheduled = await tx.matchSchedule.count({
+      where: {
+        establishmentId: { in: removed },
+        match: { competitionId },
+      },
+    });
+
+    if (scheduled > 0) {
+      throw new AppError(
+        409,
+        'VENUE_HAS_SCHEDULE',
+        'La sede tiene partidos programados; reubícalos antes de quitarla de la competencia.',
+      );
+    }
   }
 }

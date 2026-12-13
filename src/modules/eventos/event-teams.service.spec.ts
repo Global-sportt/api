@@ -48,7 +48,10 @@ interface TeamsPrismaMock {
     findUnique: jest.Mock;
     findFirst: jest.Mock;
     update: jest.Mock;
+    updateMany: jest.Mock;
+    findUniqueOrThrow: jest.Mock;
   };
+  registration: { findFirst: jest.Mock };
   $transaction: jest.Mock;
 }
 
@@ -69,7 +72,10 @@ function buildService() {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
     },
+    registration: { findFirst: jest.fn() },
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
         return (operations as (tx: unknown) => unknown)(prisma);
@@ -404,7 +410,13 @@ describe('EventTeamsService', () => {
         userId: ACTOR_ID,
         status: JoinRequestStatus.pending,
       });
-      prisma.teamJoinRequest.update.mockResolvedValue({
+      prisma.teamJoinRequest.updateMany.mockResolvedValue({ count: 1 });
+      prisma.registration.findFirst.mockResolvedValue({
+        status: RegistrationStatus.confirmed,
+        amountMinor: 50_000n,
+        paidAt: NOW,
+      });
+      prisma.teamJoinRequest.findUniqueOrThrow.mockResolvedValue({
         id: REQUEST_ID,
         teamId: TEAM_ID,
         userId: ACTOR_ID,
@@ -420,8 +432,12 @@ describe('EventTeamsService', () => {
         { status: JoinRequestStatus.approved },
       );
 
-      expect(prisma.teamJoinRequest.update).toHaveBeenCalledWith({
-        where: { id: REQUEST_ID },
+      expect(prisma.teamJoinRequest.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: REQUEST_ID,
+          teamId: TEAM_ID,
+          status: JoinRequestStatus.pending,
+        },
         data: {
           status: JoinRequestStatus.approved,
           resolvedAt: expect.any(Date),
@@ -448,7 +464,8 @@ describe('EventTeamsService', () => {
         userId: ACTOR_ID,
         status: JoinRequestStatus.pending,
       });
-      prisma.teamJoinRequest.update.mockResolvedValue({
+      prisma.teamJoinRequest.updateMany.mockResolvedValue({ count: 1 });
+      prisma.teamJoinRequest.findUniqueOrThrow.mockResolvedValue({
         id: REQUEST_ID,
         teamId: TEAM_ID,
         userId: ACTOR_ID,
@@ -461,6 +478,55 @@ describe('EventTeamsService', () => {
         status: JoinRequestStatus.rejected,
       });
 
+      expect(prisma.teamMember.upsert).not.toHaveBeenCalled();
+      // Rechazar no exige la inscripción vigente: solo la aprobación suma.
+      expect(prisma.registration.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('no agrega al integrante si otra resolución ganó la carrera', async () => {
+      const { service, prisma } = buildService();
+      prisma.team.findUnique.mockResolvedValue({ leaderId: LEADER_ID });
+      prisma.teamJoinRequest.findFirst.mockResolvedValue({
+        id: REQUEST_ID,
+        userId: ACTOR_ID,
+        status: JoinRequestStatus.pending,
+      });
+      prisma.teamJoinRequest.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.resolveJoinRequest(LEADER_ID, TEAM_ID, REQUEST_ID, {
+          status: JoinRequestStatus.approved,
+        }),
+      ).rejects.toMatchObject({
+        code: 'JOIN_REQUEST_ALREADY_RESOLVED',
+        status: 409,
+      });
+      expect(prisma.teamMember.upsert).not.toHaveBeenCalled();
+    });
+
+    it('no agrega al integrante si la inscripción del equipo ya no está vigente', async () => {
+      const { service, prisma } = buildService();
+      prisma.team.findUnique.mockResolvedValue({ leaderId: LEADER_ID });
+      prisma.teamJoinRequest.findFirst.mockResolvedValue({
+        id: REQUEST_ID,
+        userId: ACTOR_ID,
+        status: JoinRequestStatus.pending,
+      });
+      prisma.teamJoinRequest.updateMany.mockResolvedValue({ count: 1 });
+      prisma.registration.findFirst.mockResolvedValue({
+        status: RegistrationStatus.cancelled,
+        amountMinor: 50_000n,
+        paidAt: NOW,
+      });
+
+      await expect(
+        service.resolveJoinRequest(LEADER_ID, TEAM_ID, REQUEST_ID, {
+          status: JoinRequestStatus.approved,
+        }),
+      ).rejects.toMatchObject({
+        code: 'TEAM_REGISTRATION_UNPAID',
+        status: 402,
+      });
       expect(prisma.teamMember.upsert).not.toHaveBeenCalled();
     });
 

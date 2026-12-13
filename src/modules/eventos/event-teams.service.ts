@@ -318,8 +318,10 @@ export class EventTeamsService {
     }
 
     const resolved = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.teamJoinRequest.update({
-        where: { id: request.id },
+      // La escritura se condiciona a `pending`: si dos resoluciones leyeron la
+      // misma solicitud, solo una avanza y la otra recibe el 409.
+      const claimed = await tx.teamJoinRequest.updateMany({
+        where: { id: request.id, teamId, status: JoinRequestStatus.pending },
         data: {
           status: dto.status,
           resolvedAt: new Date(),
@@ -327,7 +329,21 @@ export class EventTeamsService {
         },
       });
 
+      if (claimed.count === 0) {
+        throw new AppError(
+          409,
+          'JOIN_REQUEST_ALREADY_RESOLVED',
+          'La solicitud ya fue resuelta.',
+        );
+      }
+
       if (dto.status === JoinRequestStatus.approved) {
+        // La inscripción puede haberse cancelado después de la solicitud: el
+        // integrante solo entra si sigue vigente y pagada.
+        this.assertTeamRegistrationPaid(
+          (await this.loadTeamRegistration(tx, teamId)) ?? undefined,
+        );
+
         await tx.teamMember.upsert({
           where: {
             teamId_userId: { teamId, userId: request.userId },
@@ -341,10 +357,25 @@ export class EventTeamsService {
         });
       }
 
-      return updated;
+      return tx.teamJoinRequest.findUniqueOrThrow({ where: { id: request.id } });
     });
 
     return this.toJoinRequest(resolved);
+  }
+
+  /** Inscripción del equipo leída dentro de la transacción de la resolución. */
+  private loadTeamRegistration(
+    tx: Prisma.TransactionClient,
+    teamId: string,
+  ): Promise<{
+    status: RegistrationStatus;
+    amountMinor: bigint;
+    paidAt: Date | null;
+  } | null> {
+    return tx.registration.findFirst({
+      where: { teamId },
+      select: { status: true, amountMinor: true, paidAt: true },
+    });
   }
 
   async listByCompetition(

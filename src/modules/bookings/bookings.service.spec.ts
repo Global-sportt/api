@@ -1331,6 +1331,24 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
       expect(reminders.scheduleForBooking).toHaveBeenCalledWith(BOOKING_ID);
     });
 
+    it('deny no libera la cancha de un partido', async () => {
+      const { service, prisma } = buildService();
+      const row = bookingRow({
+        status: BookingStatus.confirmed,
+        matchSchedule: { id: 'block-1' },
+      });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+
+      await expect(
+        service.deny(USER_ID, ESTABLISHMENT_ID, BOOKING_ID),
+      ).rejects.toMatchObject({
+        code: 'BOOKING_LINKED_TO_MATCH',
+        status: 409,
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('deny cancela, audita booking.denied y avisa la cancelación', async () => {
       const { service, prisma, logger, notifications, notices } = buildService();
       const row = bookingRow({ status: BookingStatus.confirmed });
@@ -2175,6 +2193,21 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       );
       return { ...built, tx };
     }
+
+    it('no libera el bloque de un partido al cancelar la reserva que lo ocupa', async () => {
+      const row = bookingRow({
+        status: BookingStatus.confirmed,
+        matchSchedule: { id: 'block-1' },
+      });
+      const { service, prisma } = cancellationHarness(row);
+
+      await expect(service.cancelMine(USER_ID, BOOKING_ID)).rejects.toMatchObject({
+        code: 'BOOKING_LINKED_TO_MATCH',
+        status: 409,
+      });
+      expect(prisma.booking.findUnique).toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
 
     it('cancela una reserva confirmada futura y audita booking.cancelled', async () => {
       const row = bookingRow({ status: BookingStatus.confirmed });
