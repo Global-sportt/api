@@ -44,8 +44,9 @@ function user(
   email: string,
   displayName: string | null,
   phone: string | null = null,
+  avatarUrl: string | null = null,
 ) {
-  return { id, email, profile: { displayName, phone } };
+  return { id, email, profile: { displayName, phone, avatarUrl } };
 }
 
 describe('CustomersService — clientes fieles por establecimiento', () => {
@@ -76,6 +77,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         displayName: 'Ana Cliente',
         email: 'ana@example.test',
         phone: null,
+        avatarUrl: null,
         bookingsCount: 3,
         lastBookingAt: lastA.toISOString(),
       },
@@ -84,6 +86,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         displayName: null,
         email: 'bruno@example.test',
         phone: null,
+        avatarUrl: null,
         bookingsCount: 1,
         lastBookingAt: lastB.toISOString(),
       },
@@ -118,7 +121,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true, phone: true } },
+        profile: { select: { displayName: true, phone: true, avatarUrl: true } },
       },
     });
   });
@@ -172,6 +175,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         displayName: 'Carla Cliente',
         email: 'carla@example.test',
         phone: null,
+        avatarUrl: null,
         bookingsCount: 1,
         lastBookingAt: new Date('2026-11-01T15:00:00.000Z').toISOString(),
       },
@@ -194,9 +198,42 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         displayName: 'Ana',
         email: 'ana@example.test',
         phone: '****4321',
+        avatarUrl: null,
         bookingsCount: 1,
         lastBookingAt: lastAt.toISOString(),
       },
+    ]);
+  });
+
+  it('la ficha del cliente expone la foto del portal sin datos privados', async () => {
+    const { service, prisma } = buildService();
+    const lastAt = new Date('2026-11-22T13:00:00.000Z');
+    const avatarUrl = 'https://cdn.example.test/users/ana/avatar/a1.jpg';
+    prisma.booking.groupBy.mockResolvedValue([group(USER_A, 2, lastAt)]);
+    prisma.user.findMany.mockResolvedValue([
+      user(USER_A, 'ana@example.test', 'Ana', null, avatarUrl),
+    ]);
+
+    const customers = await service.listForEstablishment(ESTABLISHMENT_ID, {});
+
+    expect(customers).toEqual([
+      {
+        id: USER_A,
+        displayName: 'Ana',
+        email: 'ana@example.test',
+        phone: null,
+        avatarUrl,
+        bookingsCount: 2,
+        lastBookingAt: lastAt.toISOString(),
+      },
+    ]);
+    // Sólo lo que la ficha muestra: fecha de nacimiento e identificación del
+    // cliente no se seleccionan ni se devuelven al operador.
+    const select = prisma.user.findMany.mock.calls[0][0].select;
+    expect(Object.keys(select.profile.select).sort()).toEqual([
+      'avatarUrl',
+      'displayName',
+      'phone',
     ]);
   });
 });

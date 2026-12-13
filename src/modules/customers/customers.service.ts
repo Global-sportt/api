@@ -54,7 +54,7 @@ export class CustomersService {
       select: {
         id: true,
         email: true,
-        profile: { select: { displayName: true, phone: true } },
+        profile: { select: { displayName: true, phone: true, avatarUrl: true } },
       },
     });
     const userById = new Map(users.map((user) => [user.id, user]));
@@ -72,6 +72,7 @@ export class CustomersService {
           displayName: user.profile?.displayName ?? null,
           email: user.email,
           phone: maskPhoneForReport(user.profile?.phone),
+          avatarUrl: user.profile?.avatarUrl ?? null,
           bookingsCount: group._count._all,
           lastBookingAt: lastBookingAt.toISOString(),
         },
