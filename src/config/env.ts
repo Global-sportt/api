@@ -49,6 +49,10 @@ export const envSchema = z
     API_PREFIX: z.string().min(1).default('api/v1'),
     API_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
     WEB_APP_URL: z.string().url().default('http://localhost:5173'),
+    // Base del portal público (FAQ y pago de reserva) para los enlaces de los
+    // correos. Vacía en el despliegue actual: el portal se sirve desde
+    // WEB_APP_URL, así que la var solo hace falta si el sitio sale a otro host.
+    PORTAL_PUBLIC_URL: optionalUrl,
     CORS_ORIGINS: z.string().default('http://localhost:5173'),
     TRUST_PROXY: booleanFromEnv.default(false),
     ENABLE_DOCS: booleanFromEnv.default(false),

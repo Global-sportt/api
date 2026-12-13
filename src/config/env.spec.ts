@@ -87,4 +87,30 @@ describe('envSchema', () => {
       expect(secure.success).toBe(true);
     }
   });
+
+  it('valida la base del portal y trata la cadena vacía como no configurada', () => {
+    const configured = parse({ PORTAL_PUBLIC_URL: 'https://globalsport.com' });
+    expect(configured.success).toBe(true);
+    if (configured.success) {
+      expect(configured.data.PORTAL_PUBLIC_URL).toBe(
+        'https://globalsport.com',
+      );
+    }
+
+    const blank = parse({ PORTAL_PUBLIC_URL: '' });
+    expect(blank.success).toBe(true);
+    if (blank.success) {
+      expect(blank.data.PORTAL_PUBLIC_URL).toBeUndefined();
+    }
+
+    const invalid = parse({ PORTAL_PUBLIC_URL: 'globalsport.com' });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(
+        invalid.error.issues.some(
+          (issue) => issue.path[0] === 'PORTAL_PUBLIC_URL',
+        ),
+      ).toBe(true);
+    }
+  });
 });
