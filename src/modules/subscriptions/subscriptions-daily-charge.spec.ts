@@ -54,8 +54,9 @@ interface StoredPeriod {
 interface ChargeWhere {
   id?: string;
   periodId?: string;
+  attempt?: number;
   checkoutSessionId?: string | null;
-  status?: { in: SubscriptionChargeStatus[] };
+  status?: SubscriptionChargeStatus | { in: SubscriptionChargeStatus[] };
   updatedAt?: Date;
 }
 
@@ -63,6 +64,14 @@ interface ChargeData {
   status?: SubscriptionChargeStatus;
   checkoutSessionId?: string;
   updatedAt?: Date;
+}
+
+/** Como Prisma: un estado suelto o `{ in: [...] }` filtran igual. */
+function statusMatches(
+  filter: SubscriptionChargeStatus | { in: SubscriptionChargeStatus[] },
+  status: SubscriptionChargeStatus,
+): boolean {
+  return typeof filter === 'string' ? filter === status : filter.in.includes(status);
 }
 
 /**
@@ -84,12 +93,26 @@ function buildStore(
     options.subscription === undefined ? freshSnapshot() : options.subscription;
 
   const chargeClient = {
-    async findFirst({ where }: { where: { periodId: string } }) {
+    async findFirst({
+      where,
+      orderBy,
+    }: {
+      where: { periodId: string };
+      orderBy?: { attempt?: 'asc' | 'desc' };
+    }) {
       store.calls.push('charge.findFirst');
-      const charge = store.charges.find((row) => row.periodId === where.periodId);
+      const rows = store.charges.filter((row) => row.periodId === where.periodId);
+      if (rows.length === 0) return null;
+      // Prisma devuelve la fila que pide el `orderBy`; el mock también, para
+      // que la elección del intento sea determinista y no «la primera del
+      // arreglo».
+      const ordered =
+        orderBy?.attempt === 'desc'
+          ? [...rows].sort((a, b) => b.attempt - a.attempt)
+          : rows;
       // Copia, como una lectura real: el reclamador no puede mutar la fila que
       // ya leyó otra ejecución.
-      return charge === undefined ? null : { ...charge };
+      return { ...ordered[0] };
     },
     async create({ data }: { data: Omit<StoredCharge, 'id' | 'status' | 'checkoutSessionId'> }) {
       store.calls.push('charge.create');
@@ -115,13 +138,14 @@ function buildStore(
       let count = 0;
       for (const charge of store.charges) {
         if (where.id !== undefined && charge.id !== where.id) continue;
+        if (where.attempt !== undefined && charge.attempt !== where.attempt) continue;
         if (
           where.checkoutSessionId !== undefined &&
           charge.checkoutSessionId !== where.checkoutSessionId
         ) {
           continue;
         }
-        if (where.status !== undefined && !where.status.in.includes(charge.status)) {
+        if (where.status !== undefined && !statusMatches(where.status, charge.status)) {
           continue;
         }
         if (
@@ -206,7 +230,10 @@ function buildStore(
     subscriptionEvent: eventClient,
     async $transaction(callback: (client: unknown) => unknown) {
       return callback({
-        subscriptionCharge: { update: chargeClient.update },
+        subscriptionCharge: {
+          update: chargeClient.update,
+          updateMany: chargeClient.updateMany,
+        },
         subscriptionEvent: eventClient,
       });
     },
@@ -232,10 +259,26 @@ function storedCharge(overrides: Partial<StoredCharge> = {}): DailyChargeRow {
   return {
     id: 'charge-old',
     reference: dailyChargeReference(PERIOD_ID),
+    attempt: 1,
     status: SubscriptionChargeStatus.pending,
     checkoutSessionId: null,
     updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
     ...overrides,
+  };
+}
+
+function portalAttempt(): StoredCharge {
+  return {
+    id: 'charge-2',
+    subscriptionId: SUBSCRIPTION_ID,
+    periodId: PERIOD_ID,
+    attempt: 2,
+    reference: 'sub_portal_a2',
+    amountMinor: 49_900n,
+    currency: 'COP',
+    status: SubscriptionChargeStatus.pending,
+    checkoutSessionId: 'sess-2',
+    updatedAt: NOW,
   };
 }
 
@@ -268,7 +311,7 @@ function buildLogger() {
   return { raw: { info: jest.fn(), warn: jest.fn() } };
 }
 
-function buildGateway(failures = 0) {
+function buildGateway(failures = 0, onCheckout?: () => void) {
   const sessions: { reference: string; amountMinor: bigint; currency: string }[] = [];
   let pending = failures;
   const gateway = {
@@ -277,6 +320,9 @@ function buildGateway(failures = 0) {
       amountMinor: bigint;
       currency: string;
     }) {
+      // Punto de interleaving: lo que ocurre mientras el gateway responde
+      // (un webhook que finaliza el cargo, otra pasada que lo reclama).
+      onCheckout?.();
       if (pending > 0) {
         pending -= 1;
         throw new Error('gateway down');
@@ -658,9 +704,204 @@ describe('cobro diario — apertura del intento', () => {
     expect(store.charges).toHaveLength(1);
     expect(store.events).toHaveLength(1);
   });
-});
 
-describe('proceso diario — dos cron simultáneos', () => {
+  it('reclamar un intento failed lo devuelve a pending antes del gateway', async () => {
+    const { prisma, store } = buildStore();
+    store.charges.push({
+      ...storedCharge({ status: SubscriptionChargeStatus.failed }),
+      subscriptionId: SUBSCRIPTION_ID,
+      periodId: PERIOD_ID,
+      amountMinor: 49_900n,
+      currency: 'COP',
+    });
+    let observed: SubscriptionChargeStatus | null = null;
+    const { gateway } = buildGateway(0, () => {
+      observed = store.charges[0].status;
+    });
+
+    const reservation = await loadDailyReservation(prisma, PERIOD_ID, NOW);
+    expect(reservation.blocked).toBe(false);
+    const outcome = await openDailyChargeAttempt(
+      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: reservation.row,
+        now: NOW,
+      },
+    );
+
+    expect(outcome).toBe('charged');
+    // Mientras el gateway responde la fila ya no dice `failed`: el intento
+    // reclamado está vivo y no puede marcarse como fallo por una pasada que lo
+    // lea en ese instante.
+    expect(observed).toBe(SubscriptionChargeStatus.pending);
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.pending,
+      checkoutSessionId: 'sess-1',
+    });
+  });
+
+  it('una reclamación posterior gana: la respuesta tardía no escribe ni cuenta', async () => {
+    const { prisma, store } = buildStore();
+    store.charges.push({
+      ...storedCharge(),
+      subscriptionId: SUBSCRIPTION_ID,
+      periodId: PERIOD_ID,
+      amountMinor: 49_900n,
+      currency: 'COP',
+    });
+    const { gateway, sessions } = buildGateway(0, () => {
+      // Otra pasada, ya pasado el margen de la reserva, reclama la fila
+      // mientras ésta espera la respuesta del gateway.
+      Object.assign(store.charges[0], {
+        status: SubscriptionChargeStatus.pending,
+        checkoutSessionId: null,
+        updatedAt: LATER,
+      });
+    });
+
+    const reservation = await loadDailyReservation(prisma, PERIOD_ID, NOW);
+    const outcome = await openDailyChargeAttempt(
+      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: reservation.row,
+        now: NOW,
+      },
+    );
+
+    expect(outcome).toBe('skipped');
+    expect(sessions).toHaveLength(1);
+    // La versión escrita por la otra pasada sigue intacta: ni sesión de esta
+    // pasada ni evento de apertura.
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.pending,
+      checkoutSessionId: null,
+      updatedAt: LATER,
+    });
+    expect(store.events).toEqual([]);
+  });
+
+  it('el webhook que finaliza el cargo gana sobre la respuesta tardía', async () => {
+    const { prisma, store } = buildStore();
+    const { gateway } = buildGateway(0, () => {
+      // El webhook cobra el intento mientras el gateway responde.
+      Object.assign(store.charges[0], {
+        status: SubscriptionChargeStatus.paid,
+        checkoutSessionId: 'sess-webhook',
+        updatedAt: new Date(NOW.getTime() + 1_000),
+      });
+    });
+
+    const outcome = await openDailyChargeAttempt(
+      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+        now: NOW,
+      },
+    );
+
+    expect(outcome).toBe('skipped');
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.paid,
+      checkoutSessionId: 'sess-webhook',
+    });
+    expect(store.events).toEqual([]);
+  });
+
+  it('un fallo del gateway no marca failed si el webhook ya finalizó el intento', async () => {
+    const { prisma, store } = buildStore();
+    const { gateway } = buildGateway(1, () => {
+      Object.assign(store.charges[0], {
+        status: SubscriptionChargeStatus.paid,
+        checkoutSessionId: 'sess-webhook',
+        updatedAt: new Date(NOW.getTime() + 1_000),
+      });
+    });
+
+    const outcome = await openDailyChargeAttempt(
+      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+        now: NOW,
+      },
+    );
+
+    expect(outcome).toBe('skipped');
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.paid,
+      checkoutSessionId: 'sess-webhook',
+    });
+    expect(store.events).toEqual([]);
+  });
+
+  it('un segundo intento del período no reabre el primero', async () => {
+    const { prisma, store } = buildStore();
+    store.charges.push(
+      {
+        ...storedCharge(),
+        subscriptionId: SUBSCRIPTION_ID,
+        periodId: PERIOD_ID,
+        amountMinor: 49_900n,
+        currency: 'COP',
+      },
+      portalAttempt(),
+    );
+
+    const reservation = await loadDailyReservation(prisma, PERIOD_ID, NOW);
+
+    // El intento 1 está muerto, pero el período ya lo gestiona el portal: la
+    // pasada diaria se aparta en vez de reabrir la fila vieja.
+    expect(reservation.blocked).toBe(true);
+    expect(reservation.row?.id).toBe('charge-2');
+  });
+
+  it('el proceso diario no reabre un período que ya tiene un segundo intento', async () => {
+    const { prisma, store } = buildStore({ due: [dueRow()] });
+    store.periods.push({
+      id: PERIOD_ID,
+      subscriptionId: SUBSCRIPTION_ID,
+      startsAt: PERIOD_START,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+    });
+    store.charges.push(
+      {
+        ...storedCharge(),
+        subscriptionId: SUBSCRIPTION_ID,
+        periodId: PERIOD_ID,
+        amountMinor: 49_900n,
+        currency: 'COP',
+      },
+      portalAttempt(),
+    );
+    const { gateway, sessions } = buildGateway();
+    const service = new SubscriptionBillingService(
+      prisma,
+      config,
+      buildLogger() as unknown as AppLogger,
+      gateway,
+    );
+
+    const summary = await service.runDailyBilling(NOW);
+
+    expect(summary).toMatchObject({ evaluated: 1, charged: 0, skipped: 1 });
+    expect(sessions).toHaveLength(0);
+    expect(store.charges[0].checkoutSessionId).toBeNull();
+    expect(store.events).toEqual([]);
+  });
+
   it('deja un solo cobro y una sola sesión para el período', async () => {
     const { prisma, store } = buildStore({ due: [dueRow()] });
     const { gateway, sessions } = buildGateway();

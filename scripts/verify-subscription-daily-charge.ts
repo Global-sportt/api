@@ -70,7 +70,7 @@ const config = {
 } as unknown as AppConfigService;
 
 /** Gateway falso: cuenta sesiones y puede fallar las primeras N llamadas. */
-function buildGateway(failuresToInject = 0) {
+function buildGateway(failuresToInject = 0, onCheckout?: () => Promise<void> | void) {
   const sessions: { reference: string; amountMinor: bigint; currency: string }[] = [];
   let pending = failuresToInject;
   const gateway = {
@@ -79,6 +79,9 @@ function buildGateway(failuresToInject = 0) {
       amountMinor: bigint;
       currency: string;
     }) {
+      // Punto de interleaving: lo que ocurre mientras el gateway responde
+      // (un webhook que finaliza el cargo, otra pasada que lo reclama).
+      await onCheckout?.();
       if (pending > 0) {
         pending -= 1;
         throw new Error('gateway down');
@@ -447,6 +450,287 @@ async function main(): Promise<void> {
     'la revocación no abre sesión y libera el intento',
     revokedOutcome === 'withoutSession' && revokedGateway.sessions.length === 0,
     { outcome: revokedOutcome, sessions: revokedGateway.sessions.length },
+  );
+
+  // 5. Respuesta tardía del gateway sobre un cargo ya finalizado por webhook.
+  const late = await seedSubscription({ due: false });
+  const latePeriod = await prisma.subscriptionPeriod.create({
+    data: {
+      subscriptionId: late.subscriptionId,
+      startsAt: PERIOD_END,
+      endsAt: new Date('2027-02-01T00:00:00.000Z'),
+      dueAt: PERIOD_END,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+      status: SubscriptionPeriodStatus.pending,
+    },
+    select: { id: true },
+  });
+  const lateGateway = buildGateway(0, async () => {
+    // El webhook cobra el intento mientras el gateway responde.
+    await prisma.subscriptionCharge.updateMany({
+      where: { periodId: latePeriod.id },
+      data: {
+        status: SubscriptionChargeStatus.paid,
+        providerRef: `wh-${randomUUID()}`,
+      },
+    });
+  });
+  const lateOutcome = await openDailyChargeAttempt(
+    {
+      prisma: prisma as unknown as PrismaService,
+      config,
+      logger,
+      gateway: lateGateway.gateway,
+    },
+    {
+      subscriptionId: late.subscriptionId,
+      period: { id: latePeriod.id, amountMinor: 49_900n, currency: 'COP' },
+      periodStart: PERIOD_END,
+      reservation: null,
+      now: NOW,
+    },
+  );
+  const lateRow = await prisma.subscriptionCharge.findFirst({
+    where: { periodId: latePeriod.id },
+    select: { status: true, checkoutSessionId: true },
+  });
+  const lateEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: late.subscriptionId },
+  });
+
+  check(
+    'la respuesta tardía no pisa el cargo pagado por el webhook',
+    lateOutcome === 'skipped' &&
+      lateRow?.status === SubscriptionChargeStatus.paid &&
+      lateRow?.checkoutSessionId === null &&
+      lateEvents === 0,
+    { outcome: lateOutcome, row: lateRow, events: lateEvents },
+  );
+
+  // 6. Respuesta tardía tras una reclamación posterior a los 15 minutos.
+  const superseded = await seedSubscription({ due: false });
+  const supersededPeriod = await prisma.subscriptionPeriod.create({
+    data: {
+      subscriptionId: superseded.subscriptionId,
+      startsAt: PERIOD_END,
+      endsAt: new Date('2027-02-01T00:00:00.000Z'),
+      dueAt: PERIOD_END,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+      status: SubscriptionPeriodStatus.pending,
+    },
+    select: { id: true },
+  });
+  const supersededCharge = await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: superseded.subscriptionId,
+      periodId: supersededPeriod.id,
+      attempt: 1,
+      reference: dailyChargeReference(supersededPeriod.id),
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.pending,
+      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+    },
+    select: { id: true },
+  });
+  const laterClaim = new Date(NOW.getTime() + DAILY_RESERVATION_LEASE_MS + 60_000);
+  const supersededGateway = buildGateway(0, async () => {
+    // Otra pasada, pasado el margen, reclama la fila muerta mientras ésta
+    // espera la respuesta del gateway.
+    await prisma.subscriptionCharge.updateMany({
+      where: { id: supersededCharge.id },
+      data: { status: SubscriptionChargeStatus.pending, updatedAt: laterClaim },
+    });
+  });
+  const supersededReservation = await loadDailyReservation(
+    prisma as unknown as PrismaService,
+    supersededPeriod.id,
+    NOW,
+  );
+  const supersededOutcome = await openDailyChargeAttempt(
+    {
+      prisma: prisma as unknown as PrismaService,
+      config,
+      logger,
+      gateway: supersededGateway.gateway,
+    },
+    {
+      subscriptionId: superseded.subscriptionId,
+      period: { id: supersededPeriod.id, amountMinor: 49_900n, currency: 'COP' },
+      periodStart: PERIOD_END,
+      reservation: supersededReservation.row,
+      now: NOW,
+    },
+  );
+  const supersededRow = await prisma.subscriptionCharge.findUnique({
+    where: { id: supersededCharge.id },
+    select: { status: true, checkoutSessionId: true, updatedAt: true },
+  });
+  const supersededEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: superseded.subscriptionId },
+  });
+
+  check(
+    'una reclamación posterior gana sobre la respuesta tardía',
+    supersededOutcome === 'skipped' &&
+      supersededRow?.checkoutSessionId === null &&
+      supersededRow?.updatedAt.getTime() === laterClaim.getTime() &&
+      supersededEvents === 0,
+    { outcome: supersededOutcome, row: supersededRow, events: supersededEvents },
+  );
+
+  // 7. Un período con un segundo intento (portal) no reabre el primero.
+  const portal = await seedSubscription({ due: false });
+  const portalPeriod = await prisma.subscriptionPeriod.create({
+    data: {
+      subscriptionId: portal.subscriptionId,
+      startsAt: PERIOD_END,
+      endsAt: new Date('2027-02-01T00:00:00.000Z'),
+      dueAt: PERIOD_END,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+      status: SubscriptionPeriodStatus.pending,
+    },
+    select: { id: true },
+  });
+  await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: portal.subscriptionId,
+      periodId: portalPeriod.id,
+      attempt: 1,
+      reference: dailyChargeReference(portalPeriod.id),
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.pending,
+      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+    },
+  });
+  await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: portal.subscriptionId,
+      periodId: portalPeriod.id,
+      attempt: 2,
+      reference: dailyChargeReference(portalPeriod.id, 2),
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.pending,
+      checkoutSessionId: 'sess-portal',
+      updatedAt: NOW,
+    },
+  });
+  const portalGateway = buildGateway();
+  const portalReservation = await loadDailyReservation(
+    prisma as unknown as PrismaService,
+    portalPeriod.id,
+    NOW,
+  );
+  const portalOutcome = await openDailyChargeAttempt(
+    {
+      prisma: prisma as unknown as PrismaService,
+      config,
+      logger,
+      gateway: portalGateway.gateway,
+    },
+    {
+      subscriptionId: portal.subscriptionId,
+      period: { id: portalPeriod.id, amountMinor: 49_900n, currency: 'COP' },
+      periodStart: PERIOD_END,
+      reservation: portalReservation.row,
+      now: NOW,
+    },
+  );
+  const firstAttempt = await prisma.subscriptionCharge.findFirst({
+    where: { periodId: portalPeriod.id, attempt: 1 },
+    select: { checkoutSessionId: true, status: true },
+  });
+  const portalEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: portal.subscriptionId },
+  });
+
+  check(
+    'un segundo intento del período no reabre el primero',
+    portalReservation.blocked === true &&
+      portalReservation.row?.attempt === 2 &&
+      portalOutcome === 'skipped' &&
+      firstAttempt?.checkoutSessionId === null &&
+      portalGateway.sessions.length === 0 &&
+      portalEvents === 0,
+    {
+      blocked: portalReservation.blocked,
+      row: portalReservation.row,
+      outcome: portalOutcome,
+      first: firstAttempt,
+      sessions: portalGateway.sessions.length,
+      events: portalEvents,
+    },
+  );
+
+  // 8. Reclamar un intento failed lo devuelve a pending antes del gateway.
+  const resumed = await seedSubscription({ due: false });
+  const resumedPeriod = await prisma.subscriptionPeriod.create({
+    data: {
+      subscriptionId: resumed.subscriptionId,
+      startsAt: PERIOD_END,
+      endsAt: new Date('2027-02-01T00:00:00.000Z'),
+      dueAt: PERIOD_END,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+      status: SubscriptionPeriodStatus.pending,
+    },
+    select: { id: true },
+  });
+  await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: resumed.subscriptionId,
+      periodId: resumedPeriod.id,
+      attempt: 1,
+      reference: dailyChargeReference(resumedPeriod.id),
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.failed,
+      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+    },
+  });
+  let observedAtGateway: SubscriptionChargeStatus | null = null;
+  const resumedGateway = buildGateway(0, async () => {
+    const row = await prisma.subscriptionCharge.findFirst({
+      where: { periodId: resumedPeriod.id },
+      select: { status: true },
+    });
+    observedAtGateway = row?.status ?? null;
+  });
+  const resumedReservation = await loadDailyReservation(
+    prisma as unknown as PrismaService,
+    resumedPeriod.id,
+    NOW,
+  );
+  const resumedOutcome = await openDailyChargeAttempt(
+    {
+      prisma: prisma as unknown as PrismaService,
+      config,
+      logger,
+      gateway: resumedGateway.gateway,
+    },
+    {
+      subscriptionId: resumed.subscriptionId,
+      period: { id: resumedPeriod.id, amountMinor: 49_900n, currency: 'COP' },
+      periodStart: PERIOD_END,
+      reservation: resumedReservation.row,
+      now: NOW,
+    },
+  );
+
+  check(
+    'reclamar un intento failed lo deja pending antes del gateway',
+    resumedOutcome === 'charged' &&
+      observedAtGateway === SubscriptionChargeStatus.pending,
+    { outcome: resumedOutcome, observed: observedAtGateway },
   );
 
   const dryRunFixture = await seedSubscription();
