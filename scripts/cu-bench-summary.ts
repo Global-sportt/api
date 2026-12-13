@@ -39,12 +39,19 @@
  *   CU_BENCH_OUT (.cu-test/bench-results.json).
  *
  * El script se niega a ejecutarse si DATABASE_URL no apunta a la base de test
- * dedicada (mismo guard que los e2e) o si el esquema no empieza por `cu_`.
+ * dedicada (`reservas_test`) o si el esquema no es `cu_<suite>`. A diferencia
+ * del guard de los e2e, `ALLOW_NON_TEST_DATABASE=1` NO relaja esta exigencia:
+ * el benchmark trunca tablas, así que solo corre sobre el destino de test.
+ * Además verifica en la conexión (`current_database()`/`current_schema()`) que
+ * el destino real coincide antes de truncar o sembrar.
  */
 import { Prisma, PrismaClient } from '@prisma/client';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { inspectTestDatabaseUrl } from '../src/config/test-database';
+import {
+  TEST_DATABASE_NAME,
+  inspectTestDatabaseUrl,
+} from '../src/config/test-database';
 
 const REPO_ROOT = resolve(__dirname, '..');
 
@@ -77,23 +84,94 @@ function schemaName(databaseUrl: string | undefined): string {
   return url.searchParams.get('schema') ?? 'public';
 }
 
-function assertSafeTarget(): { databaseUrl: string; schema: string } {
-  const databaseUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
-  const inspection = inspectTestDatabaseUrl(databaseUrl);
+/** Esquemas de suite aceptados: `cu_` + minúsculas/dígitos/guion bajo. */
+const BENCH_SCHEMA_PATTERN = /^cu_[a-z0-9_]{1,40}$/;
+
+export interface BenchTarget {
+  databaseUrl: string;
+  databaseName: string;
+  schema: string;
+}
+
+/** Cita un identificador SQL; el esquema nunca se interpola sin comillas. */
+export function quoteIdentifier(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+/** TRUNCATE acotado al esquema de la suite (nunca al `search_path` heredado). */
+export function truncateSql(schema: string): string {
+  const prefix = quoteIdentifier(schema);
+  return `TRUNCATE TABLE ${prefix}.establishments, ${prefix}.users CASCADE`;
+}
+
+/** ANALYZE acotado al esquema: no recalcula estadísticas de otras suites. */
+export function analyzeSql(schema: string): string {
+  const prefix = quoteIdentifier(schema);
+  const tables = ['establishments', 'users', 'spaces', 'bookings'].map(
+    (table) => `${prefix}.${table}`,
+  );
+  return `ANALYZE ${tables.join(', ')}`;
+}
+
+/**
+ * Destino del benchmark. Exige la base de test dedicada y un esquema `cu_*`:
+ * `ALLOW_NON_TEST_DATABASE=1` es una salida para e2e, no para un script que
+ * trunca tablas.
+ */
+export function resolveBenchTarget(
+  env: Record<string, string | undefined> = process.env,
+): BenchTarget {
+  const databaseUrl = env.TEST_DATABASE_URL ?? env.DATABASE_URL;
+  const inspection = inspectTestDatabaseUrl(databaseUrl, env);
 
   if (!inspection.allowed) {
     throw new Error(`[bench-guard] ${inspection.reason ?? 'base no permitida'}`);
   }
 
+  if (inspection.databaseName !== TEST_DATABASE_NAME) {
+    throw new Error(
+      `[bench-guard] el benchmark trunca tablas y exige la base ` +
+        `"${TEST_DATABASE_NAME}"; "${inspection.databaseName ?? '<desconocida>'}" no ` +
+        'vale ni con ALLOW_NON_TEST_DATABASE=1.',
+    );
+  }
+
   const schema = schemaName(databaseUrl);
-  if (!schema.startsWith('cu_')) {
+  if (!BENCH_SCHEMA_PATTERN.test(schema)) {
     throw new Error(
       `[bench-guard] el esquema "${schema}" no es de una suite cu_*; ` +
         'ejecuta el script con scripts/cu-test-env.sh para no tocar datos reales.',
     );
   }
 
-  return { databaseUrl: databaseUrl as string, schema };
+  return {
+    databaseUrl: databaseUrl as string,
+    databaseName: inspection.databaseName,
+    schema,
+  };
+}
+
+/**
+ * Comprueba en la conexión ya abierta que base y esquema son los del destino
+ * declarado; se ejecuta antes del primer TRUNCATE/INSERT.
+ */
+export async function assertConnectedTarget(
+  query: (sql: string) => Promise<Array<{ database: string; schema: string }>>,
+  target: BenchTarget,
+): Promise<void> {
+  const rows = await query(
+    'SELECT current_database() AS database, current_schema() AS schema',
+  );
+  const current = rows[0];
+  if (
+    current?.database !== target.databaseName ||
+    current?.schema !== target.schema
+  ) {
+    throw new Error(
+      `[bench-guard] la conexión apunta a "${current?.database ?? '?'}"."${current?.schema ?? '?'}" ` +
+        `y no a "${target.databaseName}"."${target.schema}"; no se trunca nada.`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -213,16 +291,19 @@ function round(value: number): number {
 // Siembra sintética
 // ---------------------------------------------------------------------------
 
-async function seed(prisma: PrismaClient): Promise<Record<string, number>> {
+async function seed(
+  prisma: PrismaClient,
+  schema: string,
+): Promise<Record<string, number>> {
   const startedAt = Date.now();
   console.log(
     `[seed] ${ESTABLISHMENTS} sedes x ${SPACES_PER_ESTABLISHMENT} canchas, ` +
       `${PLAYERS} jugadores, ${DAYS} días x ${SLOTS_PER_DAY} franjas`,
   );
 
-  await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE establishments, users CASCADE',
-  );
+  // El TRUNCATE va calificado con el esquema verificado: no depende del
+  // `search_path` ni puede alcanzar tablas de otra suite por accidente.
+  await prisma.$executeRawUnsafe(truncateSql(schema));
 
   await prisma.$executeRawUnsafe(`
     INSERT INTO establishments (id, name, slug, city, status, currency, timezone, created_at, updated_at)
@@ -313,7 +394,7 @@ async function seed(prisma: PrismaClient): Promise<Record<string, number>> {
     FROM shaped
   `);
 
-  await prisma.$executeRawUnsafe('ANALYZE');
+  await prisma.$executeRawUnsafe(analyzeSql(schema));
 
   const [{ bookings }] = await prisma.$queryRawUnsafe<{ bookings: bigint }[]>(
     'SELECT count(*)::bigint AS bookings FROM bookings',
@@ -337,9 +418,13 @@ async function seed(prisma: PrismaClient): Promise<Record<string, number>> {
 // "Resumen experimental": función SQL creada solo en el esquema de la suite
 // ---------------------------------------------------------------------------
 
-async function ensureSummaryFunction(prisma: PrismaClient): Promise<void> {
+async function ensureSummaryFunction(
+  prisma: PrismaClient,
+  schema: string,
+): Promise<void> {
+  const fn = `${quoteIdentifier(schema)}.cu_bench_month_summary`;
   await prisma.$executeRawUnsafe(`
-    CREATE OR REPLACE FUNCTION cu_bench_month_summary(p_from timestamptz, p_to timestamptz)
+    CREATE OR REPLACE FUNCTION ${fn}(p_from timestamptz, p_to timestamptz)
     RETURNS jsonb
     LANGUAGE sql
     STABLE
@@ -432,6 +517,7 @@ function bogotaDayWindow(): { start: Date; end: Date; date: string } {
 
 async function runScenarios(
   prisma: PrismaClient,
+  schema: string,
 ): Promise<{ results: ScenarioResult[]; plans: Record<string, unknown> }> {
   const month = currentMonthWindow();
   const day = bogotaDayWindow();
@@ -553,11 +639,12 @@ async function runScenarios(
   );
 
   // 2) Resumen mensual: una función experimental (un solo SELECT) ----------
-  await ensureSummaryFunction(prisma);
+  await ensureSummaryFunction(prisma, schema);
+  const summaryFunction = `${quoteIdentifier(schema)}.cu_bench_month_summary`;
   results.push(
     await measure('resumen_mensual_funcion', async () => {
       const rows = await prisma.$queryRawUnsafe<{ summary: unknown }[]>(
-        'SELECT cu_bench_month_summary($1::timestamptz, $2::timestamptz) AS summary',
+        `SELECT ${summaryFunction}($1::timestamptz, $2::timestamptz) AS summary`,
         month.from,
         month.to,
       );
@@ -801,7 +888,7 @@ async function runScenarios(
       params: [month.from, month.to],
     },
     resumen_mensual_funcion: {
-      text: 'SELECT cu_bench_month_summary($1::timestamptz, $2::timestamptz)',
+      text: `SELECT ${summaryFunction}($1::timestamptz, $2::timestamptz)`,
       params: [month.from, month.to],
     },
     clientes_fieles_ranking_sql: {
@@ -926,10 +1013,10 @@ function printTable(results: readonly ScenarioResult[]): void {
 
 async function main(): Promise<void> {
   const command = process.argv[2] ?? 'all';
-  const { databaseUrl, schema } = assertSafeTarget();
+  const target = resolveBenchTarget();
 
   const prisma = new PrismaClient({
-    datasourceUrl: databaseUrl,
+    datasourceUrl: target.databaseUrl,
     // Instrumentación real: un evento por sentencia enviada a PostgreSQL.
     log: [{ emit: 'event', level: 'query' }],
   });
@@ -941,9 +1028,15 @@ async function main(): Promise<void> {
     queryCounter.queries += 1;
   });
   try {
+    // Verifica el destino real antes de cualquier TRUNCATE/INSERT.
+    await assertConnectedTarget(
+      (sql) => prisma.$queryRawUnsafe(sql),
+      target,
+    );
+
     if (command === 'clean') {
-      await prisma.$executeRawUnsafe('TRUNCATE TABLE establishments, users CASCADE');
-      console.log(`[clean] datos sintéticos eliminados de ${schema}`);
+      await prisma.$executeRawUnsafe(truncateSql(target.schema));
+      console.log(`[clean] datos sintéticos eliminados de ${target.schema}`);
       return;
     }
 
@@ -953,17 +1046,17 @@ async function main(): Promise<void> {
 
     let volumes: Record<string, number> | undefined;
     if (command === 'seed' || command === 'all') {
-      volumes = await seed(prisma);
+      volumes = await seed(prisma, target.schema);
     }
 
     if (command === 'run' || command === 'all') {
       const startedAt = Date.now();
-      const { results, plans } = await runScenarios(prisma);
+      const { results, plans } = await runScenarios(prisma, target.schema);
 
       const payload = {
         generatedAt: new Date().toISOString(),
-        database: inspectTestDatabaseUrl(databaseUrl).databaseName,
-        schema,
+        database: target.databaseName,
+        schema: target.schema,
         node: process.version,
         volumes: volumes ?? {
           establishments: ESTABLISHMENTS,
@@ -996,7 +1089,9 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  void main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

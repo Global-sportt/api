@@ -15,7 +15,7 @@ después.
 
 El entorno vive en `scripts/cu-test-env.sh` (PostgreSQL 16 en Docker):
 
-- puerto publicado **solo en `127.0.0.1`** (`127.0.0.1:54329`), nunca `0.0.0.0`;
+- puerto publicado **solo en `127.0.0.1`** (`127.0.0.1:54347`), nunca `0.0.0.0`;
 - contenedor con `--memory 768m`, `--memory-swap 768m`, `--cpus 1`,
   `--pids-limit 256` y `shared_buffers=128MB`, `work_mem=8MB`,
   `maintenance_work_mem=64MB`, `max_connections=25`;
@@ -23,8 +23,22 @@ El entorno vive en `scripts/cu-test-env.sh` (PostgreSQL 16 en Docker):
   ignorado por git) y jamás impresas por el script;
 - una base `reservas_test` con **un esquema aislado por suite**
   (`cu_<suite>`), de modo que dos suites no comparten tablas ni datos;
-- `run` toma `flock` (`/tmp/cu-api-test.lock` por defecto) y se ejecuta con un
-  solo worker: `jest --config test/jest-e2e.json --runInBand`.
+- **propiedad verificada** antes de reutilizar o borrar algo: el contenedor y
+  el volumen llevan la label `cu-test.owner=<id del checkout>` y `.cu-test/`
+  guarda ese id en `.owner`; si el recurso existe y no es de este checkout el
+  script se niega (no reutiliza ni elimina recursos ajenos). El volumen se crea
+  con `docker volume create` y esas labels, nunca como efecto lateral de `run`;
+- `run`, `reset` y `down` comparten el mismo `flock` (`.cu-test/lock` por
+  defecto, nunca en `/tmp`): dos suites no compiten por CPU/RAM ni por el mismo
+  esquema, y `reset` no puede tirar un esquema mientras corre una suite. El
+  lock se rechaza si es un enlace simbólico o de otro usuario;
+- `run` se ejecuta con un solo worker:
+  `jest --config test/jest-e2e.json --runInBand`;
+- `down` elimina primero contenedor y volumen y **solo entonces** borra
+  `.cu-test/`: si Docker falla, las credenciales se conservan para reintentar;
+- `reset` solo reinicia suites registradas por este checkout y solo el esquema
+  anotado en `suite-<nombre>.env` (nunca `public` ni otro esquema, aunque la
+  base sea compartida).
 
 ```bash
 # 1) contenedor efímero
@@ -48,9 +62,11 @@ El entorno vive en `scripts/cu-test-env.sh` (PostgreSQL 16 en Docker):
 ```
 
 Variables útiles: `CU_TEST_PORT`, `CU_TEST_MEMORY`, `CU_TEST_CPUS`,
-`CU_TEST_LOCK` y, para el benchmark, `CU_BENCH_*` (ver cabecera del script).
-El benchmark se niega a correr si el destino no es la base de test dedicada o
-si el esquema no empieza por `cu_`.
+`CU_TEST_LOCK`, `CU_TEST_LOCK_TIMEOUT` y, para el benchmark, `CU_BENCH_*` (ver
+cabecera del script). El benchmark trunca tablas, así que exige siempre la base
+`reservas_test` y un esquema `cu_<suite>` — `ALLOW_NON_TEST_DATABASE=1` **no**
+relaja esa exigencia — y verifica en la conexión (`current_database()` /
+`current_schema()`) que el destino real coincide antes de truncar o sembrar.
 
 ## Metodología y volumen
 
