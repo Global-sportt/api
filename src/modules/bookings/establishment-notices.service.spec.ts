@@ -10,6 +10,7 @@ import {
   DAY_CLOSE_NOTICES_DEFAULT_LIMIT,
   EstablishmentNoticesService,
   dayCloseUrl,
+  type NoticeClient,
 } from './establishment-notices.service';
 import type { NotificationOutboxService } from './notification-outbox.service';
 
@@ -44,14 +45,22 @@ function input() {
 
 function buildService() {
   const tx = {
-    establishmentNotice: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    membership: { findMany: jest.fn().mockResolvedValue([]) },
+    establishmentNotice: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     notificationDevice: { count: jest.fn().mockResolvedValue(0) },
-    notificationPush: { create: jest.fn().mockResolvedValue({ id: 'push' }) },
+    notificationPush: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
   };
 
   const prisma = {
     membership: { findMany: jest.fn().mockResolvedValue([]) },
-    establishmentNotice: { findMany: jest.fn().mockResolvedValue([]) },
+    establishmentNotice: {
+      findMany: jest.fn().mockResolvedValue([]),
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     $transaction: jest.fn(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
     ),
@@ -99,13 +108,13 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
   });
 
   it('crea un aviso persistente con snapshot y enlace para cada Dueño', async () => {
-    const { service, prisma, tx, outbox } = buildService();
+    const { service, prisma, outbox } = buildService();
     prisma.membership.findMany.mockResolvedValue([{ userId: OWNER_ID }]);
 
     const recipients = await service.notifyDayClosed(input());
 
     const url = dayCloseUrl(ESTABLISHMENT_ID, DATE);
-    expect(tx.establishmentNotice.createMany).toHaveBeenCalledWith({
+    expect(prisma.establishmentNotice.createMany).toHaveBeenCalledWith({
       data: [
         expect.objectContaining({
           establishmentId: ESTABLISHMENT_ID,
@@ -156,8 +165,42 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
     expect(recipients).toBe(1);
   });
 
+  it('escribe aviso y push con la transacción del cierre, sin abrir otra', async () => {
+    const { service, prisma, outbox } = buildService();
+    const client = {
+      membership: {
+        findMany: jest.fn().mockResolvedValue([{ userId: OWNER_ID }]),
+      },
+      establishmentNotice: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      notificationDevice: { count: jest.fn().mockResolvedValue(1) },
+      notificationPush: {
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    } as unknown as NoticeClient;
+
+    await service.notifyDayClosed(input(), client);
+
+    expect(client.membership.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ establishmentId: ESTABLISHMENT_ID }),
+      }),
+    );
+    expect(client.establishmentNotice.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
+    expect(outbox.enqueue).toHaveBeenCalledWith(
+      client,
+      expect.objectContaining({ kind: 'day_closed', recipientUserId: OWNER_ID }),
+    );
+    // El cierre ya abrió la transacción: el aviso no abre una segunda.
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.establishmentNotice.createMany).not.toHaveBeenCalled();
+  });
+
   it('es idempotente por cierre: mismo dedupeKey con skipDuplicates en cada Dueño', async () => {
-    const { service, prisma, tx, outbox } = buildService();
+    const { service, prisma, outbox } = buildService();
     prisma.membership.findMany.mockResolvedValue([
       { userId: OWNER_ID },
       { userId: OWNER_B_ID },
@@ -166,7 +209,7 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
     await service.notifyDayClosed(input());
     await service.notifyDayClosed(input());
 
-    const calls = tx.establishmentNotice.createMany.mock.calls;
+    const calls = prisma.establishmentNotice.createMany.mock.calls;
     expect(calls).toHaveLength(2);
     for (const call of calls) {
       expect(call[0].skipDuplicates).toBe(true);
@@ -188,13 +231,13 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
   });
 
   it('sin Dueño activo no crea aviso ni push', async () => {
-    const { service, prisma, tx, logger } = buildService();
+    const { service, prisma, logger } = buildService();
 
     const recipients = await service.notifyDayClosed(input());
 
     expect(recipients).toBe(0);
     expect(prisma.$transaction).not.toHaveBeenCalled();
-    expect(tx.establishmentNotice.createMany).not.toHaveBeenCalled();
+    expect(prisma.establishmentNotice.createMany).not.toHaveBeenCalled();
     expect(logger.raw.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'establishment_notice.skipped',

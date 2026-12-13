@@ -150,6 +150,7 @@ interface PrismaMock {
   };
   shiftClose: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
   shiftResponsibleChange: { create: jest.Mock };
+  $queryRaw: jest.Mock;
   $transaction: jest.Mock;
 }
 
@@ -175,6 +176,7 @@ function buildService(): {
       update: jest.fn(),
     },
     shiftResponsibleChange: { create: jest.fn() },
+    $queryRaw: jest.fn().mockResolvedValue([{ 'pg_advisory_xact_lock': null }]),
     $transaction: jest.fn(async (callback: (client: PrismaMock) => unknown) =>
       callback(prisma),
     ),
@@ -446,7 +448,11 @@ describe('ShiftsService.reopen', () => {
   it('reabre el turno y marca la última foto, sin borrarla', async () => {
     const { service, prisma, logger } = buildService();
     prisma.shift.findFirst
-      .mockResolvedValueOnce({ id: SHIFT_ID, status: ShiftStatus.closed })
+      .mockResolvedValueOnce({
+        id: SHIFT_ID,
+        status: ShiftStatus.closed,
+        date: new Date('2026-12-20T00:00:00.000Z'),
+      })
       .mockResolvedValueOnce(shiftRow());
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID });

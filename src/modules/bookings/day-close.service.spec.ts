@@ -114,6 +114,10 @@ interface PrismaMock {
 }
 
 interface TxMock {
+  $queryRaw: jest.Mock;
+  booking: { findMany: jest.Mock };
+  shift: { count: jest.Mock };
+  shiftClose: { findMany: jest.Mock };
   dayClose: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
   dayCloseSpaceTotal: { deleteMany: jest.Mock };
 }
@@ -126,6 +130,10 @@ function buildService(): {
   notices: { notifyDayClosed: jest.Mock };
 } {
   const tx: TxMock = {
+    $queryRaw: jest.fn().mockResolvedValue([{ 'pg_advisory_xact_lock': null }]),
+    booking: { findMany: jest.fn().mockResolvedValue([]) },
+    shift: { count: jest.fn().mockResolvedValue(0) },
+    shiftClose: { findMany: jest.fn().mockResolvedValue([]) },
     dayClose: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
     dayCloseSpaceTotal: { deleteMany: jest.fn() },
   };
@@ -249,7 +257,7 @@ describe('DayCloseService.closeDay', () => {
       timezone: 'America/Bogota',
       currency: 'COP',
     });
-    serviceMocks.prisma.booking.findMany.mockResolvedValue([
+    serviceMocks.tx.booking.findMany.mockResolvedValue([
       { spaceId: SPACE_A, status: BookingStatus.confirmed, totalMinor: 25_000n },
       { spaceId: SPACE_A, status: BookingStatus.no_show, totalMinor: 25_000n },
       { spaceId: SPACE_B, status: BookingStatus.completed, totalMinor: 40_000n },
@@ -279,7 +287,7 @@ describe('DayCloseService.closeDay', () => {
     });
 
     // Límites del día local: Bogotá es UTC-5 todo el año.
-    expect(mocks.prisma.booking.findMany).toHaveBeenCalledWith(
+    expect(mocks.tx.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           establishmentId: ESTABLISHMENT_ID,
@@ -345,45 +353,50 @@ describe('DayCloseService.closeDay', () => {
 
     await mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE);
 
-    expect(mocks.notices.notifyDayClosed).toHaveBeenCalledWith({
-      dayCloseId: dayCloseRow().id,
-      establishmentId: ESTABLISHMENT_ID,
-      establishmentName: 'Sede Norte',
-      date: DATE,
-      bookingsCount: 3,
-      noShowCount: 1,
-      cancelledCount: 1,
-      totalMinor: 90_000n,
-      currency: 'COP',
-      spaceTotals: [
-        { spaceId: SPACE_A, bookingsCount: 2, noShowCount: 1, totalMinor: 50_000n },
-        { spaceId: SPACE_B, bookingsCount: 1, noShowCount: 0, totalMinor: 40_000n },
-      ],
-    });
+    expect(mocks.notices.notifyDayClosed).toHaveBeenCalledWith(
+      {
+        dayCloseId: dayCloseRow().id,
+        establishmentId: ESTABLISHMENT_ID,
+        establishmentName: 'Sede Norte',
+        date: DATE,
+        bookingsCount: 3,
+        noShowCount: 1,
+        cancelledCount: 1,
+        totalMinor: 90_000n,
+        currency: 'COP',
+        spaceTotals: [
+          {
+            spaceId: SPACE_A,
+            bookingsCount: 2,
+            noShowCount: 1,
+            totalMinor: 50_000n,
+          },
+          {
+            spaceId: SPACE_B,
+            bookingsCount: 1,
+            noShowCount: 0,
+            totalMinor: 40_000n,
+          },
+        ],
+      },
+      // El aviso se escribe con la transacción del cierre, no con otra.
+      mocks.tx,
+    );
   });
 
-  it('un fallo del aviso no revierte el cierre persistido', async () => {
+  it('un fallo del aviso revierte el cierre: hecho y aviso comparten commit', async () => {
     const mocks = primeClose(buildService());
     mocks.tx.dayClose.findUnique.mockResolvedValue(null);
     mocks.tx.dayClose.create.mockResolvedValue(dayCloseRow());
     mocks.notices.notifyDayClosed.mockRejectedValue(new Error('aviso caído'));
 
-    const result = await mocks.service.closeDay(
-      ACTOR_ID,
-      ESTABLISHMENT_ID,
-      DATE,
-    );
+    await expect(
+      mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE),
+    ).rejects.toThrow('aviso caído');
 
-    expect(result.created).toBe(true);
-    expect(mocks.logger.raw.error).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: 'establishment_notice.failed',
-        noticeKind: 'day_closed',
-        establishmentId: ESTABLISHMENT_ID,
-        date: DATE,
-        errorName: 'Error',
-      }),
-      'establishment_notice_failed',
+    expect(mocks.logger.raw.info).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'day.closed' }),
+      'day.closed',
     );
   });
 
@@ -610,25 +623,57 @@ describe('turnos en el cierre diario', () => {
       timezone: 'America/Bogota',
       currency: 'COP',
     });
-    mocks.prisma.booking.findMany.mockResolvedValue([]);
+    mocks.tx.booking.findMany.mockResolvedValue([]);
     return mocks;
   }
 
+  it('toma el lock del día local antes de leer los turnos', async () => {
+    const mocks = prime(buildService());
+    mocks.tx.dayClose.findUnique.mockResolvedValue(null);
+    mocks.tx.dayClose.create.mockResolvedValue(dayCloseRow());
+
+    await mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE);
+
+    // El lock se toma dentro de la transacción del cierre, con la sede y la
+    // fecha local: es el mismo que usan abrir/cerrar/reabrir turnos.
+    expect(mocks.tx.$queryRaw).toHaveBeenCalledTimes(1);
+    const [sql, ...values] = mocks.tx.$queryRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    expect(String(sql)).toContain('pg_advisory_xact_lock');
+    expect(values).toEqual([ESTABLISHMENT_ID, DATE]);
+  });
+
   it('bloquea con DAY_HAS_OPEN_SHIFTS cuando quedan turnos abiertos', async () => {
     const mocks = prime(buildService());
-    mocks.prisma.shift.count.mockResolvedValue(2);
+    mocks.tx.shift.count.mockResolvedValue(2);
 
     await expectAppError(
       mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE),
       409,
       'DAY_HAS_OPEN_SHIFTS',
     );
-    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+    expect(mocks.tx.dayClose.create).not.toHaveBeenCalled();
+  });
+
+  it('detecta el turno abierto que aparece dentro de la transacción', async () => {
+    // La lectura previa ya no decide: el agregado se lee bajo el lock, así un
+    // turno abierto mientras se cerraba el día no queda fuera del control.
+    const mocks = prime(buildService());
+    mocks.tx.shift.count.mockResolvedValue(1);
+
+    await expectAppError(
+      mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE),
+      409,
+      'DAY_HAS_OPEN_SHIFTS',
+    );
+    expect(mocks.tx.dayClose.create).not.toHaveBeenCalled();
   });
 
   it('exige override autorizado para cerrar con turnos abiertos', async () => {
     const mocks = prime(buildService());
-    mocks.prisma.shift.count.mockResolvedValue(1);
+    mocks.tx.shift.count.mockResolvedValue(1);
     const permissions = {
       resolve: jest.fn().mockResolvedValue({ userId: ACTOR_ID }),
     };
@@ -654,11 +699,13 @@ describe('turnos en el cierre diario', () => {
       'update',
       { establishmentId: ESTABLISHMENT_ID },
     );
+    // Sin el permiso no se abre siquiera la transacción del cierre.
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('suma solo fotos vigentes y sus ajustes en la foto diaria', async () => {
     const mocks = prime(buildService());
-    mocks.prisma.shiftClose.findMany.mockResolvedValue([
+    mocks.tx.shiftClose.findMany.mockResolvedValue([
       { totalMinor: 120_000n, adjustmentsTotalMinor: -5_000n },
       { totalMinor: 80_000n, adjustmentsTotalMinor: 3_000n },
     ]);
@@ -667,7 +714,7 @@ describe('turnos en el cierre diario', () => {
 
     await mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE);
 
-    expect(mocks.prisma.shiftClose.findMany).toHaveBeenCalledWith(
+    expect(mocks.tx.shiftClose.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           establishmentId: ESTABLISHMENT_ID,

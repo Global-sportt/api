@@ -61,6 +61,16 @@ export function dayCloseUrl(establishmentId: string, date: string): string {
 }
 
 /**
+ * Cliente mínimo para escribir el aviso: el servicio Prisma o la transacción
+ * del cierre diario. Escribir aviso y push con el mismo cliente es lo que los
+ * hace atómicos con el hecho que los origina.
+ */
+export type NoticeClient = Pick<
+  Prisma.TransactionClient,
+  'membership' | 'establishmentNotice' | 'notificationDevice' | 'notificationPush'
+>;
+
+/**
  * Avisos de sede que no pertenecen a una reserva. Hoy solo
  * `cierre.dia_cerrado`, dirigido **únicamente al Dueño** (nunca al
  * Administrador ni al cliente) con un snapshot inmutable del cierre.
@@ -77,8 +87,15 @@ export class EstablishmentNoticesService {
     private readonly outbox: NotificationOutboxService,
   ) {}
 
-  async notifyDayClosed(input: DayClosedNoticeInput): Promise<number> {
-    const owners = await this.prisma.membership.findMany({
+  /**
+   * Persiste el aviso y su push. El cierre diario pasa la transacción en la que
+   * ya escribió el cierre, así aviso y hecho comparten commit.
+   */
+  async notifyDayClosed(
+    input: DayClosedNoticeInput,
+    client: NoticeClient = this.prisma,
+  ): Promise<number> {
+    const owners = await client.membership.findMany({
       where: {
         establishmentId: input.establishmentId,
         status: MembershipStatus.active,
@@ -117,7 +134,7 @@ export class EstablishmentNoticesService {
       data: payload,
     };
 
-    await this.persistDayClosedNotices(input, owners, message, url, payload);
+    await this.persistDayClosedNotices(client, input, owners, message, url, payload);
 
     this.logger.raw.info(
       {
@@ -134,43 +151,43 @@ export class EstablishmentNoticesService {
   }
 
   /**
-   * Persiste un aviso por Dueño y congela su push en la misma transacción.
-   * `skipDuplicates` sobre `(dedupe_key, recipient_user_id)` hace idempotente
-   * el recálculo de un día reabierto.
+   * Persiste un aviso por Dueño y congela su push con el mismo cliente (la
+   * transacción del cierre, cuando la hay). `skipDuplicates` sobre
+   * `(dedupe_key, recipient_user_id)` hace idempotente el recálculo de un día
+   * reabierto.
    */
   private async persistDayClosedNotices(
+    client: NoticeClient,
     input: DayClosedNoticeInput,
     owners: ReadonlyArray<{ userId: string }>,
     message: { title: string; body: string; data: Record<string, unknown> },
     url: string,
     payload: Record<string, unknown>,
   ): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.establishmentNotice.createMany({
-        data: owners.map((owner) => ({
-          establishmentId: input.establishmentId,
-          kind: EstablishmentNoticeKind.day_closed,
-          dedupeKey: `day_close:${input.dayCloseId}`,
-          recipientUserId: owner.userId,
-          recipientRole: BookingNoticeRecipientRole.owner,
-          title: message.title,
-          body: message.body,
-          url,
-          payload: payload as unknown as Prisma.InputJsonValue,
-        })),
-        skipDuplicates: true,
-      });
-
-      for (const owner of owners) {
-        await this.outbox.enqueue(tx, {
-          establishmentId: input.establishmentId,
-          kind: 'day_closed',
-          dedupeKey: `day_close:${input.dayCloseId}:${owner.userId}`,
-          recipientUserId: owner.userId,
-          message,
-        });
-      }
+    await client.establishmentNotice.createMany({
+      data: owners.map((owner) => ({
+        establishmentId: input.establishmentId,
+        kind: EstablishmentNoticeKind.day_closed,
+        dedupeKey: `day_close:${input.dayCloseId}`,
+        recipientUserId: owner.userId,
+        recipientRole: BookingNoticeRecipientRole.owner,
+        title: message.title,
+        body: message.body,
+        url,
+        payload: payload as unknown as Prisma.InputJsonValue,
+      })),
+      skipDuplicates: true,
     });
+
+    for (const owner of owners) {
+      await this.outbox.enqueue(client, {
+        establishmentId: input.establishmentId,
+        kind: 'day_closed',
+        dedupeKey: `day_close:${input.dayCloseId}:${owner.userId}`,
+        recipientUserId: owner.userId,
+        message,
+      });
+    }
   }
 
   /**

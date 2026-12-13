@@ -5,6 +5,7 @@ import {
   ShiftStatus,
 } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
+import { lockEstablishmentDay } from '@/common/db/advisory-lock';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
@@ -72,6 +73,12 @@ export interface ShiftCloseResponse {
   }>;
 }
 
+/** Resultado interno del cierre: foto calculada y responsable congelado. */
+export interface ClosedShiftSnapshot {
+  snapshot: ReturnType<typeof summarizeShiftBookings>;
+  responsibleUserId: string;
+}
+
 export interface ShiftResponse {
   id: string;
   establishmentId: string;
@@ -117,17 +124,23 @@ export class ShiftsService {
     );
 
     try {
-      const row = await this.prisma.shift.create({
-        data: {
-          establishmentId,
-          date: new Date(`${dto.date}T00:00:00.000Z`),
-          startsAt: window.startsAt,
-          endsAt: window.endsAt,
-          responsibleUserId: dto.responsibleUserId,
-          openedAt: new Date(),
-          openedByUserId: actor.userId,
-        },
-        include: shiftInclude,
+      const row = await this.prisma.$transaction(async (tx) => {
+        // Mismo lock que el cierre diario: la foto del día no puede leer los
+        // turnos a mitad de un alta.
+        await lockEstablishmentDay(tx, establishmentId, dto.date);
+
+        return tx.shift.create({
+          data: {
+            establishmentId,
+            date: new Date(`${dto.date}T00:00:00.000Z`),
+            startsAt: window.startsAt,
+            endsAt: window.endsAt,
+            responsibleUserId: dto.responsibleUserId,
+            openedAt: new Date(),
+            openedByUserId: actor.userId,
+          },
+          include: shiftInclude,
+        });
       });
 
       this.audit('shift.opened', {
@@ -204,6 +217,11 @@ export class ShiftsService {
    * Cierra el turno y congela la foto. La transición se hace con un
    * `updateMany` condicionado por `status = open`: dos cierres concurrentes no
    * pueden crear dos fotos, y el perdedor recibe el mismo 409.
+   *
+   * Todo ocurre bajo el lock del día local (el mismo que usa el cierre diario)
+   * y la foto se lee después de la transición: el responsable que queda
+   * congelado es el vigente en el cierre y las reservas contadas son las del
+   * turno ya cerrado.
    */
   async close(
     actor: AuthenticatedPrincipal,
@@ -219,53 +237,23 @@ export class ShiftsService {
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.closed) throw shiftAlreadyClosed();
 
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        establishmentId,
-        startsAt: { gte: shift.startsAt },
-        endsAt: { lte: shift.endsAt },
-      },
-      select: { status: true, totalMinor: true, paymentMethod: true },
-    });
-
-    const snapshot = summarizeShiftBookings(rows);
+    const localDate = formatDateOnly(shift.date);
     const adjustments = closeAdjustments(dto);
     const closedAt = new Date();
-    let responsibleUserId = shift.responsibleUserId;
+    let closed: ClosedShiftSnapshot;
 
     try {
-      await this.prisma.$transaction(async (tx) => {
-        const changed = await tx.shift.updateMany({
-          where: { id: shiftId, establishmentId, status: ShiftStatus.open },
-          data: {
-            status: ShiftStatus.closed,
-            closedAt,
-            closedByUserId: actor.userId,
-          },
-        });
-
-        if (changed.count === 0) throw shiftAlreadyClosed();
-
-        responsibleUserId = await readCloseResponsible(tx, shiftId);
-
-        await tx.shiftClose.create({
-          data: {
-            shiftId,
-            establishmentId,
-            closedAt,
-            closedByUserId: actor.userId,
-            responsibleUserId,
-            bookingsCount: snapshot.bookingsCount,
-            noShowCount: snapshot.noShowCount,
-            cancelledCount: snapshot.cancelledCount,
-            totalMinor: snapshot.totalMinor,
-            adjustmentsTotalMinor: sumShiftAdjustments(adjustments),
-            currency: shift.establishment.currency,
-            paymentTotals: { create: snapshot.paymentTotals },
-            adjustments: { create: adjustments },
-          },
-        });
-      });
+      closed = await this.prisma.$transaction((tx) =>
+        closeShiftInTransaction(tx, {
+          actor,
+          establishmentId,
+          shiftId,
+          shift,
+          adjustments,
+          closedAt,
+          localDate,
+        }),
+      );
     } catch (error) {
       if (error instanceof AppError) throw error;
       rethrowShiftOverlap(error);
@@ -275,10 +263,10 @@ export class ShiftsService {
       actorId: actor.userId,
       establishmentId,
       shiftId,
-      responsibleUserId,
-      bookingsCount: snapshot.bookingsCount,
-      cancelledCount: snapshot.cancelledCount,
-      totalMinor: snapshot.totalMinor.toString(),
+      responsibleUserId: closed.responsibleUserId,
+      bookingsCount: closed.snapshot.bookingsCount,
+      cancelledCount: closed.snapshot.cancelledCount,
+      totalMinor: closed.snapshot.totalMinor.toString(),
       adjustments: adjustments.length,
     });
 
@@ -296,14 +284,20 @@ export class ShiftsService {
   ): Promise<ShiftResponse> {
     const shift = await this.prisma.shift.findFirst({
       where: { id: shiftId, establishmentId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, date: true },
     });
 
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.open) throw shiftAlreadyOpen();
 
+    const localDate = formatDateOnly(shift.date);
+
     try {
       await this.prisma.$transaction(async (tx) => {
+        // Reabrir devuelve el turno al agregado del día: se serializa con el
+        // cierre diario para que la foto no cuente una franja ya reabierta.
+        await lockEstablishmentDay(tx, establishmentId, localDate);
+
         const changed = await tx.shift.updateMany({
           where: { id: shiftId, establishmentId, status: ShiftStatus.closed },
           data: {
@@ -448,6 +442,78 @@ function closeAdjustments(dto: CloseShiftDto) {
     amountMinor: BigInt(adjustment.amountMinor),
     reason: adjustment.reason,
   }));
+}
+
+/** Datos del cierre que no cambian dentro de la transacción. */
+interface CloseShiftInput {
+  actor: AuthenticatedPrincipal;
+  establishmentId: string;
+  shiftId: string;
+  shift: { startsAt: Date; endsAt: Date; establishment: { currency: string } };
+  adjustments: ReturnType<typeof closeAdjustments>;
+  closedAt: Date;
+  localDate: string;
+}
+
+/**
+ * Cuerpo transaccional del cierre: lock del día, transición condicionada y
+ * foto con el responsable vigente. La foto se lee después de la transición,
+ * así lo que queda congelado es el estado que se confirma.
+ */
+async function closeShiftInTransaction(
+  tx: Prisma.TransactionClient,
+  input: CloseShiftInput,
+): Promise<ClosedShiftSnapshot> {
+  const { actor, establishmentId, shiftId, shift, adjustments, closedAt } =
+    input;
+
+  // Serializa con el cierre diario y con abrir/reabrir el mismo día.
+  await lockEstablishmentDay(tx, establishmentId, input.localDate);
+
+  const changed = await tx.shift.updateMany({
+    where: { id: shiftId, establishmentId, status: ShiftStatus.open },
+    data: {
+      status: ShiftStatus.closed,
+      closedAt,
+      closedByUserId: actor.userId,
+    },
+  });
+
+  if (changed.count === 0) throw shiftAlreadyClosed();
+
+  const rows = await tx.booking.findMany({
+    where: {
+      establishmentId,
+      startsAt: { gte: shift.startsAt },
+      endsAt: { lte: shift.endsAt },
+    },
+    select: { status: true, totalMinor: true, paymentMethod: true },
+  });
+
+  const snapshot = summarizeShiftBookings(rows);
+  // Responsable vigente leído después de la transición: si se reasignó
+  // mientras se cerraba, la foto guarda al del cierre.
+  const responsibleUserId = await readCloseResponsible(tx, shiftId);
+
+  await tx.shiftClose.create({
+    data: {
+      shiftId,
+      establishmentId,
+      closedAt,
+      closedByUserId: actor.userId,
+      responsibleUserId,
+      bookingsCount: snapshot.bookingsCount,
+      noShowCount: snapshot.noShowCount,
+      cancelledCount: snapshot.cancelledCount,
+      totalMinor: snapshot.totalMinor,
+      adjustmentsTotalMinor: sumShiftAdjustments(adjustments),
+      currency: shift.establishment.currency,
+      paymentTotals: { create: snapshot.paymentTotals },
+      adjustments: { create: adjustments },
+    },
+  });
+
+  return { snapshot, responsibleUserId };
 }
 
 /**
