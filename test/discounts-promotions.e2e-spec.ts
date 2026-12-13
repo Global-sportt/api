@@ -426,7 +426,7 @@ describe('Descuentos y promociones (integración PostgreSQL, CU-17tj301jmkp/q/r/
       expect(applied.length).toBeGreaterThanOrEqual(27);
       expect(applied.filter((row) => !row.finished_at || row.rolled_back_at)).toEqual([]);
       expect(applied.map((row) => row.migration_name)).toContain(
-        '20261213120000_discount_codes_and_promotions',
+        '20261213121000_discount_codes_and_promotions',
       );
     });
 
