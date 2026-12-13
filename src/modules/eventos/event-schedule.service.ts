@@ -121,12 +121,12 @@ export class EventScheduleService {
 
     const startsAt = new Date(dto.startsAt);
     const endsAt = new Date(dto.endsAt);
-    this.assertWindow(startsAt, endsAt, competition);
+    assertBlockWindow(startsAt, endsAt, competition);
     await this.requireActiveSpace(dto.establishmentId, dto.spaceId);
 
     const overlap = await this.findOverlap(dto.spaceId, startsAt, endsAt);
     if (overlap) {
-      throw this.conflictError(dto.spaceId, startsAt, endsAt, overlap);
+      throw buildConflictError(dto.spaceId, startsAt, endsAt, overlap);
     }
 
     try {
@@ -163,7 +163,7 @@ export class EventScheduleService {
         });
       });
 
-      return this.toBlock(block);
+      return toBlockDto(block);
     } catch (error) {
       throw await this.translateScheduleError(
         error,
@@ -196,7 +196,7 @@ export class EventScheduleService {
     const competition = await this.loadCompetition(establishmentId, competitionId);
     const startsAt = dto.startsAt ? new Date(dto.startsAt) : block.startsAt;
     const endsAt = dto.endsAt ? new Date(dto.endsAt) : block.endsAt;
-    this.assertWindow(startsAt, endsAt, competition);
+    assertBlockWindow(startsAt, endsAt, competition);
 
     const spaceId = dto.spaceId ?? block.spaceId;
     if (dto.spaceId !== undefined) {
@@ -210,7 +210,7 @@ export class EventScheduleService {
       block.bookingId,
     );
     if (overlap) {
-      throw this.conflictError(spaceId, startsAt, endsAt, overlap);
+      throw buildConflictError(spaceId, startsAt, endsAt, overlap);
     }
 
     try {
@@ -227,7 +227,7 @@ export class EventScheduleService {
         });
       });
 
-      return this.toBlock(updated);
+      return toBlockDto(updated);
     } catch (error) {
       throw await this.translateScheduleError(
         error,
@@ -304,7 +304,7 @@ export class EventScheduleService {
       orderBy: [{ startsAt: 'asc' }],
     });
 
-    return blocks.map((block) => this.toBlock(block));
+    return blocks.map((block) => toBlockDto(block));
   }
 
   private async loadCompetition(
@@ -394,49 +394,6 @@ export class EventScheduleService {
     }
   }
 
-  private assertWindow(
-    startsAt: Date,
-    endsAt: Date,
-    competition: CompetitionWindow,
-  ): void {
-    const minutes = (endsAt.getTime() - startsAt.getTime()) / 60_000;
-
-    if (!Number.isFinite(minutes) || minutes <= 0) {
-      throw new AppError(
-        400,
-        'INVALID_SCHEDULE_RANGE',
-        'El fin del bloque debe ser posterior al inicio.',
-      );
-    }
-
-    if (minutes > MAX_BLOCK_MINUTES) {
-      throw new AppError(
-        400,
-        'INVALID_SCHEDULE_RANGE',
-        'Un bloque no puede durar más de 12 horas.',
-      );
-    }
-
-    if (
-      competition.startsAt &&
-      startsAt.getTime() < competition.startsAt.getTime()
-    ) {
-      throw new AppError(
-        400,
-        'SCHEDULE_OUTSIDE_COMPETITION',
-        'El bloque empieza antes del inicio de la competencia.',
-      );
-    }
-
-    if (competition.endsAt && endsAt.getTime() > competition.endsAt.getTime()) {
-      throw new AppError(
-        400,
-        'SCHEDULE_OUTSIDE_COMPETITION',
-        'El bloque termina después del fin de la competencia.',
-      );
-    }
-  }
-
   private findOverlap(
     spaceId: string,
     startsAt: Date,
@@ -457,32 +414,6 @@ export class EventScheduleService {
     });
   }
 
-  private conflictError(
-    spaceId: string,
-    startsAt: Date,
-    endsAt: Date,
-    conflict: ConflictRecord | null,
-  ): AppError {
-    const details: ScheduleConflictDto = {
-      spaceId,
-      startsAt: startsAt.toISOString(),
-      endsAt: endsAt.toISOString(),
-      occupiedBy: conflict?.matchSchedule ? 'match' : 'booking',
-      occupyingBookingId: conflict?.id ?? null,
-      occupyingMatchId: conflict?.matchSchedule?.matchId ?? null,
-      occupyingStartsAt: conflict?.startsAt.toISOString() ?? null,
-      occupyingEndsAt: conflict?.endsAt.toISOString() ?? null,
-      occupyingPublicCode: conflict?.publicCode ?? null,
-    };
-
-    return new AppError(
-      409,
-      'SCHEDULE_CONFLICT',
-      'La cancha ya está ocupada en esa franja.',
-      details,
-    );
-  }
-
   private async translateScheduleError(
     error: unknown,
     spaceId: string,
@@ -492,7 +423,7 @@ export class EventScheduleService {
   ): Promise<unknown> {
     if (isExclusionViolation(error)) {
       const overlap = await this.findOverlap(spaceId, startsAt, endsAt);
-      return this.conflictError(spaceId, startsAt, endsAt, overlap);
+      return buildConflictError(spaceId, startsAt, endsAt, overlap);
     }
 
     if (isUniqueViolation(error)) {
@@ -542,26 +473,101 @@ export class EventScheduleService {
     return block;
   }
 
-  private toBlock(block: BlockRecord): ScheduleBlockDto {
-    return {
-      id: block.id,
-      competitionId: block.match.competitionId,
-      match: {
-        id: block.match.id,
-        status: block.match.status,
-        homeName: participantLabel(block.match.homeRegistration),
-        awayName: participantLabel(block.match.awayRegistration),
-      },
-      establishment: block.establishment,
-      space: block.space,
-      startsAt: block.startsAt.toISOString(),
-      endsAt: block.endsAt.toISOString(),
-      bookingId: block.bookingId,
-      durationMinutes: Math.round(
-        (block.endsAt.getTime() - block.startsAt.getTime()) / 60_000,
-      ),
-    };
+}
+
+/**
+ * Ventana del bloque: rango válido, máximo 12 horas y dentro de las fechas de
+ * la competencia.
+ */
+function assertBlockWindow(
+  startsAt: Date,
+  endsAt: Date,
+  competition: CompetitionWindow,
+): void {
+  const minutes = (endsAt.getTime() - startsAt.getTime()) / 60_000;
+
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    throw new AppError(
+      400,
+      'INVALID_SCHEDULE_RANGE',
+      'El fin del bloque debe ser posterior al inicio.',
+    );
   }
+
+  if (minutes > MAX_BLOCK_MINUTES) {
+    throw new AppError(
+      400,
+      'INVALID_SCHEDULE_RANGE',
+      'Un bloque no puede durar más de 12 horas.',
+    );
+  }
+
+  if (
+    competition.startsAt &&
+    startsAt.getTime() < competition.startsAt.getTime()
+  ) {
+    throw new AppError(
+      400,
+      'SCHEDULE_OUTSIDE_COMPETITION',
+      'El bloque empieza antes del inicio de la competencia.',
+    );
+  }
+
+  if (competition.endsAt && endsAt.getTime() > competition.endsAt.getTime()) {
+    throw new AppError(
+      400,
+      'SCHEDULE_OUTSIDE_COMPETITION',
+      'El bloque termina después del fin de la competencia.',
+    );
+  }
+}
+
+/** 409 con el detalle de la reserva que ocupa la franja. */
+function buildConflictError(
+  spaceId: string,
+  startsAt: Date,
+  endsAt: Date,
+  conflict: ConflictRecord | null,
+): AppError {
+  const details: ScheduleConflictDto = {
+    spaceId,
+    startsAt: startsAt.toISOString(),
+    endsAt: endsAt.toISOString(),
+    occupiedBy: conflict?.matchSchedule ? 'match' : 'booking',
+    occupyingBookingId: conflict?.id ?? null,
+    occupyingMatchId: conflict?.matchSchedule?.matchId ?? null,
+    occupyingStartsAt: conflict?.startsAt.toISOString() ?? null,
+    occupyingEndsAt: conflict?.endsAt.toISOString() ?? null,
+    occupyingPublicCode: conflict?.publicCode ?? null,
+  };
+
+  return new AppError(
+    409,
+    'SCHEDULE_CONFLICT',
+    'La cancha ya está ocupada en esa franja.',
+    details,
+  );
+}
+
+function toBlockDto(block: BlockRecord): ScheduleBlockDto {
+  return {
+    id: block.id,
+    competitionId: block.match.competitionId,
+    match: {
+      id: block.match.id,
+      status: block.match.status,
+      homeName: participantLabel(block.match.homeRegistration),
+      awayName: participantLabel(block.match.awayRegistration),
+    },
+    establishment: block.establishment,
+    space: block.space,
+    startsAt: block.startsAt.toISOString(),
+    endsAt: block.endsAt.toISOString(),
+    bookingId: block.bookingId,
+    durationMinutes: Math.round(
+      (block.endsAt.getTime() - block.startsAt.getTime()) / 60_000,
+    ),
+  };
 }
 
 function participantLabel(
