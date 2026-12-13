@@ -37,6 +37,18 @@ const DUE_BATCH_SIZE = 100;
 /** Placeholder period of a `dryRun`: no row exists and none is written. */
 const DRY_RUN_PERIOD_ID = 'dry-run-period';
 
+/** What the charge takes from the period: the persisted values, never a re-price. */
+const PERIOD_FOR_CHARGE_SELECT = {
+  id: true,
+  amountMinor: true,
+  currency: true,
+  planId: true,
+} satisfies Prisma.SubscriptionPeriodSelect;
+
+type PeriodForCharge = Prisma.SubscriptionPeriodGetPayload<{
+  select: typeof PERIOD_FOR_CHARGE_SELECT;
+}>;
+
 type DueSubscription = Prisma.SubscriptionGetPayload<{ select: typeof DUE_SELECT }>;
 
 /**
@@ -180,10 +192,13 @@ export class SubscriptionBillingService {
       return;
     }
 
+    // Everything is charged from the period row: if the subscription was
+    // re-priced after the period was opened, what the venue was billed for is
+    // still what it owes and what its checkout has to show.
     if (
       !subscription.autoRenew ||
       !hasAutoChargeConsent(subscription) ||
-      amountMinor <= 0n
+      period.amountMinor <= 0n
     ) {
       summary.withoutSession += 1;
       return;
@@ -191,9 +206,8 @@ export class SubscriptionBillingService {
 
     await this.openDailyCharge(
       subscription,
-      period.id,
+      period,
       periodStart,
-      amountMinor,
       now,
       summary,
       dryRun,
@@ -246,8 +260,9 @@ export class SubscriptionBillingService {
    * The period row is unique per start date: a concurrent run that created it
    * first wins and this run reuses it instead of duplicating the cycle.
    *
-   * The period stores the plan it was priced for, so the confirmation applies
-   * what was actually bought and not whatever the subscription holds by then.
+   * The returned row is the source of truth for the charge — its amount, its
+   * currency and the plan it was priced for — so a re-priced subscription can
+   * never change what an already-opened period owes.
    *
    * In `dryRun` an absent period is not created: the round reports what it
    * would do and leaves the row untouched.
@@ -259,17 +274,24 @@ export class SubscriptionBillingService {
     amountMinor: bigint,
     planId: string,
     dryRun: boolean,
-  ): Promise<{ id: string } | null> {
+  ): Promise<PeriodForCharge | null> {
     const key = { subscriptionId: subscription.id, startsAt };
     const existing = await this.prisma.subscriptionPeriod.findUnique({
       where: { subscriptionId_startsAt: key },
-      select: { id: true },
+      select: PERIOD_FOR_CHARGE_SELECT,
     });
     if (existing) return existing;
-    if (dryRun) return { id: DRY_RUN_PERIOD_ID };
+    if (dryRun) {
+      return {
+        id: DRY_RUN_PERIOD_ID,
+        amountMinor,
+        currency: subscription.currency,
+        planId,
+      };
+    }
 
     try {
-      return await this.prisma.subscriptionPeriod.create({
+      const created = await this.prisma.subscriptionPeriod.create({
         data: {
           subscriptionId: subscription.id,
           startsAt,
@@ -282,11 +304,17 @@ export class SubscriptionBillingService {
         },
         select: { id: true },
       });
+      return {
+        id: created.id,
+        amountMinor,
+        currency: subscription.currency,
+        planId,
+      };
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       return this.prisma.subscriptionPeriod.findUnique({
         where: { subscriptionId_startsAt: key },
-        select: { id: true },
+        select: PERIOD_FOR_CHARGE_SELECT,
       });
     }
   }
@@ -294,9 +322,8 @@ export class SubscriptionBillingService {
   /** Opens the session and its single charge; a lost race just skips the day. */
   private async openDailyCharge(
     subscription: DueSubscription,
-    periodId: string,
+    period: PeriodForCharge,
     periodStart: Date,
-    amountMinor: bigint,
     now: Date,
     summary: DailyBillingSummary,
     dryRun: boolean,
@@ -314,18 +341,18 @@ export class SubscriptionBillingService {
         this.gateway,
         this.config,
         reference,
-        amountMinor,
-        subscription.currency,
+        period.amountMinor,
+        period.currency,
         `Período ${periodStart.toISOString().slice(0, 10)}`,
       );
       await this.prisma.subscriptionCharge.create({
         data: {
           subscriptionId: subscription.id,
-          periodId,
+          periodId: period.id,
           attempt: 1,
           reference,
-          amountMinor,
-          currency: subscription.currency,
+          amountMinor: period.amountMinor,
+          currency: period.currency,
           checkoutSessionId: session.sessionId,
         },
       });
@@ -334,7 +361,7 @@ export class SubscriptionBillingService {
         subscription.id,
         'daily_charge_opened',
         null,
-        { periodId, reference, now: now.toISOString() },
+        { periodId: period.id, reference, now: now.toISOString() },
       );
       summary.charged += 1;
     } catch (error) {

@@ -124,6 +124,26 @@ export function limitsFor(planId: string): PlanLimits {
   return requirePlan(planId).limits;
 }
 
+/**
+ * Plan que corresponde al importe persistido de un período, o `null` cuando el
+ * importe no identifica a ninguno.
+ *
+ * Es la evidencia que queda de un período creado antes de que existiera
+ * `subscription_periods.plan_id`: el importe se calculó con el precio del plan
+ * comprado al abrir el período. Devolver `null` —en vez del plan vigente— es
+ * deliberado: adivinar ascendería a una sede que pagó un plan inferior.
+ */
+export function planForPersistedPrice(
+  amountMinor: bigint,
+  periodicity: Periodicity,
+): PlanId | null {
+  if (amountMinor === 0n) return FREE_PLAN_ID;
+  const match = PLAN_CATALOG.find(
+    (plan) => plan.prices !== null && plan.prices[periodicity] === amountMinor,
+  );
+  return match ? match.id : null;
+}
+
 export function isUpgrade(fromPlanId: string, toPlanId: string): boolean {
   return requirePlan(toPlanId).tier > requirePlan(fromPlanId).tier;
 }

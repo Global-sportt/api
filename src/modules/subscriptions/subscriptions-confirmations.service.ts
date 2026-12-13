@@ -14,10 +14,13 @@ import { requireAuthenticGatewayResult } from '@/modules/card-payments/gateway/g
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   effectivePlanId,
+  findPlan,
   FREE_PLAN_ID,
+  planForPersistedPrice,
   priceFor,
   requirePlan,
   type Periodicity,
+  type PlanId,
 } from './plan-catalog';
 import {
   requireGateway,
@@ -142,14 +145,6 @@ export class SubscriptionConfirmationsService {
     const touch = touchOf(confirmation);
 
     if (!amountMatches) {
-      await tx.subscriptionCharge.update({
-        where: { id: charge.charge_id },
-        data: {
-          ...touch,
-          status: SubscriptionChargeStatus.paid_unmatched,
-          confirmedAt: now,
-        },
-      });
       this.logger.raw.warn(
         {
           event: 'subscription_amount_mismatch',
@@ -159,25 +154,41 @@ export class SubscriptionConfirmationsService {
         },
         'subscription_amount_mismatch',
       );
-      return {
-        reference: confirmation.reference,
-        chargeStatus: SubscriptionChargeStatus.paid_unmatched,
-        subscriptionStatus: charge.subscription_status,
-        appliedPlanId: effectivePlanId(
-          charge.subscription_status,
-          charge.plan_id,
-        ),
-        alreadyProcessed: false,
-      };
+      return this.markUnmatched(tx, charge, confirmation, now, touch, 'amount_mismatch');
     }
 
     if (charge.period_id && charge.period_starts_at && charge.period_ends_at) {
-      const appliedPlanId = await this.applyPaidPeriod(tx, charge, now, touch);
+      // Un período `skipped` pertenece al contrato que la sede ya reemplazó:
+      // el dinero llegó, pero aplicarlo devolvería la sede a un ciclo y a un
+      // plan que dejó de estar vigente. Se registra para conciliación.
+      if (charge.period_status === SubscriptionPeriodStatus.skipped) {
+        return this.markUnmatched(
+          tx,
+          charge,
+          confirmation,
+          now,
+          touch,
+          'period_superseded',
+        );
+      }
+      const appliedPlanId = await applyPaidPeriod(tx, charge, now, touch);
       return paidResult(confirmation.reference, appliedPlanId);
     }
 
     if (charge.quote_id && charge.to_plan_id) {
-      await this.applyPaidQuote(tx, charge, now, touch);
+      // La cotización vale para el ciclo que la sede está pagando: si ya renovó
+      // a otro, el ascenso prorrateado dejó de existir aunque su TTL siga vivo.
+      if (quoteCycleMoved(charge)) {
+        return this.markUnmatched(
+          tx,
+          charge,
+          confirmation,
+          now,
+          touch,
+          'quote_cycle_moved',
+        );
+      }
+      await applyPaidQuote(tx, charge, now, touch);
       return paidResult(confirmation.reference, charge.to_plan_id);
     }
 
@@ -186,6 +197,61 @@ export class SubscriptionConfirmationsService {
       'SUBSCRIPTION_CHARGE_UNLINKED',
       'El cobro no está ligado a un período ni a una cotización.',
     );
+  }
+
+  /**
+   * Money the provider approved that must not move the plan: the charge is kept
+   * as `paid_unmatched` (with its transaction) plus an event, so support can
+   * refund or reconcile it. Silence would lose the payment; applying it would
+   * grant a contract the venue did not pay for.
+   */
+  private async markUnmatched(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    now: Date,
+    touch: ChargeTouch,
+    reason: string,
+  ): Promise<SubscriptionConfirmationResult> {
+    await tx.subscriptionCharge.update({
+      where: { id: charge.charge_id },
+      data: {
+        ...touch,
+        status: SubscriptionChargeStatus.paid_unmatched,
+        confirmedAt: now,
+      },
+    });
+    this.logger.raw.warn(
+      {
+        event: 'subscription_payment_requires_reconciliation',
+        reference: confirmation.reference,
+        reason,
+        subscriptionId: charge.subscription_id,
+      },
+      'subscription_payment_requires_reconciliation',
+    );
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'payment_requires_reconciliation',
+        actorUserId: null,
+        metadata: {
+          reference: confirmation.reference,
+          reason,
+          providerStatus: confirmation.rawStatus,
+        },
+      },
+    });
+    return {
+      reference: confirmation.reference,
+      chargeStatus: SubscriptionChargeStatus.paid_unmatched,
+      subscriptionStatus: charge.subscription_status,
+      appliedPlanId: effectivePlanId(
+        charge.subscription_status,
+        charge.plan_id,
+      ),
+      alreadyProcessed: false,
+    };
   }
 
   /** `pending`: the provider has not decided; the plan does not move. */
@@ -237,19 +303,26 @@ export class SubscriptionConfirmationsService {
       where: { id: charge.charge_id },
       data: { ...touchOf(confirmation), status: rejected },
     });
+
+    // A rejected *upgrade* is not a payment failure of the subscription: the
+    // venue keeps the plan it is paying for, and the change it had scheduled
+    // for its own cycle end is not the upgrade's to cancel.
+    if (charge.quote_id) {
+      return this.rejectUpgrade(tx, charge, confirmation, rejected);
+    }
+
+    // A period the venue no longer owes (superseded by a new contract) cannot
+    // pause the contract that replaced it: the rejection only closes the old
+    // attempt, it does not touch the subscription nor the establishment plan.
+    if (charge.period_status === SubscriptionPeriodStatus.skipped) {
+      return this.rejectSupersededPeriod(tx, charge, confirmation, rejected);
+    }
+
     if (charge.period_id) {
       await tx.subscriptionPeriod.update({
         where: { id: charge.period_id },
         data: { status: SubscriptionPeriodStatus.failed },
       });
-    }
-
-    // A rejected *upgrade* is not a payment failure of the subscription: the
-    // venue keeps the plan it is paying for. What must not survive is the
-    // scheduled change and the quote, or the next renewal would apply a plan
-    // nobody paid for.
-    if (charge.quote_id) {
-      return this.rejectUpgrade(tx, charge, confirmation, rejected);
     }
 
     const pausedStatus =
@@ -291,12 +364,48 @@ export class SubscriptionConfirmationsService {
   }
 
   /**
-   * Rejected upgrade: the charge and the quote die, the scheduled change is
-   * dropped and the subscription keeps the plan it already pays for.
+   * Rejection of a charge whose period the venue no longer owes: the attempt is
+   * closed and nothing else moves. Pausing here would take down the contract
+   * the venue re-contracted, and flipping the period to `failed` would put the
+   * superseded cycle back in the payable queue.
+   */
+  private async rejectSupersededPeriod(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    rejected: SubscriptionChargeStatus,
+  ): Promise<SubscriptionConfirmationResult> {
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'payment_rejected_superseded',
+        actorUserId: null,
+        metadata: {
+          reference: confirmation.reference,
+          providerStatus: confirmation.rawStatus,
+        },
+      },
+    });
+    return {
+      reference: confirmation.reference,
+      chargeStatus: rejected,
+      subscriptionStatus: charge.subscription_status,
+      appliedPlanId: effectivePlanId(
+        charge.subscription_status,
+        charge.plan_id,
+      ),
+      alreadyProcessed: false,
+    };
+  }
+
+  /**
+   * Rejected upgrade: the charge and the quote die and the subscription keeps
+   * the plan it already pays for.
    *
+   * Nothing is written on the subscription: an upgrade that was never paid
+   * cannot undo the downgrade the venue scheduled for the end of *its* cycle.
    * Downgrading the venue here would punish it for a failed upgrade it never
-   * had, and leaving `pendingPlanId` behind would promote it on the next
-   * renewal without a payment.
+   * had.
    */
   private async rejectUpgrade(
     tx: Prisma.TransactionClient,
@@ -307,10 +416,6 @@ export class SubscriptionConfirmationsService {
     await tx.subscriptionQuote.update({
       where: { id: charge.quote_id! },
       data: { status: SubscriptionQuoteStatus.expired },
-    });
-    await tx.subscription.update({
-      where: { id: charge.subscription_id },
-      data: { pendingPlanId: null, pendingPlanEffectiveAt: null },
     });
     await tx.subscriptionEvent.create({
       data: {
@@ -336,155 +441,192 @@ export class SubscriptionConfirmationsService {
     };
   }
 
-  /**
-   * Approved period: the period is paid, the subscription moves to the plan of
-   * that period (a scheduled change applies if it was due) and the venue's plan
-   * follows in the same transaction.
-   */
-  private async applyPaidPeriod(
-    tx: Prisma.TransactionClient,
-    charge: WebhookRow,
-    now: Date,
-    touch: ChargeTouch,
-  ): Promise<string> {
-    await tx.subscriptionPeriod.update({
-      where: { id: charge.period_id! },
-      data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
-    });
-    await tx.subscriptionCharge.update({
-      where: { id: charge.charge_id },
-      data: {
-        ...touch,
-        status: SubscriptionChargeStatus.paid,
-        confirmedAt: now,
-      },
-    });
+}
 
-    const startsAt = charge.period_starts_at!;
-    const endsAt = charge.period_ends_at!;
-    const pendingDue =
-      charge.pending_plan_id !== null &&
-      charge.pending_plan_effective_at !== null &&
-      charge.pending_plan_effective_at.getTime() <= startsAt.getTime();
-    // The plan of the period is the one it was priced for. Falling back to the
-    // subscription's plan (or its scheduled change) is only for periods created
-    // before the column existed, or for a period whose plan was not recorded.
-    const appliedPlanId =
-      charge.period_plan_id ??
-      (pendingDue ? charge.pending_plan_id! : charge.plan_id);
-    const appliedFree = appliedPlanId === FREE_PLAN_ID;
-    const pendingConsumed = pendingDue && appliedPlanId === charge.pending_plan_id;
+/**
+ * Plan that the paid period was priced for, or `null` when there is no
+ * evidence. The column is authoritative; for periods created before it existed
+ * the persisted amount still identifies the plan (it was computed from that
+ * plan's price), and when even that fails nothing is guessed — the subscription
+ * keeps what it has instead of being promoted to whatever it holds today.
+ */
+function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
+  if (charge.period_plan_id !== null) {
+    const stored = findPlan(charge.period_plan_id);
+    // Un plan que ya no está en el catálogo no puede aplicarse: se resuelve por
+    // el importe, y si tampoco coincide, por la vía sin evidencia.
+    if (stored) return stored.id;
+  }
+  return planForPersistedPrice(charge.amount_minor, charge.periodicity as Periodicity);
+}
 
-    await tx.subscription.update({
-      where: { id: charge.subscription_id },
-      data: {
+/** The quote was priced for an earlier cycle than the one now being paid. */
+function quoteCycleMoved(charge: WebhookRow): boolean {
+  if (charge.quote_period_start === null || charge.quote_period_end === null) {
+    return false;
+  }
+  if (charge.current_period_start === null || charge.current_period_end === null) {
+    return false;
+  }
+  return (
+    charge.current_period_start.getTime() !== charge.quote_period_start.getTime() ||
+    charge.current_period_end.getTime() !== charge.quote_period_end.getTime()
+  );
+}
+
+/**
+ * Approved period: the period is paid, the subscription moves to the plan of
+ * that period (a scheduled change applies if it was due) and the venue's plan
+ * follows in the same transaction.
+ */
+async function applyPaidPeriod(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  now: Date,
+  touch: ChargeTouch,
+): Promise<string> {
+  await tx.subscriptionPeriod.update({
+    where: { id: charge.period_id! },
+    data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
+  });
+  await tx.subscriptionCharge.update({
+    where: { id: charge.charge_id },
+    data: {
+      ...touch,
+      status: SubscriptionChargeStatus.paid,
+      confirmedAt: now,
+    },
+  });
+
+  const startsAt = charge.period_starts_at!;
+  const endsAt = charge.period_ends_at!;
+  const resolvedPlanId = resolvePeriodPlan(charge);
+  const appliedPlanId = resolvedPlanId ?? charge.plan_id;
+  const appliedFree = resolvedPlanId === FREE_PLAN_ID;
+  const pendingConsumed =
+    charge.pending_plan_id !== null &&
+    charge.pending_plan_effective_at !== null &&
+    charge.pending_plan_effective_at.getTime() <= startsAt.getTime() &&
+    appliedPlanId === charge.pending_plan_id;
+
+  await tx.subscription.update({
+    where: { id: charge.subscription_id },
+    data: {
+      // Without evidence the plan is left untouched: a Básico period of a venue
+      // that has since upgraded to Premium must not be read as Premium.
+      ...(resolvedPlanId === null
+        ? {}
+        : {
+            planId: appliedPlanId,
+            priceMinor: appliedFree
+              ? 0n
+              : priceFor(appliedPlanId, charge.periodicity as Periodicity),
+          }),
+      status: appliedFree
+        ? SubscriptionStatus.expired
+        : SubscriptionStatus.active,
+      currentPeriodStart: startsAt,
+      currentPeriodEnd: endsAt,
+      nextChargeAt: appliedFree ? null : endsAt,
+      pausedAt: null,
+      ...(pendingConsumed
+        ? {
+            pendingPlanId: null,
+            pendingPlanEffectiveAt: null,
+            cancelAtPeriodEnd: false,
+          }
+        : {}),
+    },
+  });
+
+  await tx.subscriptionEvent.create({
+    data: {
+      subscriptionId: charge.subscription_id,
+      type: 'payment_confirmed',
+      actorUserId: null,
+      metadata: {
+        reference: charge.reference,
+        periodId: charge.period_id,
         planId: appliedPlanId,
-        priceMinor: appliedFree
-          ? 0n
-          : priceFor(appliedPlanId, charge.periodicity as Periodicity),
-        status: appliedFree
-          ? SubscriptionStatus.expired
-          : SubscriptionStatus.active,
-        currentPeriodStart: startsAt,
-        currentPeriodEnd: endsAt,
-        nextChargeAt: appliedFree ? null : endsAt,
-        pausedAt: null,
-        ...(pendingConsumed
-          ? {
-              pendingPlanId: null,
-              pendingPlanEffectiveAt: null,
-              cancelAtPeriodEnd: false,
-            }
-          : {}),
+        amountMinor: charge.amount_minor.toString(),
       },
-    });
+    },
+  });
 
+  if (resolvedPlanId === null) {
     await tx.subscriptionEvent.create({
       data: {
         subscriptionId: charge.subscription_id,
-        type: 'payment_confirmed',
+        type: 'period_plan_unresolved',
         actorUserId: null,
         metadata: {
           reference: charge.reference,
           periodId: charge.period_id,
-          planId: appliedPlanId,
           amountMinor: charge.amount_minor.toString(),
         },
       },
     });
-
-    await syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
-
     return appliedPlanId;
   }
 
-  /** Approved upgrade: the quote is confirmed and the plan applies now. */
-  private async applyPaidQuote(
-    tx: Prisma.TransactionClient,
-    charge: WebhookRow,
-    now: Date,
-    touch: ChargeTouch,
-  ): Promise<void> {
-    const toPlanId = charge.to_plan_id!;
+  await syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
 
-    await tx.subscriptionCharge.update({
-      where: { id: charge.charge_id },
-      data: {
-        ...touch,
-        status: SubscriptionChargeStatus.paid,
-        confirmedAt: now,
-      },
-    });
-    await tx.subscriptionQuote.update({
-      where: { id: charge.quote_id! },
-      data: { status: SubscriptionQuoteStatus.confirmed, confirmedAt: now },
-    });
-    await tx.subscription.update({
-      where: { id: charge.subscription_id },
-      data: {
+  return appliedPlanId;
+}
+
+/** Approved upgrade: the quote is confirmed and the plan applies now. */
+async function applyPaidQuote(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  now: Date,
+  touch: ChargeTouch,
+): Promise<void> {
+  const toPlanId = charge.to_plan_id!;
+
+  await tx.subscriptionCharge.update({
+    where: { id: charge.charge_id },
+    data: {
+      ...touch,
+      status: SubscriptionChargeStatus.paid,
+      confirmedAt: now,
+    },
+  });
+  await tx.subscriptionQuote.update({
+    where: { id: charge.quote_id! },
+    data: { status: SubscriptionQuoteStatus.confirmed, confirmedAt: now },
+  });
+  await tx.subscription.update({
+    where: { id: charge.subscription_id },
+    data: {
+      planId: toPlanId,
+      priceMinor: priceFor(toPlanId, charge.periodicity as Periodicity),
+      status: SubscriptionStatus.active,
+      pausedAt: null,
+      pendingPlanId: null,
+      pendingPlanEffectiveAt: null,
+      cancelAtPeriodEnd: false,
+      // A late approval (the cycle already ended, or a subscription with no
+      // period at all) still has to be billed: anchoring the next charge at
+      // the confirmation instant avoids an active plan that never charges.
+      nextChargeAt: charge.current_period_end ?? now,
+    },
+  });
+
+  await tx.subscriptionEvent.create({
+    data: {
+      subscriptionId: charge.subscription_id,
+      type: 'upgrade_applied',
+      actorUserId: null,
+      metadata: {
+        reference: charge.reference,
+        quoteId: charge.quote_id,
         planId: toPlanId,
-        priceMinor: priceFor(toPlanId, charge.periodicity as Periodicity),
-        status: SubscriptionStatus.active,
-        pausedAt: null,
-        pendingPlanId: null,
-        pendingPlanEffectiveAt: null,
-        cancelAtPeriodEnd: false,
-        // A late approval (the cycle already ended, or a subscription with no
-        // period at all) still has to be billed: anchoring the next charge at
-        // the confirmation instant avoids an active plan that never charges.
-        nextChargeAt: charge.current_period_end ?? now,
+        amountMinor: charge.amount_minor.toString(),
       },
-    });
+    },
+  });
 
-    await tx.subscriptionEvent.create({
-      data: {
-        subscriptionId: charge.subscription_id,
-        type: 'upgrade_applied',
-        actorUserId: null,
-        metadata: {
-          reference: charge.reference,
-          quoteId: charge.quote_id,
-          planId: toPlanId,
-          amountMinor: charge.amount_minor.toString(),
-        },
-      },
-    });
-
-    await syncEstablishmentPlan(tx, charge.establishment_id, toPlanId);
-  }
-
-  private confirmedResult(
-    reference: string,
-    planId: string,
-  ): SubscriptionConfirmationResult {
-    return {
-      reference,
-      chargeStatus: SubscriptionChargeStatus.paid,
-      subscriptionStatus: SubscriptionStatus.active,
-      appliedPlanId: requirePlan(planId).id,
-      alreadyProcessed: false,
-    };
-  }
+  await syncEstablishmentPlan(tx, charge.establishment_id, toPlanId);
 }
 
 /**
@@ -578,12 +720,16 @@ async function lockCharge(
       s.periodicity,
       s.pending_plan_id,
       s.pending_plan_effective_at,
+      s.current_period_start,
       s.current_period_end,
       s.paused_at,
       p.starts_at AS period_starts_at,
       p.ends_at AS period_ends_at,
       p.plan_id AS period_plan_id,
-      q.to_plan_id
+      p.status AS period_status,
+      q.to_plan_id,
+      q.period_start AS quote_period_start,
+      q.period_end AS quote_period_end
     FROM "subscription_charges" c
     JOIN "subscriptions" s ON s.id = c.subscription_id
     LEFT JOIN "subscription_periods" p ON p.id = c.period_id

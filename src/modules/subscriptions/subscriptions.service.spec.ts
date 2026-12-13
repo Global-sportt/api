@@ -85,6 +85,7 @@ interface Mocks {
       findUnique: jest.Mock;
       findMany: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
     };
     subscriptionPeriod: {
       findFirst: jest.Mock;
@@ -103,6 +104,7 @@ interface Mocks {
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
     };
     subscriptionConsent: { create: jest.Mock; update: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
@@ -153,6 +155,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       update: jest.fn(async ({ data }: { data: Record<string, unknown> }) =>
         subscriptionRow(data as Partial<SubscriptionRow>),
       ),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     subscriptionPeriod: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -173,6 +176,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     subscriptionConsent: { create: jest.fn(), update: jest.fn() },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
@@ -567,12 +571,16 @@ function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unk
     periodicity: 'monthly',
     pending_plan_id: null,
     pending_plan_effective_at: null,
+    current_period_start: PERIOD_START,
     current_period_end: PERIOD_END,
     paused_at: null,
     period_starts_at: PERIOD_START,
     period_ends_at: PERIOD_END,
     period_plan_id: null,
+    period_status: 'pending',
     to_plan_id: null,
+    quote_period_start: null,
+    quote_period_end: null,
     ...overrides,
   };
 }
@@ -651,12 +659,11 @@ describe('SubscriptionsService — alta', () => {
     ).rejects.toMatchObject({ code: 'SUBSCRIPTION_ALREADY_EXISTS' });
   });
 
-  it('recontrata una suscripción vencida reabriendo la misma fila', async () => {
-    const { service, prisma } = buildService(
+  it('recontrata una suscripción vencida reclamando la fila antes del checkout', async () => {
+    const { service, prisma, gateway } = buildService(
       subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
     );
     const reopened = {
-      subscription: { update: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }) },
       subscriptionPeriod: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn().mockResolvedValue({ id: 'period-new' }),
@@ -676,9 +683,12 @@ describe('SubscriptionsService — alta', () => {
       NOW,
     );
 
-    expect(reopened.subscription.update).toHaveBeenCalledWith(
+    // El alta reclama la fila vencida antes de abrir la sesión: una
+    // actualización condicional a `expired`, no un `update` dentro de la
+    // transacción posterior al checkout.
+    expect(prisma.subscription.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: SUBSCRIPTION_ID },
+        where: { id: SUBSCRIPTION_ID, status: SubscriptionStatus.expired },
         data: expect.objectContaining({
           planId: 'premium',
           status: SubscriptionStatus.pending_payment,
@@ -687,6 +697,12 @@ describe('SubscriptionsService — alta', () => {
         }),
       }),
     );
+    const claimOrder = (prisma.subscription.updateMany as jest.Mock).mock
+      .invocationCallOrder[0];
+    const checkoutOrder = (gateway.createCheckoutSession as jest.Mock).mock
+      .invocationCallOrder[0];
+    expect(claimOrder).toBeLessThan(checkoutOrder);
+
     // El período que dejó abierto el contrato anterior no se cobra otra vez.
     expect(reopened.subscriptionPeriod.updateMany).toHaveBeenCalledWith({
       where: {
@@ -696,6 +712,49 @@ describe('SubscriptionsService — alta', () => {
       data: { status: 'skipped' },
     });
     expect(view.subscriptionId).toBe(SUBSCRIPTION_ID);
+  });
+
+  it('dos altas simultáneas sobre una vencida: la que pierde la fila no abre checkout', async () => {
+    const { service, prisma, gateway } = buildService(
+      subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
+    );
+    // La otra alta reclamó la fila entre la lectura y la actualización.
+    prisma.subscription.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.start(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { planId: 'basic', periodicity: 'monthly' },
+        NOW,
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'SUBSCRIPTION_ALREADY_EXISTS' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('si el checkout falla, la fila reclamada se devuelve vencida', async () => {
+    const { service, prisma, gateway } = buildService(
+      subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
+    );
+    gateway.createCheckoutSession.mockRejectedValue(new Error('gateway down'));
+
+    await expect(
+      service.start(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        { planId: 'basic', periodicity: 'monthly' },
+        NOW,
+      ),
+    ).rejects.toThrow('gateway down');
+    expect(prisma.subscription.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { id: SUBSCRIPTION_ID, status: SubscriptionStatus.pending_payment },
+        data: expect.objectContaining({
+          status: SubscriptionStatus.expired,
+          planId: 'basic',
+        }),
+      }),
+    );
   });
 
   it('concurrencia: la violación de unicidad del alta se traduce a 409', async () => {
@@ -826,14 +885,9 @@ describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
     );
 
     expect(prisma.subscriptionQuote.update).not.toHaveBeenCalled();
-    expect(tx.subscription.update).toHaveBeenCalledWith({
-      where: { id: SUBSCRIPTION_ID },
-      data: {
-        pendingPlanId: 'premium',
-        pendingPlanEffectiveAt: NOW,
-        cancelAtPeriodEnd: false,
-      },
-    });
+    // Confirmar sin pagar no programa nada: `pendingPlanId` pertenece a la baja
+    // que la sede agendó, no al ascenso que aún no ha cobrado.
+    expect(tx.subscription.update).not.toHaveBeenCalled();
     expect(view.amountMinor).toBe('24193');
   });
 

@@ -2,6 +2,7 @@ import {
   SubscriptionConsentType,
   type Prisma,
   type SubscriptionChargeStatus,
+  type SubscriptionPeriodStatus,
   type SubscriptionStatus,
 } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
@@ -78,13 +79,19 @@ export interface WebhookRow {
   periodicity: string;
   pending_plan_id: string | null;
   pending_plan_effective_at: Date | null;
+  current_period_start: Date | null;
   current_period_end: Date | null;
   paused_at: Date | null;
   period_starts_at: Date | null;
   period_ends_at: Date | null;
   /// Plan con el que se cotizó el período (null en períodos antiguos).
   period_plan_id: string | null;
+  /// Estado del período: un período `skipped` pertenece a un contrato superado.
+  period_status: SubscriptionPeriodStatus | null;
   to_plan_id: string | null;
+  /// Ciclo para el que se cotizó el ascenso.
+  quote_period_start: Date | null;
+  quote_period_end: Date | null;
 }
 
 /** Provider fields stamped on a charge once the gateway answers. */
