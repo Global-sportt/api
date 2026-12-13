@@ -38,6 +38,9 @@ jest.setTimeout(90_000);
 
 const ORIGIN = 'http://localhost:5173';
 const TIMEZONE = 'America/Bogota';
+/** Foto y fecha que el cliente edita en `me/profile`; la ficha las publica. */
+const PLAYER_AVATAR_URL = 'https://cdn.example.test/users/player/avatar/a1.jpg';
+const PLAYER_BIRTH_DATE = '1995-04-23';
 const MISSING_ESTABLISHMENT = '00000000-0000-4000-8000-000000000000';
 
 const scopePdp: AuthorizationService = {
@@ -134,14 +137,24 @@ function at(date: string, hour: number, minute = 0): Date {
 async function createUser(
   label: string,
   playerGroupId: string,
-  options: { displayName?: string; phone?: string } = {},
+  options: {
+    displayName?: string;
+    phone?: string;
+    avatarUrl?: string;
+    birthDate?: Date;
+  } = {},
 ): Promise<FixtureUser> {
   const profile =
-    options.displayName || options.phone
+    options.displayName ||
+    options.phone ||
+    options.avatarUrl ||
+    options.birthDate
       ? {
           create: {
             ...(options.displayName ? { displayName: options.displayName } : {}),
             ...(options.phone ? { phone: options.phone } : {}),
+            ...(options.avatarUrl ? { avatarUrl: options.avatarUrl } : {}),
+            ...(options.birthDate ? { birthDate: options.birthDate } : {}),
           },
         }
       : undefined;
@@ -286,6 +299,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     users.player = await createUser('player', playerGroup.id, {
       displayName: 'Jugador Fiel',
       phone: '+57 300 123 4567',
+      avatarUrl: PLAYER_AVATAR_URL,
+      birthDate: new Date('1995-04-23T00:00:00.000Z'),
     });
 
     await addMembership(users.ownerE1.id, e1, 'owner');
@@ -433,7 +448,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           displayName: 'Jugador Fiel',
           email: users.player!.email,
           phone: '****4567',
-          avatarUrl: null,
+          avatarUrl: PLAYER_AVATAR_URL,
+          birthDate: PLAYER_BIRTH_DATE,
           bookingsCount: 3,
           lastBookingAt: at('2026-10-12', 9).toISOString(),
         },
@@ -443,6 +459,7 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           email: expect.any(String),
           phone: null,
           avatarUrl: null,
+          birthDate: null,
           bookingsCount: 1,
           lastBookingAt: at('2026-09-15', 18).toISOString(),
         },

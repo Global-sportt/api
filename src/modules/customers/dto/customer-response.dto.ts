@@ -39,6 +39,14 @@ export class EstablishmentCustomerDto {
   })
   avatarUrl!: string | null;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Fecha de nacimiento del cliente en formato YYYY-MM-DD (la misma que el cliente edita en `me/profile`). Null si no la definió.',
+  })
+  birthDate!: string | null;
+
   @ApiProperty({
     example: 4,
     description: 'Cantidad de reservas del cliente en el establecimiento.',
