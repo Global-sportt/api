@@ -130,9 +130,11 @@ idempotente y no vuelve a notificar. No hay correo, push ni cola externa.
   404 en esta ruta y una de inscripción (`evt_…`) no existe en
   `booking_payments`, de modo que ningún webhook cierra el cobro del otro. El
   éxito nunca se acepta desde el cliente. Un monto que no concilia o una
-  inscripción cancelada no se confirman: el cobro conserva la transacción del
-  proveedor y queda `pending` para soporte y devolución (no hay estado
-  `paid_unmatched` en `registration_payments`).
+  inscripción cancelada o ya pagada a mano no se confirman: el cobro conserva
+  la transacción del proveedor y queda `paid_unmatched` (migración
+  `20261214231000`) para revisión humana, con un único aviso
+  `registration_payment_unmatched` que lleva el método y la fecha leídos bajo
+  el `FOR UPDATE` de la inscripción.
   **Unidades COP:** esta rama ya incluye `0c08fc0` («cobrar con la unidad mínima
   de la moneda»). `toGatewayAmount`/`fromGatewayAmount` usan
   `currencyExponent('COP') === 0`, así que una inscripción de 50.000 COP viaja

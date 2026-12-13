@@ -67,8 +67,6 @@ function lockedPayment(overrides: Record<string, unknown> = {}) {
     amount_minor: 50000n,
     currency: 'COP',
     registration_status: RegistrationStatus.pending_payment,
-    registration_payment_method: null,
-    paid_at: null,
     ...overrides,
   };
 }
@@ -111,7 +109,10 @@ function confirmationPayload(
   return { ...base, x_signature: signatureFor(base) };
 }
 
-function buildService(options: { withConfig?: boolean; enabled?: boolean } = {}) {
+function buildService(
+  options: { withConfig?: boolean; enabled?: boolean; davipay?: DavipayConfig } = {},
+) {
+  const davipay = options.davipay ?? DAVIPAY;
   const prisma = {
     registrationPayment: {
       findFirst: jest.fn(),
@@ -127,7 +128,7 @@ function buildService(options: { withConfig?: boolean; enabled?: boolean } = {})
       return Promise.all(operation as Promise<unknown>[]);
     }),
   };
-  const gateway = new MockDavipayGateway(DAVIPAY);
+  const gateway = new MockDavipayGateway(davipay);
   jest
     .spyOn(gateway, 'createCheckoutSession')
     .mockResolvedValue({
@@ -137,7 +138,7 @@ function buildService(options: { withConfig?: boolean; enabled?: boolean } = {})
       amountMinor: 50000n,
     });
   const config = {
-    davipayConfig: options.withConfig === false ? null : DAVIPAY,
+    davipayConfig: options.withConfig === false ? null : davipay,
     cardPaymentsEnabled: options.withConfig !== false && options.enabled !== false,
     env: { WEB_APP_URL: 'https://app.test' },
     apiPublicUrl: 'https://api.test/api/v1',
@@ -217,6 +218,27 @@ describe('EventRegistrationPaymentsService', () => {
 
       // El interruptor se comprueba antes de reclamar el cobro: sin fila ni
       // llamada a la pasarela.
+      expect(prisma.registrationPayment.create).not.toHaveBeenCalled();
+      expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it('no reclama ni abre checkout real sin base de validación', async () => {
+      // El hallazgo: con claves reales y sin `DAVIPAY_VALIDATION_BASE_URL` el
+      // cliente pagaba y el webhook no podía autenticar el resultado. Falla
+      // antes de reclamar el intento, así que no deja una fila `pending`.
+      const { service, prisma, gateway, registrations } = buildService({
+        davipay: { ...DAVIPAY, testMode: false, validationBaseUrl: null },
+      });
+      registrations.assertPayer.mockResolvedValue(registration());
+
+      await expect(
+        service.startCard(ACTOR_ID, REGISTRATION_ID),
+      ).rejects.toMatchObject({
+        code: 'GATEWAY_VALIDATION_UNCONFIGURED',
+        status: 503,
+      });
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
       expect(prisma.registrationPayment.create).not.toHaveBeenCalled();
       expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
     });
@@ -891,14 +913,28 @@ describe('EventRegistrationPaymentsService', () => {
           lockedPayment({ registration_status: RegistrationStatus.cancelled }),
         ])
         .mockResolvedValueOnce([
-          { id: REGISTRATION_ID, status: RegistrationStatus.cancelled, paid_at: null },
+          {
+            id: REGISTRATION_ID,
+            status: RegistrationStatus.cancelled,
+            payment_method: null,
+            paid_at: null,
+          },
         ]);
 
       const result = await service.handleConfirmation(confirmationPayload(), NOW);
 
       expect(prisma.registration.update).not.toHaveBeenCalled();
+      // El cobro queda marcado para revisión, no como un intento todavía abierto.
+      expect(prisma.registrationPayment.update).toHaveBeenCalledWith({
+        where: { id: PAYMENT_ID },
+        data: {
+          providerRef: 'ref-1',
+          providerTransactionId: 'tx-1',
+          status: 'paid_unmatched',
+        },
+      });
       expect(result).toMatchObject({
-        paymentStatus: 'pending',
+        paymentStatus: 'paid_unmatched',
         registrationStatus: RegistrationStatus.cancelled,
       });
       expect(logger.raw.warn).toHaveBeenCalledWith(
@@ -917,16 +953,17 @@ describe('EventRegistrationPaymentsService', () => {
       const manualPaidAt = new Date('2026-12-01T15:30:00.000Z');
       prisma.$queryRaw
         .mockResolvedValueOnce([
+          // El `JOIN` de `lockPayment` puede traer el snapshot anterior al pago
+          // manual; el aviso debe salir con el dato leído bajo el `FOR UPDATE`.
           lockedPayment({
-            registration_status: RegistrationStatus.confirmed,
-            registration_payment_method: PaymentMethod.cash,
-            paid_at: manualPaidAt,
+            registration_status: RegistrationStatus.pending_payment,
           }),
         ])
         .mockResolvedValueOnce([
           {
             id: REGISTRATION_ID,
             status: RegistrationStatus.confirmed,
+            payment_method: PaymentMethod.cash,
             paid_at: manualPaidAt,
           },
         ]);
@@ -936,17 +973,17 @@ describe('EventRegistrationPaymentsService', () => {
       // La inscripción pagada a mano no se reescribe: método, fecha e importe
       // siguen siendo los del pago manual.
       expect(prisma.registration.update).not.toHaveBeenCalled();
-      // El cobro conserva la traza de la transacción y sigue sin conciliar.
+      // El cobro queda marcado para revisión con la traza de la transacción.
       expect(prisma.registrationPayment.update).toHaveBeenCalledWith({
         where: { id: PAYMENT_ID },
         data: {
           providerRef: 'ref-1',
           providerTransactionId: 'tx-1',
-          status: 'pending',
+          status: 'paid_unmatched',
         },
       });
       expect(result).toMatchObject({
-        paymentStatus: 'pending',
+        paymentStatus: 'paid_unmatched',
         registrationStatus: RegistrationStatus.confirmed,
         alreadyProcessed: false,
       });
@@ -962,15 +999,43 @@ describe('EventRegistrationPaymentsService', () => {
         'registration_payment_unmatched',
       );
 
-      // Reintento del proveedor: la misma transacción ya está guardada en el
-      // cobro, así que no se vuelve a avisar ni se reescribe nada.
+      // Reintento del proveedor: `paid_unmatched` es final, así que el aviso no
+      // se repite ni se reescribe nada.
       prisma.registrationPayment.update.mockClear();
+      prisma.$queryRaw.mockResolvedValueOnce([
+        lockedPayment({
+          registration_status: RegistrationStatus.confirmed,
+          status: 'paid_unmatched',
+          provider_ref: 'ref-1',
+          provider_transaction_id: 'tx-1',
+        }),
+      ]);
+      prisma.registration.findUnique.mockResolvedValue({
+        status: RegistrationStatus.confirmed,
+      });
+
+      const retry = await service.handleConfirmation(confirmationPayload(), NOW);
+
+      expect(retry).toMatchObject({
+        paymentStatus: 'paid_unmatched',
+        registrationStatus: RegistrationStatus.confirmed,
+        alreadyProcessed: true,
+      });
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+      expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
+      expect(logger.raw.warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('emite el aviso en la primera aceptación aunque un Pendiente ya trajera la transacción', async () => {
+      // El hallazgo: el aviso se deduplicaba por `provider_transaction_id`, que
+      // un aviso previo `Pendiente` ya había escrito. La primera aceptación se
+      // descartaba como reintento y el cobro duplicado nunca se registraba.
+      const { service, prisma, logger } = buildService();
+      const manualPaidAt = new Date('2026-12-01T15:30:00.000Z');
       prisma.$queryRaw
         .mockResolvedValueOnce([
           lockedPayment({
-            registration_status: RegistrationStatus.confirmed,
-            registration_payment_method: PaymentMethod.cash,
-            paid_at: manualPaidAt,
+            status: 'pending',
             provider_ref: 'ref-1',
             provider_transaction_id: 'tx-1',
           }),
@@ -979,20 +1044,35 @@ describe('EventRegistrationPaymentsService', () => {
           {
             id: REGISTRATION_ID,
             status: RegistrationStatus.confirmed,
+            payment_method: PaymentMethod.cash,
             paid_at: manualPaidAt,
           },
         ]);
 
-      const retry = await service.handleConfirmation(confirmationPayload(), NOW);
+      const result = await service.handleConfirmation(confirmationPayload(), NOW);
 
-      expect(retry).toMatchObject({
-        paymentStatus: 'pending',
+      expect(result).toMatchObject({
+        paymentStatus: 'paid_unmatched',
         registrationStatus: RegistrationStatus.confirmed,
-        alreadyProcessed: true,
+        alreadyProcessed: false,
       });
-      expect(prisma.registration.update).not.toHaveBeenCalled();
-      expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
+      expect(prisma.registrationPayment.update).toHaveBeenCalledWith({
+        where: { id: PAYMENT_ID },
+        data: {
+          providerRef: 'ref-1',
+          providerTransactionId: 'tx-1',
+          status: 'paid_unmatched',
+        },
+      });
       expect(logger.raw.warn).toHaveBeenCalledTimes(1);
+      expect(logger.raw.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'registration_payment_unmatched',
+          registrationPaymentMethod: PaymentMethod.cash,
+          registrationPaidAt: manualPaidAt.toISOString(),
+        }),
+        'registration_payment_unmatched',
+      );
     });
   });
 });

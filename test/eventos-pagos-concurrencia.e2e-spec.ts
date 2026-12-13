@@ -701,7 +701,7 @@ describe('Concurrencia real de pagos e inscripciones (e2e)', () => {
       .expect(200);
     expect(first.body).toMatchObject({
       reference: started.reference,
-      paymentStatus: 'pending',
+      paymentStatus: 'paid_unmatched',
       registrationStatus: 'confirmed',
       alreadyProcessed: false,
     });
@@ -718,7 +718,7 @@ describe('Concurrencia real de pagos e inscripciones (e2e)', () => {
       .send(confirmation(started.reference))
       .expect(200);
     expect(retry.body).toMatchObject({
-      paymentStatus: 'pending',
+      paymentStatus: 'paid_unmatched',
       alreadyProcessed: true,
     });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -731,8 +731,7 @@ describe('Concurrencia real de pagos e inscripciones (e2e)', () => {
     });
     expect(after).toEqual(before);
 
-    // El cobro guarda la traza de la transacción y sigue pendiente para
-    // soporte y devolución.
+    // El cobro guarda la traza de la transacción y queda marcado para revisión.
     const paymentRow = await prisma.registrationPayment.findUniqueOrThrow({
       where: { reference: started.reference },
       select: {
@@ -741,7 +740,7 @@ describe('Concurrencia real de pagos e inscripciones (e2e)', () => {
         providerTransactionId: true,
       },
     });
-    expect(paymentRow.status).toBe('pending');
+    expect(paymentRow.status).toBe('paid_unmatched');
     expect(paymentRow.providerRef).toBe(`payco-${started.reference}`);
     expect(paymentRow.providerTransactionId).toBe(`tx-${started.reference}`);
   });

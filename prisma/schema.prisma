@@ -1599,9 +1599,14 @@ enum MatchStatus {
   cancelled
 }
 
+/// Estado del cobro de una inscripción. `paid_unmatched` marca el dinero que
+/// llegó por tarjeta cuando la inscripción ya estaba pagada por otro medio o
+/// cancelada: no concilia, pero queda para revisión humana (reembolso o
+/// conciliación) en lugar de perderse.
 enum RegistrationPaymentStatus {
   pending
   paid
+  paid_unmatched
   declined
   failed
 }

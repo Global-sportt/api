@@ -25,6 +25,23 @@ export function canOpenLiveCheckout(
 }
 
 /**
+ * Falla cerrado cuando la configuración no permite abrir un checkout real.
+ * Se usa en el adaptador y, antes de cualquier escritura, en los servicios que
+ * reclaman un intento (una inscripción deja una fila `pending` al reclamar).
+ */
+export function assertCheckoutConfigured(
+  configuration: CheckoutConfiguration,
+): void {
+  if (canOpenLiveCheckout(configuration)) return;
+
+  throw new AppError(
+    503,
+    'GATEWAY_VALIDATION_UNCONFIGURED',
+    'El cobro con tarjeta está deshabilitado: falta configurar la validación de la pasarela.',
+  );
+}
+
+/**
  * Adaptador que falla cerrado al abrir sesiones de cobro real.
  *
  * La comprobación vive aquí —el único punto por el que se crea una sesión— y no
@@ -41,14 +58,7 @@ export class LiveCheckoutGateway implements PaymentGateway {
   async createCheckoutSession(
     input: CreateCheckoutSessionInput,
   ): Promise<CheckoutSession> {
-    if (!canOpenLiveCheckout(this.configuration)) {
-      throw new AppError(
-        503,
-        'GATEWAY_VALIDATION_UNCONFIGURED',
-        'El cobro con tarjeta está deshabilitado: falta configurar la validación de la pasarela.',
-      );
-    }
-
+    assertCheckoutConfigured(this.configuration);
     return this.inner.createCheckoutSession(input);
   }
 
