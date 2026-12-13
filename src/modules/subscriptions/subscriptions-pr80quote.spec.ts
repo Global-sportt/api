@@ -7,6 +7,10 @@ import { SubscriptionBillingService } from './subscriptions-billing.service';
 import { SubscriptionConfirmationsService } from './subscriptions-confirmations.service';
 import { SubscriptionConsentService } from './subscriptions-consents.service';
 import { SubscriptionLifecycleService } from './subscriptions-lifecycle.service';
+import {
+  releaseUpgradeClaim,
+  saveUpgradeSession,
+} from './subscriptions-upgrade-claim';
 
 /**
  * Pruebas focales del contrato de cotización y de la conciliación del webhook.
@@ -128,6 +132,8 @@ function buildHarness(
   row: Row = subscriptionRow(),
   options: { liveMode?: boolean } = {},
 ) {
+  // Transacciones cuyo callback terminó (es decir, que hicieron commit).
+  const commits = { count: 0 };
   const tx = {
     $queryRaw: jest.fn(),
     $executeRaw: jest.fn().mockResolvedValue(1),
@@ -144,6 +150,7 @@ function buildHarness(
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
     },
     subscriptionQuote: {
@@ -171,6 +178,7 @@ function buildHarness(
     },
     subscriptionCharge: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -188,9 +196,13 @@ function buildHarness(
     },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
-    $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
-      callback(tx),
-    ),
+    $transaction: jest.fn(async (callback: (client: unknown) => unknown) => {
+      const result = await callback(tx);
+      // Solo cuenta cuando el callback termina: un throw dentro del callback
+      // es un rollback en PostgreSQL, no un commit.
+      commits.count += 1;
+      return result;
+    }),
   };
 
   // La reclamación del ascenso lee y escribe dentro de la transacción: los
@@ -200,6 +212,7 @@ function buildHarness(
   tx.subscriptionQuote.findFirst = prisma.subscriptionQuote.findFirst;
   tx.subscriptionQuote.create = prisma.subscriptionQuote.create;
   tx.subscriptionCharge.findFirst = prisma.subscriptionCharge.findFirst;
+  tx.subscriptionCharge.findMany = prisma.subscriptionCharge.findMany;
   tx.subscriptionCharge.findUnique = prisma.subscriptionCharge.findUnique;
 
   const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
@@ -231,6 +244,7 @@ function buildHarness(
   return {
     prisma,
     tx,
+    commits,
     logger,
     gateway,
     config,
@@ -1112,7 +1126,14 @@ describe('Ascenso — un solo intento vivo', () => {
   it('no abre una segunda sesión si otro ascenso tiene el pago abierto', async () => {
     const { lifecycle, prisma, gateway } = buildHarness();
     prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
-    prisma.subscriptionCharge.findFirst.mockResolvedValue({ id: 'charge-otro' });
+    prisma.subscriptionCharge.findMany.mockResolvedValue([
+      {
+        id: 'charge-otro',
+        checkoutSessionId: 'sess-otro',
+        updatedAt: PRICED_AT,
+        quote: { status: 'confirmed', expiresAt: CYCLE_END },
+      },
+    ]);
 
     await expect(
       lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
@@ -1141,13 +1162,13 @@ describe('Ascenso — un solo intento vivo', () => {
   it('un intento vivo de otro ciclo no bloquea el ascenso actual', async () => {
     const { lifecycle, prisma } = buildHarness();
     prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
-    prisma.subscriptionCharge.findFirst.mockResolvedValue(null);
+    prisma.subscriptionCharge.findMany.mockResolvedValue([]);
 
     await lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT);
 
     // El bloqueo se limita al mismo ciclo: una sesión impaga que quedó de un
     // ciclo anterior no congela el ascenso que se cotiza ahora.
-    expect(prisma.subscriptionCharge.findFirst).toHaveBeenCalledWith(
+    expect(prisma.subscriptionCharge.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           quote: { periodStart: CYCLE_START, periodEnd: CYCLE_END },
@@ -1190,7 +1211,12 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     });
     expect(claimed.checkoutSessionId).toBeUndefined();
     expect(prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith({
-      where: { id: 'charge-q', checkoutSessionId: null, status: 'pending' },
+      where: {
+        id: 'charge-q',
+        checkoutSessionId: null,
+        status: 'pending',
+        updatedAt: PRICED_AT,
+      },
       data: { checkoutSessionId: 'sess-1' },
     });
   });
@@ -1283,7 +1309,12 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     // El reclamo sin sesión se borra y la cotización vuelve a `pending`: el
     // fallo del proveedor no gasta la cotización ni bloquea el ciclo.
     expect(tx.subscriptionCharge.deleteMany).toHaveBeenCalledWith({
-      where: { id: 'charge-q', checkoutSessionId: null, status: 'pending' },
+      where: {
+        id: 'charge-q',
+        checkoutSessionId: null,
+        status: 'pending',
+        updatedAt: PRICED_AT,
+      },
     });
     expect(tx.subscriptionQuote.updateMany).toHaveBeenCalledWith({
       where: { id: QUOTE_ID, status: 'confirmed' },
@@ -1314,5 +1345,191 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     });
     expect(prisma.subscription.update).not.toHaveBeenCalled();
     expect(prisma.subscriptionEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ascenso — la salida de dominio persiste antes del 409', () => {
+  it('una cotización caducada queda `expired` aunque la petición termine en 409', async () => {
+    const { lifecycle, prisma, tx, commits } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({ expiresAt: new Date(PRICED_AT.getTime() - 1_000) }),
+    );
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ status: 409, code: 'QUOTE_EXPIRED' });
+
+    // La expiración se escribe dentro de la transacción y la transacción
+    // termina: el 409 no la deshace.
+    expect(tx.subscriptionQuote.updateMany).toHaveBeenCalledWith({
+      where: { id: QUOTE_ID, status: 'pending' },
+      data: { status: 'expired' },
+    });
+    expect(commits.count).toBe(1);
+    expect(tx.subscriptionCharge.create).not.toHaveBeenCalled();
+  });
+
+  it('un intento que ya no puede cobrarse queda `failed` aunque la petición termine en 409', async () => {
+    const { lifecycle, prisma, tx, commits, gateway } = buildHarness(
+      subscriptionRow({ status: 'paused' }),
+    );
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({ status: 'confirmed', confirmedAt: PRICED_AT }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_ref',
+      checkoutSessionId: null,
+      status: 'pending',
+      // Fuera de la ventana del reclamo: la petición que lo tomó ya no está.
+      updatedAt: new Date(PRICED_AT.getTime() - 5 * 60 * 1000),
+    });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ status: 409, code: 'SUBSCRIPTION_NOT_ACTIVE' });
+
+    // El cierre del intento viaja en el commit: abandonado en `pending`, el
+    // ciclo quedaba bloqueado para siempre.
+    expect(tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: { id: 'charge-q', checkoutSessionId: null, status: 'pending' },
+      data: { status: 'failed' },
+    });
+    expect(commits.count).toBe(1);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('un error inesperado sigue lanzándose dentro: la transacción no commitea', async () => {
+    const { lifecycle, prisma, tx, commits, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    tx.subscriptionCharge.create.mockRejectedValueOnce(new Error('conexión perdida'));
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toThrow('conexión perdida');
+
+    expect(commits.count).toBe(0);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('un intento vencido sin sesión y con su cotización caducada no bloquea el ciclo', async () => {
+    const { lifecycle, prisma, tx, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    prisma.subscriptionCharge.findMany.mockResolvedValue([
+      {
+        id: 'charge-viejo',
+        checkoutSessionId: null,
+        updatedAt: new Date(PRICED_AT.getTime() - 10 * 60 * 1000),
+        quote: {
+          status: 'confirmed',
+          expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+        },
+      },
+    ]);
+
+    await lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT);
+
+    // El intento que nunca abrirá checkout se cierra y el ascenso nuevo sigue.
+    expect(tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['charge-viejo'] },
+        checkoutSessionId: null,
+        status: 'pending',
+      },
+      data: { status: 'failed' },
+    });
+    expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('un intento con sesión abierta bloquea aunque su ventana haya vencido', async () => {
+    const { lifecycle, prisma, tx, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    prisma.subscriptionCharge.findMany.mockResolvedValue([
+      {
+        id: 'charge-vivo',
+        checkoutSessionId: 'sess-otro',
+        updatedAt: new Date(PRICED_AT.getTime() - 10 * 60 * 1000),
+        quote: {
+          status: 'confirmed',
+          expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+        },
+      },
+    ]);
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ code: 'UPGRADE_ALREADY_IN_PROGRESS' });
+
+    expect(tx.subscriptionCharge.updateMany).not.toHaveBeenCalled();
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ascenso — respuestas tardías tras retomar el mismo intento', () => {
+  it('la liberación de un reclamo vencido no borra el intento de otra petición', async () => {
+    const { prisma, tx } = buildHarness();
+    // La fila ya no tiene el `updatedAt` que esta petición escribió: otra la
+    // retomó después de que su ventana venciera.
+    tx.subscriptionCharge.deleteMany.mockResolvedValue({ count: 0 });
+
+    await releaseUpgradeClaim(prisma as unknown as PrismaService, {
+      id: 'charge-q',
+      reference: 'sub_ref',
+      claimedAt: PRICED_AT,
+      quoteId: QUOTE_ID,
+      subscriptionId: SUBSCRIPTION_ID,
+      periodStart: CYCLE_START,
+    });
+
+    expect(tx.subscriptionCharge.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: 'charge-q',
+        checkoutSessionId: null,
+        status: 'pending',
+        updatedAt: PRICED_AT,
+      },
+    });
+    expect(tx.subscriptionQuote.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('la sesión de una respuesta tardía no pisa la del reclamo vigente', async () => {
+    const { prisma } = buildHarness();
+    prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      checkoutSessionId: 'sess-nueva',
+    });
+
+    const sessionId = await saveUpgradeSession(
+      prisma as unknown as PrismaService,
+      { id: 'charge-q', claimedAt: PRICED_AT },
+      'sess-tardia',
+    );
+
+    expect(prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'charge-q',
+        checkoutSessionId: null,
+        status: 'pending',
+        updatedAt: PRICED_AT,
+      },
+      data: { checkoutSessionId: 'sess-tardia' },
+    });
+    expect(sessionId).toBe('sess-nueva');
+  });
+
+  it('sin sesión persistida, la respuesta tardía no inventa un checkout pagable', async () => {
+    const { prisma } = buildHarness();
+    prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      checkoutSessionId: null,
+    });
+
+    await expect(
+      saveUpgradeSession(
+        prisma as unknown as PrismaService,
+        { id: 'charge-q', claimedAt: PRICED_AT },
+        'sess-tardia',
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'QUOTE_NOT_PAYABLE' });
   });
 });

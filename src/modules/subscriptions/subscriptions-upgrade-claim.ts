@@ -35,6 +35,13 @@ import {
  *
  * Las escrituras son condicionales: ninguna mueve una cotización o un cobro que
  * ya alcanzó un estado final (confirmada, pagada, rechazada).
+ *
+ * Las salidas de dominio que además escriben —caducar la cotización, cerrar un
+ * intento que ya no puede cobrarse— se devuelven desde la transacción y se
+ * lanzan después del commit. Lanzarlas dentro deshacía su propia escritura con
+ * el rollback: la cotización caducada seguía `pending` y el intento abandonado
+ * seguía bloqueando el ciclo. Los errores inesperados siguen lanzándose dentro:
+ * ahí el rollback es justo lo que se quiere.
  */
 
 /** Ventana durante la cual un reclamo sin sesión pertenece a la petición que lo tomó. */
@@ -141,6 +148,13 @@ export async function createUpgradeQuote(
 export interface UpgradeClaimCharge {
   id: string;
   reference: string;
+  /**
+   * Instante con el que esta petición tomó el reclamo. La liberación y el
+   * guardado de la sesión lo exigen en su `where`: la respuesta tardía de una
+   * petición cuyo reclamo ya venció y fue retomado por otra —misma fila, misma
+   * referencia— no puede borrar ni pisar el intento vigente.
+   */
+  claimedAt: Date;
 }
 
 /**
@@ -153,8 +167,17 @@ export type UpgradeClaim =
   | {
       kind: 'replay';
       quote: SubscriptionQuote;
-      charge: UpgradeClaimCharge & { checkoutSessionId: string };
+      charge: { id: string; reference: string; checkoutSessionId: string };
     };
+
+/**
+ * Salida de dominio que ya escribió dentro de la transacción. Se devuelve para
+ * lanzarla después del commit: el estado que deja (cotización caducada, intento
+ * cerrado) tiene que persistir aunque la petición termine en 409.
+ */
+type ClaimRejection = { kind: 'rejected'; error: AppError };
+
+type ClaimOutcome = UpgradeClaim | ClaimRejection;
 
 export interface UpgradeClaimInput {
   subscriptionId: string;
@@ -171,6 +194,8 @@ export interface UpgradeClaimInput {
  * abandonado, con la misma referencia que ya conoce el proveedor). Lanza 409
  * cuando otro intento del mismo ciclo sigue vivo: el perdedor de la carrera no
  * abre una segunda sesión externa.
+ *
+ * Los 409 que además escriben se lanzan después del commit: ver `ClaimOutcome`.
  */
 export async function claimUpgradeAttempt(
   prisma: PrismaService,
@@ -180,7 +205,7 @@ export async function claimUpgradeAttempt(
   // revalidación autoritativa ocurre dentro del lock.
   const hint = await requireQuote(prisma, input.quoteId, input.subscriptionId);
 
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction<ClaimOutcome>(async (tx) => {
     await lockUpgradeCycle(tx, input.subscriptionId, hint.periodStart);
 
     const subscription = await requireSubscriptionById(tx, input.subscriptionId);
@@ -190,9 +215,13 @@ export async function claimUpgradeAttempt(
       return resolveConfirmedQuote(tx, subscription, quote, input.now);
     }
 
-    await assertQuotePending(tx, quote, input.now);
+    // Caducarla es parte de la respuesta: si el 409 saliera de aquí dentro, el
+    // rollback devolvería la cotización a `pending` y volvería a aceptarse.
+    const unpayable = await expireQuoteIfUnpayable(tx, quote, input.now);
+    if (unpayable !== null) return { kind: 'rejected', error: unpayable };
+
     assertUpgradeContract(subscription, quote, input.now);
-    await assertNoLiveUpgrade(tx, subscription.id, quote);
+    await supersedeStaleUpgrades(tx, subscription.id, quote, input.now);
 
     await claimQuoteRow(tx, quote, input.now);
 
@@ -225,8 +254,15 @@ export async function claimUpgradeAttempt(
       },
     );
 
-    return { kind: 'claimed', quote, charge };
+    return {
+      kind: 'claimed',
+      quote,
+      charge: { id: charge.id, reference: charge.reference, claimedAt: input.now },
+    };
   });
+
+  if (outcome.kind === 'rejected') throw outcome.error;
+  return outcome;
 }
 
 /**
@@ -235,7 +271,9 @@ export async function claimUpgradeAttempt(
  * El fallo del proveedor no puede dejar el ciclo bloqueado ni gastar la
  * cotización: se borra el cobro sin sesión y la cotización vuelve a `pending`
  * para que el reintento abra un checkout nuevo. Solo toca filas en el estado
- * que este reclamo escribió.
+ * que este reclamo escribió, incluido su instante: si la ventana venció y otra
+ * petición retomó el mismo intento —misma fila, misma referencia—, la respuesta
+ * tardía no borra nada y el reclamo vigente sigue en pie.
  */
 export async function releaseUpgradeClaim(
   prisma: PrismaService,
@@ -253,6 +291,7 @@ export async function releaseUpgradeClaim(
         id: input.id,
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
+        updatedAt: input.claimedAt,
       },
     });
 
@@ -267,19 +306,21 @@ export async function releaseUpgradeClaim(
 
 /**
  * Guarda la sesión del proveedor sobre el cobro reclamado. La actualización es
- * condicional: si otra petición ya guardó una sesión, gana la primera y esta
- * devuelve la que quedó persistida en lugar de pisarla.
+ * condicional —estado y `updatedAt` del reclamo—: si otra petición ya guardó una
+ * sesión o retomó el intento después de que esta ventana venciera, gana lo
+ * persistido y esta devuelve esa sesión en lugar de pisarla.
  */
 export async function saveUpgradeSession(
   prisma: PrismaService,
-  chargeId: string,
+  charge: { id: string; claimedAt: Date },
   sessionId: string,
 ): Promise<string> {
   const saved = await prisma.subscriptionCharge.updateMany({
     where: {
-      id: chargeId,
+      id: charge.id,
       checkoutSessionId: null,
       status: SubscriptionChargeStatus.pending,
+      updatedAt: charge.claimedAt,
     },
     data: { checkoutSessionId: sessionId },
   });
@@ -287,7 +328,7 @@ export async function saveUpgradeSession(
   if (saved.count > 0) return sessionId;
 
   const current = await prisma.subscriptionCharge.findUnique({
-    where: { id: chargeId },
+    where: { id: charge.id },
     select: { checkoutSessionId: true },
   });
 
@@ -302,14 +343,17 @@ export async function saveUpgradeSession(
 
 /**
  * Cotización ya confirmada: se devuelve su sesión, se reintenta el reclamo
- * abandonado o se rechaza el intento cuya sesión ya se decidió.
+ * abandonado o se cierra el intento que ya no puede cobrarse.
+ *
+ * Nada de lo que rechaza se lanza aquí: `failClaim` escribe estado final y el
+ * 409 viaja en el resultado para lanzarse después del commit.
  */
 async function resolveConfirmedQuote(
   tx: Prisma.TransactionClient,
   subscription: SubscriptionRecord,
   quote: SubscriptionQuote,
   now: Date,
-): Promise<UpgradeClaim> {
+): Promise<ClaimOutcome> {
   const charge = await tx.subscriptionCharge.findUnique({
     where: { quoteId: quote.id },
     select: {
@@ -321,16 +365,18 @@ async function resolveConfirmedQuote(
     },
   });
 
-  if (charge === null) throw quoteAlreadyConfirmed();
+  if (charge === null) return { kind: 'rejected', error: quoteAlreadyConfirmed() };
 
   if (charge.checkoutSessionId !== null) {
     return replayDecidedCharge(quote, charge);
   }
 
-  if (charge.status !== SubscriptionChargeStatus.pending) throw quoteNotPayable();
+  if (charge.status !== SubscriptionChargeStatus.pending) {
+    return { kind: 'rejected', error: quoteNotPayable() };
+  }
 
   const fresh = now.getTime() - charge.updatedAt.getTime() < UPGRADE_CLAIM_TTL_MS;
-  if (fresh) throw upgradeCheckoutPending();
+  if (fresh) return { kind: 'rejected', error: upgradeCheckoutPending() };
 
   // Reclamo abandonado: se reutiliza la misma fila y la misma referencia, que
   // es la factura que el proveedor ya conoce, después de revalidar el contrato.
@@ -338,8 +384,14 @@ async function resolveConfirmedQuote(
     assertQuoteNotExpired(quote, now);
     assertUpgradeContract(subscription, quote, now);
   } catch (error) {
+    // El intento que ya no puede cobrarse se cierra DENTRO de la transacción y
+    // el 409 se lanza después del commit: lanzarlo aquí deshacía el `failed` y
+    // el intento abandonado seguía en `pending`, bloqueando el ciclo para
+    // siempre. Un error que no es de dominio sigue lanzándose dentro: ahí el
+    // rollback es lo correcto.
+    if (!(error instanceof AppError)) throw error;
     await failClaim(tx, charge.id);
-    throw error;
+    return { kind: 'rejected', error };
   }
 
   await tx.subscriptionCharge.update({
@@ -347,7 +399,11 @@ async function resolveConfirmedQuote(
     data: { updatedAt: now },
   });
 
-  return { kind: 'claimed', quote, charge };
+  return {
+    kind: 'claimed',
+    quote,
+    charge: { id: charge.id, reference: charge.reference, claimedAt: now },
+  };
 }
 
 /** Sesión ya guardada: solo se repite si el cobro sigue pendiente. */
@@ -359,16 +415,21 @@ function replayDecidedCharge(
     checkoutSessionId: string | null;
     status: SubscriptionChargeStatus;
   },
-): UpgradeClaim {
+): ClaimOutcome {
   if (charge.status === SubscriptionChargeStatus.paid) {
-    throw new AppError(
-      409,
-      'QUOTE_ALREADY_APPLIED',
-      'La cotización ya se pagó y el plan está aplicado.',
-    );
+    return {
+      kind: 'rejected',
+      error: new AppError(
+        409,
+        'QUOTE_ALREADY_APPLIED',
+        'La cotización ya se pagó y el plan está aplicado.',
+      ),
+    };
   }
 
-  if (charge.status !== SubscriptionChargeStatus.pending) throw quoteNotPayable();
+  if (charge.status !== SubscriptionChargeStatus.pending) {
+    return { kind: 'rejected', error: quoteNotPayable() };
+  }
 
   return {
     kind: 'replay',
@@ -407,22 +468,29 @@ async function claimQuoteRow(
 }
 
 /**
- * La cotización sigue vigente y sin consumir. La expiración solo toca filas
- * `pending`: una cotización confirmada es estado final y no se sobrescribe.
+ * La cotización sigue vigente y sin consumir. Si ya no lo está, se marca
+ * `expired` —estado final— y se devuelve el 409 que el llamador lanzará después
+ * del commit: lanzarlo aquí deshacía la expiración y la cotización caducada
+ * volvía a `pending`, aceptándose en el siguiente intento.
+ *
+ * La expiración solo toca filas `pending`: una cotización confirmada es estado
+ * final y no se sobrescribe.
  */
-async function assertQuotePending(
+async function expireQuoteIfUnpayable(
   tx: Prisma.TransactionClient,
   quote: SubscriptionQuote,
   now: Date,
-): Promise<void> {
-  if (quote.status === SubscriptionQuoteStatus.pending && !isExpired(quote, now)) return;
+): Promise<AppError | null> {
+  if (quote.status === SubscriptionQuoteStatus.pending && !isExpired(quote, now)) {
+    return null;
+  }
 
   await tx.subscriptionQuote.updateMany({
     where: { id: quote.id, status: SubscriptionQuoteStatus.pending },
     data: { status: SubscriptionQuoteStatus.expired },
   });
 
-  throw quoteExpired();
+  return quoteExpired();
 }
 
 /**
@@ -493,16 +561,23 @@ function isExpired(quote: SubscriptionQuote, now: Date): boolean {
 }
 
 /**
- * Un solo intento vivo por ascenso. Se filtra por el ciclo de la cotización:
+ * Un solo intento vivo por ciclo. Se filtra por el ciclo de la cotización:
  * una sesión impaga de un ciclo anterior no congela el ascenso vigente, y un
  * cobro de período (sin cotización) no participa.
+ *
+ * Un intento que ya no puede cobrarse —sin sesión, fuera de la ventana del
+ * reclamo y con su cotización caducada— se cierra aquí (`failed`) en lugar de
+ * bloquear el ciclo: si no, la cotización nueva del mismo ciclo nace muerta
+ * detrás de un intento que nunca abrirá checkout. Un intento que aún puede
+ * cobrar (sesión abierta, ventana viva o cotización vigente) sí bloquea.
  */
-async function assertNoLiveUpgrade(
-  client: Prisma.TransactionClient,
+async function supersedeStaleUpgrades(
+  tx: Prisma.TransactionClient,
   subscriptionId: string,
   quote: SubscriptionQuote,
+  now: Date,
 ): Promise<void> {
-  const live = await client.subscriptionCharge.findFirst({
+  const others = await tx.subscriptionCharge.findMany({
     where: {
       subscriptionId,
       status: SubscriptionChargeStatus.pending,
@@ -510,10 +585,47 @@ async function assertNoLiveUpgrade(
       NOT: { quoteId: quote.id },
       quote: { periodStart: quote.periodStart, periodEnd: quote.periodEnd },
     },
-    select: { id: true },
+    select: {
+      id: true,
+      checkoutSessionId: true,
+      updatedAt: true,
+      quote: { select: { status: true, expiresAt: true } },
+    },
   });
 
-  if (live) throw upgradeAlreadyInProgress();
+  if (others.length === 0) return;
+
+  if (others.some((charge) => isLiveUpgrade(charge, now))) {
+    throw upgradeAlreadyInProgress();
+  }
+
+  await tx.subscriptionCharge.updateMany({
+    where: {
+      id: { in: others.map((charge) => charge.id) },
+      checkoutSessionId: null,
+      status: SubscriptionChargeStatus.pending,
+    },
+    data: { status: SubscriptionChargeStatus.failed },
+  });
+}
+
+/** Un intento anterior sigue pudiendo cobrarse: sesión abierta, ventana viva o cotización vigente. */
+function isLiveUpgrade(
+  charge: {
+    checkoutSessionId: string | null;
+    updatedAt: Date;
+    quote: { status: SubscriptionQuoteStatus; expiresAt: Date } | null;
+  },
+  now: Date,
+): boolean {
+  if (charge.checkoutSessionId !== null) return true;
+  if (now.getTime() - charge.updatedAt.getTime() < UPGRADE_CLAIM_TTL_MS) return true;
+
+  if (charge.quote === null) return false;
+  return (
+    charge.quote.status !== SubscriptionQuoteStatus.expired &&
+    charge.quote.expiresAt.getTime() > now.getTime()
+  );
 }
 
 /** Cotización de la suscripción o 404. */
