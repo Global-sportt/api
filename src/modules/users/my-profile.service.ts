@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import {
+  isOwnUserAvatarUrl,
   isStoredMediaUrl,
   MEDIA_URL_MAX_LENGTH,
   MEDIA_URL_PATTERN,
@@ -87,6 +88,21 @@ export class MyProfileService {
           'VALIDATION_ERROR',
           'avatarUrl debe ser una URL https del dominio de imágenes configurado.',
           [{ field: 'avatarUrl', constraints: ['isConfiguredDomain'] }],
+        );
+      }
+      if (
+        avatarUrl !== null &&
+        !isOwnUserAvatarUrl(
+          avatarUrl,
+          this.config.r2Config?.publicBaseUrl,
+          userId,
+        )
+      ) {
+        throw new AppError(
+          400,
+          'VALIDATION_ERROR',
+          'avatarUrl debe ser una foto subida por este usuario.',
+          [{ field: 'avatarUrl', constraints: ['isOwnAvatar'] }],
         );
       }
       data.avatarUrl = avatarUrl;

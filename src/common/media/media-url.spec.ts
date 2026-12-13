@@ -1,5 +1,6 @@
 import {
   buildPublicMediaUrl,
+  isOwnUserAvatarUrl,
   isStoredMediaUrl,
   MEDIA_URL_MAX_LENGTH,
   MEDIA_URL_PATTERN,
@@ -67,6 +68,45 @@ describe('media-url', () => {
     expect(isStoredMediaUrl('//cdn.example.com/media/b.jpg', BASE)).toBe(false);
     expect(isStoredMediaUrl('https://otro.example.com/b.jpg', null)).toBe(true);
     expect(isStoredMediaUrl('javascript:alert(1)', null)).toBe(false);
+  });
+
+  it('sólo acepta como avatar la ruta del propio usuario', () => {
+    const own = '11111111-1111-4111-8111-111111111111';
+    const other = '22222222-2222-4222-8222-222222222222';
+
+    expect(
+      isOwnUserAvatarUrl(
+        `https://cdn.example.com/media/users/${own}/avatar/a.png`,
+        BASE,
+        own,
+      ),
+    ).toBe(true);
+    expect(
+      isOwnUserAvatarUrl(
+        `https://cdn.example.com/media/users/${other}/avatar/a.png`,
+        BASE,
+        own,
+      ),
+    ).toBe(false);
+    // Fuera de `users/<id>/avatar` la función no opina.
+    expect(
+      isOwnUserAvatarUrl(
+        'https://cdn.example.com/media/establishments/e1/profile/a.png',
+        BASE,
+        own,
+      ),
+    ).toBe(true);
+    expect(isOwnUserAvatarUrl('/static/avatars/default.png', BASE, own)).toBe(
+      true,
+    );
+    // Sin almacenamiento configurado no hay base contra la que comparar.
+    expect(
+      isOwnUserAvatarUrl(
+        `https://otro.example.com/users/${other}/avatar/a.png`,
+        null,
+        own,
+      ),
+    ).toBe(true);
   });
 
   it('construye la URL pública sin dobles barras', () => {

@@ -97,3 +97,46 @@ export function buildPublicMediaUrl(base: string, key: string): string {
   const normalizedKey = key.replace(/^\/+/, '');
   return `${normalizedBase}/${normalizedKey}`;
 }
+
+/**
+ * Una foto de perfil sólo puede apuntar a un avatar del propio usuario.
+ *
+ * La URL firmada siempre aterriza en `<base>/users/<userId>/avatar/...`; si el
+ * cliente manda la ruta de otro usuario del mismo dominio, la ficha de la sede
+ * mostraría la foto de otra cuenta. Fuera de esa ruta (assets empaquetados,
+ * avatares externos de OAuth) la función no opina: la validación de dominio ya
+ * decidió. Sin almacenamiento configurado no hay base contra la que comparar y
+ * se conserva la regla anterior.
+ */
+export function isOwnUserAvatarUrl(
+  raw: string,
+  base: string | null | undefined,
+  userId: string,
+): boolean {
+  const normalizedBase = parseMediaBase(base);
+  if (!normalizedBase) return true;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return true;
+  }
+  if (parsed.protocol !== 'https:') return true;
+
+  const baseUrl = new URL(normalizedBase);
+  if (parsed.origin.toLowerCase() !== baseUrl.origin.toLowerCase()) return true;
+
+  const basePath = baseUrl.pathname.replace(/\/+$/, '');
+  if (basePath && parsed.pathname !== basePath && !parsed.pathname.startsWith(`${basePath}/`)) {
+    return true;
+  }
+
+  const relativePath = basePath
+    ? parsed.pathname.slice(basePath.length)
+    : parsed.pathname;
+  const avatarOwner = /^\/users\/([^/]+)\/avatar\//.exec(relativePath);
+  if (!avatarOwner) return true;
+
+  return avatarOwner[1].toLowerCase() === userId.toLowerCase();
+}

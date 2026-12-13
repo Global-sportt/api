@@ -52,13 +52,13 @@ describe('MyProfileService', () => {
     prisma.profile.upsert.mockResolvedValue({
       displayName: 'Ana',
       birthDate: new Date('1995-04-23T00:00:00.000Z'),
-      avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
       phone: null,
     });
 
     const result = await service.update(USER_ID, {
       birthDate: '1995-04-23',
-      avatarUrl: ' https://cdn.example.com/users/u/avatar/a.jpg ',
+      avatarUrl: ' https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg ',
     });
 
     expect(prisma.profile.upsert).toHaveBeenCalledWith({
@@ -66,11 +66,11 @@ describe('MyProfileService', () => {
       create: {
         user: { connect: { id: USER_ID } },
         birthDate: new Date('1995-04-23T00:00:00.000Z'),
-        avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+        avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
       },
       update: {
         birthDate: new Date('1995-04-23T00:00:00.000Z'),
-        avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+        avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
       },
       select: {
         displayName: true,
@@ -143,12 +143,12 @@ describe('MyProfileService', () => {
     prisma.profile.upsert.mockResolvedValue({
       displayName: 'Ana',
       birthDate: null,
-      avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
       phone: null,
     });
 
     await service.update(USER_ID, {
-      avatarUrl: 'https://cdn.example.com/users/u/avatar/a.jpg',
+      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
     });
 
     expect(prisma.profile.upsert).toHaveBeenCalledWith(
@@ -157,6 +157,38 @@ describe('MyProfileService', () => {
     // El userId sale del token: ni la sede ni el perfil de un operador se
     // tocan al guardar la foto del cliente.
     expect(prisma.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza la foto de avatar de otro usuario del mismo dominio', async () => {
+    await expectAppError(
+      service.update(USER_ID, {
+        avatarUrl:
+          'https://cdn.example.com/users/22222222-2222-4222-8222-222222222222/avatar/a.jpg',
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+
+    expect(prisma.profile.upsert).not.toHaveBeenCalled();
+  });
+
+  it('no restringe assets empaquetados ni objetos que no son avatares', async () => {
+    prisma.profile.upsert.mockResolvedValue({
+      displayName: null,
+      birthDate: null,
+      avatarUrl: '/static/avatars/default.png',
+      phone: null,
+    });
+
+    await service.update(USER_ID, {
+      avatarUrl: '/static/avatars/default.png',
+    });
+
+    await service.update(USER_ID, {
+      avatarUrl: 'https://cdn.example.com/establishments/x/profile/b.jpg',
+    });
+
+    expect(prisma.profile.upsert).toHaveBeenCalledTimes(2);
   });
 
   it('rechaza una foto con forma inválida o demasiado larga', async () => {
