@@ -111,7 +111,10 @@ describe('UploadsService', () => {
       );
       expect(ticket.uploadUrl.startsWith(`${STORAGE.endpoint}/`)).toBe(true);
       expect(ticket.uploadUrl).not.toContain(STORAGE.secretAccessKey);
-      expect(ticket.headers).toEqual({ 'Content-Type': 'image/jpeg' });
+      expect(ticket.headers).toEqual({
+        'Content-Type': 'image/jpeg',
+        'Content-Length': '512',
+      });
       expect(ticket.publicUrl).toBe(
         `${STORAGE.publicBaseUrl}/${ticket.key}`,
       );
@@ -127,6 +130,27 @@ describe('UploadsService', () => {
         }),
         'media.upload_presigned',
       );
+    });
+
+    it('firma el content-length declarado para acotar el tamaño real', async () => {
+      prisma.membership.findUnique.mockResolvedValue(
+        membership(SYSTEM_KEY_OWNER),
+      );
+
+      const ticket = await service.presignEstablishmentImage(
+        OWNER_ID,
+        ESTABLISHMENT_ID,
+        { kind: 'establishment', contentType: 'image/jpeg', sizeBytes: 1024 },
+      );
+
+      const signedHeaders = new URL(ticket.uploadUrl).searchParams
+        .get('X-Amz-SignedHeaders')
+        ?.split(';');
+
+      expect(signedHeaders).toEqual(
+        expect.arrayContaining(['content-length', 'content-type', 'host']),
+      );
+      expect(ticket.headers['Content-Length']).toBe('1024');
     });
 
     it('permite al administrador de plataforma sin membresía en la sede', async () => {
@@ -290,7 +314,10 @@ describe('UploadsService', () => {
         },
       );
       expect(ticket.key.endsWith('.jpg')).toBe(true);
-      expect(ticket.headers).toEqual({ 'Content-Type': 'image/jpeg' });
+      expect(ticket.headers).toEqual({
+        'Content-Type': 'image/jpeg',
+        'Content-Length': '512',
+      });
     });
 
     it('rechaza tamaños no enteros, cero o mayores al máximo', async () => {

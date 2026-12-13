@@ -60,11 +60,14 @@ describe('parseMapboxForwardResponse', () => {
     });
   });
 
-  it('descarta país, región y código postal', () => {
+  it('descarta país, región, código postal y ciudad como punto de sede', () => {
     const features = [
       feature({ featureType: 'country' }),
       feature({ featureType: 'region' }),
       feature({ featureType: 'postcode' }),
+      feature({ featureType: 'place' }),
+      feature({ featureType: 'locality' }),
+      feature({ featureType: 'district' }),
     ];
 
     expect(parseMapboxForwardResponse({ features })).toEqual({
@@ -113,7 +116,7 @@ describe('buildMapboxForwardUrl', () => {
     expect(url.searchParams.get('country')).toBe('co');
     expect(url.searchParams.get('language')).toBe('es');
     expect(url.searchParams.get('permanent')).toBe('true');
-    expect(url.searchParams.get('types')).toBe('address,street,place,locality');
+    expect(url.searchParams.get('types')).toBe('address,street');
     expect(url.searchParams.get('access_token')).toBe('sk.test-token');
   });
 });

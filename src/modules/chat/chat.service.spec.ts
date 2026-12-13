@@ -125,6 +125,7 @@ function buildService() {
       create: jest.fn(),
     },
     chatMessageRead: { createMany: jest.fn() },
+    $queryRaw: jest.fn(),
     $transaction: jest.fn(),
   };
 
@@ -153,6 +154,7 @@ function buildService() {
   prisma.chatMessage.count.mockResolvedValue(0);
   prisma.chatMessage.create.mockResolvedValue(messageRow());
   prisma.chatMessageRead.createMany.mockResolvedValue({ count: 0 });
+  prisma.$queryRaw.mockResolvedValue([]);
 
   const notices = { notifyMessage: jest.fn().mockResolvedValue(undefined) };
   const responsibilities = {
@@ -552,6 +554,27 @@ describe('ChatService — chat de una reserva', () => {
     expect(prisma.chatThread.upsert).not.toHaveBeenCalled();
   });
 
+  it('pinta cerrado el hilo vacío de una reserva terminada', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findFirst.mockResolvedValue(
+      booking({ status: BookingStatus.completed }),
+    );
+
+    const thread = await service.getBookingThreadForClient(
+      PLAYER_ID,
+      BOOKING_ID,
+    );
+
+    expect(thread).toMatchObject({
+      id: null,
+      kind: ChatThreadKind.booking,
+      status: 'closed',
+      readOnly: true,
+      canReply: false,
+      closeReason: 'booking_closed',
+    });
+  });
+
   it('el primer mensaje de reserva crea el hilo único', async () => {
     const { service, prisma } = buildService();
     prisma.booking.findFirst.mockResolvedValue(booking());
@@ -593,7 +616,7 @@ describe('ChatService — chat de una reserva', () => {
       id: OTHER_MESSAGE_ID,
       createdAt: NOW,
     });
-    prisma.chatMessage.findMany.mockResolvedValue([
+    prisma.$queryRaw.mockResolvedValue([
       { id: MESSAGE_ID },
       { id: OTHER_MESSAGE_ID },
     ]);
@@ -605,6 +628,7 @@ describe('ChatService — chat de una reserva', () => {
       OTHER_MESSAGE_ID,
     );
 
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     expect(prisma.chatMessageRead.createMany).toHaveBeenCalledWith({
       data: [
         { messageId: MESSAGE_ID, userId: PLAYER_ID, readAt: expect.any(Date) },

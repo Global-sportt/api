@@ -103,19 +103,28 @@ export class ChatMessagingService {
   ): Promise<{ threadId: string; readAt: string; unreadCount: number }> {
     const target = await this.prisma.chatMessage.findFirst({
       where: { id: lastMessageId, threadId },
-      select: { id: true, createdAt: true },
+      select: { id: true },
     });
 
     if (!target) throw chatMessageNotFound();
 
-    const pending = await this.prisma.chatMessage.findMany({
-      where: {
-        threadId,
-        authorUserId: { not: viewerId },
-        createdAt: { lte: target.createdAt },
-      },
-      select: { id: true },
-    });
+    // La comparación se hace en PostgreSQL: `createdAt` en JS trunca a
+    // milisegundos y `created_at` es `timestamptz(6)`, así que comparar contra
+    // el Date del objetivo podía dejar fuera al propio mensaje por
+    // microsegundos. La subconsulta devuelve el `created_at` exacto guardado e
+    // incluye el objetivo y todos los anteriores.
+    const pending = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT m.id
+      FROM chat_messages AS m
+      WHERE m.thread_id = ${threadId}::uuid
+        AND m.author_user_id <> ${viewerId}::uuid
+        AND m.created_at <= (
+          SELECT target.created_at
+          FROM chat_messages AS target
+          WHERE target.id = ${lastMessageId}::uuid
+            AND target.thread_id = ${threadId}::uuid
+        )
+    `;
 
     const readAt = new Date();
 

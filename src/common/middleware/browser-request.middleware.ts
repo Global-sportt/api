@@ -7,7 +7,10 @@ import {
   readBearerToken,
 } from '@/common/http/jwt-audience';
 import { sendProblem } from '@/common/http/problem-response';
-import { readHeaderValue } from '@/common/http/request-origin';
+import {
+  normalizeOrigin,
+  readHeaderValue,
+} from '@/common/http/request-origin';
 import { REFRESH_COOKIE } from '@/modules/auth/auth.constants';
 
 /**
@@ -26,8 +29,13 @@ export class BrowserRequestMiddleware implements NestMiddleware {
   private readonly exemptPaths: ReadonlySet<string>;
 
   constructor(private readonly config: AppConfigService) {
-    // `corsOrigins` ya devuelve orígenes exactos y normalizados.
-    this.allowedOrigins = new Set(config.corsOrigins);
+    // `corsOrigins` ya devuelve orígenes exactos y normalizados. El origen
+    // público de la propia API se añade para que Swagger UI (servido desde
+    // `API_PUBLIC_URL`) no reciba 403 al probar endpoints desde el mismo host.
+    const apiOrigin = normalizeOrigin(config.env.API_PUBLIC_URL);
+    this.allowedOrigins = new Set(
+      apiOrigin ? [...config.corsOrigins, apiOrigin] : config.corsOrigins,
+    );
     this.portalAudience = config.jwtAudience;
 
     const prefix = `/${config.env.API_PREFIX.replace(/^\/+|\/+$/g, '')}`;

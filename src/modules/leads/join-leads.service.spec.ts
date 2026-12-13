@@ -158,6 +158,35 @@ describe('JoinLeadsService', () => {
     expect(transport.deliverStrict).toHaveBeenCalledTimes(1);
   });
 
+  it('no descarta solicitudes del mismo negocio con otra ciudad, deportes o contacto', async () => {
+    const { service, transport } = buildHarness();
+
+    await service.submit(lead, meta);
+    await service.submit({ ...lead, city: 'Bogotá' }, meta);
+    await service.submit({ ...lead, sports: ['baloncesto'] }, meta);
+    await service.submit({ ...lead, contactName: 'Luis Gómez' }, meta);
+
+    expect(transport.deliverStrict).toHaveBeenCalledTimes(4);
+  });
+
+  it('normaliza mayúsculas y espacios al comparar la huella', async () => {
+    const { service, transport } = buildHarness();
+
+    await service.submit(lead, meta);
+    await service.submit(
+      {
+        ...lead,
+        businessName: '  CANCHAS   EL ESTADIO ',
+        city: '  MEDELLÍN ',
+        contactName: 'ana pérez',
+        sports: ['padel', 'futbol'],
+      },
+      meta,
+    );
+
+    expect(transport.deliverStrict).toHaveBeenCalledTimes(1);
+  });
+
   it('vuelve a enviar cuando la ventana de deduplicación ya venció', async () => {
     const now = Date.now();
     const spy = jest.spyOn(Date, 'now').mockReturnValue(now);
