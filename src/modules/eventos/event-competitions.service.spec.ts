@@ -470,6 +470,66 @@ describe('EventCompetitionsService', () => {
       expect(result.name).toBe('Copa renombrada');
     });
 
+    it('rechaza un costo de inscripción nulo con 400 antes de BigInt', async () => {
+      // `@IsOptional` (también el que inyecta `PartialType` en el `PATCH`) deja
+      // pasar `null`: sin este corte `BigInt(null)` reventaba con 500.
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        startsAt: null,
+        endsAt: null,
+        registrationClosesAt: null,
+        venues: [],
+      });
+
+      await expect(
+        service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          registrationFeeMinor: null,
+        } as unknown as { registrationFeeMinor?: number }),
+      ).rejects.toMatchObject({ code: 'INVALID_REGISTRATION_FEE', status: 400 });
+
+      expect(prisma.competition.update).not.toHaveBeenCalled();
+    });
+
+    it('conserva el costo omitido y acepta 0 al editar', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        startsAt: null,
+        endsAt: null,
+        registrationClosesAt: null,
+        venues: [],
+      });
+      prisma.competition.update.mockResolvedValue(
+        competition({ registrationFeeMinor: 0n }),
+      );
+
+      const result = await service.update(
+        ACTOR_ID,
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        { registrationFeeMinor: 0 },
+      );
+
+      expect(prisma.competition.update).toHaveBeenCalledWith({
+        where: { id: COMPETITION_ID },
+        data: { registrationFeeMinor: 0n },
+        include: COMPETITION_INCLUDE_EXPECTED,
+      });
+      expect(result.registrationFeeMinor).toBe('0');
+
+      prisma.competition.update.mockClear();
+
+      // Omitido sigue siendo «no tocar»: no se escribe el costo.
+      await service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {});
+
+      expect(prisma.competition.update).toHaveBeenCalledWith({
+        where: { id: COMPETITION_ID },
+        data: {},
+        include: COMPETITION_INCLUDE_EXPECTED,
+      });
+    });
+
     it('valida las fechas contra la competencia releída dentro del candado', async () => {
       const { service, prisma } = buildService();
       // Lectura previa al candado: la competencia todavía no tenía fin.

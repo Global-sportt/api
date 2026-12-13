@@ -119,20 +119,26 @@ export class JoinLeadsService {
    * Incluye la ciudad, los deportes y el nombre de contacto normalizados: dos
    * solicitudes del mismo negocio para sedes, deportes o contactos distintos
    * son solicitudes distintas y no deben descartarse como duplicadas.
+   *
+   * Se serializa como JSON y no uniendo con un separador: los valores son
+   * texto libre, así que `'Club Norte|Bogotá'` + `'Medellín'` y `'Club Norte'`
+   * + `'Bogotá|Medellín'` colisionarían al concatenarse y un envío legítimo
+   * quedaría descartado como duplicado. El arreglo de deportes se ordena para
+   * que el orden de elección no cambie la huella.
    */
   private fingerprint(dto: JoinLeadDto): string {
-    return this.hash(
-      [
-        normalizeFingerprintPart(dto.contactEmail),
-        normalizeFingerprintPart(dto.contactPhone),
-        normalizeFingerprintPart(dto.businessName),
-        normalizeFingerprintPart(dto.city),
-        normalizeFingerprintPart(
-          [...dto.sports].sort((a, b) => a.localeCompare(b, 'es-CO')).join(','),
-        ),
-        normalizeFingerprintPart(dto.contactName),
-      ].join('|'),
-    );
+    const parts: Array<string | string[]> = [
+      normalizeFingerprintPart(dto.contactEmail),
+      normalizeFingerprintPart(dto.contactPhone),
+      normalizeFingerprintPart(dto.businessName),
+      normalizeFingerprintPart(dto.city),
+      [...dto.sports]
+        .map(normalizeFingerprintPart)
+        .sort((a, b) => a.localeCompare(b, 'es-CO')),
+      normalizeFingerprintPart(dto.contactName),
+    ];
+
+    return this.hash(JSON.stringify(parts));
   }
 
   private isRecent(fingerprint: string): boolean {
