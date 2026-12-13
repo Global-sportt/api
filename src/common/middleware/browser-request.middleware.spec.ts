@@ -7,9 +7,20 @@ const ORIGIN = 'http://localhost:5173';
 function buildConfig(): AppConfigService {
   return {
     corsOrigins: [ORIGIN],
+    jwtAudience: 'reservas-web-test',
     env: { API_PREFIX: 'api/v1' },
   } as unknown as AppConfigService;
 }
+
+function token(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${header}.${body}.signature`;
+}
+
+const WEB_TOKEN = token({ aud: 'reservas-web-test', cli: 'web' });
+const MOBILE_TOKEN = token({ aud: 'reservas-mobile', cli: 'mobile' });
 
 interface MockRequest {
   method: string;
@@ -154,5 +165,73 @@ describe('BrowserRequestMiddleware', () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'ORIGIN_REQUIRED' }),
     );
+  });
+
+  it('rechaza una sesión del portal por audiencia sin Origin ni metadatos', () => {
+    const res = run(
+      buildRequest({
+        path: '/api/v1/auth/logout',
+        url: '/api/v1/auth/logout',
+        method: 'POST',
+        headers: { authorization: `Bearer ${WEB_TOKEN}` },
+        cookies: {},
+      }),
+    );
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'ORIGIN_REQUIRED' }),
+    );
+  });
+
+  it('deja pasar la sesión del portal si el navegador aporta metadatos', () => {
+    const res = run(
+      buildRequest({
+        path: '/api/v1/auth/logout',
+        url: '/api/v1/auth/logout',
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${WEB_TOKEN}`,
+          'sec-fetch-site': 'same-origin',
+          'sec-fetch-mode': 'cors',
+          'sec-fetch-dest': 'empty',
+        },
+        cookies: {},
+      }),
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('no exige cabeceras de navegador a un móvil autenticado', () => {
+    const res = run(
+      buildRequest({
+        path: '/api/v1/auth/refresh',
+        url: '/api/v1/auth/refresh',
+        method: 'POST',
+        headers: { authorization: `Bearer ${MOBILE_TOKEN}` },
+        cookies: {},
+      }),
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('exime el webhook aunque traiga un token de portal', () => {
+    const res = run(
+      buildRequest({
+        path: '/api/v1/webhooks/davipay',
+        url: '/api/v1/webhooks/davipay',
+        method: 'POST',
+        headers: { authorization: `Bearer ${WEB_TOKEN}` },
+        cookies: {},
+      }),
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(res.status).not.toHaveBeenCalled();
   });
 });

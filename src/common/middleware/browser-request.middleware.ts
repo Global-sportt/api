@@ -2,6 +2,10 @@ import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { AppConfigService } from '@/config/app-config.service';
 import { evaluateBrowserRequest } from '@/common/http/browser-request.rules';
+import {
+  isPortalAudienceToken,
+  readBearerToken,
+} from '@/common/http/jwt-audience';
 import { sendProblem } from '@/common/http/problem-response';
 import { readHeaderValue } from '@/common/http/request-origin';
 import { REFRESH_COOKIE } from '@/modules/auth/auth.constants';
@@ -17,12 +21,14 @@ import { REFRESH_COOKIE } from '@/modules/auth/auth.constants';
 @Injectable()
 export class BrowserRequestMiddleware implements NestMiddleware {
   private readonly allowedOrigins: ReadonlySet<string>;
+  private readonly portalAudience: string;
   private readonly webhookPrefix: string;
   private readonly exemptPaths: ReadonlySet<string>;
 
   constructor(private readonly config: AppConfigService) {
     // `corsOrigins` ya devuelve orígenes exactos y normalizados.
     this.allowedOrigins = new Set(config.corsOrigins);
+    this.portalAudience = config.jwtAudience;
 
     const prefix = `/${config.env.API_PREFIX.replace(/^\/+|\/+$/g, '')}`;
     this.webhookPrefix = `${prefix}/webhooks/`;
@@ -38,6 +44,10 @@ export class BrowserRequestMiddleware implements NestMiddleware {
       headers: req.headers,
       allowedOrigins: this.allowedOrigins,
       hasSessionCookie: Boolean(req.cookies?.[REFRESH_COOKIE]),
+      portalAudience: isPortalAudienceToken(
+        readBearerToken(req.headers),
+        this.portalAudience,
+      ),
       exempt: this.isExempt(path),
     });
 

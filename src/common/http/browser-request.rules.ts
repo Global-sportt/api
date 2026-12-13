@@ -55,6 +55,11 @@ export interface BrowserRequestInput {
   /** Trae la cookie de refresco: transporte del portal. */
   hasSessionCookie: boolean;
   /**
+   * Access token con la audiencia del portal. Junto con la cookie identifica
+   * una sesión web: sin `Origin` ni metadatos de navegador se rechaza.
+   */
+  portalAudience?: boolean;
+  /**
    * Rutas con su propio contrato de autenticación: webhooks firmados (firma
    * `x_signature`) y el callback OAuth (state + nonce + PKCE). El navegador no
    * puede aportar `Origin` en ellos y la firma/state es la credencial real.
@@ -155,7 +160,22 @@ export function evaluateBrowserRequest(
     }
   }
 
-  // 5. CSRF de transporte: el portal escribe con la cookie de refresco, así
+  // 5. Procedencia de la sesión web: el portal se reconoce por su cookie de
+  //    refresco o por la audiencia firmada de su access token. Una petición de
+  //    portal sin `Origin` ni `Sec-Fetch-*` no demuestra venir del navegador y
+  //    se rechaza; con cualquiera de las dos evidencias pasa.
+  //    La app móvil (audiencia propia, token en el body) y los webhooks
+  //    firmados no llevan cookie ni esta audiencia y no se ven afectados.
+  const portalSession = input.hasSessionCookie || input.portalAudience === true;
+  if (portalSession && rawOrigin === undefined && !fetch.present) {
+    return deny(
+      403,
+      'ORIGIN_REQUIRED',
+      'La petición de sesión del portal debe declarar su origen o procedencia.',
+    );
+  }
+
+  // 6. CSRF de transporte: el portal escribe con la cookie de refresco, así
   //    que un método que muta estado debe traer el `Origin` exacto del front.
   //    Los clientes con bearer/body no llevan esta cookie y no se ven afectados.
   if (

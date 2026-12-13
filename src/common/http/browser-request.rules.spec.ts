@@ -17,6 +17,7 @@ function input(overrides: Partial<BrowserRequestInput> = {}): BrowserRequestInpu
     },
     allowedOrigins: ALLOWED,
     hasSessionCookie: false,
+    portalAudience: false,
     exempt: false,
     ...overrides,
   };
@@ -84,7 +85,7 @@ describe('evaluateBrowserRequest', () => {
     ).toMatchObject({ allow: false, status: 403, code: 'ORIGIN_REQUIRED' });
   });
 
-  it('deja pasar la lectura con cookie sin Origin explícito', () => {
+  it('rechaza una lectura con cookie sin Origin ni metadatos del navegador', () => {
     expect(
       evaluateBrowserRequest(
         input({
@@ -92,6 +93,65 @@ describe('evaluateBrowserRequest', () => {
           headers: {},
           hasSessionCookie: true,
           method: 'GET',
+        }),
+      ),
+    ).toMatchObject({ allow: false, status: 403, code: 'ORIGIN_REQUIRED' });
+  });
+
+  it('permite la lectura con cookie si el navegador envía metadatos', () => {
+    expect(
+      evaluateBrowserRequest(
+        input({
+          origin: undefined,
+          headers: { 'sec-fetch-site': 'same-origin' },
+          hasSessionCookie: true,
+          method: 'GET',
+        }),
+      ),
+    ).toEqual({ allow: true });
+  });
+
+  it('rechaza la sesión del portal por audiencia sin Origin ni metadatos', () => {
+    expect(
+      evaluateBrowserRequest(
+        input({
+          origin: undefined,
+          headers: { authorization: 'Bearer a.b.c' },
+          hasSessionCookie: false,
+          portalAudience: true,
+          method: 'POST',
+        }),
+      ),
+    ).toMatchObject({ allow: false, status: 403, code: 'ORIGIN_REQUIRED' });
+  });
+
+  it('permite la sesión del portal por audiencia con metadatos del navegador', () => {
+    expect(
+      evaluateBrowserRequest(
+        input({
+          origin: undefined,
+          headers: {
+            authorization: 'Bearer a.b.c',
+            'sec-fetch-site': 'same-origin',
+            'sec-fetch-mode': 'cors',
+            'sec-fetch-dest': 'empty',
+          },
+          portalAudience: true,
+          method: 'POST',
+        }),
+      ),
+    ).toEqual({ allow: true });
+  });
+
+  it('no afecta a un cliente móvil autenticado sin cabeceras de navegador', () => {
+    expect(
+      evaluateBrowserRequest(
+        input({
+          origin: undefined,
+          headers: { authorization: 'Bearer a.b.c' },
+          hasSessionCookie: false,
+          portalAudience: false,
+          method: 'POST',
         }),
       ),
     ).toEqual({ allow: true });
