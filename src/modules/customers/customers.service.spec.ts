@@ -106,7 +106,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     ]);
   });
 
-  it('excluye canceladas, filtra por establishmentId y aplica el límite pedido', async () => {
+  it('excluye canceladas, filtra por establishmentId y moneda de la sede, y aplica el límite pedido', async () => {
     const { service, prisma } = buildService();
     prisma.booking.groupBy.mockResolvedValue([
       group(USER_A, 2, 100_000n, new Date('2026-11-20T15:00:00.000Z')),
@@ -124,6 +124,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       where: {
         establishmentId: ESTABLISHMENT_ID,
         status: { not: 'cancelled' },
+        // Un acumulado por cliente no puede sumar monedas distintas.
+        currency: 'COP',
       },
       _count: { _all: true },
       _sum: { totalMinor: true },
