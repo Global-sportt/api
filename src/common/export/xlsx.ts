@@ -100,21 +100,79 @@ export function buildXlsx(input: XlsxSheetInput): Buffer {
  * archivo completo.
  */
 export function sanitizeSpreadsheetText(value: string): string {
-  const withoutControlCharacters = value.replace(INVALID_XML_CHARACTERS, '');
+  const withoutInvalidCharacters = stripInvalidXmlCharacters(value);
 
-  return /^[=+\-@\t\r]/.test(withoutControlCharacters)
-    ? `'${withoutControlCharacters}`
-    : withoutControlCharacters;
+  return /^[=+\-@\t\r]/.test(withoutInvalidCharacters)
+    ? `'${withoutInvalidCharacters}`
+    : withoutInvalidCharacters;
+}
+
+/** Tabulador, salto de línea y retorno de carro: únicos controles admitidos. */
+const CODE_POINT_TAB = 0x09;
+const CODE_POINT_LINE_FEED = 0x0a;
+const CODE_POINT_CARRIAGE_RETURN = 0x0d;
+/** Primer code point imprimible tras los controles C0. */
+const CODE_POINT_FIRST_PRINTABLE = 0x20;
+/** Último code point del BMP antes del bloque de surrogates (U+D800-U+DFFF). */
+const CODE_POINT_LAST_BEFORE_SURROGATES = 0xd7ff;
+/** Primer code point del BMP después del bloque de surrogates. */
+const CODE_POINT_FIRST_AFTER_SURROGATES = 0xe000;
+/** U+FFFE y U+FFFF no son caracteres válidos en XML 1.0. */
+const CODE_POINT_LAST_BEFORE_NONCHARACTERS = 0xfffd;
+/** Los caracteres fuera del BMP (emoji incluidos) son válidos. */
+const CODE_POINT_FIRST_OUTSIDE_BMP = 0x10000;
+const CODE_POINT_LAST = 0x10ffff;
+
+/**
+ * Indica si un code point pertenece al juego de caracteres válido de XML 1.0.
+ * Quedan fuera los controles salvo tabulador, salto de línea y retorno de
+ * carro, los surrogates sueltos y U+FFFE/U+FFFF.
+ */
+function isAllowedXmlCodePoint(codePoint: number): boolean {
+  if (
+    codePoint === CODE_POINT_TAB ||
+    codePoint === CODE_POINT_LINE_FEED ||
+    codePoint === CODE_POINT_CARRIAGE_RETURN
+  ) {
+    return true;
+  }
+
+  if (
+    codePoint >= CODE_POINT_FIRST_PRINTABLE &&
+    codePoint <= CODE_POINT_LAST_BEFORE_SURROGATES
+  ) {
+    return true;
+  }
+
+  if (
+    codePoint >= CODE_POINT_FIRST_AFTER_SURROGATES &&
+    codePoint <= CODE_POINT_LAST_BEFORE_NONCHARACTERS
+  ) {
+    return true;
+  }
+
+  return (
+    codePoint >= CODE_POINT_FIRST_OUTSIDE_BMP && codePoint <= CODE_POINT_LAST
+  );
 }
 
 /**
- * Caracteres que XML 1.0 no admite en un documento: los de control salvo
- * tabulador, salto de línea y retorno de carro, los surrogates sueltos y
- * U+FFFE/U+FFFF. Los caracteres fuera del BMP (emoji incluidos) sí son válidos
- * y se conservan.
+ * Elimina los code points que XML 1.0 no admite. Recorre la cadena por code
+ * points (no por unidades UTF-16), así un par surrogate de un emoji se conserva
+ * entero y un surrogate aislado se descarta.
  */
-const INVALID_XML_CHARACTERS =
-  /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+function stripInvalidXmlCharacters(value: string): string {
+  let sanitized = '';
+
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    if (codePoint !== undefined && isAllowedXmlCodePoint(codePoint)) {
+      sanitized += character;
+    }
+  }
+
+  return sanitized;
+}
 
 export function excelDateSerial(date: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);

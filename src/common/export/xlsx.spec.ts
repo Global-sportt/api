@@ -119,6 +119,32 @@ describe('buildXlsx', () => {
     expect(sheet).not.toContain('<f>');
   });
 
+  it('filtra los code points inválidos de XML 1.0 conservando los válidos', () => {
+    // Controles C0 fuera de tabulador/salto de línea/retorno de carro.
+    const rejected = ['\u0000', '\u0001', '\u0008', '\u000b', '\u000c', '\u001f'];
+    for (const character of rejected) {
+      expect(sanitizeSpreadsheetText(`Ana${character}Pérez`)).toBe('AnaPérez');
+    }
+
+    // Tabulador, salto de línea y retorno de carro interiores se conservan.
+    expect(sanitizeSpreadsheetText('Ana\tPérez\nDos\rTres')).toBe(
+      'Ana\tPérez\nDos\rTres',
+    );
+    // 0x7F (DEL) y los no-caracteres U+FFFE/U+FFFF: el primero es válido en
+    // XML 1.0 y los segundos no.
+    expect(sanitizeSpreadsheetText('Ana\u007fPérez')).toBe('Ana\u007fPérez');
+    expect(sanitizeSpreadsheetText('Ana\uFFFE\uFFFFPérez')).toBe('AnaPérez');
+
+    // Surrogates aislados en cualquier posición, incluido el final.
+    expect(sanitizeSpreadsheetText('\uD800Ana')).toBe('Ana');
+    expect(sanitizeSpreadsheetText('Ana\uDC00')).toBe('Ana');
+
+    // Emoji (par surrogate completo) y el último code point válido.
+    expect(sanitizeSpreadsheetText('Ana 🎾\u{10FFFF}Pérez')).toBe(
+      'Ana 🎾\u{10FFFF}Pérez',
+    );
+  });
+
   it('serializa fechas con el calendario de Excel', () => {
     expect(excelDateSerial('2024-01-01')).toBe(45292);
     expect(excelDateSerial('1900-01-01')).toBe(2);
