@@ -545,6 +545,7 @@ function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unk
     quote_id: null,
     charge_status: 'pending',
     provider_transaction_id: null,
+    charge_provider_ref: null,
     reference: 'sub_ref',
     amount_minor: 49_900n,
     currency: 'COP',
@@ -938,6 +939,35 @@ describe('SubscriptionsService — webhook', () => {
       appliedPlanId: 'basic',
       alreadyProcessed: false,
     });
+  });
+
+  it('la transacción firmada debe ser la del cobro', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({ charge_provider_ref: 'ref-de-otra-factura' }),
+    ]);
+
+    await expect(service.handleConfirmation({}, NOW)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_TRANSACTION_MISMATCH',
+    });
+    expect(tx.subscriptionCharge.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('una transacción ya resuelta no cambia de estado', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ status: 'declined', rawStatus: 'Rechazada' }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({ charge_status: 'paid', provider_transaction_id: 'tx-1' }),
+    ]);
+
+    await expect(service.handleConfirmation({}, NOW)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_TRANSACTION_STATE_MISMATCH',
+    });
+    expect(tx.subscriptionPeriod.update).not.toHaveBeenCalled();
   });
 
   it('misma referencia con otra transacción es 409', async () => {

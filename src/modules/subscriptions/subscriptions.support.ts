@@ -67,6 +67,8 @@ export interface WebhookRow {
   quote_id: string | null;
   charge_status: SubscriptionChargeStatus;
   provider_transaction_id: string | null;
+  /// `x_ref_payco` guardado en el cobro (null hasta la primera confirmación).
+  charge_provider_ref: string | null;
   reference: string;
   amount_minor: bigint;
   currency: string;

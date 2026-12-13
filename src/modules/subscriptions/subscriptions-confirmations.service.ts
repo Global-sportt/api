@@ -27,6 +27,19 @@ import {
 import type { SubscriptionConfirmationResult } from './subscriptions.types';
 
 /**
+ * Gateway outcome each settled charge status is bound to: once a charge has
+ * one of these, the same transaction can only confirm it again.
+ */
+const SETTLED_GATEWAY_STATUS: Partial<
+  Record<SubscriptionChargeStatus, GatewayConfirmation['status']>
+> = {
+  [SubscriptionChargeStatus.paid]: 'approved',
+  [SubscriptionChargeStatus.paid_unmatched]: 'approved',
+  [SubscriptionChargeStatus.declined]: 'declined',
+  [SubscriptionChargeStatus.failed]: 'failed',
+};
+
+/**
  * Confirmación del gateway (webhook de DaviPay).
  *
  * La firma la verifica el adaptador antes de llegar aquí. El cobro se lee con
@@ -57,6 +70,7 @@ export class SubscriptionConfirmationsService {
 
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);
+      assertTransactionMatchesCharge(charge, confirmation);
 
       if (
         charge.provider_transaction_id !== null &&
@@ -408,6 +422,45 @@ export class SubscriptionConfirmationsService {
   }
 }
 
+/**
+ * The signed transaction must be *this* charge: the gateway reference stored in
+ * the charge has to be the one in the signed payload, and a charge whose money
+ * is already settled cannot change state with the same transaction. Without
+ * this, a valid signature over a transaction from another invoice (or an
+ * `Aceptada` replayed as `Rechazada`) would move the plan.
+ */
+function assertTransactionMatchesCharge(
+  charge: WebhookRow,
+  confirmation: GatewayConfirmation,
+): void {
+  const sameProviderRef =
+    charge.charge_provider_ref === null ||
+    confirmation.providerRef === null ||
+    charge.charge_provider_ref === confirmation.providerRef;
+  if (!sameProviderRef) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_TRANSACTION_MISMATCH',
+      'La transacción firmada no corresponde a este cobro.',
+    );
+  }
+
+  const settledStatus = SETTLED_GATEWAY_STATUS[charge.charge_status];
+  const sameTransaction =
+    charge.provider_transaction_id === confirmation.providerTransactionId;
+  if (
+    sameTransaction &&
+    settledStatus !== undefined &&
+    settledStatus !== confirmation.status
+  ) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_TRANSACTION_STATE_MISMATCH',
+      'La transacción ya está resuelta con otro estado.',
+    );
+  }
+}
+
 /** Charge of the reference with its row locked, or 404. */
 async function lockCharge(
   tx: Prisma.TransactionClient,
@@ -421,6 +474,7 @@ async function lockCharge(
       c.quote_id,
       c.status AS charge_status,
       c.provider_transaction_id,
+      c.provider_ref AS charge_provider_ref,
       c.reference,
       c.amount_minor,
       c.currency,
