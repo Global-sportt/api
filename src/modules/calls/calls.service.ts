@@ -83,27 +83,7 @@ export class CallsService {
     bookingId: string,
     dto: CreateCallDto,
   ): Promise<CallResponse> {
-    const description =
-      typeof dto.description === 'string' ? dto.description.trim() : '';
-    const slots = Number(dto.slots);
-
-    if (description.length < 10 || description.length > 1000) {
-      throw validationError(
-        'description',
-        'La descripción debe tener entre 10 y 1000 caracteres.',
-      );
-    }
-
-    if (
-      !Number.isInteger(slots) ||
-      slots < CALL_SLOTS_MIN ||
-      slots > CALL_SLOTS_MAX
-    ) {
-      throw validationError(
-        'slots',
-        `Los cupos deben ser un entero entre ${CALL_SLOTS_MIN} y ${CALL_SLOTS_MAX}.`,
-      );
-    }
+    const { description, slots } = parseCallInput(dto);
 
     const booking = await this.prisma.booking.findFirst({
       where: { id: bookingId, createdByUserId: userId },
@@ -260,33 +240,8 @@ export class CallsService {
    */
   async join(callId: string, userId: string): Promise<CallResponse> {
     await this.prisma.$transaction(async (tx) => {
-      const rows = await tx.$queryRaw<
-        Array<{
-          id: string;
-          created_by_user_id: string;
-          slots: number;
-          status: CallStatus;
-        }>
-      >`
-        SELECT id, created_by_user_id, slots, status
-        FROM calls
-        WHERE id = ${callId}::uuid
-        FOR UPDATE
-      `;
-
-      const locked = rows[0];
-
-      if (!locked) {
-        throw new AppError(404, 'CALL_NOT_FOUND', 'La convocatoria no existe.');
-      }
-
-      if (locked.status !== CallStatus.open) {
-        throw new AppError(
-          409,
-          'CALL_NOT_OPEN',
-          'La convocatoria ya no admite adhesiones.',
-        );
-      }
+      // Bloquea la fila y valida existencia/estado dentro de la transacción.
+      const locked = await lockOpenCall(tx, callId);
 
       if (locked.created_by_user_id === userId) {
         throw new AppError(
@@ -319,25 +274,105 @@ export class CallsService {
         );
       }
 
-      try {
-        await tx.callParticipant.create({ data: { callId, userId } });
-      } catch (error: unknown) {
-        if (
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
-        ) {
-          throw new AppError(
-            409,
-            'CALL_ALREADY_JOINED',
-            'Ya estás adherido a esta convocatoria.',
-          );
-        }
-
-        throw error;
-      }
+      await insertParticipant(tx, callId, userId);
     });
 
     return this.get(callId);
+  }
+}
+
+interface LockedCall {
+  id: string;
+  created_by_user_id: string;
+  slots: number;
+  status: CallStatus;
+}
+
+/**
+ * Valida y normaliza el cuerpo de una convocatoria.
+ *
+ * Fuera de la clase para mantener `createForBooking` por debajo del tope de
+ * líneas por método del presupuesto de arquitectura.
+ */
+function parseCallInput(dto: CreateCallDto): {
+  description: string;
+  slots: number;
+} {
+  const description =
+    typeof dto.description === 'string' ? dto.description.trim() : '';
+  const slots = Number(dto.slots);
+
+  if (description.length < 10 || description.length > 1000) {
+    throw validationError(
+      'description',
+      'La descripción debe tener entre 10 y 1000 caracteres.',
+    );
+  }
+
+  if (
+    !Number.isInteger(slots) ||
+    slots < CALL_SLOTS_MIN ||
+    slots > CALL_SLOTS_MAX
+  ) {
+    throw validationError(
+      'slots',
+      `Los cupos deben ser un entero entre ${CALL_SLOTS_MIN} y ${CALL_SLOTS_MAX}.`,
+    );
+  }
+
+  return { description, slots };
+}
+
+/** Lee la convocatoria con `FOR UPDATE` y rechaza inexistente o cerrada. */
+async function lockOpenCall(
+  tx: Prisma.TransactionClient,
+  callId: string,
+): Promise<LockedCall> {
+  const rows = await tx.$queryRaw<LockedCall[]>`
+    SELECT id, created_by_user_id, slots, status
+    FROM calls
+    WHERE id = ${callId}::uuid
+    FOR UPDATE
+  `;
+
+  const locked = rows[0];
+
+  if (!locked) {
+    throw new AppError(404, 'CALL_NOT_FOUND', 'La convocatoria no existe.');
+  }
+
+  if (locked.status !== CallStatus.open) {
+    throw new AppError(
+      409,
+      'CALL_NOT_OPEN',
+      'La convocatoria ya no admite adhesiones.',
+    );
+  }
+
+  return locked;
+}
+
+/** Inserta la adhesión traduciendo la PK duplicada a 409. */
+async function insertParticipant(
+  tx: Prisma.TransactionClient,
+  callId: string,
+  userId: string,
+): Promise<void> {
+  try {
+    await tx.callParticipant.create({ data: { callId, userId } });
+  } catch (error: unknown) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new AppError(
+        409,
+        'CALL_ALREADY_JOINED',
+        'Ya estás adherido a esta convocatoria.',
+      );
+    }
+
+    throw error;
   }
 }
 

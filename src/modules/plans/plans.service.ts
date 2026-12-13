@@ -56,44 +56,7 @@ export class PlansService {
       throw validationError('name', 'El nombre debe tener entre 3 y 80 caracteres.');
     }
 
-    const benefits = Array.isArray(dto.benefits) ? dto.benefits : [];
-    if (benefits.length === 0) {
-      throw validationError(
-        'benefits',
-        'El plan debe incluir al menos un beneficio.',
-      );
-    }
-
-    const seen = new Set<string>();
-    const normalized = benefits.map((benefit, index) => {
-      const label = typeof benefit.label === 'string' ? benefit.label.trim() : '';
-      const capability =
-        typeof benefit.capability === 'string' ? benefit.capability.trim() : '';
-
-      if (label.length < 3 || label.length > 160) {
-        throw validationError(
-          `benefits.${index}.label`,
-          'El texto del beneficio debe tener entre 3 y 160 caracteres.',
-        );
-      }
-
-      if (!isCapabilityCode(capability)) {
-        throw validationError(
-          `benefits.${index}.capability`,
-          `La capacidad "${capability}" no existe en el catálogo.`,
-        );
-      }
-
-      if (seen.has(capability)) {
-        throw validationError(
-          `benefits.${index}.capability`,
-          'No se admiten dos beneficios con la misma capacidad.',
-        );
-      }
-      seen.add(capability);
-
-      return { capabilityCode: capability, label };
-    });
+    const normalized = normalizeBenefits(dto.benefits);
 
     const id = slugify(name);
     if (!id) {
@@ -174,6 +137,62 @@ function toPlanResponse(plan: PlanRow): PlanResponse {
       label: benefit.label,
     })),
   };
+}
+
+interface NormalizedBenefit {
+  capabilityCode: string;
+  label: string;
+}
+
+/**
+ * Valida y normaliza los beneficios de un plan nuevo.
+ *
+ * Vive fuera de la clase para no engordar `create`: el tope de líneas por
+ * método es parte del presupuesto de arquitectura y esta validación no cambia
+ * con el estado del servicio.
+ */
+function normalizeBenefits(
+  benefits: CreatePlanDto['benefits'],
+): NormalizedBenefit[] {
+  const list = Array.isArray(benefits) ? benefits : [];
+  if (list.length === 0) {
+    throw validationError(
+      'benefits',
+      'El plan debe incluir al menos un beneficio.',
+    );
+  }
+
+  const seen = new Set<string>();
+
+  return list.map((benefit, index) => {
+    const label = typeof benefit.label === 'string' ? benefit.label.trim() : '';
+    const capability =
+      typeof benefit.capability === 'string' ? benefit.capability.trim() : '';
+
+    if (label.length < 3 || label.length > 160) {
+      throw validationError(
+        `benefits.${index}.label`,
+        'El texto del beneficio debe tener entre 3 y 160 caracteres.',
+      );
+    }
+
+    if (!isCapabilityCode(capability)) {
+      throw validationError(
+        `benefits.${index}.capability`,
+        `La capacidad "${capability}" no existe en el catálogo.`,
+      );
+    }
+
+    if (seen.has(capability)) {
+      throw validationError(
+        `benefits.${index}.capability`,
+        'No se admiten dos beneficios con la misma capacidad.',
+      );
+    }
+    seen.add(capability);
+
+    return { capabilityCode: capability, label };
+  });
 }
 
 function validationError(field: string, message: string): AppError {
