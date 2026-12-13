@@ -23,7 +23,14 @@
  *
  *   ./scripts/cu-test-env.sh up
  *   ./scripts/cu-test-env.sh suite bench
+ *   ./scripts/cu-test-env.sh run bench -- npx prisma migrate deploy
  *   ./scripts/cu-test-env.sh run bench -- npx ts-node scripts/cu-bench-summary.ts all
+ *
+ * `suite` solo crea el esquema `cu_bench` vacío: sin el `prisma migrate
+ * deploy` previo no existen tablas, enums ni la función
+ * `get_booking_with_player_contact`, y el seed falla. El `migrate deploy` usa
+ * el `TEST_DATABASE_URL` de la suite (mismo esquema), así que no toca otra
+ * base ni otro esquema.
  *
  * Subcomandos:
  *   seed    crea/renueva los datos sintéticos (TRUNCATE de las tablas del
@@ -172,6 +179,36 @@ export async function assertConnectedTarget(
         `y no a "${target.databaseName}"."${target.schema}"; no se trunca nada.`,
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Códigos públicos sintéticos
+// ---------------------------------------------------------------------------
+
+/**
+ * Código público sintético del benchmark: una tupla (sede, cancha, día,
+ * franja) por segmento separado por guiones.
+ *
+ * La concatenación es inyectiva para toda tupla válida y no recorta nada. La
+ * versión anterior sumaba las dimensiones en una sola base
+ * (`est * 1000000 + s * 100000 + d * 10 + h`) y la pasaba por
+ * `lpad(…, 10, '0')`, que trunca cuando el número crece: `(sede 1, cancha 11)`
+ * y `(sede 2, cancha 1)` producían el mismo valor (`2100000`) y el seed
+ * fallaba contra el índice único `bookings_public_code_key` con 2 sedes × 11
+ * canchas.
+ */
+export function benchPublicCode(
+  establishment: number,
+  space: number,
+  day: number,
+  slot: number,
+): string {
+  return `CUB-${establishment}-${space}-${day}-${slot}`;
+}
+
+/** Expresión SQL equivalente a `benchPublicCode` sobre est/s/d/h del seed. */
+export function benchPublicCodeSql(): string {
+  return "'CUB-' || est || '-' || s || '-' || d || '-' || h";
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +406,7 @@ async function seed(
     )
     SELECT
       md5('cu-bk-' || est || '-' || s || '-' || d || '-' || h)::uuid,
-      'CUB' || lpad(((est * 1000000) + (s * 100000) + d * 10 + h)::text, 10, '0'),
+      ${benchPublicCodeSql()},
       md5('cu-est-' || est)::uuid,
       md5('cu-sp-' || est || '-' || s)::uuid,
       md5('cu-usr-' || (1 + ((est * 31 + d * 7 + s * 11 + h) % ${PLAYERS})))::uuid,
@@ -486,6 +523,118 @@ async function ensureSummaryFunction(
 }
 
 // ---------------------------------------------------------------------------
+// Listado por ciudad: SQL agregado por sede y paridad con Prisma
+// ---------------------------------------------------------------------------
+
+/**
+ * Listado por ciudad con las relaciones sumadas POR SEDE antes de unir.
+ *
+ * `spaces` y `bookings` se agregan en subconsultas por `establishment_id`, así
+ * que cada reserva cuenta una vez. Unir `spaces` y `bookings` directamente a
+ * `establishments` multiplica las filas (canchas × reservas) y `count(b.id)`
+ * devolvía las reservas tantas veces como canchas tuviera la sede: con tres
+ * canchas y una reserva reportaba 3 reservas.
+ */
+export function cityListingSql(): string {
+  return `SELECT coalesce(e.city, '(sin ciudad)') AS city,
+                count(*)::int AS establishments,
+                coalesce(sum(sp.spaces), 0)::int AS spaces,
+                coalesce(sum(bk.bookings), 0)::int AS bookings
+           FROM establishments e
+           LEFT JOIN (
+             SELECT establishment_id, count(*)::int AS spaces
+               FROM spaces
+              GROUP BY establishment_id
+           ) sp ON sp.establishment_id = e.id
+           LEFT JOIN (
+             SELECT establishment_id, count(*)::int AS bookings
+               FROM bookings
+              GROUP BY establishment_id
+           ) bk ON bk.establishment_id = e.id
+          GROUP BY coalesce(e.city, '(sin ciudad)')
+          ORDER BY bookings DESC, city ASC`;
+}
+
+export interface CityCount {
+  city: string;
+  establishments: number;
+  spaces: number;
+  bookings: number;
+}
+
+export type CityCountField = 'establishments' | 'spaces' | 'bookings';
+
+export interface CityCountMismatch {
+  city: string;
+  field: CityCountField;
+  prisma: number;
+  sql: number;
+}
+
+const CITY_COUNT_FIELDS: readonly CityCountField[] = [
+  'establishments',
+  'spaces',
+  'bookings',
+];
+
+/**
+ * Diferencias entre los conteos que calcula Prisma (`_count` por sede, sumado
+ * en memoria por ciudad) y los del SQL agregado. Devuelve `[]` solo si
+ * coinciden ciudad por ciudad en las tres columnas; una ciudad presente en un
+ * lado y ausente en el otro cuenta como diferencia con 0.
+ */
+export function diffCityCounts(
+  prismaRows: readonly CityCount[],
+  sqlRows: readonly CityCount[],
+): CityCountMismatch[] {
+  const prismaByCity = new Map(prismaRows.map((row) => [row.city, row]));
+  const sqlByCity = new Map(sqlRows.map((row) => [row.city, row]));
+  const cities = [...new Set([...prismaByCity.keys(), ...sqlByCity.keys()])].sort();
+
+  const mismatches: CityCountMismatch[] = [];
+  for (const city of cities) {
+    const fromPrisma = prismaByCity.get(city);
+    const fromSql = sqlByCity.get(city);
+    for (const field of CITY_COUNT_FIELDS) {
+      const prisma = fromPrisma?.[field] ?? 0;
+      const sql = fromSql?.[field] ?? 0;
+      if (prisma !== sql) mismatches.push({ city, field, prisma, sql });
+    }
+  }
+  return mismatches;
+}
+
+/** Conteos por ciudad con Prisma: `_count` de relaciones por sede. */
+async function prismaCityCounts(prisma: PrismaClient): Promise<CityCount[]> {
+  const rows = await prisma.establishment.findMany({
+    select: {
+      city: true,
+      _count: { select: { spaces: true, bookings: true } },
+    },
+  });
+  const byCity = new Map<string, CityCount>();
+  for (const row of rows) {
+    const city = row.city ?? '(sin ciudad)';
+    const current = byCity.get(city) ?? {
+      city,
+      establishments: 0,
+      spaces: 0,
+      bookings: 0,
+    };
+    current.establishments += 1;
+    current.spaces += row._count.spaces;
+    current.bookings += row._count.bookings;
+    byCity.set(city, current);
+  }
+  return [...byCity.values()];
+}
+
+/** Conteos por ciudad con el SQL agregado por sede. */
+async function sqlCityCounts(prisma: PrismaClient): Promise<CityCount[]> {
+  return prisma.$queryRawUnsafe<CityCount[]>(cityListingSql());
+}
+
+// ---------------------------------------------------------------------------
 // Escenarios
 // ---------------------------------------------------------------------------
 
@@ -518,7 +667,11 @@ function bogotaDayWindow(): { start: Date; end: Date; date: string } {
 async function runScenarios(
   prisma: PrismaClient,
   schema: string,
-): Promise<{ results: ScenarioResult[]; plans: Record<string, unknown> }> {
+): Promise<{
+  results: ScenarioResult[];
+  plans: Record<string, unknown>;
+  checks: { cityParity: { cities: number; mismatches: CityCountMismatch[] } };
+}> {
   const month = currentMonthWindow();
   const day = bogotaDayWindow();
   const results: ScenarioResult[] = [];
@@ -844,38 +997,38 @@ async function runScenarios(
   // 11) Listado por ciudad: Prisma + agrupación en memoria ----------------
   results.push(
     await measure('listado_ciudad_prisma', async () => {
-      const rows = await prisma.establishment.findMany({
-        select: {
-          id: true,
-          city: true,
-          _count: { select: { spaces: true, bookings: true } },
-        },
-      });
-      const byCity = new Map<string, number>();
-      for (const row of rows) {
-        const key = row.city ?? '(sin ciudad)';
-        byCity.set(key, (byCity.get(key) ?? 0) + row._count.bookings);
-      }
-      return byCity.size;
+      const rows = await prismaCityCounts(prisma);
+      return rows.length;
     }),
   );
 
-  // 12) Listado por ciudad: agregado SQL (propuesta) ----------------------
+  // 12) Listado por ciudad: agregado SQL por sede (sin fan-out) -----------
   results.push(
     await measure('listado_ciudad_sql', async () => {
-      const rows = await prisma.$queryRawUnsafe<unknown[]>(
-        `SELECT coalesce(e.city, '(sin ciudad)') AS city,
-                count(DISTINCT e.id)::int AS establishments,
-                count(DISTINCT s.id)::int AS spaces,
-                count(b.id)::int AS bookings
-           FROM establishments e
-           LEFT JOIN spaces s ON s.establishment_id = e.id
-           LEFT JOIN bookings b ON b.establishment_id = e.id
-          GROUP BY coalesce(e.city, '(sin ciudad)')
-          ORDER BY bookings DESC, city ASC`,
-      );
+      const rows = await sqlCityCounts(prisma);
       return rows.length;
     }),
+  );
+
+  // Paridad de conteos por ciudad: el SQL agregado debe coincidir con el
+  // `_count` de Prisma en las tres columnas. Si no coincide, los tiempos del
+  // escenario no valen (mide otra cosa) y la corrida falla aquí.
+  const prismaCities = await prismaCityCounts(prisma);
+  const sqlCities = await sqlCityCounts(prisma);
+  const cityMismatches = diffCityCounts(prismaCities, sqlCities);
+  if (cityMismatches.length > 0) {
+    throw new Error(
+      '[parity] el listado por ciudad no coincide con Prisma: ' +
+        cityMismatches
+          .map(
+            (mismatch) =>
+              `${mismatch.city}.${mismatch.field} prisma=${mismatch.prisma} sql=${mismatch.sql}`,
+          )
+          .join('; '),
+    );
+  }
+  console.log(
+    `[parity] listado por ciudad: ${sqlCities.length} ciudades, conteos Prisma = SQL`,
   );
 
   // Planes de las consultas propuestas (EXPLAIN ANALYZE, sin medir tiempo).
@@ -923,12 +1076,7 @@ async function runScenarios(
       params: [month.from, month.to],
     },
     listado_ciudad_sql: {
-      text: `SELECT coalesce(e.city, '(sin ciudad)'), count(DISTINCT e.id),
-                    count(DISTINCT s.id), count(b.id)
-               FROM establishments e
-               LEFT JOIN spaces s ON s.establishment_id = e.id
-               LEFT JOIN bookings b ON b.establishment_id = e.id
-              GROUP BY coalesce(e.city, '(sin ciudad)')`,
+      text: cityListingSql(),
       params: [],
     },
   };
@@ -955,7 +1103,13 @@ async function runScenarios(
     }
   }
 
-  return { results, plans };
+  return {
+    results,
+    plans,
+    checks: {
+      cityParity: { cities: sqlCities.length, mismatches: cityMismatches },
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1051,7 +1205,7 @@ async function main(): Promise<void> {
 
     if (command === 'run' || command === 'all') {
       const startedAt = Date.now();
-      const { results, plans } = await runScenarios(prisma, target.schema);
+      const { results, plans, checks } = await runScenarios(prisma, target.schema);
 
       const payload = {
         generatedAt: new Date().toISOString(),
@@ -1074,6 +1228,7 @@ async function main(): Promise<void> {
         },
         scenarios: results,
         plans,
+        checks,
       };
 
       mkdirSync(dirname(OUT_FILE), { recursive: true });
