@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pdp": "cerbos",
-  "policiesHash": "sha256:4e516d89799791557affaa98542c85a9ccd10ecdd249776c85d2d8b063b0ef5e",
+  "policiesHash": "sha256:2847a3bd920a4904e3c1267174b1c9b60e77c272157fc71d177df082d7373617",
   "roles": [
     "player",
     "staff",
@@ -1844,6 +1844,114 @@
       "policyAllowed": true,
       "transitionAllowed": false,
       "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "credit.create",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "credit.create",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "credit.create",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "credit.create",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "credit.payment",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "credit.payment",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "credit.payment",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "credit.payment",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "credit.close",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "credit.close",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "credit.close",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "credit.close",
+      "permission": "credit:manage",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
     },
     {
       "role": "player",

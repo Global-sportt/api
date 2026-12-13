@@ -44,6 +44,24 @@
       "permission": "booking:manage"
     },
     {
+      "id": "credit.close",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
+      "id": "credit.create",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
+      "id": "credit.payment",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
       "id": "day.close",
       "resource": "day",
       "action": "close",
