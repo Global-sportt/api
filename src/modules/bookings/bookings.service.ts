@@ -33,7 +33,10 @@ import {
 import { BookingNotificationsService } from './booking-notifications.service';
 import { BookingNoticesService } from './booking-notices.service';
 import { BookingRemindersService } from './booking-reminders.service';
-import { assertBookingTransition } from './booking-state';
+import {
+  assertBookingNotMatchBlock,
+  assertBookingTransition,
+} from './booking-state';
 import { establishmentNotFound, spaceNotFound } from './booking-errors';
 import {
   findRequestedRange,
@@ -1077,7 +1080,7 @@ export class BookingsService {
     if (!row) throw bookingNotFound();
 
     await this.assertBookingDayOpen(row);
-    assertBookingTransition(row.status, targetStatus);
+    assertBookingTransition(row.status, targetStatus, row.matchSchedule);
 
     if (
       row.status === BookingStatus.pending_payment &&
@@ -1534,6 +1537,10 @@ export function assertStartsAtNotInPast(
 }
 
 function assertCancellableByPlayer(row: BookingRow): void {
+  // Cancelar la reserva que ocupa la cancha de un partido dejaría el bloque
+  // sin franja reservada: solo el calendario libera ambos registros.
+  assertBookingNotMatchBlock(row.matchSchedule);
+
   if (
     row.status === BookingStatus.pending_payment &&
     row.expiresAt !== null &&
