@@ -2010,6 +2010,10 @@ model Subscription {
   maskedCard             String?            @map("masked_card")
   pausedAt               DateTime?          @map("paused_at") @db.Timestamptz(6)
   lastFailureAt          DateTime?          @map("last_failure_at") @db.Timestamptz(6)
+  /// Instante en que la fila se reclamó para abrir un contrato nuevo, antes de
+  /// que exista su período. NULL fuera de una recontratación; una reclamación
+  /// vieja sin período es la de un proceso interrumpido y se puede retomar.
+  recontractClaimedAt    DateTime?          @map("recontract_claimed_at") @db.Timestamptz(6)
   createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 

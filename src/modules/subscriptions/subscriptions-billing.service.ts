@@ -243,22 +243,32 @@ export class SubscriptionBillingService {
    * transaction: a crash between them would leave the venue paying nothing
    * while still holding the paid plan's capabilities.
    *
-   * The flip is conditional on `active`. Two overlapping runs read the same due
-   * row; the second one blocks on the row lock, sees it already expired and
-   * writes nothing, so the event and the plan sync happen exactly once.
+   * The flip is conditional on `active` **and re-validates the cycle and the
+   * cancellation it was decided on**: the row read in the batch may be stale by
+   * the time this runs. A venue that re-enabled the renewal, or that already
+   * paid into a new cycle (which moves `current_period_end`), is no longer due
+   * and must not be expired here. Two overlapping runs also serialize: the
+   * second one blocks on the row lock, sees the row already expired and writes
+   * nothing, so the event and the plan sync happen exactly once.
    */
   private async expireAndFree(
     subscription: DueSubscription,
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.subscription.updateMany({
-        where: { id: subscription.id, status: SubscriptionStatus.active },
+        where: {
+          id: subscription.id,
+          status: SubscriptionStatus.active,
+          cancelAtPeriodEnd: true,
+          currentPeriodEnd: subscription.currentPeriodEnd,
+        },
         data: {
           status: SubscriptionStatus.expired,
           nextChargeAt: null,
           pendingPlanId: null,
           pendingPlanEffectiveAt: null,
           autoRenew: false,
+          recontractClaimedAt: null,
         },
       });
       if (count === 0) return false;
