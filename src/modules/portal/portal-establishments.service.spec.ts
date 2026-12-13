@@ -28,6 +28,16 @@ function build(overrides: {
   return { service, createParsed, findUnique };
 }
 
+type Preflight = (tx: {
+  establishment: { findUnique: jest.Mock };
+}) => Promise<void>;
+
+function preflightOf(createParsed: jest.Mock): Preflight {
+  const call = createParsed.mock.calls[0] as unknown[];
+  expect(typeof call[3]).toBe('function');
+  return call[3] as Preflight;
+}
+
 const dto: PortalEstablishmentDto = {
   name: 'Cancha Norte',
   slug: 'cancha-norte',
@@ -53,6 +63,7 @@ describe('PortalEstablishmentsService', () => {
         contactEmail: 'dueno@example.com',
       }),
       'clave-123',
+      expect.any(Function),
     );
   });
 
@@ -90,5 +101,35 @@ describe('PortalEstablishmentsService', () => {
       service.create(ACTOR_ID, { ...dto, transferKey: 'x' }),
     ).rejects.toBeInstanceOf(AppError);
     expect(createParsed).not.toHaveBeenCalled();
+  });
+
+  it('responde slug ocupado desde el preflight transaccional, sin escribir', async () => {
+    const { service, createParsed } = build();
+
+    await service.create(ACTOR_ID, dto);
+
+    const tx = {
+      establishment: { findUnique: jest.fn().mockResolvedValue({ id: 'est-existente' }) },
+    };
+
+    await expect(preflightOf(createParsed)(tx)).rejects.toMatchObject({
+      code: 'ESTABLISHMENT_SLUG_TAKEN',
+    });
+    expect(tx.establishment.findUnique).toHaveBeenCalledWith({
+      where: { slug: 'cancha-norte' },
+      select: { id: true },
+    });
+  });
+
+  it('el preflight deja pasar el slug libre', async () => {
+    const { service, createParsed } = build();
+
+    await service.create(ACTOR_ID, dto);
+
+    const tx = {
+      establishment: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+
+    await expect(preflightOf(createParsed)(tx)).resolves.toBeUndefined();
   });
 });

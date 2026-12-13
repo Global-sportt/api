@@ -17,6 +17,13 @@ type CreationOptions = {
   actorId: string;
   idempotencyHeader?: string;
   input: ParsedCreateEstablishment;
+  /**
+   * Optional validation that must run inside the creation transaction, just
+   * before the write and only on the fresh path. Checks that depend on stored
+   * state (e.g. a slug already taken) belong here: running them before the
+   * idempotency claim would answer 409 to a legitimate replay.
+   */
+  preflight?: (tx: Prisma.TransactionClient) => Promise<void>;
   write: (tx: Prisma.TransactionClient) => Promise<CreatedEstablishment>;
   onCreated: (result: CreatedEstablishment) => void;
 };
@@ -26,12 +33,16 @@ export async function executeEstablishmentCreation({
   actorId,
   idempotencyHeader,
   input,
+  preflight,
   write,
   onCreated,
 }: CreationOptions): Promise<CreatedEstablishment> {
   const key = normalizeIdempotencyKey(idempotencyHeader);
   if (!key) {
-    const result = await prisma.$transaction(write);
+    const result = await prisma.$transaction(async (tx) => {
+      await preflight?.(tx);
+      return write(tx);
+    });
     onCreated(result);
     return result;
   }
@@ -57,6 +68,7 @@ export async function executeEstablishmentCreation({
       };
     }
 
+    await preflight?.(tx);
     const result = await write(tx);
     await tx.establishmentCreationRequest.update({
       where,

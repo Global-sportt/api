@@ -213,12 +213,14 @@ export class EstablishmentsService {
     actorId: string,
     input: ParsedCreateEstablishment,
     idempotencyHeader?: string,
+    preflight?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<CreatedEstablishment> {
     return executeEstablishmentCreation({
       prisma: this.prisma,
       actorId,
       idempotencyHeader,
       input,
+      preflight,
       write: (tx) =>
         insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
       onCreated: ({ id, owner }) =>

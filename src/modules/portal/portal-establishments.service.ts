@@ -47,6 +47,24 @@ export class PortalEstablishmentsService {
       actorId,
       { ...parsed, ownerUserId: actorId },
       idempotencyHeader,
+      // Error legible para el portal; la restricción única de la base sigue
+      // protegiendo la carrera entre dos altas simultáneas (P2002 → 409 CONFLICT).
+      // Se valida dentro de la transacción y después del registro de
+      // idempotencia para que un reintento con la misma clave devuelva el alta
+      // original en lugar de un 409 por slug.
+      async (tx) => {
+        const slugTaken = await tx.establishment.findUnique({
+          where: { slug: parsed.slug },
+          select: { id: true },
+        });
+        if (slugTaken) {
+          throw new AppError(
+            409,
+            'ESTABLISHMENT_SLUG_TAKEN',
+            'El slug de la sede ya está en uso.',
+          );
+        }
+      },
     );
   }
 }
