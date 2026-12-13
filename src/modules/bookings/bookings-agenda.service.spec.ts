@@ -25,6 +25,7 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
+import type { BookingRemindersService } from './booking-reminders.service';
 import { BookingsService } from './bookings.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -66,6 +67,9 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
     notifyCancelled: jest.fn().mockResolvedValue(undefined),
   };
   const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
+  const reminders = {
+    scheduleForBooking: jest.fn().mockResolvedValue({ scheduled: 0, kinds: [] }),
+  };
 
   return {
     service: new BookingsService(
@@ -76,6 +80,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       logger as unknown as AppLogger,
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
+      reminders as unknown as BookingRemindersService,
       { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
     ),
     prisma,
