@@ -23,6 +23,7 @@ import { AppError } from '@/common/errors/app-error';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
+import type { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
 import { BookingsService } from './bookings.service';
@@ -77,6 +78,7 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
       { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
+      { resolveForBooking: jest.fn(), claimForBooking: jest.fn() } as unknown as DiscountCodesService,
     ),
     prisma,
     permissions,
