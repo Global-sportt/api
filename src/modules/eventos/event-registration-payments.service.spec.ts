@@ -65,6 +65,7 @@ function lockedPayment(overrides: Record<string, unknown> = {}) {
     amount_minor: 50000n,
     currency: 'COP',
     registration_status: RegistrationStatus.pending_payment,
+    registration_payment_method: null,
     paid_at: null,
     ...overrides,
   };
@@ -863,6 +864,94 @@ describe('EventRegistrationPaymentsService', () => {
         expect.objectContaining({ event: 'registration_payment_unmatched' }),
         'registration_payment_unmatched',
       );
+    });
+
+    it('un cobro aprobado sobre una inscripción pagada a mano no concilia y avisa una sola vez', async () => {
+      // El hallazgo: la inscripción ya estaba `confirmed` por un pago manual y
+      // el aviso tardío de la tarjeta la daba por conciliada (cobro `paid`)
+      // sin avisar. Ahora se guarda la transacción, se conserva el método y la
+      // fecha originales, y el aviso sale exacto una vez aunque el proveedor
+      // reintente.
+      const { service, prisma, logger } = buildService();
+      const manualPaidAt = new Date('2026-12-01T15:30:00.000Z');
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          lockedPayment({
+            registration_status: RegistrationStatus.confirmed,
+            registration_payment_method: PaymentMethod.cash,
+            paid_at: manualPaidAt,
+          }),
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: REGISTRATION_ID,
+            status: RegistrationStatus.confirmed,
+            paid_at: manualPaidAt,
+          },
+        ]);
+
+      const result = await service.handleConfirmation(confirmationPayload(), NOW);
+
+      // La inscripción pagada a mano no se reescribe: método, fecha e importe
+      // siguen siendo los del pago manual.
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+      // El cobro conserva la traza de la transacción y sigue sin conciliar.
+      expect(prisma.registrationPayment.update).toHaveBeenCalledWith({
+        where: { id: PAYMENT_ID },
+        data: {
+          providerRef: 'ref-1',
+          providerTransactionId: 'tx-1',
+          status: 'pending',
+        },
+      });
+      expect(result).toMatchObject({
+        paymentStatus: 'pending',
+        registrationStatus: RegistrationStatus.confirmed,
+        alreadyProcessed: false,
+      });
+      expect(logger.raw.warn).toHaveBeenCalledTimes(1);
+      expect(logger.raw.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'registration_payment_unmatched',
+          registrationPaymentMethod: PaymentMethod.cash,
+          registrationPaidAt: manualPaidAt.toISOString(),
+          amountMinor: '50000',
+          providerTransactionId: 'tx-1',
+        }),
+        'registration_payment_unmatched',
+      );
+
+      // Reintento del proveedor: la misma transacción ya está guardada en el
+      // cobro, así que no se vuelve a avisar ni se reescribe nada.
+      prisma.registrationPayment.update.mockClear();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          lockedPayment({
+            registration_status: RegistrationStatus.confirmed,
+            registration_payment_method: PaymentMethod.cash,
+            paid_at: manualPaidAt,
+            provider_ref: 'ref-1',
+            provider_transaction_id: 'tx-1',
+          }),
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: REGISTRATION_ID,
+            status: RegistrationStatus.confirmed,
+            paid_at: manualPaidAt,
+          },
+        ]);
+
+      const retry = await service.handleConfirmation(confirmationPayload(), NOW);
+
+      expect(retry).toMatchObject({
+        paymentStatus: 'pending',
+        registrationStatus: RegistrationStatus.confirmed,
+        alreadyProcessed: true,
+      });
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+      expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
+      expect(logger.raw.warn).toHaveBeenCalledTimes(1);
     });
   });
 });

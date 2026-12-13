@@ -62,6 +62,8 @@ interface LockedPayment {
   amount_minor: bigint;
   currency: string;
   registration_status: RegistrationStatus;
+  /** Método y fecha del cobro que ya cerró la inscripción, si lo hubo. */
+  registration_payment_method: PaymentMethod | null;
   paid_at: Date | null;
 }
 
@@ -229,7 +231,7 @@ export class EventRegistrationPaymentsService {
     confirmation: GatewayConfirmation,
     now: Date,
   ): Promise<RegistrationPaymentConfirmation> {
-    const payment = await this.lockPayment(tx, confirmation.reference);
+    const payment = await lockPayment(tx, confirmation.reference);
 
     // La transacción firmada tiene que ser la del cobro antes de decidir nada.
     assertSameTransaction(payment, confirmation);
@@ -347,89 +349,74 @@ export class EventRegistrationPaymentsService {
     confirmation: GatewayConfirmation,
     now: Date,
   ): Promise<RegistrationPaymentConfirmation> {
-    const registrationStatus = await this.confirmRegistration(tx, payment, now);
-    const confirmed = registrationStatus === RegistrationStatus.confirmed;
+    const { status: registrationStatus, transitioned } =
+      await confirmRegistration(tx, payment, now);
+
+    if (transitioned) {
+      return this.store(
+        tx,
+        payment,
+        confirmation,
+        RegistrationPaymentStatus.paid,
+        undefined,
+        registrationStatus,
+      );
+    }
+
+    // El aviso aprobado no cerró la inscripción: otro cobro ya la pagó (pago
+    // manual) o está cancelada. El dinero de la tarjeta no concilia con esa
+    // inscripción, así que NO se reconcilia: la inscripción conserva método,
+    // importe y fecha originales, el cobro guarda la transacción del proveedor
+    // para soporte y devolución, y se avisa una sola vez.
+    return this.storeUnmatched(tx, payment, confirmation, registrationStatus);
+  }
+
+  /**
+   * Guarda la transacción de un aviso que no concilia y emite
+   * `registration_payment_unmatched` una única vez.
+   *
+   * La idempotencia sale de la propia fila: `provider_transaction_id` es
+   * único y se escribe en el primer aviso, así que un reintento del proveedor
+   * con la misma transacción ya la encuentra guardada y no vuelve a avisar (el
+   * cobro sigue `pending`, no es un estado final, y por eso el reintento llega
+   * hasta aquí en vez de caer en `replay`).
+   */
+  private async storeUnmatched(
+    tx: Prisma.TransactionClient,
+    payment: LockedPayment,
+    confirmation: GatewayConfirmation,
+    registrationStatus: RegistrationStatus,
+  ): Promise<RegistrationPaymentConfirmation> {
+    const alreadyStored =
+      payment.provider_transaction_id === confirmation.providerTransactionId &&
+      payment.provider_ref === confirmation.providerRef;
+
+    if (alreadyStored) {
+      return {
+        reference: confirmation.reference,
+        paymentStatus: payment.status,
+        registrationStatus,
+        alreadyProcessed: true,
+      };
+    }
 
     return this.store(
       tx,
       payment,
       confirmation,
-      confirmed ? RegistrationPaymentStatus.paid : payment.status,
-      confirmed
-        ? undefined
-        : {
-            event: 'registration_payment_unmatched',
-            registrationId: payment.registration_id,
-            registrationStatus,
-          },
+      payment.status,
+      {
+        event: 'registration_payment_unmatched',
+        registrationId: payment.registration_id,
+        registrationStatus,
+        registrationPaymentMethod: payment.registration_payment_method,
+        registrationPaidAt: payment.paid_at?.toISOString() ?? null,
+        amountMinor: payment.amount_minor.toString(),
+        currency: payment.currency,
+        providerTransactionId: confirmation.providerTransactionId,
+      },
       registrationStatus,
     );
-  }
-
-  /** Bloquea el cobro por referencia; sin fila, la referencia no es nuestra. */
-  private async lockPayment(
-    tx: Prisma.TransactionClient,
-    reference: string,
-  ): Promise<LockedPayment> {
-    const rows = await tx.$queryRaw<LockedPayment[]>`
-      SELECT
-        p.id,
-        p.registration_id,
-        p.status,
-        p.provider_session_id,
-        p.provider_ref,
-        p.provider_transaction_id,
-        p.amount_minor,
-        p.currency,
-        r.status AS registration_status,
-        r.paid_at
-      FROM "registration_payments" p
-      JOIN "registrations" r ON r.id = p.registration_id
-      WHERE p.reference = ${reference}
-      FOR UPDATE OF p
-    `;
-
-    const payment = rows[0];
-    if (!payment) throw registrationPaymentNotFound();
-
-    return payment;
-  }
-
-  /**
-   * Confirma la inscripción solo si sigue pendiente de pago. Una inscripción
-   * ya confirmada es idempotente; una cancelada o rechazada no revive y el
-   * cobro queda sin conciliar.
-   */
-  private async confirmRegistration(
-    tx: Prisma.TransactionClient,
-    payment: LockedPayment,
-    now: Date,
-  ): Promise<RegistrationStatus> {
-    const rows = await tx.$queryRaw<
-      { id: string; status: RegistrationStatus; paid_at: Date | null }[]
-    >`
-      SELECT id, status, paid_at
-      FROM "registrations"
-      WHERE id = ${payment.registration_id}::uuid
-      FOR UPDATE
-    `;
-
-    const registration = rows[0];
-    if (!registration) return RegistrationStatus.cancelled;
-    if (registration.status !== RegistrationStatus.pending_payment) {
-      return registration.status;
-    }
-
-    await tx.registration.update({
-      where: { id: registration.id },
-      data: {
-        status: RegistrationStatus.confirmed,
-        paymentMethod: PaymentMethod.card,
-        paidAt: registration.paid_at ?? now,
-      },
-    });
-
-    return RegistrationStatus.confirmed;
   }
 
   private requireGatewayConfig(): DavipayConfig {
@@ -533,6 +520,83 @@ async function claimPaymentAttempt(
       },
     });
   });
+}
+
+/** Bloquea el cobro por referencia; sin fila, la referencia no es nuestra. */
+async function lockPayment(
+  tx: Prisma.TransactionClient,
+  reference: string,
+): Promise<LockedPayment> {
+  const rows = await tx.$queryRaw<LockedPayment[]>`
+    SELECT
+      p.id,
+      p.registration_id,
+      p.status,
+      p.provider_session_id,
+      p.provider_ref,
+      p.provider_transaction_id,
+      p.amount_minor,
+      p.currency,
+      r.status AS registration_status,
+      r.payment_method AS registration_payment_method,
+      r.paid_at
+    FROM "registration_payments" p
+    JOIN "registrations" r ON r.id = p.registration_id
+    WHERE p.reference = ${reference}
+    FOR UPDATE OF p
+  `;
+
+  const payment = rows[0];
+  if (!payment) throw registrationPaymentNotFound();
+
+  return payment;
+}
+
+/**
+ * Confirma la inscripción solo si sigue pendiente de pago. Una inscripción
+ * ya confirmada es idempotente; una cancelada o rechazada no revive y el
+ * cobro queda sin conciliar.
+ *
+ * Devuelve también si ESTE aviso hizo la transición: un `confirmed` que ya
+ * estaba así lo pagó otro medio (pago manual), no este cobro de tarjeta, y
+ * ese dinero no debe darse por conciliado.
+ */
+async function confirmRegistration(
+  tx: Prisma.TransactionClient,
+  payment: LockedPayment,
+  now: Date,
+): Promise<{ status: RegistrationStatus; transitioned: boolean }> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      status: RegistrationStatus;
+      paid_at: Date | null;
+    }[]
+  >`
+    SELECT id, status, paid_at
+    FROM "registrations"
+    WHERE id = ${payment.registration_id}::uuid
+    FOR UPDATE
+  `;
+
+  const registration = rows[0];
+  if (!registration) {
+    return { status: RegistrationStatus.cancelled, transitioned: false };
+  }
+  if (registration.status !== RegistrationStatus.pending_payment) {
+    return { status: registration.status, transitioned: false };
+  }
+
+  await tx.registration.update({
+    where: { id: registration.id },
+    data: {
+      status: RegistrationStatus.confirmed,
+      paymentMethod: PaymentMethod.card,
+      paidAt: registration.paid_at ?? now,
+    },
+  });
+
+  return { status: RegistrationStatus.confirmed, transitioned: true };
 }
 
 /** El monto y la moneda firmados deben estar presentes y coincidir. */
