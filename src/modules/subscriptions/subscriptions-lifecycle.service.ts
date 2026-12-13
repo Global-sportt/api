@@ -1,10 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import {
-  SubscriptionChargeStatus,
-  SubscriptionQuoteStatus,
-  SubscriptionStatus,
-  type SubscriptionQuote,
-} from '@prisma/client';
+import { SubscriptionStatus, type SubscriptionQuote } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
@@ -20,7 +14,6 @@ import {
 import {
   checkoutView,
   emptySubscriptionView,
-  isUniqueViolation,
   logSubscriptionEvent,
   openCheckout,
   QUOTE_TTL_MS,
@@ -30,13 +23,18 @@ import {
   subscriptionView,
   type SubscriptionRecord,
 } from './subscriptions.support';
+import {
+  claimUpgradeAttempt,
+  createUpgradeQuote,
+  releaseUpgradeClaim,
+  saveUpgradeSession,
+} from './subscriptions-upgrade-claim';
 import type {
   SubscriptionCheckoutView,
   SubscriptionView,
   UpgradeQuoteView,
 } from './subscriptions.types';
 
-type DavipayConfig = NonNullable<AppConfigService['davipayConfig']>;
 type CheckoutSession = { sessionId: string; checkoutScriptUrl: string; testMode: boolean };
 
 /**
@@ -48,6 +46,10 @@ type CheckoutSession = { sessionId: string; checkoutScriptUrl: string; testMode:
  * gateway lo hace. La cotización caduca (los precios no viven en el cliente) y
  * el descenso se agenda para el siguiente ciclo, salvo bajar a Free, que además
  * cancela la renovación.
+ *
+ * Cada escritura va en su propia transacción local junto con su evento. El
+ * ascenso se reclama antes de la pasarela y la llamada al proveedor ocurre
+ * fuera de la transacción: el lock cubre el estado, no la latencia de la red.
  */
 export class SubscriptionLifecycleService {
   constructor(
@@ -73,6 +75,11 @@ export class SubscriptionLifecycleService {
   /**
    * `POST .../upgrade-quote`: quotes the pro-rated difference for the rest of
    * the cycle. It never charges: the client must confirm the quote explicitly.
+   *
+   * Cotización, expiración de las anteriores y evento se escriben en una sola
+   * transacción, serializada con las confirmaciones que reclaman el mismo
+   * ciclo: una cotización nueva no puede colarse entre la revalidación y el
+   * reclamo de una confirmación en curso.
    */
   async quoteUpgrade(
     establishmentId: string,
@@ -108,46 +115,23 @@ export class SubscriptionLifecycleService {
       );
     }
 
-    const created = await this.prisma.subscriptionQuote.create({
-      data: {
-        subscriptionId: subscription.id,
-        fromPlanId: subscription.planId,
-        toPlanId: target.id,
-        amountMinor: quote.amountMinor,
-        currency: subscription.currency,
-        periodStart: cycle.start,
-        periodEnd: cycle.end,
-        remainingDays: quote.remainingDays,
-        expiresAt: new Date(now.getTime() + QUOTE_TTL_MS),
-        // The quote records the instant it was priced: the confirmation
-        // re-derives the amount from this column, so neither the database
-        // clock nor the time elapsed until confirming can move the price.
-        createdAt: now,
-      },
-    });
-
-    await logSubscriptionEvent(this.prisma, subscription.id, 'upgrade_quoted', actorId, {
-      quoteId: created.id,
+    const created = await createUpgradeQuote(this.prisma, {
+      subscriptionId: subscription.id,
+      actorId,
+      fromPlanId: subscription.planId,
       toPlanId: target.id,
-      amountMinor: quote.amountMinor.toString(),
+      amountMinor: quote.amountMinor,
+      currency: subscription.currency,
+      periodStart: cycle.start,
+      periodEnd: cycle.end,
       remainingDays: quote.remainingDays,
+      expiresAt: new Date(now.getTime() + QUOTE_TTL_MS),
+      // El instante exacto de prorrateo se persiste en `createdAt`: la
+      // confirmación vuelve a él y el importe no se mueve por esperar.
+      pricedAt: now,
     });
 
-    // One live quote per upgrade: two valid quotes for the same ascenso would
-    // let the client open two checkouts for the same cycle.
-    await this.closeStaleQuotes(subscription.id, created.id);
-
-    return {
-      id: created.id,
-      fromPlanId: created.fromPlanId,
-      toPlanId: created.toPlanId,
-      amountMinor: created.amountMinor.toString(),
-      currency: created.currency,
-      remainingDays: created.remainingDays,
-      periodStart: created.periodStart.toISOString(),
-      periodEnd: created.periodEnd.toISOString(),
-      expiresAt: created.expiresAt.toISOString(),
-    };
+    return quoteView(created);
   }
 
   /**
@@ -188,20 +172,26 @@ export class SubscriptionLifecycleService {
       );
     }
 
-    const updated = await this.prisma.subscription.update({
-      where: { id: subscription.id },
-      data: {
-        pendingPlanId: target.id,
-        pendingPlanEffectiveAt: subscription.currentPeriodEnd,
-        cancelAtPeriodEnd: target.id === FREE_PLAN_ID,
-      },
-      include: SUBSCRIPTION_INCLUDE,
-    });
+    // El cambio y su evento comparten transacción: no queda programado un
+    // descenso sin el rastro de quién lo pidió.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          pendingPlanId: target.id,
+          pendingPlanEffectiveAt: subscription.currentPeriodEnd,
+          cancelAtPeriodEnd: target.id === FREE_PLAN_ID,
+        },
+        include: SUBSCRIPTION_INCLUDE,
+      });
 
-    await logSubscriptionEvent(this.prisma, subscription.id, 'downgrade_scheduled', actorId, {
-      planId: target.id,
-      effectiveAt: subscription.currentPeriodEnd.toISOString(),
-      scheduledAt: now.toISOString(),
+      await logSubscriptionEvent(tx, subscription.id, 'downgrade_scheduled', actorId, {
+        planId: target.id,
+        effectiveAt: subscription.currentPeriodEnd?.toISOString() ?? '',
+        scheduledAt: now.toISOString(),
+      });
+
+      return changed;
     });
 
     return subscriptionView(updated);
@@ -211,6 +201,10 @@ export class SubscriptionLifecycleService {
    * `POST .../upgrade`: turns a quote into a charge. It requires the explicit
    * `confirmed: true` and never applies the plan here: the webhook does that
    * once the provider confirms the money.
+   *
+   * El intento se reclama por (suscripción, ciclo) antes de la pasarela: dos
+   * solicitudes del mismo ascenso no abren dos sesiones externas y la última no
+   * puede sobrescribir el estado que dejó la otra.
    */
   async confirmUpgrade(
     establishmentId: string,
@@ -229,76 +223,61 @@ export class SubscriptionLifecycleService {
 
     const subscription = await requireSubscription(this.prisma, establishmentId);
     const gatewayConfig = requireGateway(this.config);
-    const quote = await requireQuote(this.prisma, quoteId, subscription.id);
-
-    if (quote.status === SubscriptionQuoteStatus.confirmed) {
-      return replayConfirmedQuote(
-        this.prisma,
-        subscription.id,
-        quote,
-        gatewayConfig,
-      );
-    }
-
-    await assertQuoteChargeable(this.prisma, subscription, quote, now);
-    const target = requirePaidPlan(quote.toPlanId);
-
-    // A second checkout for the same ascenso would let the venue pay twice for
-    // one cycle: whoever already has a live attempt keeps it.
-    await assertNoLiveUpgrade(this.prisma, subscription.id, quote);
-
-    const reference = `sub_${randomUUID()}`;
-    const session = await openCheckout(
-      this.gateway,
-      this.config,
-      reference,
-      quote.amountMinor,
-      quote.currency,
-      `Ascenso a ${target.name}`,
-    );
-
-    let charge: { id: string; reference: string };
-    try {
-      charge = await this.openUpgradeCharge(subscription, quote, reference, session, now);
-    } catch (error) {
-      if (!isUniqueViolation(error)) throw error;
-      throw new AppError(
-        409,
-        'QUOTE_ALREADY_CONFIRMED',
-        'La cotización ya fue confirmada.',
-      );
-    }
-
-    await logSubscriptionEvent(this.prisma, subscription.id, 'upgrade_confirmed', actorId, {
-      quoteId: quote.id,
-      toPlanId: quote.toPlanId,
-      amountMinor: quote.amountMinor.toString(),
-      reference,
+    const claim = await claimUpgradeAttempt(this.prisma, {
+      subscriptionId: subscription.id,
+      actorId,
+      quoteId,
+      now,
     });
+
+    if (claim.kind === 'replay') {
+      return checkoutView(
+        subscription.id,
+        claim.charge,
+        sessionView(claim.charge.checkoutSessionId, gatewayConfig),
+        claim.quote.amountMinor,
+        claim.quote.currency,
+      );
+    }
+
+    const target = requirePaidPlan(claim.quote.toPlanId);
+    let session: CheckoutSession;
+    try {
+      // El proveedor queda fuera de la transacción: el lock solo cubre la
+      // reclamación, no la latencia de la red.
+      session = await openCheckout(
+        this.gateway,
+        this.config,
+        claim.charge.reference,
+        claim.quote.amountMinor,
+        claim.quote.currency,
+        `Ascenso a ${target.name}`,
+      );
+    } catch (error) {
+      // Un checkout que no se abrió no puede gastar la cotización: se libera el
+      // reclamo para que el venue pueda reintentar.
+      await releaseUpgradeClaim(this.prisma, {
+        ...claim.charge,
+        quoteId: claim.quote.id,
+        subscriptionId: subscription.id,
+        periodStart: claim.quote.periodStart,
+      });
+      throw error;
+    }
+
+    const sessionId = await saveUpgradeSession(
+      this.prisma,
+      claim.charge.id,
+      session.sessionId,
+    );
 
     return checkoutView(
       subscription.id,
-      charge,
-      session,
-      quote.amountMinor,
-      quote.currency,
+      claim.charge,
+      { ...session, sessionId },
+      claim.quote.amountMinor,
+      claim.quote.currency,
     );
-  }
-
-  /**
-   * Expires the quotes the new one replaced. A stale quote that stays `pending`
-   * is a second valid checkout for the same ascenso, and the venue could pay
-   * the upgrade twice for one cycle.
-   */
-  private async closeStaleQuotes(subscriptionId: string, quoteId: string): Promise<void> {
-    await this.prisma.subscriptionQuote.updateMany({
-      where: {
-        subscriptionId,
-        status: SubscriptionQuoteStatus.pending,
-        NOT: { id: quoteId },
-      },
-      data: { status: SubscriptionQuoteStatus.expired },
-    });
   }
 
   /** Subscription of the establishment, active or 409. */
@@ -312,47 +291,33 @@ export class SubscriptionLifecycleService {
     }
     return subscription;
   }
+}
 
-  /**
-   * One charge per quote, in the same transaction. The unique index on
-   * `quote_id` serializes double clicks.
-   *
-   * Nothing is scheduled on the subscription here: an upgrade exists only once
-   * the money is confirmed, so an unpaid attempt cannot overwrite the plan
-   * change the venue scheduled for the end of its own cycle.
-   */
-  private async openUpgradeCharge(
-    subscription: SubscriptionRecord,
-    quote: SubscriptionQuote,
-    reference: string,
-    session: CheckoutSession,
-    now: Date,
-  ): Promise<{ id: string; reference: string }> {
-    return this.prisma.$transaction(async (tx) => {
-      const created = await tx.subscriptionCharge.create({
-        data: {
-          subscriptionId: subscription.id,
-          quoteId: quote.id,
-          attempt: 1,
-          reference,
-          amountMinor: quote.amountMinor,
-          currency: quote.currency,
-          checkoutSessionId: session.sessionId,
-        },
-        select: { id: true, reference: true },
-      });
+/** Sesión ya abierta de una cotización confirmada, con la configuración vigente. */
+function sessionView(
+  sessionId: string,
+  gatewayConfig: NonNullable<AppConfigService['davipayConfig']>,
+): CheckoutSession {
+  return {
+    sessionId,
+    checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
+    testMode: gatewayConfig.testMode,
+  };
+}
 
-      await tx.subscriptionQuote.update({
-        where: { id: quote.id },
-        data: {
-          status: SubscriptionQuoteStatus.confirmed,
-          confirmedAt: now,
-        },
-      });
-
-      return created;
-    });
-  }
+/** Vista pública de la cotización recién creada. */
+function quoteView(quote: SubscriptionQuote): UpgradeQuoteView {
+  return {
+    id: quote.id,
+    fromPlanId: quote.fromPlanId,
+    toPlanId: quote.toPlanId,
+    amountMinor: quote.amountMinor.toString(),
+    currency: quote.currency,
+    remainingDays: quote.remainingDays,
+    periodStart: quote.periodStart.toISOString(),
+    periodEnd: quote.periodEnd.toISOString(),
+    expiresAt: quote.expiresAt.toISOString(),
+  };
 }
 
 /** Both ends of the contracted cycle or 409: without a period there is no prorate. */
@@ -370,226 +335,4 @@ function requireCurrentCycle(
     );
   }
   return { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd };
-}
-
-/**
- * The quote can still be charged: it is inside its TTL, the subscription is
- * active, the cycle and the plan are the ones it was priced for, and the
- * amount matches what it recorded when it was quoted.
- */
-async function assertQuoteChargeable(
-  prisma: PrismaService,
-  subscription: SubscriptionRecord,
-  quote: SubscriptionQuote,
-  now: Date,
-): Promise<void> {
-  await assertQuoteUsable(prisma, quote, now);
-
-  if (subscription.status !== SubscriptionStatus.active) {
-    throw new AppError(
-      409,
-      'SUBSCRIPTION_NOT_ACTIVE',
-      'Solo una suscripción activa puede promover de plan.',
-    );
-  }
-
-  assertQuoteMatchesContract(subscription, quote, now);
-  assertQuoteAmountCurrent(
-    subscription,
-    quote,
-    requirePaidPlan(quote.toPlanId).prices[subscription.periodicity as Periodicity],
-  );
-}
-
-/**
- * A quote is only worth the cycle and the plan it was priced for.
- *
- * The amount is frozen at the pricing instant, so the honest failure modes
- * are genuine changes: the cycle it was priced for already ended (the prorate
- * no longer exists), the subscription moved to another cycle, or it is no
- * longer on the plan the quote upgrades from. Charging any of those would
- * take money for time the venue is not buying.
- */
-function assertQuoteMatchesContract(
-  subscription: SubscriptionRecord,
-  quote: SubscriptionQuote,
-  now: Date,
-): void {
-  if (quote.periodEnd.getTime() <= now.getTime()) {
-    throw new AppError(
-      409,
-      'CYCLE_ALREADY_ENDED',
-      'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
-    );
-  }
-
-  const sameCycle =
-    subscription.currentPeriodStart?.getTime() === quote.periodStart.getTime() &&
-    subscription.currentPeriodEnd?.getTime() === quote.periodEnd.getTime();
-  if (!sameCycle || subscription.planId !== quote.fromPlanId) {
-    throw new AppError(
-      409,
-      'QUOTE_OUTDATED',
-      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
-    );
-  }
-}
-
-/** A quote past its TTL is marked expired before answering 409. */
-async function assertQuoteUsable(
-  prisma: PrismaService,
-  quote: SubscriptionQuote,
-  now: Date,
-): Promise<void> {
-  if (
-    quote.status !== SubscriptionQuoteStatus.pending ||
-    quote.expiresAt.getTime() <= now.getTime()
-  ) {
-    await prisma.subscriptionQuote.update({
-      where: { id: quote.id },
-      data: { status: SubscriptionQuoteStatus.expired },
-    });
-    throw new AppError(
-      409,
-      'QUOTE_EXPIRED',
-      'La cotización caducó. Vuelve a cotizar el ascenso.',
-    );
-  }
-}
-
-/**
- * The stored amount must still match the cycle: a quote priced on an older
- * period cannot be charged.
- *
- * The recomputation uses the instant the quote was priced (`createdAt`), not
- * the confirmation clock: prorating again with the wall clock would shrink
- * the amount with every minute between quoting and confirming and turn a
- * still-valid quote into `QUOTE_OUTDATED`.
- */
-function assertQuoteAmountCurrent(
-  subscription: SubscriptionRecord,
-  quote: SubscriptionQuote,
-  targetPriceMinor: bigint,
-): void {
-  const expected = quoteRemainingCycle({
-    currentPriceMinor: subscription.priceMinor,
-    targetPriceMinor,
-    periodStart: quote.periodStart,
-    periodEnd: quote.periodEnd,
-    now: quote.createdAt,
-  });
-  if (expected.amountMinor !== quote.amountMinor) {
-    throw new AppError(
-      409,
-      'QUOTE_OUTDATED',
-      'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
-    );
-  }
-}
-
-/**
- * One open checkout per ascenso: two quotes for the same cycle must not let the
- * venue pay twice. The live attempt keeps its session; the other quote has to
- * wait until it is resolved or expires.
- *
- * Only attempts of the same cycle block: an unpaid session left behind by a
- * previous cycle must not freeze the ascenso the venue is quoting now.
- */
-async function assertNoLiveUpgrade(
-  prisma: PrismaService,
-  subscriptionId: string,
-  quote: SubscriptionQuote,
-): Promise<void> {
-  const live = await prisma.subscriptionCharge.findFirst({
-    where: {
-      subscriptionId,
-      status: SubscriptionChargeStatus.pending,
-      quoteId: { not: null },
-      NOT: { quoteId: quote.id },
-      quote: { periodStart: quote.periodStart, periodEnd: quote.periodEnd },
-    },
-    select: { id: true },
-  });
-  if (live) {
-    throw new AppError(
-      409,
-      'UPGRADE_ALREADY_IN_PROGRESS',
-      'Ya hay un ascenso con el pago abierto. Termínalo o espera a que caduque.',
-    );
-  }
-}
-
-/** Quote of this subscription or 404. */
-async function requireQuote(
-  prisma: PrismaService,
-  quoteId: string,
-  subscriptionId: string,
-): Promise<SubscriptionQuote> {
-  const quote = await prisma.subscriptionQuote.findFirst({
-    where: { id: quoteId, subscriptionId },
-  });
-  if (!quote) {
-    throw new AppError(404, 'QUOTE_NOT_FOUND', 'La cotización no existe.');
-  }
-  return quote;
-}
-
-/**
- * Repeating a confirmation returns the *live* session already opened for the
- * quote instead of charging twice. A session whose payment was already decided
- * is never handed back: returning a rejected checkout invites the venue to pay
- * again on a charge that can no longer be applied, and returning a paid one
- * would take the money twice.
- */
-async function replayConfirmedQuote(
-  prisma: PrismaService,
-  subscriptionId: string,
-  quote: SubscriptionQuote,
-  gatewayConfig: DavipayConfig,
-): Promise<SubscriptionCheckoutView> {
-  const charge = await prisma.subscriptionCharge.findUnique({
-    where: { quoteId: quote.id },
-    select: {
-      id: true,
-      reference: true,
-      checkoutSessionId: true,
-      status: true,
-    },
-  });
-
-  if (charge === null || charge.checkoutSessionId === null) {
-    throw new AppError(
-      409,
-      'QUOTE_ALREADY_CONFIRMED',
-      'La cotización ya fue confirmada.',
-    );
-  }
-
-  if (charge.status === SubscriptionChargeStatus.paid) {
-    throw new AppError(
-      409,
-      'QUOTE_ALREADY_APPLIED',
-      'La cotización ya se pagó y el plan está aplicado.',
-    );
-  }
-
-  if (charge.status !== SubscriptionChargeStatus.pending) {
-    throw new AppError(
-      409,
-      'QUOTE_NOT_PAYABLE',
-      'El cobro de la cotización no se completó. Vuelve a cotizar el ascenso.',
-    );
-  }
-
-  return checkoutView(
-    subscriptionId,
-    charge,
-    {
-      sessionId: charge.checkoutSessionId,
-      checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
-      testMode: gatewayConfig.testMode,
-    },
-    quote.amountMinor,
-    quote.currency,
-  );
 }

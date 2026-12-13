@@ -98,6 +98,7 @@ interface Mocks {
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
     };
     subscriptionQuote: {
       findFirst: jest.Mock;
@@ -113,7 +114,9 @@ interface Mocks {
   };
   tx: {
     $queryRaw: jest.Mock;
+    $executeRaw: jest.Mock;
     subscription: {
+      findUnique: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
       findUniqueOrThrow: jest.Mock;
@@ -122,10 +125,22 @@ interface Mocks {
     subscriptionCharge: {
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
+      deleteMany: jest.Mock;
       findFirst: jest.Mock;
+      findUnique: jest.Mock;
     };
-    subscriptionQuote: { update: jest.Mock };
-    subscriptionConsent: { create: jest.Mock; updateMany: jest.Mock };
+    subscriptionQuote: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    subscriptionConsent: {
+      create: jest.Mock;
+      updateMany: jest.Mock;
+      update: jest.Mock;
+    };
     subscriptionEvent: { create: jest.Mock };
     establishment: { update: jest.Mock };
   };
@@ -136,21 +151,32 @@ interface Mocks {
 function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
   const tx: Mocks['tx'] = {
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     subscription: {
+      findUnique: jest.fn().mockResolvedValue(row),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: jest.fn(async () => row),
     },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: {
+      create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: 'sub_ref' }),
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
+    subscriptionQuote: {
+      findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn(),
       update: jest.fn(),
-      findFirst: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    subscriptionQuote: { update: jest.fn() },
     subscriptionConsent: {
       create: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      update: jest.fn(),
     },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
@@ -178,6 +204,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
         .fn()
         .mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     subscriptionQuote: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -196,6 +223,16 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       callback(tx),
     ),
   };
+
+  // La reclamación del ascenso y el descenso escriben dentro de la transacción:
+  // los dobles se comparten con el cliente Prisma para que cada test configure
+  // el estado en un solo sitio.
+  tx.subscription.findUnique = prisma.subscription.findUnique;
+  tx.subscription.update = prisma.subscription.update;
+  tx.subscriptionQuote.findFirst = prisma.subscriptionQuote.findFirst;
+  tx.subscriptionQuote.create = prisma.subscriptionQuote.create;
+  tx.subscriptionEvent.create = prisma.subscriptionEvent.create;
+  tx.subscriptionCharge.findFirst = prisma.subscriptionCharge.findFirst;
 
   const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
   const gateway = {
@@ -950,7 +987,7 @@ describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
   });
 
   it('rechaza una cotización caducada', async () => {
-    const { service, prisma } = buildService();
+    const { service, prisma, tx } = buildService();
     prisma.subscriptionQuote.findFirst.mockResolvedValue({
       ...quote,
       expiresAt: new Date(NOW.getTime() - 1),
@@ -959,8 +996,8 @@ describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
     await expect(
       service.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, NOW),
     ).rejects.toMatchObject({ code: 'QUOTE_EXPIRED' });
-    expect(prisma.subscriptionQuote.update).toHaveBeenCalledWith({
-      where: { id: QUOTE_ID },
+    expect(tx.subscriptionQuote.updateMany).toHaveBeenCalledWith({
+      where: { id: QUOTE_ID, status: 'pending' },
       data: { status: 'expired' },
     });
   });
