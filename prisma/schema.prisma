@@ -369,6 +369,8 @@ model Establishment {
   usagePolicy        String?             @map("usage_policy")
   rules              String?
   transferKey        String?             @map("transfer_key")
+  /// Foto principal de la sede. URL publicada por el almacenamiento configurado.
+  imageUrl           String?             @map("image_url")
   /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
   paymentReminderMessageTemplate String? @map("payment_reminder_message_template")
   status             EstablishmentStatus @default(pending)

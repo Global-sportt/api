@@ -87,4 +87,55 @@ describe('envSchema', () => {
       expect(secure.success).toBe(true);
     }
   });
+
+  it('exige las cinco piezas del almacenamiento o ninguna', () => {
+    const partial = parse({
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    });
+    expect(partial.success).toBe(false);
+    if (!partial.success) {
+      expect(
+        partial.error.issues.some(
+          (issue) => issue.path[0] === 'R2_SECRET_ACCESS_KEY',
+        ),
+      ).toBe(true);
+    }
+
+    const complete = parse({
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    });
+    expect(complete.success).toBe(true);
+  });
+
+  it('acota la vida de la URL firmada y el tamaño máximo de imagen', () => {
+    const storage = {
+      R2_ACCOUNT_ID: 'acct',
+      R2_BUCKET: 'media',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+    };
+
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '30' }).success).toBe(
+      false,
+    );
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '901' }).success).toBe(
+      false,
+    );
+    expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '900' }).success).toBe(
+      true,
+    );
+    expect(parse({ ...storage, R2_MAX_IMAGE_BYTES: '99' }).success).toBe(false);
+    expect(
+      parse({ ...storage, R2_PUBLIC_BASE_URL: 'http://cdn.example.com' })
+        .success,
+    ).toBe(false);
+  });
 });
