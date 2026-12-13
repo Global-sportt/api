@@ -33,7 +33,7 @@ import {
  * to the owner of the establishment and the platform-admin (Maestro), because
  * staff also holds `report:read` but must not see the owner summary.
  */
-@ApiTags('reports')
+@ApiTags('reports', 'Portal web')
 @ApiBearerAuth()
 @Controller('establishments/:establishmentId/reports')
 @UseGuards(TenantGuard, AuthorizationGuard)

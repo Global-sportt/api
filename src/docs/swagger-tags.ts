@@ -55,6 +55,21 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
     description: 'Cierre diario de totales por establecimiento.',
   },
   {
+    name: 'discount-codes',
+    description:
+      'Códigos de descuento por sede: alta, listado, desactivación y consulta pública.',
+  },
+  {
+    name: 'promotions',
+    description:
+      'Promociones de la sede que asocian un código, una cancha y una vigencia.',
+  },
+  {
+    name: 'reports',
+    description:
+      'Resumen mensual de la sede: recaudo por método, descuentos y reservas del mes.',
+  },
+  {
     name: 'dashboard',
     description: 'Tablero agregado de toda la plataforma.',
   },
