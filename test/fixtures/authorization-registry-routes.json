@@ -172,6 +172,55 @@
     "permission": "payment:settle"
   },
   {
+    "key": "GET /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "POST /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/capabilities",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "GET /news",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "POST /news",
+    "policy": "authorize",
+    "permission": "news:create"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/news",
+    "policy": "authorize",
+    "permission": "news:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/news",
+    "policy": "authorize",
+    "permission": "news:create"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/call",
+    "policy": "authorize",
+    "permission": "call:create"
+  },
+  {
+    "key": "GET /calls/:callId",
+    "policy": "authorize",
+    "permission": "call:read"
+  },
+  {
+    "key": "POST /calls/:callId/join",
+    "policy": "authorize",
+    "permission": "call:join"
+  },
+  {
     "key": "POST /webhooks/davipay",
     "policy": "public"
   },

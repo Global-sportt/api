@@ -153,6 +153,9 @@ model User {
   bookingNoticeDeliveries BookingNoticeDelivery[]
   settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
   establishmentCreations EstablishmentCreationRequest[]
+  news                    News[]
+  callsCreated            Call[]                  @relation("CallCreatedBy")
+  callParticipations      CallParticipant[]       @relation("CallParticipantUser")
 
   @@index([status])
   @@map("users")
@@ -379,6 +382,11 @@ model Establishment {
   /// (the establishment administrator) is always notified.
   notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
 
+  /// Plan contratado. `free` es la capa gratuita: la migración la crea y la
+  /// usa como default para los establecimientos existentes.
+  planId String @default("free") @map("plan_id")
+  plan   Plan   @relation(fields: [planId], references: [id], onDelete: Restrict)
+
   securityGroups SecurityGroup[]
   memberships    Membership[]
   spaces         Space[]
@@ -387,7 +395,10 @@ model Establishment {
   dayCloses      DayClose[]
   cardPayments   BookingPayment[]
   settlements    Settlement[]
+  news           News[]
+  calls          Call[]
 
+  @@index([planId])
   @@map("establishments")
 }
 
@@ -439,6 +450,73 @@ model AuthorizationVersion {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("authorization_versions")
+}
+
+/// Capacidad de la aplicación que un plan puede incluir. La clave (por ejemplo
+/// `eventos.gestionar`) es estable y es la que declaran las rutas; el nombre y
+/// la descripción son texto de catálogo para clientes y para el Maestro.
+model Capability {
+  code        String        @id
+  name        String
+  description String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  benefits    PlanBenefit[]
+
+  @@map("capabilities")
+}
+
+/// Plan comercial de un establecimiento. `id` es el slug estable que se guarda
+/// en `establishments.plan_id` (`free`, `basic`, `premium`); `name` es el texto
+/// visible y no participa en ninguna comparación de código.
+model Plan {
+  id        String   @id
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  benefits       PlanBenefit[]
+  establishments Establishment[]
+
+  @@map("plans")
+}
+
+/// Beneficio de un plan: el texto que se muestra y la capacidad que enciende.
+/// La única `(plan_id, capability_code)` evita dos beneficios para la misma
+/// capacidad dentro del mismo plan.
+model PlanBenefit {
+  id             String   @id @default(uuid()) @db.Uuid
+  planId         String   @map("plan_id")
+  capabilityCode String   @map("capability_code")
+  label          String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plan       Plan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  capability Capability @relation(fields: [capabilityCode], references: [code], onDelete: Restrict)
+
+  @@unique([planId, capabilityCode])
+  @@index([capabilityCode])
+  @@map("plan_benefits")
+}
+
+/// Noticia publicada. `establishment_id` nulo es una noticia general de la
+/// plataforma (solo el Maestro la publica); con valor, es una noticia de esa
+/// sede y exige la capacidad `noticias.crear` del plan contratado.
+model News {
+  id              String   @id @default(uuid()) @db.Uuid
+  establishmentId String?  @map("establishment_id") @db.Uuid
+  authorId        String   @map("author_id") @db.Uuid
+  title           String   @db.VarChar(160)
+  body            String   @db.VarChar(5000)
+  publishedAt     DateTime @default(now()) @map("published_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment? @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  author        User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, publishedAt])
+  @@index([publishedAt])
+  @@map("news")
 }
 
 model Space {
@@ -558,6 +636,7 @@ model Booking {
 
   notice BookingNotice?
   cardPayments BookingPayment[]
+  call Call?
 
   @@unique([createdByUserId, idempotencyKey])
   @@index([spaceId, startsAt])
@@ -565,6 +644,52 @@ model Booking {
   @@index([establishmentId, startsAt])
   @@index([status, expiresAt])
   @@map("bookings")
+}
+
+enum CallStatus {
+  open
+  closed
+  cancelled
+}
+
+/// Convocatoria lanzada sobre una reserva propia: el jugador que reservó abre
+/// cupos para que otros jugadores se adhieran. Una reserva tiene a lo sumo una
+/// convocatoria. `slots` son los cupos para acompañantes (no cuenta al
+/// organizador) y lo exige el DTO y un check de la base.
+model Call {
+  id              String     @id @default(uuid()) @db.Uuid
+  establishmentId String     @map("establishment_id") @db.Uuid
+  bookingId       String     @unique @map("booking_id") @db.Uuid
+  createdByUserId String     @map("created_by_user_id") @db.Uuid
+  description     String     @db.VarChar(1000)
+  slots           Int
+  status          CallStatus @default(open)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  createdBy     User              @relation("CallCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  participants  CallParticipant[]
+
+  @@index([establishmentId, status, createdAt])
+  @@map("calls")
+}
+
+/// Adhesión de un jugador a una convocatoria. La llave primaria compuesta
+/// impide el duplicado a nivel de base; el sobrecupo se evita bloqueando la
+/// fila de `calls` antes de contar las adhesiones.
+model CallParticipant {
+  callId   String   @map("call_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  joinedAt DateTime @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User @relation("CallParticipantUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([callId, userId])
+  @@index([userId])
+  @@map("call_participants")
 }
 
 /// One card payment attempt against a booking. The platform charges the
