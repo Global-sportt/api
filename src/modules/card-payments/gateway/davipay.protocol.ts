@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { DavipayConfig } from '@/config/app-config.service';
 import { AppError } from '@/common/errors/app-error';
-import { fromGatewayAmount } from '@/common/payments/card-totals';
+import { parseGatewayAmount } from './gateway-amount';
 
 /**
  * DaviPay (ePayco) wire protocol, kept pure so both the HTTP client and the
@@ -79,12 +79,42 @@ export function verifyDavipaySignature(
   return timingSafeEqual(Buffer.from(expected), Buffer.from(received));
 }
 
-/** Parses the gateway's major-unit amount into the platform's money unit. */
-function parseAmountMinor(raw: string | null, currency: string | null): bigint | null {
-  if (!raw) return null;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) return null;
-  return fromGatewayAmount(parsed, currency ?? 'COP');
+/**
+ * Importe de una confirmación firmada: el campo ausente sigue siendo `null`,
+ * pero un importe presente e ilegible es un 400 y no un campo ausente.
+ * Tratarlo como ausente saltaría la conciliación del monto en los tres
+ * consumidores (reservas, inscripciones y suscripciones).
+ */
+function confirmationAmountMinor(
+  raw: string | null,
+  currency: string | null,
+): bigint | null {
+  const parsed = parseGatewayAmount(raw, currency);
+  if (parsed.status === 'invalid') {
+    throw new AppError(
+      400,
+      'INVALID_GATEWAY_AMOUNT',
+      `La confirmación trae un importe no representable: ${parsed.reason}.`,
+    );
+  }
+  return parsed.status === 'valid' ? parsed.minor : null;
+}
+
+/**
+ * Importe del registro del proveedor: si no se puede leer, el registro no
+ * autentica el resultado y el webhook responde reintentable sin aplicar nada.
+ */
+function providerAmountMinor(
+  raw: string | null,
+  currency: string | null,
+): bigint | null {
+  const parsed = parseGatewayAmount(raw, currency);
+  if (parsed.status === 'invalid') {
+    throw verificationUnavailable(
+      `el registro trae un importe no representable (${parsed.reason})`,
+    );
+  }
+  return parsed.status === 'valid' ? parsed.minor : null;
 }
 
 /**
@@ -153,7 +183,7 @@ export function parseDavipayProviderRecord(
     providerTransactionId: readString(data, 'x_transaction_id'),
     rawStatus,
     status: rawStatus ? (STATUS_MAP[rawStatus] ?? null) : null,
-    amountMinor: parseAmountMinor(readString(data, 'x_amount'), currency),
+    amountMinor: providerAmountMinor(readString(data, 'x_amount'), currency),
     currency,
     test: testFlag === null ? null : testFlag === 'true',
   };
@@ -285,7 +315,7 @@ export function parseDavipayConfirmation(
     providerTransactionId: transactionId,
     status,
     rawStatus,
-    amountMinor: parseAmountMinor(
+    amountMinor: confirmationAmountMinor(
       readString(payload, 'x_amount'),
       readString(payload, 'x_currency_code'),
     ),

@@ -38,7 +38,8 @@ function payload(overrides: Record<string, unknown> = {}) {
     x_ref_payco: 'ref-1',
     x_id_invoice: 'cp_reference_1',
     x_transaction_id: 'tx-1',
-    x_amount: '106827.18',
+    // COP viaja con dos decimales en el aviso; el importe es 106827 pesos.
+    x_amount: '106827.00',
     x_currency_code: 'COP',
     x_response: 'Aceptada',
     x_transaction_state: 'Aceptada',
@@ -145,6 +146,44 @@ describe('parseDavipayConfirmation', () => {
       parseDavipayConfirmation(payload({ x_response: 'En revisión' }), CONFIG),
     ).toThrow(/no reconocido/i);
   });
+
+  it('acepta los ceros finales del importe sin cambiar el monto', () => {
+    const parsed = parseDavipayConfirmation(
+      payload({ x_amount: '106827.000' }),
+      CONFIG,
+    );
+
+    expect(parsed.amountMinor).toBe(106_827n);
+  });
+
+  it('rechaza una fracción irrepresentable en vez de redondearla', () => {
+    // Antes el redondeo convertía 106827.18 COP en 106827 y el cobro
+    // conciliaba: la fracción no existe en pesos, así que no puede haber
+    // cobrado ese importe.
+    for (const x_amount of ['106827.5', '106827.18']) {
+      const error = throwOf(() =>
+        parseDavipayConfirmation(payload({ x_amount }), CONFIG),
+      );
+
+      expect(error.getStatus()).toBe(400);
+      expect(error.code).toBe('INVALID_GATEWAY_AMOUNT');
+    }
+  });
+
+  it('no trata un importe ilegible como campo ausente', () => {
+    for (const x_amount of ['abc', '1e5', '106.827,18', '-106827']) {
+      const error = throwOf(() =>
+        parseDavipayConfirmation(payload({ x_amount }), CONFIG),
+      );
+
+      expect(error.code).toBe('INVALID_GATEWAY_AMOUNT');
+    }
+
+    // El campo ausente sí sigue siendo `null`: no hay nada que conciliar.
+    expect(parseDavipayConfirmation(payload({ x_amount: '' }), CONFIG)).toMatchObject(
+      { amountMinor: null },
+    );
+  });
 });
 
 /** Registro del proveedor, tal como lo devuelve el endpoint de validación. */
@@ -155,7 +194,7 @@ function providerRecord(overrides: Record<string, unknown> = {}) {
       x_ref_payco: 'ref-1',
       x_id_invoice: 'cp_reference_1',
       x_transaction_id: 'tx-1',
-      x_amount: '106827.18',
+      x_amount: '106827.00',
       x_currency_code: 'COP',
       x_response: 'Aceptada',
       x_test_request: 'true',
@@ -220,6 +259,23 @@ describe('parseDavipayProviderRecord', () => {
     expect(parsed?.reference).toBeNull();
     expect(parsed?.status).toBeNull();
   });
+
+  it('no autentica un registro cuyo importe no se puede representar', () => {
+    const error = throwOf(() =>
+      parseDavipayProviderRecord(providerRecord({ x_amount: '106827.5' })),
+    );
+
+    expect(error.getStatus()).toBe(502);
+    expect(error.code).toBe('GATEWAY_VERIFICATION_UNAVAILABLE');
+    expect(error.details).toMatchObject({ retryable: true });
+  });
+
+  it('acepta el importe del registro con ceros finales', () => {
+    expect(
+      parseDavipayProviderRecord(providerRecord({ x_amount: '106827.000' }))
+        ?.amountMinor,
+    ).toBe(106_827n);
+  });
 });
 
 describe('assertDavipayRecordMatches', () => {
@@ -237,9 +293,9 @@ describe('assertDavipayRecordMatches', () => {
     ['x_transaction_id', { x_transaction_id: 'tx-9' }],
     ['x_ref_payco', { x_ref_payco: 'ref-9' }],
     ['x_amount', { x_amount: '1000.00' }],
-    // 1068.2718 USD son los mismos 106827 minor que 106827.18 COP: solo
-    // cambia la moneda, que es lo que este caso aísla.
-    ['x_currency_code', { x_amount: '1068.2718', x_currency_code: 'USD' }],
+    // 1068.27 USD son los mismos 106827 minor que 106827.18 COP: solo cambia
+    // la moneda, que es lo que este caso aísla.
+    ['x_currency_code', { x_amount: '1068.27', x_currency_code: 'USD' }],
     ['x_response', { x_response: 'Rechazada' }],
   ])('rechaza como conflicto un registro con otro %s', (field, overrides) => {
     const error = throwOf(() =>
