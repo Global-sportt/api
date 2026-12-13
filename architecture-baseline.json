@@ -37,26 +37,6 @@
       "lines": 706,
       "branches": 56,
       "methods": 15
-    },
-    "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService": {
-      "lines": 731,
-      "branches": 84,
-      "methods": 20
-    },
-    "src/modules/eventos/event-registrations.service.ts#EventRegistrationsService": {
-      "lines": 409,
-      "branches": 29,
-      "methods": 14
-    },
-    "src/modules/eventos/event-schedule.service.ts#EventScheduleService": {
-      "lines": 471,
-      "branches": 44,
-      "methods": 16
-    },
-    "src/modules/eventos/eventos-tenant.controller.ts#EstablishmentEventosController": {
-      "lines": 422,
-      "branches": 0,
-      "methods": 23
     }
   },
   "methods": {
@@ -116,21 +96,6 @@
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114
-    },
-    "src/modules/eventos/event-competitions.service.ts#EventCompetitionsService.assignGroup": {
-      "lines": 106
-    },
-    "src/modules/eventos/event-matches.service.ts#EventMatchesService.create": {
-      "lines": 82
-    },
-    "src/modules/eventos/event-matches.service.ts#EventMatchesService.registerResult": {
-      "lines": 100
-    },
-    "src/modules/eventos/event-standings.service.ts#EventStandingsService.build": {
-      "lines": 119
-    },
-    "src/modules/eventos/event-teams.service.ts#EventTeamsService.join": {
-      "lines": 88
     },
     "src/modules/portal/owner-onboarding.service.ts#OwnerOnboardingService.onboardOwner": {
       "lines": 91
