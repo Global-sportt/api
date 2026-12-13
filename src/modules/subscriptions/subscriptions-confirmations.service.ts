@@ -65,12 +65,23 @@ export class SubscriptionConfirmationsService {
     payload: Record<string, unknown>,
     now: Date = new Date(),
   ): Promise<SubscriptionConfirmationResult> {
-    requireGateway(this.config);
+    const gatewayConfig = requireGateway(this.config);
     const confirmation = this.gateway.parseConfirmation(payload);
+
+    // Live mode never applies a sandbox payment: the provider flags them with
+    // `x_test_request` and a test approval would hand out a paid plan for free.
+    if (confirmation.test && !gatewayConfig.testMode) {
+      throw new AppError(
+        400,
+        'GATEWAY_TEST_TRANSACTION',
+        'Transacción de pruebas recibida en un entorno real.',
+      );
+    }
 
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);
       assertTransactionMatchesCharge(charge, confirmation);
+      await assertTransactionNotReplayed(tx, charge, confirmation);
 
       if (
         charge.provider_transaction_id !== null &&
@@ -234,6 +245,14 @@ export class SubscriptionConfirmationsService {
       });
     }
 
+    // A rejected *upgrade* is not a payment failure of the subscription: the
+    // venue keeps the plan it is paying for. What must not survive is the
+    // scheduled change and the quote, or the next renewal would apply a plan
+    // nobody paid for.
+    if (charge.quote_id) {
+      return this.rejectUpgrade(tx, charge, confirmation, rejected);
+    }
+
     const pausedStatus =
       charge.subscription_status === SubscriptionStatus.expired
         ? SubscriptionStatus.expired
@@ -268,6 +287,52 @@ export class SubscriptionConfirmationsService {
       chargeStatus: rejected,
       subscriptionStatus: pausedStatus,
       appliedPlanId: FREE_PLAN_ID,
+      alreadyProcessed: false,
+    };
+  }
+
+  /**
+   * Rejected upgrade: the charge and the quote die, the scheduled change is
+   * dropped and the subscription keeps the plan it already pays for.
+   *
+   * Downgrading the venue here would punish it for a failed upgrade it never
+   * had, and leaving `pendingPlanId` behind would promote it on the next
+   * renewal without a payment.
+   */
+  private async rejectUpgrade(
+    tx: Prisma.TransactionClient,
+    charge: WebhookRow,
+    confirmation: GatewayConfirmation,
+    rejected: SubscriptionChargeStatus,
+  ): Promise<SubscriptionConfirmationResult> {
+    await tx.subscriptionQuote.update({
+      where: { id: charge.quote_id! },
+      data: { status: SubscriptionQuoteStatus.expired },
+    });
+    await tx.subscription.update({
+      where: { id: charge.subscription_id },
+      data: { pendingPlanId: null, pendingPlanEffectiveAt: null },
+    });
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: charge.subscription_id,
+        type: 'upgrade_rejected',
+        actorUserId: null,
+        metadata: {
+          reference: confirmation.reference,
+          providerStatus: confirmation.rawStatus,
+        },
+      },
+    });
+
+    return {
+      reference: confirmation.reference,
+      chargeStatus: rejected,
+      subscriptionStatus: charge.subscription_status,
+      appliedPlanId: effectivePlanId(
+        charge.subscription_status,
+        charge.plan_id,
+      ),
       alreadyProcessed: false,
     };
   }
@@ -385,9 +450,10 @@ export class SubscriptionConfirmationsService {
         pendingPlanId: null,
         pendingPlanEffectiveAt: null,
         cancelAtPeriodEnd: false,
-        ...(charge.current_period_end
-          ? { nextChargeAt: charge.current_period_end }
-          : {}),
+        // A late approval (the cycle already ended, or a subscription with no
+        // period at all) still has to be billed: anchoring the next charge at
+        // the confirmation instant avoids an active plan that never charges.
+        nextChargeAt: charge.current_period_end ?? now,
       },
     });
 
@@ -457,6 +523,35 @@ function assertTransactionMatchesCharge(
       409,
       'SUBSCRIPTION_TRANSACTION_STATE_MISMATCH',
       'La transacción ya está resuelta con otro estado.',
+    );
+  }
+}
+
+/**
+ * The provider signs `x_ref_payco`, `x_transaction_id`, the amount and the
+ * currency, but **not** our invoice (`x_id_invoice`) nor the status
+ * (`x_response`). The only verifiable backing for "this invoice was paid" is
+ * therefore that the signed transaction belongs to this charge and to no other:
+ * replaying a real approval onto a different reference — where the amount and
+ * currency also match — must be refused instead of applying it.
+ */
+async function assertTransactionNotReplayed(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  confirmation: GatewayConfirmation,
+): Promise<void> {
+  const appliedElsewhere = await tx.subscriptionCharge.findFirst({
+    where: {
+      providerTransactionId: confirmation.providerTransactionId,
+      NOT: { id: charge.charge_id },
+    },
+    select: { id: true },
+  });
+  if (appliedElsewhere) {
+    throw new AppError(
+      409,
+      'SUBSCRIPTION_TRANSACTION_REPLAYED',
+      'La transacción firmada ya está aplicada a otro cobro.',
     );
   }
 }

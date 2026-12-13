@@ -264,6 +264,30 @@ export const envSchema = z
       });
     }
 
+    // Las credenciales de la pasarela viajan en cada petición (Basic en
+    // `/login`, Bearer en las demás) y el script de checkout lo carga el
+    // navegador del cliente: con claves configuradas, ninguna de las dos URLs
+    // puede ir en claro.
+    const hasGatewayCredentials = Boolean(
+      env.DAVIPAY_PUBLIC_KEY && env.DAVIPAY_PRIVATE_KEY,
+    );
+    if (hasGatewayCredentials) {
+      const gatewayUrls = [
+        'DAVIPAY_BASE_URL',
+        'DAVIPAY_CHECKOUT_SCRIPT_URL',
+      ] as const;
+      for (const key of gatewayUrls) {
+        if (!/^https:\/\//i.test(env[key])) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message:
+              'debe servirse por https cuando hay credenciales de la pasarela',
+          });
+        }
+      }
+    }
+
     const hasGoogleCredentials = Boolean(
       env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET,
     );

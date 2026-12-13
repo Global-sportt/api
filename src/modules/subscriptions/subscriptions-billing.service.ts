@@ -133,10 +133,12 @@ export class SubscriptionBillingService {
     dryRun: boolean,
   ): Promise<void> {
     if (subscription.cancelAtPeriodEnd) {
-      if (!dryRun) {
-        await this.expireAndFree(subscription);
+      if (dryRun) {
+        summary.expired += 1;
+        return;
       }
-      summary.expired += 1;
+      const applied = await this.expireAndFree(subscription);
+      summary[applied ? 'expired' : 'skipped'] += 1;
       return;
     }
 
@@ -204,11 +206,17 @@ export class SubscriptionBillingService {
    * The status flip, its event and the establishment's plan go in one
    * transaction: a crash between them would leave the venue paying nothing
    * while still holding the paid plan's capabilities.
+   *
+   * The flip is conditional on `active`. Two overlapping runs read the same due
+   * row; the second one blocks on the row lock, sees it already expired and
+   * writes nothing, so the event and the plan sync happen exactly once.
    */
-  private async expireAndFree(subscription: DueSubscription): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.subscription.update({
-        where: { id: subscription.id },
+  private async expireAndFree(
+    subscription: DueSubscription,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.subscription.updateMany({
+        where: { id: subscription.id, status: SubscriptionStatus.active },
         data: {
           status: SubscriptionStatus.expired,
           nextChargeAt: null,
@@ -217,6 +225,8 @@ export class SubscriptionBillingService {
           autoRenew: false,
         },
       });
+      if (count === 0) return false;
+
       await logSubscriptionEvent(
         tx,
         subscription.id,
@@ -228,6 +238,7 @@ export class SubscriptionBillingService {
         subscription.establishmentId,
         FREE_PLAN_ID,
       );
+      return true;
     });
   }
 
