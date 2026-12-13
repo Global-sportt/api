@@ -32,6 +32,10 @@ import { AuthCookiesService } from './services/auth-cookies.service';
 import { OAuthService, OAuthCallbackError } from './services/oauth.service';
 import { SessionService, type IssuedSession } from './services/session.service';
 import type { ClientType } from './auth.constants';
+import {
+  resolveLoginClient,
+  resolveRefreshClient,
+} from './client-identity';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
@@ -94,6 +98,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiOperation({
@@ -110,18 +115,16 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponseDto> {
-    const session = await this.auth.login(dto, requestMetadata(req));
-    return this.respondWithSession(
-      req,
-      res,
-      session,
-      dto.client ?? 'web',
-      randomToken(32),
-    );
+    // El cliente lo decide el servidor: un navegador (Sec-Fetch-*) no puede
+    // pedir la audiencia móvil. Ver `client-identity.ts`.
+    const client = resolveLoginClient(req.headers, dto.client);
+    const session = await this.auth.login(dto, requestMetadata(req), client);
+    return this.respondWithSession(req, res, session, client, randomToken(32));
   }
 
   @Public()
   @Post('refresh')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(200)
   @ApiCookieAuth('refresh-cookie')
@@ -148,17 +151,22 @@ export class AuthController {
       );
     }
 
-    const session = await this.sessions.refresh(raw, requestMetadata(req));
+    const session = await this.sessions.refresh(
+      raw,
+      requestMetadata(req),
+      resolveRefreshClient(fromBody),
+    );
     return this.respondWithSession(
       req,
       res,
       session,
-      fromBody ? (dto.client ?? 'mobile') : 'web',
+      resolveRefreshClient(fromBody),
     );
   }
 
   @Public()
   @Post('logout')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(204)
   @ApiCookieAuth('refresh-cookie')
@@ -179,6 +187,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Post('logout-all')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiBearerAuth('access-token')
@@ -199,6 +208,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Get('me')
+  @ApiTags('App móvil')
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Perfil de la sesión actual' })
   @ApiOkResponse({ type: UserResponseDto })

@@ -1,22 +1,24 @@
 import { Injectable, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { AppConfigService } from '@/config/app-config.service';
+import { sendProblem } from '@/common/http/problem-response';
 import { safeEqual } from '@/common/utils/crypto.util';
 import { CSRF_COOKIE, REFRESH_COOKIE } from '@/modules/auth/auth.constants';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/**
+ * Doble envío de CSRF para el portal: la cookie httpOnly de refresco solo viaja
+ * con el header `X-CSRF-Token` que el front leyó de su cookie pareja.
+ *
+ * El `Origin` y los metadatos `Sec-Fetch-*` se validan antes, en
+ * `BrowserRequestMiddleware`; aquí solo queda el token.
+ */
 @Injectable()
 export class SecurityMiddleware implements NestMiddleware {
-  private readonly allowedOrigins: Set<string>;
   private readonly csrfExemptPaths: Set<string>;
 
   constructor(private readonly config: AppConfigService) {
-    const apiOrigin = new URL(config.env.API_PUBLIC_URL).origin;
-    this.allowedOrigins = new Set(
-      [...config.corsOrigins, apiOrigin].map((origin) => origin.toLowerCase()),
-    );
-
     const prefix = `/${config.env.API_PREFIX.replace(/^\/+|\/+$/g, '')}`;
     this.csrfExemptPaths = new Set([
       `${prefix}/auth/login`,
@@ -33,21 +35,6 @@ export class SecurityMiddleware implements NestMiddleware {
       return;
     }
 
-    const origin = req.headers.origin;
-    if (typeof origin === 'string' && origin.length > 0) {
-      const normalized = origin.replace(/\/$/, '').toLowerCase();
-      if (!this.allowedOrigins.has(normalized)) {
-        this.reject(
-          req,
-          res,
-          403,
-          'CSRF_ORIGIN_REJECTED',
-          'El origen de la petición no está permitido.',
-        );
-        return;
-      }
-    }
-
     const refreshCookie = req.cookies?.[REFRESH_COOKIE] as string | undefined;
     if (refreshCookie && !this.isCsrfExempt(req)) {
       const csrfCookie = req.cookies?.[CSRF_COOKIE] as string | undefined;
@@ -59,7 +46,7 @@ export class SecurityMiddleware implements NestMiddleware {
         !csrfHeader ||
         !safeEqual(csrfCookie, csrfHeader)
       ) {
-        this.reject(
+        sendProblem(
           req,
           res,
           403,
@@ -87,27 +74,5 @@ export class SecurityMiddleware implements NestMiddleware {
     }
 
     return false;
-  }
-
-  private reject(
-    req: Request,
-    res: Response,
-    status: number,
-    code: string,
-    message: string,
-  ): void {
-    res
-      .status(status)
-      .type('application/problem+json')
-      .json({
-        type: 'about:blank',
-        title: 'Forbidden',
-        status,
-        code,
-        message,
-        trace_id: req.id,
-        timestamp: new Date().toISOString(),
-        path: req.path,
-      });
   }
 }

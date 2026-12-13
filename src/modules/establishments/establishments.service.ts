@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   EstablishmentStatus,
   GroupScope,
@@ -17,12 +17,20 @@ import {
 } from '@/common/authz/permissions';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
+import {
+  isStoredMediaUrl,
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+  normalizeMediaUrlInput,
+} from '@/common/media/media-url';
 import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { TenantRequestContext } from '@/common/types/express';
+import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import type { UpdateEstablishmentDto } from './dto/update-establishment.dto';
+import { BRAND_COLOR_PATTERN } from './dto/update-establishment.dto';
 import {
   ESTABLISHMENT_LIFECYCLE_STATUSES,
   type EstablishmentLifecycleStatus,
@@ -31,6 +39,7 @@ import type { UpdateMembershipDto } from './dto/update-membership.dto';
 import {
   insertEstablishmentWithOwner,
   parseCreateEstablishmentDto,
+  type ParsedCreateEstablishment,
 } from './establishment-create.helpers';
 import { executeEstablishmentCreation } from './establishment-idempotency';
 import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
@@ -43,35 +52,25 @@ const establishmentSelect = {
   currency: true,
   address: true,
   city: true,
+  description: true,
+  latitude: true,
+  longitude: true,
+  geocodingStatus: true,
+  logoUrl: true,
+  primaryColor: true,
+  secondaryColor: true,
+  bannerUrl: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
   usagePolicy: true,
   rules: true,
   transferKey: true,
+  imageUrl: true,
   paymentReminderMessageTemplate: true,
   status: true,
   notifyOwnerOnBooking: true,
   createdAt: true,
-} satisfies Prisma.EstablishmentSelect;
-
-/**
- * Public profile exposed without authentication. `status` is selected only to
- * filter inactive establishments and never leaves the service.
- */
-const publicEstablishmentSelect = {
-  name: true,
-  slug: true,
-  timezone: true,
-  currency: true,
-  address: true,
-  city: true,
-  contactPhone: true,
-  contactEmail: true,
-  cancellationPolicy: true,
-  usagePolicy: true,
-  rules: true,
-  status: true,
 } satisfies Prisma.EstablishmentSelect;
 
 const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;
@@ -86,6 +85,22 @@ const PROFILE_TEXT_LIMITS = {
   rules: 4000,
   paymentReminderMessageTemplate: 500,
 } as const;
+
+/** Mismo tope que la restricción `establishments_description_length_check`. */
+const ESTABLISHMENT_DESCRIPTION_MAX_LENGTH = 2000;
+
+/**
+ * Imágenes editables del perfil de la sede. Las tres comparten la regla de
+ * `isStoredMediaUrl`: dominio público configurado del almacenamiento o asset
+ * empaquetado (`/static/...`), con `MEDIA_URL_MAX_LENGTH` como tope.
+ */
+const ESTABLISHMENT_MEDIA_FIELDS = ['imageUrl', 'logoUrl', 'bannerUrl'] as const;
+
+/** Colores del branding, validados con el patrón de la restricción de base. */
+const ESTABLISHMENT_BRAND_COLOR_FIELDS = [
+  'primaryColor',
+  'secondaryColor',
+] as const;
 
 const membershipSelect = {
   id: true,
@@ -166,21 +181,6 @@ export interface MyEstablishment {
   groups: string[];
 }
 
-/** Anonymous view of an active establishment. */
-export interface PublicEstablishment {
-  name: string;
-  slug: string;
-  timezone: string;
-  currency: string;
-  address: string | null;
-  city: string | null;
-  contactPhone: string | null;
-  contactEmail: string | null;
-  cancellationPolicy: string | null;
-  usagePolicy: string | null;
-  rules: string | null;
-}
-
 @Injectable()
 export class EstablishmentsService {
   constructor(
@@ -188,6 +188,8 @@ export class EstablishmentsService {
     private readonly logger: AppLogger,
     @Inject(AUTHZ_PERMISSION_RESOLVER)
     private readonly permissions: PermissionResolver,
+    @Optional()
+    private readonly config?: AppConfigService,
   ) {}
 
   /** Creates the establishment, first owner and default space atomically. */
@@ -196,20 +198,58 @@ export class EstablishmentsService {
     dto: CreateEstablishmentDto,
     idempotencyHeader?: string,
   ): Promise<CreatedEstablishment> {
-    const input = parseCreateEstablishmentDto(dto);
+    return this.createParsed(
+      actorId,
+      parseCreateEstablishmentDto(dto),
+      idempotencyHeader,
+    );
+  }
+
+  /**
+   * Same atomic creation and idempotent receipt as `create`, starting from an
+   * already parsed input. The portal uses it because its venue DTO allows
+   * optional contact fields, so it cannot be parsed by `parseCreateEstablishmentDto`.
+   */
+  async createParsed(
+    actorId: string,
+    input: ParsedCreateEstablishment,
+    idempotencyHeader?: string,
+    preflight?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<CreatedEstablishment> {
     return executeEstablishmentCreation({
       prisma: this.prisma,
       actorId,
       idempotencyHeader,
       input,
-      write: (tx) => insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
-      onCreated: ({ id, owner }) => this.audit('establishment.created', {
-        actorId,
-        establishmentId: id,
-        ownerUserId: owner.userId,
-        membershipId: owner.membershipId,
-      }),
+      preflight,
+      write: (tx) =>
+        insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
+      onCreated: ({ id, owner }) =>
+        this.audit('establishment.created', {
+          actorId,
+          establishmentId: id,
+          ownerUserId: owner.userId,
+          membershipId: owner.membershipId,
+        }),
     });
+  }
+
+  /**
+   * Writes establishment + owner membership + default space inside the
+   * caller's transaction. Used by the portal owner onboarding, where the user
+   * is created in the same transaction and the whole flow must roll back
+   * together.
+   */
+  async createForNewOwner(
+    tx: Prisma.TransactionClient,
+    input: ParsedCreateEstablishment,
+  ): Promise<CreatedEstablishment> {
+    return insertEstablishmentWithOwner(
+      tx,
+      input,
+      establishmentSelect,
+      findTenantGroup,
+    );
   }
 
   /** Platform listing. Read permission is enforced by `AuthorizationGuard`. */
@@ -347,6 +387,35 @@ export class EstablishmentsService {
       changedFields.push('paymentReminderMessageTemplate');
     }
 
+    // Branding público y foto de la sede: una sola regla para todas las
+    // imágenes (dominio configurado o asset empaquetado) y los colores con el
+    // mismo patrón que la restricción de base de datos. La edición viaja por
+    // este endpoint, que exige `establishment:update` sobre la sede.
+    for (const field of ESTABLISHMENT_MEDIA_FIELDS) {
+      if (dto[field] === undefined) continue;
+      data[field] = normalizeEstablishmentMediaUrl(
+        field,
+        dto[field],
+        this.config?.r2Config?.publicBaseUrl,
+      );
+      changedFields.push(field);
+    }
+
+    for (const field of ESTABLISHMENT_BRAND_COLOR_FIELDS) {
+      if (dto[field] === undefined) continue;
+      data[field] = normalizeBrandColor(field, dto[field]);
+      changedFields.push(field);
+    }
+
+    if (dto.description !== undefined) {
+      data.description = normalizeProfileText(
+        dto.description,
+        'description',
+        ESTABLISHMENT_DESCRIPTION_MAX_LENGTH,
+      );
+      changedFields.push('description');
+    }
+
     if (changedFields.length === 0) {
       throw new AppError(
         400,
@@ -430,29 +499,6 @@ export class EstablishmentsService {
     });
 
     return result.updated;
-  }
-
-  /**
-   * Anonymous profile of an active establishment. A missing or non-active
-   * slug is deliberately indistinguishable (404) to avoid leaking tenants.
-   */
-  async getPublicBySlug(slug: string): Promise<PublicEstablishment> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { slug },
-      select: publicEstablishmentSelect,
-    });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe o no está disponible.',
-      );
-    }
-
-    const { status: _status, ...profile } = establishment;
-
-    return profile;
   }
 
   /**
@@ -1052,6 +1098,60 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: [message] },
   ]);
+}
+
+/**
+ * Valida y normaliza una URL de imagen del perfil. Misma regla que la foto de
+ * perfil del cliente y que la imagen de presentación de una cancha.
+ */
+function normalizeEstablishmentMediaUrl(
+  field: (typeof ESTABLISHMENT_MEDIA_FIELDS)[number],
+  value: string | null,
+  base: string | null | undefined,
+): string | null {
+  const url = normalizeMediaUrlInput(value);
+  if (url === null) return null;
+
+  if (url.length > MEDIA_URL_MAX_LENGTH) {
+    throw validationError(
+      field,
+      `${field} no puede superar ${MEDIA_URL_MAX_LENGTH} caracteres.`,
+    );
+  }
+
+  if (!MEDIA_URL_PATTERN.test(url)) {
+    throw validationError(
+      field,
+      `${field} debe ser una URL https o un asset empaquetado que empieza por /.`,
+    );
+  }
+
+  if (!isStoredMediaUrl(url, base)) {
+    throw validationError(
+      field,
+      `${field} debe ser una URL https del dominio de imágenes configurado.`,
+    );
+  }
+
+  return url;
+}
+
+/** Color hexadecimal `#rgb` o `#rrggbb`; vacío limpia el color. */
+function normalizeBrandColor(
+  field: (typeof ESTABLISHMENT_BRAND_COLOR_FIELDS)[number],
+  value: string | null,
+): string | null {
+  const color = normalizeMediaUrlInput(value);
+  if (color === null) return null;
+
+  if (!BRAND_COLOR_PATTERN.test(color)) {
+    throw validationError(
+      field,
+      `${field} debe ser un color hexadecimal #rgb o #rrggbb.`,
+    );
+  }
+
+  return color;
 }
 
 /**

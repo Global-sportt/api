@@ -9,11 +9,13 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
@@ -40,16 +42,27 @@ import { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import { CreateMyEstablishmentDto } from './dto/create-my-establishment.dto';
 import {
   EstablishmentResponseDto,
-  PublicEstablishmentResponseDto,
+  PublicCatalogFiltersResponseDto,
+  PublicVenueDetailDto,
+  PublicVenuePageDto,
 } from './dto/establishment-response.dto';
+import {
+  ListPublicEstablishmentsQueryDto,
+  PublicEstablishmentQueryDto,
+} from './dto/public-establishments-query.dto';
 import { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 import { UpdateEstablishmentStatusDto } from './dto/update-establishment-status.dto';
 import { UpdateMembershipDto } from './dto/update-membership.dto';
 import { UpdateTransferKeyDto } from './dto/update-transfer-key.dto';
+import { CREATE_MY_ESTABLISHMENT_EXAMPLE } from '@/docs/swagger-examples';
 import {
-  EstablishmentsService,
-  type PublicEstablishment,
-} from './establishments.service';
+  type PublicCatalogFilters,
+  type PublicVenueDetail,
+  type PublicVenuePage,
+  EstablishmentsCatalogService,
+} from './establishments-catalog.service';
+import { EstablishmentLocationService } from './establishment-location.service';
+import { EstablishmentsService } from './establishments.service';
 import {
   MembershipUserStatusResponseDto,
   UpdateUserStatusDto,
@@ -61,7 +74,10 @@ import { UserStatusService } from '../users/user-status.service';
 @Controller('admin/establishments')
 @UseGuards(AuthorizationGuard)
 export class AdminEstablishmentsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(
+    private readonly establishments: EstablishmentsService,
+    private readonly location: EstablishmentLocationService,
+  ) {}
 
   @Post()
   @Authorize('establishment', 'create')
@@ -72,11 +88,12 @@ export class AdminEstablishmentsController {
   @ApiCreatedResponse({
     description: 'Establecimiento creado con cancha principal por defecto',
   })
-  create(
+  async create(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateEstablishmentDto,
   ) {
-    return this.establishments.create(user.userId, dto);
+    const created = await this.establishments.create(user.userId, dto);
+    return { ...created, ...(await this.location.sync(created.id)) };
   }
 
   @Get()
@@ -119,7 +136,10 @@ export class AdminEstablishmentsController {
 @ApiBearerAuth()
 @Controller('me/establishments')
 export class MyEstablishmentsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(
+    private readonly establishments: EstablishmentsService,
+    private readonly location: EstablishmentLocationService,
+  ) {}
 
   /**
    * `/me` is global context: authentication is enough, no Cerbos check and no
@@ -140,7 +160,18 @@ export class MyEstablishmentsController {
   @ApiOperation({
     summary: 'Crear un establecimiento propio (onboarding del portal)',
     description:
-      'El usuario autenticado queda como owner activo. Una misma Idempotency-Key y los mismos datos devuelven el resultado original.',
+      'El usuario autenticado queda como owner activo. El alta incluye la llave de transferencias (transferKey), que se usa como método de pago transferencia en las reservas. Una misma Idempotency-Key y los mismos datos devuelven el resultado original.',
+  })
+  @ApiBody({
+    type: CreateMyEstablishmentDto,
+    description:
+      'Alta de sede del owner autenticado; `ownerUserId` no se envía, se toma de la sesión.',
+    examples: {
+      alta: {
+        summary: 'Alta con llave de transferencias',
+        value: CREATE_MY_ESTABLISHMENT_EXAMPLE,
+      },
+    },
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
@@ -153,16 +184,17 @@ export class MyEstablishmentsController {
   @ApiConflictResponse({
     description: 'La clave ya se usó con otros datos o el slug ya está ocupado.',
   })
-  createMine(
+  async createMine(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateMyEstablishmentDto,
     @Headers(IDEMPOTENCY_HEADER) idempotencyKey?: string,
   ) {
-    return this.establishments.create(
+    const created = await this.establishments.create(
       user.userId,
       { ...dto, ownerUserId: user.userId },
       idempotencyKey,
     );
+    return { ...created, ...(await this.location.sync(created.id)) };
   }
 }
 
@@ -171,7 +203,10 @@ export class MyEstablishmentsController {
 @Controller('establishments')
 @UseGuards(TenantGuard, AuthorizationGuard)
 export class EstablishmentsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(
+    private readonly establishments: EstablishmentsService,
+    private readonly location: EstablishmentLocationService,
+  ) {}
 
   @Get(':id')
   @Authorize('establishment', 'read')
@@ -189,7 +224,7 @@ export class EstablishmentsController {
   @ApiOperation({
     summary: 'Actualizar el perfil de un establecimiento del tenant',
     description:
-      'Actualización parcial del nombre, zona horaria, moneda, datos de contacto y políticas. Al menos un campo; el body vacío responde 400.',
+      'Actualización parcial del nombre, zona horaria, moneda, datos de contacto y políticas. Al menos un campo; el body vacío responde 400. Si cambian la dirección o la ciudad, se geocodifica una vez y se devuelven ciudad y coordenadas; un fallo del proveedor no falla la edición.',
   })
   @ApiOkResponse({
     type: EstablishmentResponseDto,
@@ -198,12 +233,13 @@ export class EstablishmentsController {
   @ApiResponse({ status: 400, description: 'Datos inválidos o body vacío.' })
   @ApiResponse({ status: 403, description: 'Sin permiso establishment:update.' })
   @ApiResponse({ status: 404, description: 'Establecimiento no encontrado.' })
-  update(
+  async update(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: UpdateEstablishmentDto,
   ) {
-    return this.establishments.update(user.userId, id, dto);
+    const updated = await this.establishments.update(user.userId, id, dto);
+    return { ...updated, ...(await this.location.sync(updated.id)) };
   }
 
   @Put(':id/transfer-key')
@@ -239,7 +275,49 @@ export class EstablishmentsController {
 @ApiTags('establishments', 'Portal web')
 @Controller('public/establishments')
 export class PublicEstablishmentsController {
-  constructor(private readonly establishments: EstablishmentsService) {}
+  constructor(private readonly catalog: EstablishmentsCatalogService) {}
+
+  /**
+   * Anonymous catalogue. Only active establishments; inactive venues and
+   * spaces never appear. `city` and `sport` filter the page and the whole
+   * result is ordered by city, then distance when the client sends a point.
+   */
+  @Public()
+  @Get()
+  @ApiOperation({
+    summary: 'Catálogo público de sedes activas',
+    description:
+      'No requiere autenticación. Solo sedes activas, con filtros de ciudad y deporte paginados. Si se envían latitude y longitude, cada sede incluye distanceKm y el orden dentro de la ciudad es del más cercano al más lejano; sin coordenadas no se calcula ninguna distancia.',
+  })
+  @ApiOkResponse({
+    type: PublicVenuePageDto,
+    description: 'Página del catálogo',
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Filtros inválidos o solo una de las dos coordenadas.',
+  })
+  listPublic(
+    @Query() query: ListPublicEstablishmentsQueryDto,
+  ): Promise<PublicVenuePage> {
+    return this.catalog.listPublic(query);
+  }
+
+  /**
+   * Page filters: distinct cities and sports of the active venues only.
+   * Declared before `:slug` so Nest does not treat `filters` as a slug.
+   */
+  @Public()
+  @Get('filters')
+  @ApiOperation({
+    summary: 'Opciones de filtro del catálogo público',
+    description:
+      'Ciudades y deportes distintos de las sedes activas, con su conteo. No incluye sedes inactivas.',
+  })
+  @ApiOkResponse({ type: PublicCatalogFiltersResponseDto })
+  listFilters(): Promise<PublicCatalogFilters> {
+    return this.catalog.listPublicFilters();
+  }
 
   /**
    * Anonymous profile. `@Public()` skips authentication; the service only
@@ -250,18 +328,21 @@ export class PublicEstablishmentsController {
   @ApiOperation({
     summary: 'Consultar el perfil público de un establecimiento',
     description:
-      'No requiere autenticación. Solo devuelve establecimientos activos; un slug inexistente o inactivo responde 404.',
+      'No requiere autenticación. Solo devuelve establecimientos activos; un slug inexistente o inactivo responde 404. Incluye branding, fotos y horarios de canchas activas y, si se envían latitude y longitude, la distancia.',
   })
   @ApiOkResponse({
-    type: PublicEstablishmentResponseDto,
+    type: PublicVenueDetailDto,
     description: 'Perfil público del establecimiento',
   })
   @ApiResponse({
     status: 404,
     description: 'Establecimiento no encontrado o no disponible.',
   })
-  getBySlug(@Param('slug') slug: string): Promise<PublicEstablishment> {
-    return this.establishments.getPublicBySlug(slug);
+  getBySlug(
+    @Param('slug') slug: string,
+    @Query() query: PublicEstablishmentQueryDto,
+  ): Promise<PublicVenueDetail> {
+    return this.catalog.getPublicProfile(slug, query);
   }
 }
 

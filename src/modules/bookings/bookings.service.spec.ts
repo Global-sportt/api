@@ -28,6 +28,7 @@ import { AppError } from '@/common/errors/app-error';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import type { SlotsService } from '@/modules/spaces/slots.service';
+import type { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
 import { computeBookingRequestHash } from './booking-idempotency';
@@ -95,6 +96,10 @@ interface ServiceMocks {
   };
   notices: { createForBooking: jest.Mock };
   logger: { raw: { info: jest.Mock }; error: jest.Mock };
+  discountCodes: {
+    resolveForBooking: jest.Mock;
+    claimForBooking: jest.Mock;
+  };
 }
 
 function buildService(): ServiceMocks {
@@ -126,6 +131,10 @@ function buildService(): ServiceMocks {
     notifyPaymentReminder: jest.fn().mockResolvedValue(undefined),
   };
   const notices = { createForBooking: jest.fn().mockResolvedValue(undefined) };
+  const discountCodes = {
+    resolveForBooking: jest.fn(),
+    claimForBooking: jest.fn().mockResolvedValue(undefined),
+  };
 
   return {
     service: new BookingsService(
@@ -137,6 +146,7 @@ function buildService(): ServiceMocks {
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
       { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
+      discountCodes as unknown as DiscountCodesService,
     ),
     prisma,
     slots,
@@ -145,6 +155,7 @@ function buildService(): ServiceMocks {
     notifications,
     notices,
     logger,
+    discountCodes,
   };
 }
 
@@ -200,6 +211,9 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.confirmed,
     paymentMethod: PaymentMethod.cash,
     totalMinor: 25_000n,
+    discountCode: null,
+    discountPercent: null,
+    discountMinor: 0n,
     currency: 'COP',
     idempotencyKey: null,
     requestHash: null,
@@ -666,7 +680,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
           ? BookingStatus.pending_payment
           : BookingStatus.confirmed;
 
-      const { service, prisma, slots, notifications } = buildService();
+      const { service, prisma, slots, notifications, notices } = buildService();
       const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
       openAgenda(prisma);
       slots.generate.mockReturnValue([slot]);
@@ -742,11 +756,13 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
 
       expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
       expect(notifications.notifyCreated).toHaveBeenCalledWith(BOOKING_ID);
+      expect(notices.createForBooking).toHaveBeenCalledTimes(1);
+      expect(notices.createForBooking).toHaveBeenCalledWith(BOOKING_ID);
     },
   );
 
   it('replays the same key and hash with replay=true and no second INSERT', async () => {
-    const { service, prisma, slots, notifications } = buildService();
+    const { service, prisma, slots, notifications, notices } = buildService();
     const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
     openAgenda(prisma);
     slots.generate.mockReturnValue([slot]);
@@ -812,6 +828,91 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
     // A replay does not resolve the slot again nor email a second time.
     expect(prisma.space.findFirst).toHaveBeenCalledTimes(1);
     expect(notifications.notifyCreated).toHaveBeenCalledTimes(1);
+    expect(notices.createForBooking).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [BookingStatus.expired, null, 'BOOKING_EXPIRED'],
+    [
+      BookingStatus.pending_payment,
+      new Date(Date.now() - 1_000),
+      'BOOKING_EXPIRED',
+    ],
+    [BookingStatus.cancelled, null, 'INVALID_STATE'],
+    [BookingStatus.completed, null, 'INVALID_STATE'],
+    [BookingStatus.no_show, null, 'INVALID_STATE'],
+  ])(
+    'rejects the idempotent replay of a terminal %s booking',
+    async (status, expiresAt, code) => {
+      const { service, prisma, notifications, notices } = buildService();
+      const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+      prisma.space.findUnique.mockResolvedValue({
+        id: SPACE_ID,
+        establishmentId: ESTABLISHMENT_ID,
+      });
+      prisma.booking.findFirst.mockResolvedValue(
+        bookingRow({
+          status,
+          expiresAt,
+          idempotencyKey: IDEMPOTENCY_KEY,
+          requestHash: computeBookingRequestHash({
+            establishmentId: ESTABLISHMENT_ID,
+            spaceId: SPACE_ID,
+            playerId: USER_ID,
+            startsAt: slot.startsAt,
+            endsAt: slot.endsAt,
+            paymentMethod: PaymentMethod.cash,
+          }),
+        }),
+      );
+
+      await expectAppError(
+        service.createForPlayer(
+          USER_ID,
+          requestFor(slot, PaymentMethod.cash),
+          IDEMPOTENCY_KEY,
+        ),
+        409,
+        code,
+      );
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(notifications.notifyCreated).not.toHaveBeenCalled();
+      expect(notices.createForBooking).not.toHaveBeenCalled();
+    },
+  );
+
+  it('replays a pending hold while its expiry is still in the future', async () => {
+    const { service, prisma } = buildService();
+    const slot = slotFor(new Date(Date.now() + 2 * 60 * 60_000));
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    const row = bookingRow({
+      status: BookingStatus.pending_payment,
+      expiresAt: new Date(Date.now() + 5 * 60_000),
+      idempotencyKey: IDEMPOTENCY_KEY,
+      requestHash: computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+      }),
+    });
+    prisma.booking.findFirst.mockResolvedValue(row);
+
+    const result = await service.createForPlayer(
+      USER_ID,
+      requestFor(slot, PaymentMethod.cash),
+      IDEMPOTENCY_KEY,
+    );
+
+    expect(result.replay).toBe(true);
+    expect(result.booking.id).toBe(BOOKING_ID);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('rejects the same key when the payment method changes', async () => {
@@ -1422,6 +1523,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         localDate: '2030-01-15',
         timezone: TIMEZONE,
         startsAtIso: requested.startsAt,
+        endsAtIso: requested.endsAt,
         allSlots: [
           slot(14 * 60),
           requested,
@@ -1461,6 +1563,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         localDate: '2030-01-15',
         timezone: TIMEZONE,
         startsAtIso: requested.startsAt,
+        endsAtIso: requested.endsAt,
         allSlots: [requested],
       });
 
@@ -1743,6 +1846,46 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(result.booking.totalMinor).toBe('31000');
       expect(insertValues(tx)).toContain(31_000n);
       expect(insertValues(tx)).not.toContain(20_000n);
+    });
+
+    it('acepta una reserva extendida: suma las franjas y conserva la duración elegida', async () => {
+      const { service, prisma, slots } = buildService();
+      const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+      const first = slotAt(startsAt, '30000');
+      const second = slotAt(
+        new Date(startsAt.getTime() + 60 * 60_000),
+        '25000',
+      );
+      openOwnAgenda(prisma, slots, [first, second]);
+      const tx = installTx(
+        prisma,
+        bookingRow({
+          startsAt: new Date(first.startsAt),
+          endsAt: new Date(second.endsAt),
+          totalMinor: 55_000n,
+        }),
+      );
+
+      const result = await service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: first.startsAt,
+        endsAt: second.endsAt,
+      });
+
+      expect(result.booking.totalMinor).toBe('55000');
+      const values = insertValues(tx);
+      // El importe persistido es la suma de las dos franjas, nunca el de una.
+      expect(values).toContain(55_000n);
+      expect(values).not.toContain(30_000n);
+      // El fin elegido se guarda tal cual: la reserva no se recorta a una hora.
+      expect(
+        values.some(
+          (value) =>
+            value instanceof Date &&
+            value.getTime() === new Date(second.endsAt).getTime(),
+        ),
+      ).toBe(true);
     });
   });
 
@@ -2042,6 +2185,66 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(result.status).toBe(BookingStatus.cancelled);
     });
 
+    it('cancela un hold sin vencimiento registrado', async () => {
+      const row = bookingRow({
+        status: BookingStatus.pending_payment,
+        expiresAt: null,
+      });
+      const { service } = cancellationHarness(row);
+
+      const result = await service.cancelMine(USER_ID, BOOKING_ID);
+
+      expect(result.status).toBe(BookingStatus.cancelled);
+    });
+
+    it.each([
+      [
+        'el hold vence exactamente ahora',
+        {
+          status: BookingStatus.pending_payment,
+          startsAt: null,
+          expiresAt: 'now',
+        },
+        'BOOKING_EXPIRED',
+      ],
+      [
+        'la reserva comienza exactamente ahora',
+        {
+          status: BookingStatus.confirmed,
+          startsAt: 'now',
+          expiresAt: null,
+        },
+        'CANCELLATION_WINDOW_CLOSED',
+      ],
+    ])(
+      'aplica el límite exacto cuando %s',
+      async (_label, overrides, code) => {
+        const now = new Date('2030-01-15T12:00:00.000Z');
+        jest.useFakeTimers({ now });
+        try {
+          const row = bookingRow({
+            ...overrides,
+            startsAt:
+              overrides.startsAt === 'now'
+                ? new Date(now)
+                : new Date(now.getTime() + 60 * 60_000),
+            expiresAt:
+              overrides.expiresAt === 'now' ? new Date(now) : null,
+          });
+          const { service, prisma } = cancellationHarness(row);
+
+          await expectAppError(
+            service.cancelMine(USER_ID, BOOKING_ID),
+            409,
+            code,
+          );
+          expect(prisma.$transaction).not.toHaveBeenCalled();
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
     it('rechaza cancelar un hold vencido con 409 BOOKING_EXPIRED', async () => {
       const row = bookingRow({
         status: BookingStatus.pending_payment,
@@ -2058,7 +2261,13 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it.each([BookingStatus.checked_in, BookingStatus.completed])(
+    it.each([
+      BookingStatus.checked_in,
+      BookingStatus.completed,
+      BookingStatus.cancelled,
+      BookingStatus.expired,
+      BookingStatus.no_show,
+    ])(
       'rechaza cancelar una reserva en %s con 409 INVALID_STATE',
       async (status) => {
         const { service, prisma } = cancellationHarness(
@@ -2290,6 +2499,10 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
       expect(result.replay).toBe(true);
       expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(built.prisma.booking.findFirst).toHaveBeenCalledWith({
+        where: { createdByUserId: USER_ID, idempotencyKey: key },
+        select: expect.any(Object),
+      });
       expect(built.notifications.notifyCreated).not.toHaveBeenCalled();
       expect(built.notices.createForBooking).not.toHaveBeenCalled();
     });
@@ -2911,5 +3124,191 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       'INVALID_BOOKING_STATE',
     );
     expect(notifications.deliverPaymentLinkEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('CU-17tj301jmkr — reserva con código de descuento', () => {
+  function slot(priceMinor = '100000') {
+    const startsAt = new Date(Date.now() + 2 * 60 * 60_000);
+    return {
+      startsAt: startsAt.toISOString(),
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
+      priceMinor,
+      currency: 'COP',
+      available: true as const,
+    };
+  }
+
+  function openAgenda(prisma: PrismaMock): void {
+    prisma.space.findUnique.mockResolvedValue({
+      id: SPACE_ID,
+      establishmentId: ESTABLISHMENT_ID,
+    });
+    prisma.space.findFirst.mockResolvedValue(
+      bookableSpace(EstablishmentStatus.active),
+    );
+    prisma.scheduleException.findFirst.mockResolvedValue(null);
+    prisma.dayClose.findUnique.mockResolvedValue(null);
+  }
+
+  function installInsertTransaction(
+    prisma: PrismaMock,
+    row: Record<string, unknown>,
+  ): { $executeRaw: jest.Mock; $queryRaw: jest.Mock } {
+    const tx = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
+      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+    };
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+    );
+    return tx;
+  }
+
+  it('100000 con 10 % guarda código, descuento y total final 90000', async () => {
+    const { service, prisma, slots, discountCodes } = buildService();
+    const requested = slot('100000');
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'VERANO10',
+      percentage: 10,
+      amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
+    });
+    const tx = installInsertTransaction(
+      prisma,
+      bookingRow({
+        startsAt: new Date(requested.startsAt),
+        endsAt: new Date(requested.endsAt),
+        totalMinor: 90_000n,
+        discountCode: 'VERANO10',
+        discountPercent: 10,
+        discountMinor: 10_000n,
+      }),
+    );
+
+    const result = await service.createForPlayer(USER_ID, {
+      spaceId: SPACE_ID,
+      paymentMethod: PaymentMethod.cash,
+      startsAt: requested.startsAt,
+      endsAt: requested.endsAt,
+      discountCode: 'verano10',
+    });
+
+    // El código se validó contra la sede y la tarifa que fijó el servidor.
+    expect(discountCodes.resolveForBooking).toHaveBeenCalledWith(
+      ESTABLISHMENT_ID,
+      'verano10',
+      100_000n,
+    );
+
+    // El INSERT guarda el total final, el porcentaje y el monto descontado.
+    const insertValues = tx.$executeRaw.mock.calls[0].slice(1);
+    expect(insertValues).toContain(90_000n);
+    expect(insertValues).toContain(10_000n);
+    expect(insertValues).toContain('VERANO10');
+    expect(insertValues).toContain(10);
+
+    // El reclamo ocurre dentro de la misma transacción del alta, sobre el id
+    // que se acaba de insertar (generado por el servicio).
+    expect(discountCodes.claimForBooking).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        establishmentId: ESTABLISHMENT_ID,
+        bookingId: expect.any(String),
+        percentage: 10,
+      }),
+    );
+    const [, claim] = (discountCodes.claimForBooking as jest.Mock).mock.calls[0];
+    expect(claim.bookingId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+
+    expect(result.replay).toBe(false);
+    expect(result.booking.totalMinor).toBe('90000');
+    expect(result.booking.discountMinor).toBe('10000');
+    expect(result.booking.discountCode).toBe('VERANO10');
+  });
+
+  it('un código inválido o vencido no crea la reserva ni descuenta', async () => {
+    const { service, prisma, slots, discountCodes, notifications, notices } =
+      buildService();
+    const requested = slot();
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.$transaction.mockImplementation(() => {
+      throw new Error('la transacción no debe abrirse sin código válido');
+    });
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'VENCIDO',
+      }),
+      422,
+      'DISCOUNT_CODE_NOT_APPLICABLE',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+    expect(notices.createForBooking).not.toHaveBeenCalled();
+  });
+
+  it('si pierde el reclamo atómico revierte la reserva y no notifica', async () => {
+    const { service, prisma, slots, discountCodes, notifications, notices } =
+      buildService();
+    const requested = slot();
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'VERANO10',
+      percentage: 10,
+      amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
+    });
+    discountCodes.claimForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.$transaction.mockImplementation(
+      async (callback: (client: unknown) => Promise<unknown>) =>
+        callback({
+          $executeRaw: jest.fn().mockResolvedValue(1),
+          $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
+          booking: { findUniqueOrThrow: jest.fn() },
+        }),
+    );
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'VERANO10',
+      }),
+      422,
+      'DISCOUNT_CODE_NOT_APPLICABLE',
+    );
+
+    // La transacción falló: la reserva insertada se revierte con ella y no se
+    // dispara ni el correo ni el aviso interno.
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+    expect(notices.createForBooking).not.toHaveBeenCalled();
   });
 });

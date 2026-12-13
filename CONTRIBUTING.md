@@ -73,6 +73,30 @@ E2E_REAL_CERBOS=1 npm run test:e2e --workspace=@reservas/api
 
 En el repositorio de la API los comandos se ejecutan desde la raíz del repositorio, sin el prefijo `apps/api` del monorepo.
 
+### e2e y PDP de Cerbos
+
+`E2E_REAL_CERBOS=1` no arranca el PDP: exige uno escuchando en `CERBOS_URL`
+(por defecto `http://127.0.0.1:3592`). Sin él, la suite local usa los dobles
+en proceso de `test/e2e-authz-double.ts`, que replican los mismos `scope`
+(`platform` / `establishment` / `own`) que las políticas de `cerbos/policies`.
+
+```bash
+# 1. PDP en primer plano o en segundo plano (misma config que CI)
+cerbos server --config=cerbos/config.ci.yaml &
+
+# 2. Comprobar que responde antes de lanzar la suite
+curl -fsS http://127.0.0.1:3592/_cerbos/health
+
+# 3. Suite completa con el PDP real, un solo worker
+E2E_REAL_CERBOS=1 npm run test:e2e
+```
+
+Si se usa un esquema aislado (`postgresql://…/reservas_test?schema=cu_<nombre>`)
+hay que crearlo antes de `prisma migrate deploy` (`CREATE SCHEMA IF NOT
+EXISTS cu_<nombre>`). El guard de `src/config/test-database.ts` solo valida el
+nombre de la base, y las aserciones de catálogo (`pg_indexes`, `pg_tables`) leen
+`current_schema()`, no `'public'`, para que el esquema no cambie el resultado.
+
 ## Releases
 
 - `develop` → `main` por PR, con aprobación independiente.

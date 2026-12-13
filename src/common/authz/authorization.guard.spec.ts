@@ -666,6 +666,38 @@ describe('AuthorizationGuard', () => {
       'req-123',
     );
   });
+
+  it('no rellena playerId cuando el recurso explícito ya lo declara, aunque sea undefined', async () => {
+    const { guard, authorization, permissions } = setup();
+    permissions.resolve.mockResolvedValue(playerPrincipal);
+    authorization.can.mockResolvedValue(true);
+
+    const request = authenticatedRequest({
+      principal: { userId: 'user_a', sessionId: 'session-a' },
+      tenant: undefined,
+      params: { id: 'booking-1' },
+      path: '/me/bookings/booking-1/cancel',
+      authorizationResource: { id: 'booking-1', playerId: undefined },
+    });
+
+    await expect(
+      guard.canActivate(
+        createContext(
+          BookingController.prototype.cancel,
+          BookingController,
+          request,
+        ),
+      ),
+    ).resolves.toBe(true);
+
+    expect(authorization.can).toHaveBeenCalledWith(
+      playerPrincipal,
+      'booking',
+      'cancel',
+      { id: 'booking-1', playerId: undefined },
+      'req-123',
+    );
+  });
 });
 
 class SpaceController {

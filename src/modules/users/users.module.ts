@@ -5,15 +5,18 @@ import { AuthzModule } from '@/common/authz/authz.module';
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { AdminUsersController } from './users.controller';
+import { MyProfileController } from './my-profile.controller';
+import { MyProfileService } from './my-profile.service';
 import { UserStatusService } from './user-status.service';
 import { UsersService } from './users.service';
 
 @Module({
   imports: [AuthzModule, forwardRef(() => AuthModule)],
-  controllers: [AdminUsersController],
+  controllers: [AdminUsersController, MyProfileController],
   providers: [
     UsersService,
     UserStatusService,
+    MyProfileService,
     AuthorizationGuard,
     {
       provide: AUTHZ_PERMISSION_RESOLVER,

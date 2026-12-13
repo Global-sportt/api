@@ -104,6 +104,7 @@ describe('AdminUsersController', () => {
     const principal: AuthenticatedPrincipal = {
       userId: 'admin-1',
       sessionId: 'session-1',
+      client: 'web',
     };
     const req = {
       headers: { 'x-request-id': 'req-42' },
@@ -141,6 +142,7 @@ describe('AdminUsersController', () => {
     const principal: AuthenticatedPrincipal = {
       userId: 'admin-1',
       sessionId: 'session-1',
+      client: 'web',
     };
     userStatus.changePlatformStatus.mockResolvedValue({
       id: 'target-1',

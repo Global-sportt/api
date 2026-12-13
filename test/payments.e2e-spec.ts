@@ -54,6 +54,7 @@ interface LedgerEntry {
   status: BookingStatus;
   paymentMethod: PaymentMethod;
   totalMinor: string;
+  discountMinor: string;
   currency: string;
   cancelledAt: string | null;
 }
@@ -570,6 +571,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       status: BookingStatus.confirmed,
       paymentMethod: PaymentMethod.cash,
       totalMinor: '25000',
+      discountMinor: '0',
       currency: 'COP',
       cancelledAt: null,
     });
@@ -594,6 +596,7 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
       status: BookingStatus.cancelled,
       paymentMethod: PaymentMethod.cash,
       totalMinor: '25000',
+      discountMinor: '0',
       currency: 'COP',
       cancelledAt,
     });
@@ -616,6 +619,8 @@ describe('Ledger de pagos por sede: listado, resumen y aislamiento (e2e)', () =>
     for (const row of rows) {
       expect(row.totalMinor).toBe('25000');
       expect(typeof row.totalMinor).toBe('string');
+      expect(row.discountMinor).toBe('0');
+      expect(typeof row.discountMinor).toBe('string');
     }
   }
 

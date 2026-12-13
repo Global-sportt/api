@@ -6,10 +6,15 @@ import {
   IsOptional,
   IsString,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+import {
+  MEDIA_URL_MAX_LENGTH,
+  MEDIA_URL_PATTERN,
+} from '@/common/media/media-url';
 
 /**
  * All fields are optional but the service requires at least one change. The
@@ -31,13 +36,18 @@ export class UpdateSpaceDto {
 
   @ApiPropertyOptional({
     example: '/static/space-covers/futbol.jpg',
-    maxLength: 500,
+    maxLength: MEDIA_URL_MAX_LENGTH,
     nullable: true,
-    description: 'URL o ruta de la imagen de portada de la cancha.',
+    description:
+      'URL o ruta de la imagen de portada de la cancha. Misma regla que las imágenes del perfil de la sede.',
   })
   @IsOptional()
   @IsString()
-  @MaxLength(500)
+  @MaxLength(MEDIA_URL_MAX_LENGTH)
+  @Matches(MEDIA_URL_PATTERN, {
+    message:
+      'presentationImageUrl debe ser una URL https o un asset empaquetado que empieza por /.',
+  })
   presentationImageUrl?: string | null;
 
   @ApiPropertyOptional({ example: 60, minimum: 15, maximum: 240 })

@@ -34,7 +34,7 @@ import {
 } from './dto/update-user-status.dto';
 import { UserStatusService } from './user-status.service';
 
-@ApiTags('users', 'admin')
+@ApiTags('users', 'admin', 'Portal web')
 @ApiBearerAuth()
 @Controller('admin/users')
 @UseGuards(AuthorizationGuard)

@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
@@ -43,8 +44,13 @@ import { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto'
 import { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
 import { TransferInstructionsResponseDto } from './dto/transfer-instructions-response.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
+import {
+  BOOKING_RESPONSE_EXAMPLE,
+  CREATE_BOOKING_EXAMPLES,
+  CREATE_TENANT_BOOKING_EXAMPLES,
+} from '@/docs/swagger-examples';
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('bookings')
 @UseGuards(AuthorizationGuard)
@@ -56,14 +62,23 @@ export class BookingsController {
   @ApiOperation({
     summary: 'Crear una reserva propia (jugador autenticado)',
     description:
-      'El jugador y el precio se resuelven en el servidor. Un Idempotency-Key repetido devuelve 200 con el estado actual.',
+      'El jugador y el precio se resuelven en el servidor. El inicio y el fin se eligen sobre la grilla: si la reserva abarca varias franjas consecutivas, el servidor suma sus precios y conserva la duración exacta. Un Idempotency-Key repetido devuelve 200 con el estado actual.',
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
     required: false,
     description: 'Clave opcional de idempotencia por actor.',
   })
-  @ApiCreatedResponse({ description: 'Reserva creada' })
+  @ApiBody({
+    type: CreateBookingDto,
+    description:
+      '`paymentMethod` es obligatorio: cash, transfer o card. La tarjeta se cobra en el checkout de DaviPay.',
+    examples: CREATE_BOOKING_EXAMPLES,
+  })
+  @ApiCreatedResponse({
+    description: 'Reserva creada',
+    schema: { example: BOOKING_RESPONSE_EXAMPLE },
+  })
   @ApiOkResponse({ description: 'Replay idempotente de una reserva existente' })
   async create(
     @CurrentUser() user: AuthenticatedPrincipal,
@@ -81,7 +96,7 @@ export class BookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('me/bookings')
 @UseGuards(AuthorizationGuard)
@@ -200,14 +215,18 @@ export class EstablishmentBookingsController {
   @ApiOperation({
     summary: 'Crear una reserva para un jugador (tenant)',
     description:
-      'staff/owner reserva para un jugador activo del establecimiento del path. El precio se resuelve en el servidor.',
+      'staff/owner reserva para un jugador activo del establecimiento del path. El precio se resuelve en el servidor y el inicio/fin elegidos pueden cubrir varias franjas consecutivas de la grilla.',
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,
     required: false,
     description: 'Clave opcional de idempotencia por actor.',
   })
-  @ApiCreatedResponse({ description: 'Reserva creada' })
+  @ApiBody({ type: CreateTenantBookingDto, examples: CREATE_TENANT_BOOKING_EXAMPLES })
+  @ApiCreatedResponse({
+    description: 'Reserva creada',
+    schema: { example: BOOKING_RESPONSE_EXAMPLE },
+  })
   @ApiOkResponse({ description: 'Replay idempotente de una reserva existente' })
   async create(
     @CurrentUser() user: AuthenticatedPrincipal,

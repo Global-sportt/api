@@ -174,6 +174,7 @@ describe('EstablishmentsService', () => {
   };
   let logger: { raw: { info: jest.Mock } };
   let permissions: { resolve: jest.Mock };
+  let config: { r2Config: { publicBaseUrl: string } | null };
   let service: EstablishmentsService;
 
   beforeEach(() => {
@@ -192,6 +193,7 @@ describe('EstablishmentsService', () => {
     );
     logger = { raw: { info: jest.fn() } };
     permissions = { resolve: jest.fn() };
+    config = { r2Config: null };
     provisionMock.mockReset();
     provisionMock.mockResolvedValue(undefined);
 
@@ -199,6 +201,7 @@ describe('EstablishmentsService', () => {
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
       permissions as never,
+      config as never,
     );
   });
 
@@ -935,6 +938,179 @@ describe('EstablishmentsService', () => {
       expect(prisma.establishment.update).not.toHaveBeenCalled();
     });
 
+    it('guarda la foto de sede sólo si es del dominio configurado', async () => {
+      const imageUrl = 'https://cdn.example.com/establishments/e1/profile/a.jpg';
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl,
+      });
+
+      const result = await service.update('owner-1', ESTABLISHMENT.id, {
+        imageUrl,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { imageUrl } }),
+      );
+      expect(result.imageUrl).toBe(imageUrl);
+    });
+
+    it('rechaza la foto de sede de un dominio ajeno sin tocar la base', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          imageUrl: 'https://cdn.example.com.evil.test/a.jpg',
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          imageUrl: 'https://otro.example.com/a.jpg',
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('limpia la foto de sede con null o cadena vacía', async () => {
+      config.r2Config = null;
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl: null,
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: null });
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { imageUrl: null } }),
+      );
+
+      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: '   ' });
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { imageUrl: null } }),
+      );
+    });
+
+    it('edita el branding autorizado: logo, banner, colores y descripción', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      const branding = {
+        description: 'Canchas de fútbol 5 y pádel en el norte de Bogotá.',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+        primaryColor: '#082b55',
+        secondaryColor: '#087cc1',
+      };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        ...branding,
+      });
+
+      const result = await service.update('owner-1', ESTABLISHMENT.id, branding);
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: branding }),
+      );
+      expect(result).toMatchObject(branding);
+    });
+
+    it('aplica la misma regla de imagen a imageUrl, logoUrl, bannerUrl y avatar', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl: '/static/sede.jpg',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        imageUrl: '/static/sede.jpg',
+        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            imageUrl: '/static/sede.jpg',
+            logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+            bannerUrl:
+              'https://cdn.example.com/establishments/e1/profile/banner.png',
+          },
+        }),
+      );
+    });
+
+    it('rechaza branding de un dominio ajeno, con esquema inválido o URL larga', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+
+      for (const payload of [
+        { logoUrl: 'https://otro.example.com/logo.png' },
+        { bannerUrl: 'https://cdn.example.com.evil.test/banner.png' },
+        { logoUrl: '//cdn.example.com/logo.png' },
+        { bannerUrl: 'http://cdn.example.com/banner.png' },
+        { imageUrl: `https://cdn.example.com/${'x'.repeat(500)}.jpg` },
+      ]) {
+        await expectAppError(
+          service.update('owner-1', ESTABLISHMENT.id, payload),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('rechaza colores de branding fuera del patrón hexadecimal', async () => {
+      for (const payload of [
+        { primaryColor: 'azul' },
+        { secondaryColor: '#12345' },
+        { primaryColor: '#1234567' },
+      ]) {
+        await expectAppError(
+          service.update('owner-1', ESTABLISHMENT.id, payload),
+          400,
+          'VALIDATION_ERROR',
+        );
+      }
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('limpia el branding con null o cadena vacía', async () => {
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        description: null,
+        logoUrl: null,
+        bannerUrl: null,
+        primaryColor: null,
+        secondaryColor: null,
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, {
+        description: '   ',
+        logoUrl: '',
+        bannerUrl: null,
+        primaryColor: '  ',
+        secondaryColor: null,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: {
+            description: null,
+            logoUrl: null,
+            bannerUrl: null,
+            primaryColor: null,
+            secondaryColor: null,
+          },
+        }),
+      );
+    });
+
     it('rechaza textos por encima del límite del contrato', async () => {
       await expectAppError(
         service.update('owner-1', ESTABLISHMENT.id, {
@@ -1115,88 +1291,6 @@ describe('EstablishmentsService', () => {
       );
 
       expect(prisma.establishment.update).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('getPublicBySlug', () => {
-    it('devuelve solo el perfil público de una sede activa', async () => {
-      prisma.establishment.findUnique.mockResolvedValue({
-        name: ESTABLISHMENT.name,
-        slug: ESTABLISHMENT.slug,
-        timezone: ESTABLISHMENT.timezone,
-        currency: ESTABLISHMENT.currency,
-        address: 'Av. Siempreviva 742',
-        contactPhone: '+57 300 123 4567',
-        contactEmail: 'contacto@cancha.example',
-        cancellationPolicy: 'Política de cancelación.',
-        usagePolicy: 'Política de uso.',
-        rules: 'Reglas internas.',
-        status: EstablishmentStatus.active,
-      });
-
-      const result = await service.getPublicBySlug(ESTABLISHMENT.slug);
-
-      expect(prisma.establishment.findUnique).toHaveBeenCalledWith({
-        where: { slug: ESTABLISHMENT.slug },
-        select: expect.objectContaining({
-          name: true,
-          slug: true,
-          timezone: true,
-          currency: true,
-          address: true,
-          contactPhone: true,
-          contactEmail: true,
-          cancellationPolicy: true,
-          usagePolicy: true,
-          rules: true,
-        }),
-      });
-      expect(result).toEqual({
-        name: ESTABLISHMENT.name,
-        slug: ESTABLISHMENT.slug,
-        timezone: ESTABLISHMENT.timezone,
-        currency: ESTABLISHMENT.currency,
-        address: 'Av. Siempreviva 742',
-        contactPhone: '+57 300 123 4567',
-        contactEmail: 'contacto@cancha.example',
-        cancellationPolicy: 'Política de cancelación.',
-        usagePolicy: 'Política de uso.',
-        rules: 'Reglas internas.',
-      });
-      expect(result).not.toHaveProperty('status');
-      expect(result).not.toHaveProperty('id');
-    });
-
-    it('oculta una sede suspendida con 404', async () => {
-      prisma.establishment.findUnique.mockResolvedValue({
-        name: ESTABLISHMENT.name,
-        slug: ESTABLISHMENT.slug,
-        timezone: ESTABLISHMENT.timezone,
-        currency: ESTABLISHMENT.currency,
-        address: null,
-        contactPhone: null,
-        contactEmail: null,
-        cancellationPolicy: null,
-        usagePolicy: null,
-        rules: null,
-        status: EstablishmentStatus.suspended,
-      });
-
-      await expectAppError(
-        service.getPublicBySlug(ESTABLISHMENT.slug),
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-      );
-    });
-
-    it('responde 404 si el slug no existe', async () => {
-      prisma.establishment.findUnique.mockResolvedValue(null);
-
-      await expectAppError(
-        service.getPublicBySlug('no-existe'),
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-      );
     });
   });
 

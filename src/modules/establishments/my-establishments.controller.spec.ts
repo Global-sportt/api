@@ -1,13 +1,23 @@
 import { MyEstablishmentsController } from './establishments.controller';
+import type { EstablishmentLocationService } from './establishment-location.service';
 import type { EstablishmentsService } from './establishments.service';
 
 describe('MyEstablishmentsController', () => {
-  it('delega crear sede propia con ownerUserId del actor', async () => {
+  it('delega crear sede propia con ownerUserId del actor y completa la ubicación', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'e1' });
-    const controller = new MyEstablishmentsController({
-      create,
-      listMine: jest.fn(),
-    } as unknown as EstablishmentsService);
+    const sync = jest.fn().mockResolvedValue({
+      city: 'Bogotá',
+      latitude: 4.65,
+      longitude: -74.05,
+      geocodingStatus: 'ok',
+    });
+    const controller = new MyEstablishmentsController(
+      {
+        create,
+        listMine: jest.fn(),
+      } as unknown as EstablishmentsService,
+      { sync } as unknown as EstablishmentLocationService,
+    );
 
     const dto = {
       name: 'Sede',
@@ -21,12 +31,23 @@ describe('MyEstablishmentsController', () => {
     };
 
     await expect(
-      controller.createMine({ userId: 'user-1', sessionId: 's-1' }, dto, 'request-1'),
-    ).resolves.toEqual({ id: 'e1' });
+      controller.createMine(
+        { userId: 'user-1', sessionId: 's-1', client: 'web' },
+        dto,
+        'request-1',
+      ),
+    ).resolves.toEqual({
+      id: 'e1',
+      city: 'Bogotá',
+      latitude: 4.65,
+      longitude: -74.05,
+      geocodingStatus: 'ok',
+    });
 
     expect(create).toHaveBeenCalledWith('user-1', {
       ...dto,
       ownerUserId: 'user-1',
     }, 'request-1');
+    expect(sync).toHaveBeenCalledWith('e1');
   });
 });

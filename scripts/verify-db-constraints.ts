@@ -41,7 +41,7 @@ async function constraintDefinition(name: string): Promise<string | null> {
   const rows = await query<{ definition: string }>(
     `SELECT pg_get_constraintdef(oid) AS definition
        FROM pg_constraint
-      WHERE conrelid = 'public.bookings'::regclass
+      WHERE conrelid = 'bookings'::regclass
         AND conname = $1`,
     name,
   );
@@ -52,7 +52,7 @@ async function indexDefinitions(): Promise<Map<string, string>> {
   const rows = await query<{ indexname: string; indexdef: string }>(
     `SELECT indexname, indexdef
        FROM pg_indexes
-      WHERE schemaname = 'public' AND tablename = 'security_groups'`,
+      WHERE schemaname = current_schema() AND tablename = 'security_groups'`,
   );
   return new Map(rows.map((row) => [row.indexname, row.indexdef]));
 }
@@ -75,7 +75,7 @@ check('columna security_groups.system_key', async () => {
   const rows = await query<{ data_type: string; is_nullable: string }>(
     `SELECT data_type, is_nullable
        FROM information_schema.columns
-      WHERE table_schema = 'public'
+      WHERE table_schema = current_schema()
         AND table_name = 'security_groups'
         AND column_name = 'system_key'`,
   );
@@ -115,7 +115,7 @@ check('exclusión bookings_no_overlap (GiST)', async () => {
   const rows = await query<{ contype: string; definition: string }>(
     `SELECT contype::text AS contype, pg_get_constraintdef(oid) AS definition
        FROM pg_constraint
-      WHERE conrelid = 'public.bookings'::regclass
+      WHERE conrelid = 'bookings'::regclass
         AND conname = 'bookings_no_overlap'`,
   );
   assert(rows.length === 1, 'Falta bookings_no_overlap');
@@ -200,7 +200,7 @@ check('índices parciales de security_groups', async () => {
 
 check('trigger Q8 usa system_key y no slug', async () => {
   const rows = await query<{ definition: string }>(
-    `SELECT pg_get_functiondef('public.enforce_group_grant_scope()'::regprocedure) AS definition`,
+    `SELECT pg_get_functiondef('enforce_group_grant_scope()'::regprocedure) AS definition`,
   );
   assert(rows.length === 1, 'Falta enforce_group_grant_scope()');
   const definition = rows[0].definition;
@@ -233,7 +233,7 @@ check('triggers esperados y sus eventos', async () => {
        JOIN pg_class c ON c.oid = t.tgrelid
        JOIN pg_namespace n ON n.oid = c.relnamespace
        JOIN pg_proc p ON p.oid = t.tgfoid
-      WHERE n.nspname = 'public' AND NOT t.tgisinternal`,
+      WHERE n.nspname = current_schema() AND NOT t.tgisinternal`,
   );
   const triggers = new Map(rows.map((row) => [row.trigger_name, row]));
 
@@ -307,7 +307,7 @@ check('check de system_key y extensión btree_gist', async () => {
   const rows = await query<{ definition: string }>(
     `SELECT pg_get_constraintdef(oid) AS definition
        FROM pg_constraint
-      WHERE conrelid = 'public.security_groups'::regclass
+      WHERE conrelid = 'security_groups'::regclass
         AND conname = 'security_groups_system_key_check'`,
   );
   assert(rows.length === 1, 'Falta security_groups_system_key_check');

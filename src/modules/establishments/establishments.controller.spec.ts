@@ -13,6 +13,7 @@ import {
 } from '@/common/authz/authorize.decorator';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { EstablishmentsController } from './establishments.controller';
+import type { EstablishmentLocationService } from './establishment-location.service';
 import { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import { EstablishmentResponseDto } from './dto/establishment-response.dto';
 import { UpdateEstablishmentDto } from './dto/update-establishment.dto';
@@ -27,6 +28,7 @@ const SUBJECT = EstablishmentsController.prototype as unknown as Record<
 const user: AuthenticatedPrincipal = {
   userId: 'user-1',
   sessionId: 'session-1',
+  client: 'web',
 };
 
 describe('EstablishmentsController transfer key rotation', () => {
@@ -48,9 +50,12 @@ describe('EstablishmentsController transfer key rotation', () => {
 
   it('delega en EstablishmentsService.rotateTransferKey con actor, sede y llave', async () => {
     const rotateTransferKey = jest.fn().mockResolvedValue({ id: 'e1' });
-    const controller = new EstablishmentsController({
-      rotateTransferKey,
-    } as unknown as EstablishmentsService);
+    const controller = new EstablishmentsController(
+      {
+        rotateTransferKey,
+      } as unknown as EstablishmentsService,
+      {} as unknown as EstablishmentLocationService,
+    );
     const dto: UpdateTransferKeyDto = { transferKey: 'nueva-llave' };
 
     await expect(
