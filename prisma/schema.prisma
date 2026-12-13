@@ -147,26 +147,30 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile                 Profile?
-  sessions                Session[]
-  oauthAccounts           OAuthAccount[]
-  verificationTokens      VerificationToken[]
-  authEvents              AuthEvent[]
-  memberships             Membership[]
-  globalGroups            UserGlobalGroup[]
-  bookingsAsPlayer        Booking[]                      @relation("BookingPlayer")
-  bookingsCreated         Booking[]                      @relation("BookingCreatedBy")
-  bookingsAsResponsible   Booking[]                      @relation("BookingResponsibleAdmin")
-  dayClosesClosed         DayClose[]                     @relation("DayCloseClosedBy")
-  dayClosesReopened       DayClose[]                     @relation("DayCloseReopenedBy")
-  shiftsResponsible       Shift[]                        @relation("ShiftResponsible")
-  shiftsOpened            Shift[]                        @relation("ShiftOpenedBy")
-  shiftsClosed            Shift[]                        @relation("ShiftClosedBy")
-  shiftClosesClosed       ShiftClose[]                   @relation("ShiftCloseClosedBy")
-  shiftClosesReopened     ShiftClose[]                   @relation("ShiftCloseReopenedBy")
-  bookingNoticeDeliveries BookingNoticeDelivery[]
-  settlementsCreated      Settlement[]                   @relation("SettlementCreatedBy")
-  establishmentCreations  EstablishmentCreationRequest[]
+  profile                  Profile?
+  sessions                 Session[]
+  oauthAccounts            OAuthAccount[]
+  verificationTokens       VerificationToken[]
+  authEvents               AuthEvent[]
+  memberships              Membership[]
+  globalGroups             UserGlobalGroup[]
+  bookingsAsPlayer         Booking[]                      @relation("BookingPlayer")
+  bookingsCreated          Booking[]                      @relation("BookingCreatedBy")
+  bookingsAsResponsible    Booking[]                      @relation("BookingResponsibleAdmin")
+  dayClosesClosed          DayClose[]                     @relation("DayCloseClosedBy")
+  dayClosesReopened        DayClose[]                     @relation("DayCloseReopenedBy")
+  shiftsResponsible        Shift[]                        @relation("ShiftResponsible")
+  shiftsOpened             Shift[]                        @relation("ShiftOpenedBy")
+  shiftsClosed             Shift[]                        @relation("ShiftClosedBy")
+  shiftClosesClosed        ShiftClose[]                   @relation("ShiftCloseClosedBy")
+  shiftClosesReopened      ShiftClose[]                   @relation("ShiftCloseReopenedBy")
+  shiftClosesResponsible   ShiftClose[]                   @relation("ShiftCloseResponsible")
+  shiftResponsibleChanges  ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeActor")
+  shiftResponsibleAssigned ShiftResponsibleChange[]       @relation("ShiftResponsibleChangePrevious")
+  shiftResponsibleReceived ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeNew")
+  bookingNoticeDeliveries  BookingNoticeDelivery[]
+  settlementsCreated       Settlement[]                   @relation("SettlementCreatedBy")
+  establishmentCreations   EstablishmentCreationRequest[]
 
   @@index([status])
   @@map("users")
@@ -738,11 +742,12 @@ model Shift {
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  responsible   User          @relation("ShiftResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
-  openedBy      User          @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id], onDelete: Restrict)
-  closedBy      User?         @relation("ShiftClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
-  closes        ShiftClose[]
+  establishment      Establishment            @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  responsible        User                     @relation("ShiftResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
+  openedBy           User                     @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  closedBy           User?                    @relation("ShiftClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  closes             ShiftClose[]
+  responsibleChanges ShiftResponsibleChange[]
 
   // Clave compuesta usada por la FK de aislamiento de `shift_closes`: una foto
   // nunca puede referenciar un turno de otra sede.
@@ -761,6 +766,7 @@ model ShiftClose {
   establishmentId       String    @map("establishment_id") @db.Uuid
   closedAt              DateTime  @map("closed_at") @db.Timestamptz(6)
   closedByUserId        String    @map("closed_by_user_id") @db.Uuid
+  responsibleUserId     String    @map("responsible_user_id") @db.Uuid
   reopenedAt            DateTime? @map("reopened_at") @db.Timestamptz(6)
   reopenedByUserId      String?   @map("reopened_by_user_id") @db.Uuid
   bookingsCount         Int       @map("bookings_count")
@@ -770,9 +776,10 @@ model ShiftClose {
   adjustmentsTotalMinor BigInt    @map("adjustments_total_minor")
   currency              String
 
-  shift      Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
-  closedBy   User  @relation("ShiftCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
-  reopenedBy User? @relation("ShiftCloseReopenedBy", fields: [reopenedByUserId], references: [id], onDelete: SetNull)
+  shift       Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  closedBy    User  @relation("ShiftCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
+  responsible User  @relation("ShiftCloseResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
+  reopenedBy  User? @relation("ShiftCloseReopenedBy", fields: [reopenedByUserId], references: [id], onDelete: SetNull)
 
   paymentTotals ShiftClosePaymentTotal[]
   adjustments   ShiftCloseAdjustment[]
@@ -809,6 +816,27 @@ model ShiftCloseAdjustment {
 
   @@index([shiftCloseId])
   @@map("shift_close_adjustments")
+}
+
+/// Rastro persistente de cada reasignación de responsable. La fila es
+/// evidencia de auditoría: no se actualiza ni se borra con el turno.
+model ShiftResponsibleChange {
+  id              String   @id @default(uuid()) @db.Uuid
+  shiftId         String   @map("shift_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  previousUserId  String   @map("previous_user_id") @db.Uuid
+  newUserId       String   @map("new_user_id") @db.Uuid
+  changedByUserId String   @map("changed_by_user_id") @db.Uuid
+  changedAt       DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  shift          Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  changedBy      User  @relation("ShiftResponsibleChangeActor", fields: [changedByUserId], references: [id], onDelete: Restrict)
+  previous       User  @relation("ShiftResponsibleChangePrevious", fields: [previousUserId], references: [id], onDelete: Restrict)
+  newResponsible User  @relation("ShiftResponsibleChangeNew", fields: [newUserId], references: [id], onDelete: Restrict)
+
+  @@index([shiftId, changedAt])
+  @@index([establishmentId, changedAt])
+  @@map("shift_responsible_changes")
 }
 
 /// One internal notice per booking. It snapshots the court, schedule, client,
