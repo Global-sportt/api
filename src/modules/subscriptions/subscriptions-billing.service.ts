@@ -13,7 +13,7 @@ import {
   openCheckout,
   syncEstablishmentPlan,
 } from './subscriptions.support';
-import type { DailyBillingSummary } from './subscriptions.types';
+import type { DailyBillingOptions, DailyBillingSummary } from './subscriptions.types';
 
 const DUE_SELECT = {
   id: true,
@@ -33,6 +33,9 @@ const DUE_SELECT = {
 
 /** Subscriptions read per round: the daily run walks every due row, not just the first page. */
 const DUE_BATCH_SIZE = 100;
+
+/** Placeholder period of a `dryRun`: no row exists and none is written. */
+const DRY_RUN_PERIOD_ID = 'dry-run-period';
 
 type DueSubscription = Prisma.SubscriptionGetPayload<{ select: typeof DUE_SELECT }>;
 
@@ -56,7 +59,10 @@ export class SubscriptionBillingService {
   ) {}
 
   /** Daily billing: evaluates the subscriptions due and charges what it must. */
-  async runDailyBilling(now: Date = new Date()): Promise<DailyBillingSummary> {
+  async runDailyBilling(
+    now: Date = new Date(),
+    options: DailyBillingOptions = {},
+  ): Promise<DailyBillingSummary> {
     const summary: DailyBillingSummary = {
       evaluated: 0,
       charged: 0,
@@ -64,6 +70,7 @@ export class SubscriptionBillingService {
       expired: 0,
       withoutSession: 0,
     };
+    const dryRun = options.dryRun === true;
 
     // Keyset pagination on `(next_charge_at, id)`: a first page of venues that
     // are waiting on an external action (no automatic-charge consent, a live
@@ -84,7 +91,7 @@ export class SubscriptionBillingService {
 
       for (const subscription of due) {
         summary.evaluated += 1;
-        await this.billOne(subscription, now, summary);
+        await this.billOne(subscription, now, summary, dryRun);
       }
 
       if (due.length < DUE_BATCH_SIZE) break;
@@ -98,9 +105,10 @@ export class SubscriptionBillingService {
     subscription: DueSubscription,
     now: Date,
     summary: DailyBillingSummary,
+    dryRun: boolean,
   ): Promise<void> {
     try {
-      await this.billSubscription(subscription, now, summary);
+      await this.billSubscription(subscription, now, summary, dryRun);
     } catch (error) {
       this.logger.raw.warn(
         {
@@ -122,9 +130,12 @@ export class SubscriptionBillingService {
     subscription: DueSubscription,
     now: Date,
     summary: DailyBillingSummary,
+    dryRun: boolean,
   ): Promise<void> {
     if (subscription.cancelAtPeriodEnd) {
-      await this.expireAndFree(subscription);
+      if (!dryRun) {
+        await this.expireAndFree(subscription);
+      }
       summary.expired += 1;
       return;
     }
@@ -146,16 +157,22 @@ export class SubscriptionBillingService {
       addPeriod(periodStart, periodicity),
       amountMinor,
       planForPeriod,
+      dryRun,
     );
     if (!period) {
       summary.skipped += 1;
       return;
     }
 
-    const existingCharge = await this.prisma.subscriptionCharge.findFirst({
-      where: { periodId: period.id },
-      select: { id: true },
-    });
+    // The placeholder period of a dry run has no row: querying it would send a
+    // non-UUID to a UUID column.
+    const existingCharge =
+      period.id === DRY_RUN_PERIOD_ID
+        ? null
+        : await this.prisma.subscriptionCharge.findFirst({
+            where: { periodId: period.id },
+            select: { id: true },
+          });
     if (existingCharge) {
       summary.skipped += 1;
       return;
@@ -177,6 +194,7 @@ export class SubscriptionBillingService {
       amountMinor,
       now,
       summary,
+      dryRun,
     );
   }
 
@@ -219,6 +237,9 @@ export class SubscriptionBillingService {
    *
    * The period stores the plan it was priced for, so the confirmation applies
    * what was actually bought and not whatever the subscription holds by then.
+   *
+   * In `dryRun` an absent period is not created: the round reports what it
+   * would do and leaves the row untouched.
    */
   private async ensurePeriod(
     subscription: DueSubscription,
@@ -226,6 +247,7 @@ export class SubscriptionBillingService {
     endsAt: Date,
     amountMinor: bigint,
     planId: string,
+    dryRun: boolean,
   ): Promise<{ id: string } | null> {
     const key = { subscriptionId: subscription.id, startsAt };
     const existing = await this.prisma.subscriptionPeriod.findUnique({
@@ -233,6 +255,7 @@ export class SubscriptionBillingService {
       select: { id: true },
     });
     if (existing) return existing;
+    if (dryRun) return { id: DRY_RUN_PERIOD_ID };
 
     try {
       return await this.prisma.subscriptionPeriod.create({
@@ -265,8 +288,15 @@ export class SubscriptionBillingService {
     amountMinor: bigint,
     now: Date,
     summary: DailyBillingSummary,
+    dryRun: boolean,
   ): Promise<void> {
     const reference = `sub_${randomUUID()}`;
+
+    if (dryRun) {
+      // No session, no charge, no event: the round only reports the intent.
+      summary.charged += 1;
+      return;
+    }
 
     try {
       const session = await openCheckout(

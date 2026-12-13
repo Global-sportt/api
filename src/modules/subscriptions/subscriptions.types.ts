@@ -112,6 +112,11 @@ export interface DailyBillingSummary {
   withoutSession: number;
 }
 
+/** `dryRun` evaluates the whole due set and writes nothing, not even periods. */
+export interface DailyBillingOptions {
+  dryRun?: boolean;
+}
+
 export interface SubscriptionConfirmationResult {
   reference: string;
   chargeStatus: SubscriptionChargeStatus;

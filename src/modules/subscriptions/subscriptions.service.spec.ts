@@ -1254,6 +1254,26 @@ describe('SubscriptionsService — proceso diario', () => {
     );
   });
 
+  it('dry-run recorre y resume sin escribir nada', async () => {
+    const { service, prisma, tx, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([
+      dueRow(),
+      dueRow({ id: 'sub-expire', cancelAtPeriodEnd: true }),
+    ]);
+
+    const summary = await service.runDailyBilling(NOW, { dryRun: true });
+
+    expect(summary).toMatchObject({ evaluated: 2, charged: 1, expired: 1 });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    expect(prisma.subscriptionPeriod.create).not.toHaveBeenCalled();
+    expect(prisma.subscriptionCharge.create).not.toHaveBeenCalled();
+    expect(prisma.subscriptionCharge.findFirst).not.toHaveBeenCalled();
+    expect(prisma.subscriptionEvent.create).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(prisma.establishment.update).not.toHaveBeenCalled();
+  });
+
   it('el siguiente período usa el plan programado', async () => {
     const { service, prisma } = buildService();
     prisma.subscription.findMany.mockResolvedValue([

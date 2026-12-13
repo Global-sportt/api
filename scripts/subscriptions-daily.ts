@@ -8,11 +8,10 @@
  *
  * Uso:
  *   npm run subscriptions:daily
- *   npm run subscriptions:daily -- --dry-run   (solo evalúa, no abre sesiones)
+ *   npm run subscriptions:daily -- --dry-run   (evalúa y no escribe nada)
  *
- * `--dry-run` no existe en el servicio: se refleja aquí como una ejecución
- * normal sólo si la configuración del gateway está presente. Para inspeccionar
- * sin cobrar, ejecuta contra un entorno con DAVIPAY_USE_MOCK=true.
+ * `--dry-run` recorre el mismo conjunto de vencidas y devuelve el mismo
+ * resumen, pero no crea períodos, cobros ni eventos, ni abre sesiones de pago.
  */
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module';
@@ -24,10 +23,11 @@ async function main(): Promise<void> {
   });
 
   try {
+    const dryRun = process.argv.includes('--dry-run');
     const subscriptions = app.get(SubscriptionsService);
-    const summary = await subscriptions.runDailyBilling();
+    const summary = await subscriptions.runDailyBilling(new Date(), { dryRun });
     process.stdout.write(
-      `${JSON.stringify({ event: 'subscriptions_daily', ...summary })}\n`,
+      `${JSON.stringify({ event: 'subscriptions_daily', dryRun, ...summary })}\n`,
     );
   } finally {
     await app.close();

@@ -16,6 +16,7 @@ import { SubscriptionLifecycleService } from './subscriptions-lifecycle.service'
 import { SubscriptionPaymentsService } from './subscriptions-payments.service';
 import type {
   ConsentStateView,
+  DailyBillingOptions,
   DailyBillingSummary,
   PlanCatalogView,
   PublicPlanCatalogView,
@@ -238,7 +239,10 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
   }
 
   /** Daily billing: one automatic charge per period, ever. */
-  runDailyBilling(now?: Date): Promise<DailyBillingSummary> {
-    return this.billing.runDailyBilling(now);
+  runDailyBilling(
+    now?: Date,
+    options?: DailyBillingOptions,
+  ): Promise<DailyBillingSummary> {
+    return this.billing.runDailyBilling(now, options);
   }
 }
