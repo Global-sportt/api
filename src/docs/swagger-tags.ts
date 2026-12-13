@@ -79,9 +79,19 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
       'Establecimientos, perfil público, membresías y llave de transferencias.',
   },
   {
+    name: 'leads',
+    description:
+      'Captación pública de sedes interesadas: formulario del sitio (`/unete`) y notificación al buzón de negocio.',
+  },
+  {
     name: 'payments',
     description:
       'Recaudo por método de pago, libro de pagos con tarjeta, liquidaciones y confirmación de la pasarela.',
+  },
+  {
+    name: 'portal',
+    description:
+      'Alta de dueño y sede desde el portal web: registro transaccional, sede principal y catálogo público.',
   },
   {
     name: 'price-rules',
@@ -94,6 +104,11 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
   {
     name: 'spaces',
     description: 'Canchas y disponibilidad.',
+  },
+  {
+    name: 'uploads',
+    description:
+      'URLs firmadas para subir la foto de sede, cancha y perfil al almacenamiento configurado.',
   },
   {
     name: 'users',
