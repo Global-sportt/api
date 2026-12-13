@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pdp": "cerbos",
-  "policiesHash": "sha256:4e516d89799791557affaa98542c85a9ccd10ecdd249776c85d2d8b063b0ef5e",
+  "policiesHash": "sha256:a4f8e1505b4170689b4bc5d8c0ec1ba4c86fb2d255675880d756b48c54bc4528",
   "roles": [
     "player",
     "staff",
@@ -2060,6 +2060,186 @@
       "policyAllowed": true,
       "transitionAllowed": false,
       "allowed": false
+    },
+    {
+      "role": "player",
+      "action": "shift.read",
+      "permission": "shift:read",
+      "state": "none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "shift.read",
+      "permission": "shift:read",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "owner",
+      "action": "shift.read",
+      "permission": "shift:read",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "shift.read",
+      "permission": "shift:read",
+      "state": "none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "shift.open",
+      "permission": "shift:open",
+      "state": "shift-none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "shift.open",
+      "permission": "shift:open",
+      "state": "shift-none",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "shift.open",
+      "permission": "shift:open",
+      "state": "shift-none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "shift.open",
+      "permission": "shift:open",
+      "state": "shift-none",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "shift.close",
+      "permission": "shift:close",
+      "state": "shift-open",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "shift.close",
+      "permission": "shift:close",
+      "state": "shift-open",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "shift.close",
+      "permission": "shift:close",
+      "state": "shift-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "shift.close",
+      "permission": "shift:close",
+      "state": "shift-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "shift.reopen",
+      "permission": "shift:reopen",
+      "state": "shift-closed",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "shift.reopen",
+      "permission": "shift:reopen",
+      "state": "shift-closed",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "shift.reopen",
+      "permission": "shift:reopen",
+      "state": "shift-closed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "shift.reopen",
+      "permission": "shift:reopen",
+      "state": "shift-closed",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "player",
+      "action": "shift.reassign",
+      "permission": "shift:reassign",
+      "state": "shift-open",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "staff",
+      "action": "shift.reassign",
+      "permission": "shift:reassign",
+      "state": "shift-open",
+      "policyAllowed": false,
+      "transitionAllowed": true,
+      "allowed": false
+    },
+    {
+      "role": "owner",
+      "action": "shift.reassign",
+      "permission": "shift:reassign",
+      "state": "shift-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
+    },
+    {
+      "role": "platform-admin",
+      "action": "shift.reassign",
+      "permission": "shift:reassign",
+      "state": "shift-open",
+      "policyAllowed": true,
+      "transitionAllowed": true,
+      "allowed": true
     },
     {
       "role": "player",

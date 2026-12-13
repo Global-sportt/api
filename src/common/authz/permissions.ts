@@ -229,6 +229,46 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  /**
+   * Turnos operativos por sede. Leer el cuadrante lo puede hacer también
+   * `staff`; abrir, cerrar, reabrir y reasignar responsable quedan para dueño
+   * y plataforma (la política Cerbos distingue reabrir/reasignar).
+   */
+  {
+    code: 'shift:read',
+    resource: 'shift',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'shift:open',
+    resource: 'shift',
+    action: 'open',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:close',
+    resource: 'shift',
+    action: 'close',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reopen',
+    resource: 'shift',
+    action: 'reopen',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reassign',
+    resource: 'shift',
+    action: 'reassign',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
   platformUserPermission('read', 'user:read', false),
   platformUserPermission('reset-password', 'user:reset-password', true),
   {
@@ -292,6 +332,11 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'shift:read',
+  'shift:open',
+  'shift:close',
+  'shift:reopen',
+  'shift:reassign',
   'user:block',
 ];
 
@@ -308,4 +353,5 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'shift:read',
 ];
