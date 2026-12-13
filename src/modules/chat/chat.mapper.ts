@@ -1,7 +1,7 @@
 import {
   BookingStatus,
   CardPaymentStatus,
-  type ChatThreadKind,
+  ChatThreadKind,
   EstablishmentStatus,
 } from '@prisma/client';
 import { chatThreadState, decideChatReply } from './chat-access.policy';
@@ -186,14 +186,21 @@ export interface EmptyThreadParams {
 
 export function emptyThread(params: EmptyThreadParams): ChatThreadDetail {
   const suspended = isSuspended(params.establishment.status);
+  // Un hilo de reserva sin mensajes ya conoce el estado de su reserva: la
+  // bandeja debe pintarlo cerrado si la reserva terminó, aunque no exista la
+  // fila del hilo. Un hilo general nunca se cierra por una reserva.
+  const bookingStatus =
+    params.kind === ChatThreadKind.booking
+      ? (params.context?.status ?? null)
+      : null;
   const state = chatThreadState({
     kind: params.kind,
-    bookingStatus: null,
+    bookingStatus,
     establishmentSuspended: suspended,
   });
   const decision = decideChatReply({
     kind: params.kind,
-    bookingStatus: null,
+    bookingStatus,
     establishmentSuspended: suspended,
     side: params.viewer === 'client' ? 'client' : 'establishment',
     isOwner: params.roles.isOwner,
