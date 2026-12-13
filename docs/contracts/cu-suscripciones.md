@@ -1,30 +1,45 @@
 # Planes y suscripciones: contrato que consume el portal
 
 Fecha: 13 de diciembre de 2026 · Repo: `cliente` (front) · API auditada: `Global-sportt/api`
-`origin/develop` (clon `/data/work/api-cu-planes`) y la rama `feature/cu-suscripciones`
-(clon `/data/work/api-cu-suscripciones`).
+`feature/cu-competencias` (integración de `cu-planes`, `cu-eventos` y `cu-suscripciones`
+sobre `origin/develop`).
 
 El portal no calcula precios ni estados de cobro: **todo lo que se muestra sale de la API**.
-Cuando un endpoint no existe (404/501) la vista lo dice y no inventa catálogo, precios ni
-consentimientos.
+Cuando un endpoint no existe (404/501) o no declara soporte, la vista lo dice y no inventa
+catálogo, precios ni consentimientos.
 
 ## 1. Estado real de la API hoy
 
 | Endpoint | Estado | Uso en el portal |
 | --- | --- | --- |
-| `GET /establishments/:id/capabilities` | **Existe** (`@Controller('establishments/:establishmentId/capabilities')`) | Plan activo y capacidades del panel (`useOwnerPlan`, `fetchVenueCapabilities`) |
+| `GET /establishments/:id/capabilities` | **Existe** (`establishment-capabilities.controller.ts`) | Plan activo y capacidades del panel (`useOwnerPlan`, `fetchVenueCapabilities`) |
 | `GET /admin/plans` | Existe, solo staff | No se usa en el portal del dueño |
-| `GET /public/plans` | **Pendiente en el bloque de suscripciones** | Comparador público y del dueño (`fetchPlanCatalog`) |
-| `GET /establishments/:id/subscription` | **Pendiente** | Importe, fechas, tarjeta enmascarada, consentimientos e historial |
-| `POST /establishments/:id/subscription/plan` | **Pendiente** | Cambio de plan |
-| `POST /establishments/:id/subscription/pause` | **Pendiente** | Pausa |
-| `POST /establishments/:id/subscription/resume` | **Pendiente** | Reactivación |
-| `POST /establishments/:id/subscription/checkout` | **Pendiente** | Enlace hospedado del checkout |
+| `GET /public/plans` | **Existe** (`public-plans.controller.ts`) | Comparador público y del dueño (`fetchPlanCatalog`) |
+| `GET /establishments/:id/subscription` | Existe con la forma propia del CU de suscripciones (ver §1.1) | Importe, fechas, historial |
+| `POST /establishments/:id/subscription` | Existe: alta con sesión de checkout | Cambio de plan |
+| `POST .../subscription/upgrade-quote` y `.../upgrade` | Existen: ascenso en dos pasos | Cambio de plan |
+| `POST .../subscription/downgrade` | Existe: descenso al fin del ciclo | Cambio de plan |
+| `POST .../subscription/consents`, `.../auto-charge-consent`, `.../payment-method` | Existen; `payment-method` responde 501 sin tokenización | Consentimientos |
 
-Verificado el 13/12/2026: en `api-cu-planes` solo hay `plans.controller.ts` (`admin/plans`) y
-`establishment-capabilities.controller.ts`; en `api-cu-suscripciones` (`feature/cu-suscripciones`)
-todavía no hay controlador de suscripciones. Por eso el front tolera el 404 y el bloque de API
-puede aterrizar sin romper el portal.
+Verificado el 13/12/2026 sobre el árbol integrado: el CU de suscripciones **sí** publica
+controladores (`subscriptions.controller.ts`, `public-plans.controller.ts`); el catálogo
+público ya responde con la forma de §2.
+
+### 1.1 Divergencia conocida en `GET /establishments/:id/subscription`
+
+La ruta existe, pero su respuesta es la del CU de suscripciones
+(`SubscriptionView` en `src/modules/subscriptions/subscriptions.types.ts`), no la de §3:
+
+- `status` usa `none` \| `pending_payment` \| `active` \| `paused` \| `expired`; el portal
+  espera `active` \| `paused` \| `past_due` \| `cancelled`.
+- No trae `plan: { id, name }`, `amountMinor`, `startedAt`, `paymentMethod`, `history`;
+  trae `planId`, `planName`, `priceMinor`, `periods`, `latestCharge`, `effectivePlanId`.
+- Las rutas de pausa, reactivación y `POST .../subscription/checkout` **no existen**: el
+  CU modela la pausa como consecuencia de un rechazo definitivo y el checkout como
+  `POST .../subscription` o `.../payment-session`.
+
+Por eso `fetchVenueSubscription` no debe habilitarse todavía: con esta forma responde 502
+`SUBSCRIPTION_CONTRACT_INVALID`. El catálogo (§2) y las capacidades ya son integrables.
 
 ## 2. Catálogo público — `GET /public/plans`
 
@@ -47,8 +62,12 @@ Sin sesión. Respuesta:
 }
 ```
 
-Reglas del cliente (`src/api/subscriptions.ts`):
+`plans` sale de `plan_benefits` (lo que edita el Maestro) con el precio mensual del
+catálogo comercial; `free` viaja con `priceMinor: "0"`. `checkout.supported` es
+`false` porque no hay URL hospedada de suscripción ni tokenización verificada en
+DaviPay: el portal muestra el catálogo sin botón de pago (§5).
 
+Reglas del cliente (`src/api/subscriptions.ts`):
 - `priceMinor` va en la unidad mínima y como string (`"4999000"`); también se acepta un entero.
 - Un plan sin `id`, `name`, `priceMinor` o `periodicity` (`monthly` | `yearly`) se descarta.
 - `checkout.supported` solo se interpreta como `true` si llega `true` explícito; sin soporte los

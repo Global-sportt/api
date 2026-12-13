@@ -188,6 +188,7 @@ Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay co
 
 | Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
 |---|---|---|---|---|
+| GET | `/public/plans` | Pública | — | 200 catálogo del portal (`checkout.supported: false`) |
 | GET | `/subscriptions/plans` | Bearer | — | 200 catálogo (precio por periodicidad y límites); 401 |
 | GET | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:read` | — | 200 estado/plan vigente; 403; 404 |
 | POST | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`), `periodicity` (`monthly`/`quarterly`/`yearly`) | 201 con `checkout`; 400; 403; 409; 503 |
