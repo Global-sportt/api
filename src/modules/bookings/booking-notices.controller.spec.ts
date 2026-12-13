@@ -25,6 +25,7 @@ const SUBJECT = EstablishmentBookingNoticesController.prototype as unknown as Re
 const user: AuthenticatedPrincipal = {
   userId: 'user-1',
   sessionId: 'session-1',
+  client: 'web',
 };
 
 describe('EstablishmentBookingNoticesController', () => {

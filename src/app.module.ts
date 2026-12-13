@@ -13,6 +13,7 @@ import { LoggingModule } from './common/logging/logging.module';
 import { ProblemDetailsFilter } from './common/filters/problem-details.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { AuthenticationMiddleware } from './common/middleware/authentication.middleware';
+import { BrowserRequestMiddleware } from './common/middleware/browser-request.middleware';
 import { RequestContextMiddleware } from './common/middleware/request-context.middleware';
 import { SecurityMiddleware } from './common/middleware/security.middleware';
 import { createValidationPipe } from './common/validation/validation';
@@ -28,6 +29,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
+import { CreditsModule } from './modules/credits/credits.module';
 
 @Module({
   imports: [
@@ -62,6 +64,7 @@ import { CardPaymentsModule } from './modules/card-payments/card-payments.module
     CustomersModule,
     PaymentsModule,
     CardPaymentsModule,
+    CreditsModule,
   ],
   providers: [
     {
@@ -87,6 +90,9 @@ export class AppModule implements NestModule {
     consumer
       .apply(
         RequestContextMiddleware,
+        // Antes del controlador: origen exacto del portal y procedencia del
+        // navegador, sin exigir cabeceras a la app móvil ni a los webhooks.
+        BrowserRequestMiddleware,
         SecurityMiddleware,
         AuthenticationMiddleware,
       )

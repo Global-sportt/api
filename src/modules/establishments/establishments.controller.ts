@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
@@ -46,6 +47,7 @@ import { UpdateEstablishmentDto } from './dto/update-establishment.dto';
 import { UpdateEstablishmentStatusDto } from './dto/update-establishment-status.dto';
 import { UpdateMembershipDto } from './dto/update-membership.dto';
 import { UpdateTransferKeyDto } from './dto/update-transfer-key.dto';
+import { CREATE_MY_ESTABLISHMENT_EXAMPLE } from '@/docs/swagger-examples';
 import {
   EstablishmentsService,
   type PublicEstablishment,
@@ -140,7 +142,18 @@ export class MyEstablishmentsController {
   @ApiOperation({
     summary: 'Crear un establecimiento propio (onboarding del portal)',
     description:
-      'El usuario autenticado queda como owner activo. Una misma Idempotency-Key y los mismos datos devuelven el resultado original.',
+      'El usuario autenticado queda como owner activo. El alta incluye la llave de transferencias (transferKey), que se usa como método de pago transferencia en las reservas. Una misma Idempotency-Key y los mismos datos devuelven el resultado original.',
+  })
+  @ApiBody({
+    type: CreateMyEstablishmentDto,
+    description:
+      'Alta de sede del owner autenticado; `ownerUserId` no se envía, se toma de la sesión.',
+    examples: {
+      alta: {
+        summary: 'Alta con llave de transferencias',
+        value: CREATE_MY_ESTABLISHMENT_EXAMPLE,
+      },
+    },
   })
   @ApiHeader({
     name: IDEMPOTENCY_HEADER,

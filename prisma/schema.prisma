@@ -93,6 +93,15 @@ enum BookingNoticeRecipientRole {
   owner
 }
 
+/// Estado de una cuenta por cobrar ligada a una reserva. `open` admite
+/// abonos; `paid` solo se alcanza cuando `paid_minor == total_minor` y el
+/// cierre quedó registrado. No existe `cancelled`: la reserva cancelada no
+/// genera crédito y un crédito abierto no se borra.
+enum CreditStatus {
+  open
+  paid
+}
+
 enum UserStatus {
   active
   suspended
@@ -146,34 +155,37 @@ model User {
   authEvents              AuthEvent[]
   memberships             Membership[]
   globalGroups            UserGlobalGroup[]
-  bookingsAsPlayer        Booking[]               @relation("BookingPlayer")
-  bookingsCreated         Booking[]               @relation("BookingCreatedBy")
-  dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
-  dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
+  bookingsAsPlayer        Booking[]                      @relation("BookingPlayer")
+  bookingsCreated         Booking[]                      @relation("BookingCreatedBy")
+  dayClosesClosed         DayClose[]                     @relation("DayCloseClosedBy")
+  dayClosesReopened       DayClose[]                     @relation("DayCloseReopenedBy")
   bookingNoticeDeliveries BookingNoticeDelivery[]
-  settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
-  establishmentCreations EstablishmentCreationRequest[]
+  settlementsCreated      Settlement[]                   @relation("SettlementCreatedBy")
+  establishmentCreations  EstablishmentCreationRequest[]
+  creditsAsDebtor         BookingCredit[]                @relation("CreditDebtor")
+  creditsClosed           BookingCredit[]                @relation("CreditClosedBy")
+  creditPaymentsCreated   CreditPayment[]
 
   @@index([status])
   @@map("users")
 }
 
 model Profile {
-  id               String     @id @default(uuid()) @db.Uuid
-  userId           String     @unique @map("user_id") @db.Uuid
-  displayName      String?    @map("display_name")
-  firstName        String?    @map("first_name")
-  lastName         String?    @map("last_name")
-  nationalId       String?    @unique @map("national_id")
-  residenceAddress String?    @map("residence_address")
-  residenceCity    String?    @map("residence_city")
-  birthDate        DateTime?  @map("birth_date") @db.Date
+  id               String      @id @default(uuid()) @db.Uuid
+  userId           String      @unique @map("user_id") @db.Uuid
+  displayName      String?     @map("display_name")
+  firstName        String?     @map("first_name")
+  lastName         String?     @map("last_name")
+  nationalId       String?     @unique @map("national_id")
+  residenceAddress String?     @map("residence_address")
+  residenceCity    String?     @map("residence_city")
+  birthDate        DateTime?   @map("birth_date") @db.Date
   sex              ProfileSex?
-  avatarUrl        String?    @map("avatar_url")
+  avatarUrl        String?     @map("avatar_url")
   phone            String?
-  locale           String     @default("es-CO")
-  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  locale           String      @default("es-CO")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -356,24 +368,24 @@ model EstablishmentCreationRequest {
 }
 
 model Establishment {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String
-  slug               String              @unique
-  timezone           String              @default("America/Bogota")
-  currency           String              @default("COP")
-  address            String?
-  city               String?
-  contactPhone       String?             @map("contact_phone")
-  contactEmail       String?             @map("contact_email")
-  cancellationPolicy String?             @map("cancellation_policy")
-  usagePolicy        String?             @map("usage_policy")
-  rules              String?
-  transferKey        String?             @map("transfer_key")
+  id                             String              @id @default(uuid()) @db.Uuid
+  name                           String
+  slug                           String              @unique
+  timezone                       String              @default("America/Bogota")
+  currency                       String              @default("COP")
+  address                        String?
+  city                           String?
+  contactPhone                   String?             @map("contact_phone")
+  contactEmail                   String?             @map("contact_email")
+  cancellationPolicy             String?             @map("cancellation_policy")
+  usagePolicy                    String?             @map("usage_policy")
+  rules                          String?
+  transferKey                    String?             @map("transfer_key")
   /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
-  paymentReminderMessageTemplate String? @map("payment_reminder_message_template")
-  status             EstablishmentStatus @default(pending)
-  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  paymentReminderMessageTemplate String?             @map("payment_reminder_message_template")
+  status                         EstablishmentStatus @default(pending)
+  createdAt                      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   /// When true, a new booking also notifies the establishment owner. Staff
   /// (the establishment administrator) is always notified.
@@ -383,6 +395,7 @@ model Establishment {
   memberships    Membership[]
   spaces         Space[]
   bookings       Booking[]
+  credits        BookingCredit[]
   bookingNotices BookingNotice[]
   dayCloses      DayClose[]
   cardPayments   BookingPayment[]
@@ -442,18 +455,18 @@ model AuthorizationVersion {
 }
 
 model Space {
-  id              String      @id @default(uuid()) @db.Uuid
-  establishmentId String      @map("establishment_id") @db.Uuid
-  name            String
-  slug            String
-  sport                 String?
-  presentationImageUrl  String?     @map("presentation_image_url")
-  slotMinutes           Int         @default(60) @map("slot_minutes")
-  bufferMinutes   Int         @default(0) @map("buffer_minutes")
-  basePriceMinor  BigInt?     @map("base_price_minor")
-  status          SpaceStatus @default(active)
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                   String      @id @default(uuid()) @db.Uuid
+  establishmentId      String      @map("establishment_id") @db.Uuid
+  name                 String
+  slug                 String
+  sport                String?
+  presentationImageUrl String?     @map("presentation_image_url")
+  slotMinutes          Int         @default(60) @map("slot_minutes")
+  bufferMinutes        Int         @default(0) @map("buffer_minutes")
+  basePriceMinor       BigInt?     @map("base_price_minor")
+  status               SpaceStatus @default(active)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment  Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   operatingHours OperatingHour[]
@@ -518,34 +531,34 @@ model PriceRule {
 }
 
 model Booking {
-  id                  String        @id @default(uuid()) @db.Uuid
-  publicCode          String        @unique @map("public_code")
-  establishmentId     String        @map("establishment_id") @db.Uuid
-  spaceId             String        @map("space_id") @db.Uuid
-  playerId            String        @map("player_id") @db.Uuid
-  createdByUserId     String        @map("created_by_user_id") @db.Uuid
-  startsAt            DateTime      @map("starts_at") @db.Timestamptz(6)
-  endsAt              DateTime      @map("ends_at") @db.Timestamptz(6)
-  status              BookingStatus @default(confirmed)
+  id                     String        @id @default(uuid()) @db.Uuid
+  publicCode             String        @unique @map("public_code")
+  establishmentId        String        @map("establishment_id") @db.Uuid
+  spaceId                String        @map("space_id") @db.Uuid
+  playerId               String        @map("player_id") @db.Uuid
+  createdByUserId        String        @map("created_by_user_id") @db.Uuid
+  startsAt               DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt                 DateTime      @map("ends_at") @db.Timestamptz(6)
+  status                 BookingStatus @default(confirmed)
   // Obligatorio en la API: no hay default para que una reserva sin método de
   // pago falle en la validación y nunca se guarde en silencio.
-  paymentMethod       PaymentMethod @map("payment_method")
+  paymentMethod          PaymentMethod @map("payment_method")
   // Frozen snapshot of the transfer key that was current when the booking was
   // created. It is only written for `paymentMethod = transfer`, is never
   // rewritten and is never exposed in listings. Nullable because historical
   // bookings predate the snapshot.
-  transferKeySnapshot String?       @map("transfer_key_snapshot")
-  totalMinor          BigInt        @map("total_minor")
-  currency            String
-  idempotencyKey      String?       @map("idempotency_key")
-  requestHash         String?       @map("request_hash")
-  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
+  transferKeySnapshot    String?       @map("transfer_key_snapshot")
+  totalMinor             BigInt        @map("total_minor")
+  currency               String
+  idempotencyKey         String?       @map("idempotency_key")
+  requestHash            String?       @map("request_hash")
+  expiresAt              DateTime?     @map("expires_at") @db.Timestamptz(6)
   /// Último recordatorio push de cobro enviado por el tenant (máx. uno cada 4 h).
-  lastPaymentReminderAt DateTime?   @map("last_payment_reminder_at") @db.Timestamptz(6)
+  lastPaymentReminderAt  DateTime?     @map("last_payment_reminder_at") @db.Timestamptz(6)
   /// Último correo con enlace de pago enviado por el tenant (máx. uno cada 4 h).
-  lastPaymentLinkEmailAt DateTime?  @map("last_payment_link_email_at") @db.Timestamptz(6)
-  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastPaymentLinkEmailAt DateTime?     @map("last_payment_link_email_at") @db.Timestamptz(6)
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   // FK simple histórica (Prisma) y FK compuesta de aislamiento multi-sede
@@ -556,10 +569,14 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
-  notice BookingNotice?
+  notice       BookingNotice?
   cardPayments BookingPayment[]
+  credit       BookingCredit?
 
   @@unique([createdByUserId, idempotencyKey])
+  // Clave compuesta usada por la FK de `booking_credits`: un crédito no puede
+  // referenciar una reserva de otra sede.
+  @@unique([id, establishmentId])
   @@index([spaceId, startsAt])
   @@index([playerId, startsAt])
   @@index([establishmentId, startsAt])
@@ -636,8 +653,8 @@ model Settlement {
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  createdBy     User              @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  establishment Establishment    @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User             @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
   payments      BookingPayment[]
 
   @@index([establishmentId, status])
@@ -751,4 +768,74 @@ model BookingNoticeDelivery {
   @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
   @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
   @@map("booking_notice_deliveries")
+}
+
+/// Cuenta por cobrar de una reserva. Es la fuente de verdad del saldo: el
+/// servidor calcula `paidMinor` a partir de los abonos registrados y lo
+/// actualiza en la misma transacción que serializa los abonos con
+/// `SELECT ... FOR UPDATE`. La base impone `0 <= paid_minor <= total_minor` y
+/// que `paid` solo exista con saldo cero y fecha de cierre.
+///
+/// El deudor, la cédula, la cancha y el horario se congelan al abrir el
+/// crédito para que el listado y el export sigan siendo auditables aunque la
+/// reserva o el perfil cambien después.
+model BookingCredit {
+  id                String       @id @default(uuid()) @db.Uuid
+  establishmentId   String       @map("establishment_id") @db.Uuid
+  bookingId         String       @unique @map("booking_id") @db.Uuid
+  debtorUserId      String       @map("debtor_user_id") @db.Uuid
+  debtorName        String?      @map("debtor_name")
+  debtorNationalId  String?      @map("debtor_national_id")
+  spaceId           String       @map("space_id") @db.Uuid
+  spaceName         String       @map("space_name")
+  bookingPublicCode String       @map("booking_public_code")
+  startsAt          DateTime     @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime     @map("ends_at") @db.Timestamptz(6)
+  totalMinor        BigInt       @map("total_minor")
+  paidMinor         BigInt       @default(0) @map("paid_minor")
+  currency          String
+  status            CreditStatus @default(open)
+  closedAt          DateTime?    @map("closed_at") @db.Timestamptz(6)
+  closedByUserId    String?      @map("closed_by_user_id") @db.Uuid
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment   @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  // FK compuesta: la reserva debe pertenecer a la misma sede del crédito.
+  booking       Booking         @relation(fields: [bookingId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  debtor        User            @relation("CreditDebtor", fields: [debtorUserId], references: [id], onDelete: Cascade)
+  closedBy      User?           @relation("CreditClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  payments      CreditPayment[]
+
+  // Clave compuesta usada por la FK de `credit_payments`: un abono no puede
+  // pertenecer a un crédito de otra sede.
+  @@unique([id, establishmentId])
+  @@unique([bookingId, establishmentId])
+  @@index([establishmentId, createdAt])
+  @@index([establishmentId, status, createdAt])
+  @@index([establishmentId, debtorNationalId])
+  @@map("booking_credits")
+}
+
+/// Abono parcial o total registrado contra un crédito. No mueve fondos por sí
+/// solo: es el asiento contable que el establecimiento concilia después.
+/// `amount_minor` es siempre positivo; el saldo y el estado del crédito se
+/// actualizan en la misma transacción que inserta la fila.
+model CreditPayment {
+  id              String        @id @default(uuid()) @db.Uuid
+  creditId        String        @map("credit_id") @db.Uuid
+  establishmentId String        @map("establishment_id") @db.Uuid
+  amountMinor     BigInt        @map("amount_minor")
+  paymentMethod   PaymentMethod @map("payment_method")
+  paidAt          DateTime      @default(now()) @map("paid_at") @db.Timestamptz(6)
+  note            String?
+  createdByUserId String        @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  credit    BookingCredit @relation(fields: [creditId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  createdBy User          @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@index([creditId, paidAt])
+  @@index([establishmentId, paidAt])
+  @@map("credit_payments")
 }

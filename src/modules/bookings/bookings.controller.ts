@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiHeader,
@@ -43,8 +44,13 @@ import { PaymentReminderResponseDto } from './dto/payment-reminder-response.dto'
 import { SendPaymentReminderDto } from './dto/send-payment-reminder.dto';
 import { TransferInstructionsResponseDto } from './dto/transfer-instructions-response.dto';
 import { UpdateBookingStatusDto } from './dto/update-booking-status.dto';
+import {
+  BOOKING_RESPONSE_EXAMPLE,
+  CREATE_BOOKING_EXAMPLES,
+  CREATE_TENANT_BOOKING_EXAMPLES,
+} from '@/docs/swagger-examples';
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('bookings')
 @UseGuards(AuthorizationGuard)
@@ -63,7 +69,16 @@ export class BookingsController {
     required: false,
     description: 'Clave opcional de idempotencia por actor.',
   })
-  @ApiCreatedResponse({ description: 'Reserva creada' })
+  @ApiBody({
+    type: CreateBookingDto,
+    description:
+      '`paymentMethod` es obligatorio: cash, transfer o card. La tarjeta se cobra en el checkout de DaviPay.',
+    examples: CREATE_BOOKING_EXAMPLES,
+  })
+  @ApiCreatedResponse({
+    description: 'Reserva creada',
+    schema: { example: BOOKING_RESPONSE_EXAMPLE },
+  })
   @ApiOkResponse({ description: 'Replay idempotente de una reserva existente' })
   async create(
     @CurrentUser() user: AuthenticatedPrincipal,
@@ -81,7 +96,7 @@ export class BookingsController {
   }
 }
 
-@ApiTags('bookings')
+@ApiTags('bookings', 'Portal web', 'App móvil')
 @ApiBearerAuth()
 @Controller('me/bookings')
 @UseGuards(AuthorizationGuard)
@@ -207,7 +222,11 @@ export class EstablishmentBookingsController {
     required: false,
     description: 'Clave opcional de idempotencia por actor.',
   })
-  @ApiCreatedResponse({ description: 'Reserva creada' })
+  @ApiBody({ type: CreateTenantBookingDto, examples: CREATE_TENANT_BOOKING_EXAMPLES })
+  @ApiCreatedResponse({
+    description: 'Reserva creada',
+    schema: { example: BOOKING_RESPONSE_EXAMPLE },
+  })
   @ApiOkResponse({ description: 'Replay idempotente de una reserva existente' })
   async create(
     @CurrentUser() user: AuthenticatedPrincipal,

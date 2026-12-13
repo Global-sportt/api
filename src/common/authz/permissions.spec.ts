@@ -47,6 +47,8 @@ const CONTRACT_CODES = [
   'payment:read',
   'payment:settle',
   'day:close',
+  'credit:read',
+  'credit:manage',
   'user:read',
   'user:reset-password',
   'user:block',
@@ -110,6 +112,8 @@ const CONTRACT_SCOPES: Record<string, readonly PermissionScope[]> = {
   'payment:read': [PermissionScope.establishment, PermissionScope.platform],
   'payment:settle': [PermissionScope.platform],
   'day:close': [PermissionScope.establishment, PermissionScope.platform],
+  'credit:read': [PermissionScope.establishment, PermissionScope.platform],
+  'credit:manage': [PermissionScope.establishment, PermissionScope.platform],
   'user:read': [PermissionScope.platform],
   'user:reset-password': [PermissionScope.platform],
   'user:block': [PermissionScope.establishment, PermissionScope.platform],
@@ -138,19 +142,19 @@ const GROUP_FIXTURES: readonly GroupFixture[] = [
     slug: PLATFORM_ADMIN_GROUP_SLUG,
     codes: PLATFORM_ADMIN_GRANT_CODES,
     seedScope: PermissionScope.platform,
-    expectedGrants: 27,
+    expectedGrants: 29,
   },
   {
     slug: OWNER_GROUP_SLUG,
     codes: OWNER_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 22,
+    expectedGrants: 24,
   },
   {
     slug: STAFF_GROUP_SLUG,
     codes: STAFF_GRANT_CODES,
     seedScope: PermissionScope.establishment,
-    expectedGrants: 12,
+    expectedGrants: 14,
   },
 ];
 
@@ -164,13 +168,13 @@ describe('marcadores de grupos de sistema', () => {
 });
 
 describe('PERMISSION_CATALOG', () => {
-  it('contiene exactamente 27 códigos únicos', () => {
-    expect(PERMISSION_CATALOG).toHaveLength(27);
-    expect(PERMISSION_CODES).toHaveLength(27);
+  it('contiene exactamente 29 códigos únicos', () => {
+    expect(PERMISSION_CATALOG).toHaveLength(29);
+    expect(PERMISSION_CODES).toHaveLength(29);
     expect(new Set(PERMISSION_CATALOG.map((permission) => permission.code)).size).toBe(
-      27,
+      29,
     );
-    expect(new Set(PERMISSION_CODES).size).toBe(27);
+    expect(new Set(PERMISSION_CODES).size).toBe(29);
   });
 
   it('coincide con los códigos del contrato congelado', () => {

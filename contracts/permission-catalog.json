@@ -55,6 +55,26 @@
       "sensitive": false
     },
     {
+      "code": "credit:manage",
+      "resource": "credit",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "credit:read",
+      "resource": "credit",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "day:close",
       "resource": "day",
       "action": "close",
@@ -282,6 +302,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "credit:manage",
+      "credit:read",
       "day:close",
       "establishment:read",
       "payment:read",
@@ -296,6 +318,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "credit:manage",
+      "credit:read",
       "day:close",
       "establishment:read",
       "establishment:transfer-key",
@@ -320,6 +344,8 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "credit:manage",
+      "credit:read",
       "day:close",
       "establishment:create",
       "establishment:read",

@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { CardFeeRates } from '@/common/payments/card-totals';
+import type { ClientType } from '@/common/types/client';
+import { normalizeOrigin, parseOriginList } from '@/common/http/request-origin';
 import { Env, validateEnv } from './env';
 
 /** Gateway credentials and endpoints. Null when the gateway is disabled. */
@@ -44,15 +46,38 @@ export class AppConfigService {
   }
 
   get corsOrigins(): string[] {
-    const configured = this.env.CORS_ORIGINS.split(',')
-      .map((origin) => origin.trim().replace(/\/$/, '').toLowerCase())
-      .filter((origin) => origin.length > 0 && origin !== '*');
-    return Array.from(
-      new Set([
-        ...configured,
-        new URL(this.env.WEB_APP_URL).origin.toLowerCase(),
-      ]),
-    );
+    const { origins, invalid } = parseOriginList(this.env.CORS_ORIGINS);
+    if (invalid.length > 0) {
+      // La validación de entorno ya lo impide; si llega aquí, falla cerrado.
+      throw new Error(
+        `CORS_ORIGINS solo admite orígenes exactos: ${invalid.join(', ')}`,
+      );
+    }
+
+    // El origen del front se añade siempre, exacto y normalizado, y la lista
+    // nunca contiene comodines: `enableCors` compara origen por origen.
+    const webOrigin = normalizeOrigin(this.env.WEB_APP_URL);
+    const allowed = webOrigin ? [...origins, webOrigin] : origins;
+    return Array.from(new Set(allowed));
+  }
+
+  /** Audiencia firmada de los tokens del portal web. */
+  get jwtAudience(): string {
+    return this.env.JWT_AUDIENCE;
+  }
+
+  /** Audiencia firmada de los tokens de la app móvil. */
+  get jwtMobileAudience(): string {
+    return this.env.JWT_AUDIENCE_MOBILE;
+  }
+
+  /** Audiencias aceptadas al verificar; el valor recibido decide el cliente. */
+  get jwtAudiences(): [string, ...string[]] {
+    return [this.jwtAudience, this.jwtMobileAudience];
+  }
+
+  jwtAudienceFor(client: ClientType): string {
+    return client === 'mobile' ? this.jwtMobileAudience : this.jwtAudience;
   }
 
   get cookieSecure(): boolean {
