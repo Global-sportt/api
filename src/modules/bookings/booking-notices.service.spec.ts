@@ -487,6 +487,33 @@ describe('BookingNoticesService — forma de las consultas y casos límite', () 
     ]);
   });
 
+  it('prioriza el rol sobre el orden alfabético de los userId', async () => {
+    // Sin la rama por rol, este fixture ordenaría al owner primero por userId.
+    const earlyOwner = '00000000-0000-4000-8000-000000000001';
+    const lateStaff = '99999999-9999-4999-8999-999999999999';
+    const { service, prisma } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({ establishment: { notifyOwnerOnBooking: true } }),
+    );
+    prisma.membership.findMany.mockResolvedValue([
+      membership(earlyOwner, 'establishment:owner'),
+      membership(lateStaff, 'establishment:staff'),
+    ]);
+
+    await service.createForBooking(BOOKING_ID);
+
+    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
+      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    expect(data.map((delivery) => delivery.recipientUserId)).toEqual([
+      lateStaff,
+      earlyOwner,
+    ]);
+    expect(data.map((delivery) => delivery.recipientRole)).toEqual([
+      BookingNoticeRecipientRole.staff,
+      BookingNoticeRecipientRole.owner,
+    ]);
+  });
+
   it('programa el reintento del aviso fallido cinco minutos después', async () => {
     const { service, prisma } = buildService();
     prisma.booking.findUnique.mockResolvedValue(booking());
