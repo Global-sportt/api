@@ -118,6 +118,10 @@ export class SubscriptionLifecycleService {
         periodEnd: cycle.end,
         remainingDays: quote.remainingDays,
         expiresAt: new Date(now.getTime() + QUOTE_TTL_MS),
+        // The quote records the instant it was priced: the confirmation
+        // re-derives the amount from this column, so neither the database
+        // clock nor the time elapsed until confirming can move the price.
+        createdAt: now,
       },
     });
 
@@ -231,21 +235,8 @@ export class SubscriptionLifecycleService {
       );
     }
 
-    await this.assertQuoteUsable(quote, now);
-    if (subscription.status !== SubscriptionStatus.active) {
-      throw new AppError(
-        409,
-        'SUBSCRIPTION_NOT_ACTIVE',
-        'Solo una suscripción activa puede promover de plan.',
-      );
-    }
-
+    await this.assertQuoteChargeable(subscription, quote, now);
     const target = requirePaidPlan(quote.toPlanId);
-    this.assertQuoteAmountCurrent(
-      subscription,
-      quote,
-      target.prices[subscription.periodicity as Periodicity],
-    );
 
     const reference = `sub_${randomUUID()}`;
     const session = await openCheckout(
@@ -276,7 +267,13 @@ export class SubscriptionLifecycleService {
       reference,
     });
 
-    return checkoutView(subscription.id, charge, session, quote.amountMinor);
+    return checkoutView(
+      subscription.id,
+      charge,
+      session,
+      quote.amountMinor,
+      quote.currency,
+    );
   }
 
   /** Subscription of the establishment, active or 409. */
@@ -306,6 +303,70 @@ export class SubscriptionLifecycleService {
       );
     }
     return { start: subscription.currentPeriodStart, end: subscription.currentPeriodEnd };
+  }
+
+  /**
+   * The quote can still be charged: it is inside its TTL, the subscription is
+   * active, the cycle and the plan are the ones it was priced for, and the
+   * amount matches what it recorded when it was quoted.
+   */
+  private async assertQuoteChargeable(
+    subscription: SubscriptionRecord,
+    quote: SubscriptionQuote,
+    now: Date,
+  ): Promise<void> {
+    await this.assertQuoteUsable(quote, now);
+
+    if (subscription.status !== SubscriptionStatus.active) {
+      throw new AppError(
+        409,
+        'SUBSCRIPTION_NOT_ACTIVE',
+        'Solo una suscripción activa puede promover de plan.',
+      );
+    }
+
+    this.assertQuoteMatchesContract(subscription, quote, now);
+    this.assertQuoteAmountCurrent(
+      subscription,
+      quote,
+      requirePaidPlan(quote.toPlanId).prices[
+        subscription.periodicity as Periodicity
+      ],
+    );
+  }
+
+  /**
+   * A quote is only worth the cycle and the plan it was priced for.
+   *
+   * The amount is frozen at the pricing instant, so the honest failure modes
+   * are genuine changes: the cycle it was priced for already ended (the prorate
+   * no longer exists), the subscription moved to another cycle, or it is no
+   * longer on the plan the quote upgrades from. Charging any of those would
+   * take money for time the venue is not buying.
+   */
+  private assertQuoteMatchesContract(
+    subscription: SubscriptionRecord,
+    quote: SubscriptionQuote,
+    now: Date,
+  ): void {
+    if (quote.periodEnd.getTime() <= now.getTime()) {
+      throw new AppError(
+        409,
+        'CYCLE_ALREADY_ENDED',
+        'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
+      );
+    }
+
+    const sameCycle =
+      subscription.currentPeriodStart?.getTime() === quote.periodStart.getTime() &&
+      subscription.currentPeriodEnd?.getTime() === quote.periodEnd.getTime();
+    if (!sameCycle || subscription.planId !== quote.fromPlanId) {
+      throw new AppError(
+        409,
+        'QUOTE_OUTDATED',
+        'La cotización ya no coincide con el ciclo. Vuelve a cotizar.',
+      );
+    }
   }
 
   /** A quote past its TTL is marked expired before answering 409. */
@@ -446,6 +507,7 @@ async function replayConfirmedQuote(
         testMode: gatewayConfig.testMode,
       },
       quote.amountMinor,
+      quote.currency,
     );
   }
 

@@ -189,13 +189,14 @@ export function checkoutView(
   charge: { id: string; reference: string },
   session: { sessionId: string; checkoutScriptUrl: string; testMode: boolean },
   amountMinor: bigint,
+  currency: string,
 ): SubscriptionCheckoutView {
   return {
     subscriptionId,
     chargeId: charge.id,
     reference: charge.reference,
     amountMinor: amountMinor.toString(),
-    currency: DEFAULT_CURRENCY,
+    currency,
     checkout: {
       sessionId: session.sessionId,
       checkoutScriptUrl: session.checkoutScriptUrl,

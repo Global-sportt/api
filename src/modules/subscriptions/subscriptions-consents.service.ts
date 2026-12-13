@@ -138,6 +138,15 @@ export class SubscriptionConsentService {
   ): Promise<SubscriptionView> {
     const subscription = await requireSubscription(this.prisma, establishmentId);
 
+    // One consent: repeating the grant keeps the original date and does not
+    // write a second event.
+    if (
+      subscription.autoChargeConsentAt !== null &&
+      subscription.autoChargeRevokedAt === null
+    ) {
+      return subscriptionView(subscription);
+    }
+
     const updated = await this.prisma.subscription.update({
       where: { id: subscription.id },
       data: { autoChargeConsentAt: now, autoChargeRevokedAt: null },

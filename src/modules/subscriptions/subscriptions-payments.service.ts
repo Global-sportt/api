@@ -107,7 +107,13 @@ export class SubscriptionPaymentsService {
         },
       );
 
-      return checkoutView(created.subscriptionId, created.charge, session, priceMinor);
+      return checkoutView(
+        created.subscriptionId,
+        created.charge,
+        session,
+        priceMinor,
+        DEFAULT_CURRENCY,
+      );
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new AppError(
@@ -165,6 +171,7 @@ export class SubscriptionPaymentsService {
           testMode: gatewayConfig.testMode,
         },
         period.amountMinor,
+        period.currency,
       );
     }
 
@@ -369,7 +376,13 @@ export class SubscriptionPaymentsService {
         },
       );
 
-      return checkoutView(subscription.id, charge, session, period.amountMinor);
+      return checkoutView(
+        subscription.id,
+        charge,
+        session,
+        period.amountMinor,
+        period.currency,
+      );
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
 
@@ -387,6 +400,7 @@ export class SubscriptionPaymentsService {
             testMode: gatewayConfig.testMode,
           },
           period.amountMinor,
+          period.currency,
         );
       }
       throw error;
