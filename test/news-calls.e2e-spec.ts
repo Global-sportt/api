@@ -5,6 +5,7 @@ import {
   EstablishmentStatus,
   GroupScope,
   MembershipStatus,
+  NewsStatus,
   PaymentMethod,
 } from '@prisma/client';
 import request from 'supertest';
@@ -269,7 +270,7 @@ describe('Noticias y convocatorias (e2e)', () => {
         where: { establishmentId: { in: Object.values(establishments) } },
       });
       await prisma.news.deleteMany({
-        where: { establishmentId: null, title: { startsWith: 'E2E General' } },
+        where: { establishmentId: null, title: { startsWith: 'E2E' } },
       });
       await prisma.establishment.deleteMany({
         where: { id: { in: Object.values(establishments) } },
@@ -297,6 +298,7 @@ describe('Noticias y convocatorias (e2e)', () => {
         title: 'Nueva cancha',
         body: 'Abrimos la cancha 4 este sábado.',
         publishedAt: expect.any(String),
+        endsAt: null,
       });
     });
 
@@ -388,8 +390,187 @@ describe('Noticias y convocatorias (e2e)', () => {
     });
   });
 
+  describe('feed público de noticias', () => {
+    const seeded: Record<string, string> = {};
+
+    beforeAll(async () => {
+      const suffix = `pub-${Date.now()}`;
+      const suspended = await prisma.establishment.create({
+        data: {
+          name: 'NC C',
+          slug: `nc-c-${suffix}`,
+          timezone: TIMEZONE,
+          currency: 'COP',
+          status: EstablishmentStatus.suspended,
+          planId: 'basic',
+        },
+        select: { id: true },
+      });
+      establishments.C = suspended.id;
+
+      const past = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+      const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const inTwoDays = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+      async function seed(
+        key: string,
+        data: {
+          establishmentId: string | null;
+          title: string;
+          status?: NewsStatus;
+          publishedAt?: Date;
+          endsAt?: Date;
+        },
+      ): Promise<void> {
+        const created = await prisma.news.create({
+          data: {
+            establishmentId: data.establishmentId,
+            authorId: users.ownerA.id,
+            title: data.title,
+            body: 'Contenido de prueba del feed público.',
+            status: data.status ?? NewsStatus.active,
+            ...(data.publishedAt ? { publishedAt: data.publishedAt } : {}),
+            ...(data.endsAt ? { endsAt: data.endsAt } : {}),
+          },
+          select: { id: true },
+        });
+        seeded[key] = created.id;
+      }
+
+      await seed('venue', {
+        establishmentId: establishments.A,
+        title: 'E2E Público activa',
+      });
+      await seed('general', {
+        establishmentId: null,
+        title: 'E2E Público general',
+      });
+      await seed('expiring', {
+        establishmentId: establishments.A,
+        title: 'E2E Público vigente con fin',
+        endsAt: tomorrow,
+      });
+      await seed('inactive', {
+        establishmentId: establishments.A,
+        title: 'E2E Público inactiva',
+        status: NewsStatus.inactive,
+      });
+      await seed('expired', {
+        establishmentId: establishments.A,
+        title: 'E2E Público caducada',
+        publishedAt: past,
+        endsAt: yesterday,
+      });
+      await seed('scheduled', {
+        establishmentId: establishments.A,
+        title: 'E2E Público programada',
+        publishedAt: inTwoDays,
+      });
+      await seed('suspended', {
+        establishmentId: establishments.C,
+        title: 'E2E Público sede suspendida',
+      });
+    });
+
+    it('sin token, sirve solo noticias activas, vigentes y de sede activa', async () => {
+      const response = await request(server())
+        .get('/api/v1/public/news?limit=50')
+        .expect(200);
+
+      const items = response.body.items as Array<Record<string, unknown>>;
+      const ids = items.map((item) => item.id as string);
+
+      expect(ids).toEqual(expect.arrayContaining([seeded.venue, seeded.general, seeded.expiring]));
+      expect(ids).not.toContain(seeded.inactive);
+      expect(ids).not.toContain(seeded.expired);
+      expect(ids).not.toContain(seeded.scheduled);
+      expect(ids).not.toContain(seeded.suspended);
+
+      // Ruta anónima: nunca viaja quién publicó.
+      for (const item of items) {
+        expect(item).not.toHaveProperty('authorId');
+      }
+
+      const venue = items.find((item) => item.id === seeded.venue);
+      expect(venue).toEqual({
+        id: seeded.venue,
+        establishmentId: establishments.A,
+        title: 'E2E Público activa',
+        body: 'Contenido de prueba del feed público.',
+        publishedAt: expect.any(String),
+        endsAt: null,
+      });
+
+      const expiring = items.find((item) => item.id === seeded.expiring);
+      expect(expiring?.endsAt).toEqual(expect.any(String));
+    });
+
+    it('pagina el feed con cursor', async () => {
+      const first = await request(server())
+        .get('/api/v1/public/news?limit=1')
+        .expect(200);
+
+      expect(first.body.items).toHaveLength(1);
+      expect(first.body.hasMore).toBe(true);
+      expect(first.body.nextCursor).toEqual(expect.any(String));
+
+      const second = await request(server())
+        .get(`/api/v1/public/news?limit=1&cursor=${first.body.nextCursor}`)
+        .expect(200);
+
+      expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
+    });
+
+    it('el detalle devuelve la noticia pública sin authorId', async () => {
+      const response = await request(server())
+        .get(`/api/v1/public/news/${seeded.general}`)
+        .expect(200);
+
+      expect(response.body).toEqual({
+        id: seeded.general,
+        establishmentId: null,
+        title: 'E2E Público general',
+        body: 'Contenido de prueba del feed público.',
+        publishedAt: expect.any(String),
+        endsAt: null,
+      });
+    });
+
+    it('el detalle responde 404 para lo no visible y 400 para un id inválido', async () => {
+      for (const key of ['inactive', 'expired', 'scheduled', 'suspended']) {
+        const response = await request(server())
+          .get(`/api/v1/public/news/${seeded[key]}`)
+          .expect(404);
+
+        expect(response.body.code).toBe('NEWS_NOT_FOUND');
+      }
+
+      await request(server())
+        .get('/api/v1/public/news/no-es-un-uuid')
+        .expect(400);
+    });
+
+    it('la noticia general inactiva tampoco sale por el feed', async () => {
+      await prisma.news.update({
+        where: { id: seeded.general },
+        data: { status: NewsStatus.inactive },
+      });
+
+      const response = await request(server())
+        .get('/api/v1/public/news?limit=50')
+        .expect(200);
+
+      const ids = (response.body.items as Array<{ id: string }>).map(
+        (item) => item.id,
+      );
+      expect(ids).not.toContain(seeded.general);
+    });
+  });
+
   describe('convocatorias', () => {
     let callId: string;
+    let fullCallId: string;
 
     it('el plan básico no incluye convocatorias.lanzar: 403 antes del controlador', async () => {
       const response = await auth(
@@ -552,6 +733,122 @@ describe('Noticias y convocatorias (e2e)', () => {
           where: { callId: created.body.id },
         }),
       ).toBe(1);
+
+      fullCallId = created.body.id as string;
+    });
+
+    it('el listado exige token', async () => {
+      await request(server()).get('/api/v1/calls').expect(401);
+    });
+
+    it('lista las convocatorias abiertas sin datos personales', async () => {
+      const response = await auth(
+        request(server()).get('/api/v1/calls?limit=50'),
+        'playerB',
+      ).expect(200);
+
+      const item = (
+        response.body.items as Array<Record<string, unknown>>
+      ).find((row) => row.id === callId);
+
+      expect(item).toEqual({
+        id: callId,
+        establishmentId: establishments.A,
+        description: 'Faltan dos para jugar el sábado.',
+        slots: 2,
+        status: 'open',
+        joinedCount: 1,
+        remainingSlots: 1,
+        createdAt: expect.any(String),
+        joinedByMe: true,
+        organizedByMe: false,
+      });
+
+      // Sin identidades ni referencias personales en el listado.
+      for (const row of response.body.items as Array<Record<string, unknown>>) {
+        expect(row).not.toHaveProperty('createdByUserId');
+        expect(row).not.toHaveProperty('bookingId');
+        expect(row).not.toHaveProperty('participants');
+      }
+
+      // Para el organizador la misma fila se ve como propia y sin adhesión.
+      const asOrganizer = await auth(
+        request(server()).get('/api/v1/calls?limit=50'),
+        'playerA',
+      ).expect(200);
+
+      const own = (
+        asOrganizer.body.items as Array<Record<string, unknown>>
+      ).find((row) => row.id === fullCallId);
+      expect(own).toMatchObject({ organizedByMe: true, joinedByMe: false });
+    });
+
+    it('acota el listado por sede', async () => {
+      const mine = await auth(
+        request(server()).get(
+          `/api/v1/calls?establishmentId=${establishments.A}`,
+        ),
+        'playerC',
+      ).expect(200);
+
+      expect((mine.body.items as Array<{ id: string }>).length).toBeGreaterThan(0);
+
+      const other = await auth(
+        request(server()).get(
+          `/api/v1/calls?establishmentId=${establishments.B}`,
+        ),
+        'playerC',
+      ).expect(200);
+
+      expect(other.body.items).toEqual([]);
+    });
+
+    it('una convocatoria cerrada deja de listarse', async () => {
+      await prisma.call.update({
+        where: { id: fullCallId },
+        data: { status: 'closed' },
+      });
+
+      const response = await auth(
+        request(server()).get('/api/v1/calls?limit=50'),
+        'playerC',
+      ).expect(200);
+
+      const ids = (response.body.items as Array<{ id: string }>).map(
+        (row) => row.id,
+      );
+      expect(ids).not.toContain(fullCallId);
+      expect(ids).toContain(callId);
+    });
+
+    it('pagina el listado con cursor y rechaza uno inválido', async () => {
+      await prisma.call.update({
+        where: { id: fullCallId },
+        data: { status: 'open' },
+      });
+
+      const first = await auth(
+        request(server()).get('/api/v1/calls?limit=1'),
+        'playerC',
+      ).expect(200);
+
+      expect(first.body.items).toHaveLength(1);
+      expect(first.body.hasMore).toBe(true);
+      expect(first.body.nextCursor).toEqual(expect.any(String));
+
+      const second = await auth(
+        request(server()).get(
+          `/api/v1/calls?limit=1&cursor=${first.body.nextCursor}`,
+        ),
+        'playerC',
+      ).expect(200);
+
+      expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
+
+      await auth(
+        request(server()).get('/api/v1/calls?cursor=no-es-un-cursor'),
+        'playerC',
+      ).expect(400);
     });
   });
 });
