@@ -25,17 +25,32 @@ Reglas que hacen la reversión delicada:
    ledger desincronizado del esquema real y con el preflight fallando en el
    sentido contrario (`falta en la base: <code>`). Si hace falta revertir, se
    restaura el respaldo coordinado.
+5. **El respaldo es una foto, no un delta.** Todo lo que se escriba después del
+   instante del `pg_dump` —reservas, cobros, cargos de DaviPay, avisos ya
+   despachados— no está en el respaldo y una restauración a ciegas lo borra.
+   Por eso el snapshot se toma con los escritores congelados y, si aun así se
+   admitieron escrituras, se reconcilian antes de cambiar el tráfico (ver
+   «Escrituras posteriores al snapshot»).
 
 ## Antes de desplegar (obligatorio)
 
 ```bash
-# 1. Snapshot lógico de la base y del tag de la imagen que queda en producción
-pg_dump --format=custom "$DATABASE_URL" > pre-release.dump
+# 1. Congelar escritores antes de la foto: drenar la versión en producción,
+#    detener API, workers y cron (`subscriptions:daily` incluido) y comprobar
+#    que no queda ninguna sesión escribiendo.
+export PGHOST=<host> PGPORT=5432 PGUSER=<rol> PGDATABASE=<base>
+export PGPASSFILE=<ruta fuera del repo>/pgpass        # 0600, o PGPASSWORD del gestor de secretos
+psql -Atc "select count(*) from pg_stat_activity
+            where datname = current_database()
+              and state <> 'idle' and pid <> pg_backend_pid()"   # debe salir 0
+
+# 2. Snapshot lógico con parámetros libpq — nunca reutilizando DATABASE_URL
+pg_dump --format=custom --no-password --file=pre-release.dump
 docker image inspect <imagen-anterior> --format '{{.Id}}'
 
-# 2. El código nuevo, contra la base tal como está hoy
+# 3. El código nuevo, contra la base tal como está hoy
 npm run authz:check         # exit 1 = hay códigos por crear o campos distintos
-# 3. Aplicar catálogo y concesiones, después migraciones, recién entonces arrancar
+# 4. Aplicar catálogo y concesiones, después migraciones, recién entonces arrancar
 npm run authz:reconcile
 npx prisma migrate deploy
 npm run db:verify-constraints
@@ -43,6 +58,18 @@ npm run db:verify-constraints
 
 Orden: `authz:reconcile` antes de `migrate deploy` y antes de arrancar la API.
 El arranque valida el catálogo, no las migraciones.
+
+### El respaldo no usa el `DATABASE_URL` de Prisma
+
+`DATABASE_URL` termina en `?schema=public` (o el esquema de turno): es un
+parámetro **de Prisma**, no de libpq, y `pg_dump`/`pg_restore` lo rechazan
+(`invalid URI query parameter: "schema"`). Además, una URI en la línea de
+comandos queda visible en `ps` y en el historial del shell, con la contraseña
+dentro. El respaldo se hace con variables `PG*` y la contraseña por
+`PGPASSFILE` (0600) o por el gestor de secretos, como en el bloque de arriba;
+nunca con `--dbname "postgresql://usuario:<clave>@…"`. Para las herramientas que
+sí son de Prisma (`npm run authz:check`, `db:verify-constraints`) se sigue
+usando `DATABASE_URL` con su `?schema=`, que ahí es válido.
 
 ## Reversión: restaurar el respaldo coordinado
 
@@ -54,18 +81,48 @@ imagen anterior espera.
 
 ### Procedimiento
 
+La restauración **no se aplica encima de la base viva**. Se restaura en una base
+vacía, se verifica allí y solo entonces se cambia el tráfico: así un dump
+incompleto o un `pg_restore` a medias no deja producción rota y se puede
+abortar sin tocar nada.
+
 ```bash
-# 1. Acordar la ventana con el dueño de la release y sacar la imagen nueva de
-#    rotación (balanceador/ASG); esperar el drenaje.
-# 2. Detener toda escritura (API, workers y cron) y respaldar la base actual:
-pg_dump --format=custom "$DATABASE_URL" > rollback-pre.dump
+# 1. Sacar la imagen nueva de rotación (balanceador/ASG) y esperar el drenaje.
+# 2. Congelar todas las escrituras (API, workers, cron, `subscriptions:daily`) y
+#    respaldar la base actual antes de tocar nada: es la única copia de lo que
+#    se escribió desde el snapshot previo.
+export PGHOST=<host> PGPORT=5432 PGUSER=<rol> PGDATABASE=<base>
+export PGPASSFILE=<ruta fuera del repo>/pgpass        # 0600
+psql -Atc "select count(*) from pg_stat_activity
+            where datname = current_database()
+              and state <> 'idle' and pid <> pg_backend_pid()"   # debe salir 0
+pg_dump --format=custom --no-password --file=rollback-pre.dump
 
-# 3. Restaurar el snapshot previo (esquema, permisos, datos y ledger juntos)
-pg_restore --clean --if-exists --no-owner --dbname "$DATABASE_URL" pre-release.dump
+# 3. Restaurar en una base VACÍA, sin --clean y sin tocar la base viva
+createdb reservas_rb_<AAAAMMDD>
+PGDATABASE=reservas_rb_<AAAAMMDD> \
+  pg_restore --no-owner --no-privileges --exit-on-error pre-release.dump
 
-# 4. Arrancar la imagen anterior con su propio entorno
-# 5. Verificar (checklist siguiente)
+# 4. Verificar la base restaurada (checklist siguiente) ANTES de cambiar nada.
+#    Las comprobaciones de Prisma sí usan su DATABASE_URL, con ?schema=.
+DATABASE_URL="postgresql://<rol>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=public" \
+  npm run authz:check
+DATABASE_URL="postgresql://<rol>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=public" \
+  npm run db:verify-constraints
+
+# 5. Cambiar el tráfico: repuntar el secreto DATABASE_URL de la app a la base
+#    restaurada (preferido) o renombrar ambas bases en la misma sesión, sin
+#    conexiones abiertas:
+#      ALTER DATABASE <base> RENAME TO <base>_rollback;
+#      ALTER DATABASE reservas_rb_<AAAAMMDD> RENAME TO <base>;
+# 6. Arrancar la imagen anterior con su propio entorno y correr el checklist
+#    post-reversión contra lo que ya sirve.
 ```
+
+`pg_restore` sin `--clean` sobre una base vacía falla si el dump trae
+extensiones o roles que exigen privilegios: se resuelve con `--no-owner
+--no-privileges` (como arriba) y creando antes las extensiones de base
+(`btree_gist` en `public`), nunca con `--clean` sobre producción.
 
 Tras restaurar, `_prisma_migrations` es la del snapshot: no se toca. Si el
 respaldo no está disponible o la restauración no es viable, se detiene el
@@ -91,7 +148,105 @@ manuales de `permissions`/`security_group_permissions` ni por un `DELETE` en
   de verdad hace falta una reversión parcial, se prepara como una migración
   compensatoria revisada, con su propio respaldo y ventana coordinada.
 
+## Escrituras posteriores al snapshot
+
+El snapshot es el estado del instante del `pg_dump`. Entre ese instante y la
+reversión siempre pasa algo: el 409 de un reintento, una reserva de último
+minuto, un cobro confirmado por webhook, el pase diario de suscripciones. Todo
+eso **no está** en `pre-release.dump` y una restauración a ciegas lo borra sin
+dejar rastro.
+
+Antes de cambiar el tráfico:
+
+1. **Medir el delta.** Con `rollback-pre.dump` ya a salvo, contar lo escrito
+   después del snapshot en la base viva:
+   `select count(*) from bookings where created_at > :instante_snapshot` y lo
+   mismo para `card_payments`, `subscription_charges`, `subscription_periods`,
+   `notification_pushes` y `auth_events`. Si el congelamiento funcionó, los
+   números son cero y se puede seguir.
+2. **Clasificar el delta.** Escrituras de negocio (reservas, cobros, cargos ya
+   cobrados) no se pueden descartar: se pierden ingresos y se rompe la
+   conciliación con DaviPay. Escrituras derivadas (un `auth_events` de una
+   sesión, un `notification_pushes` en `pending`) se pueden rehacer.
+3. **Decidir con el dueño de la release**, con los números delante:
+   - delta vacío → restaurar y seguir;
+   - delta solo de datos rehacibles → restaurar y regenerarlos por la vía
+     normal (API o `subscriptions:daily`), nunca con `INSERT` a mano;
+   - delta con dinero o compromisos → **no revertir a ciegas**: se reinyectan
+     en la base restaurada desde `rollback-pre.dump` las filas afectadas, se
+     reconcilian contra DaviPay y se verifica antes de abrir el tráfico; si no
+     hay forma segura de hacerlo, se pasa a arreglo hacia adelante.
+
+Nunca se "recupera" el delta copiando filas nuevas sobre el esquema viejo sin
+comprobar que la imagen anterior las entiende (`authz:check` y el propio
+arranque lo detectan, pero un campo nuevo se pierde en silencio en el mapeo).
+
+## Conciliación con DaviPay y avisos externos
+
+La base y el proveedor de pagos no vuelven atrás juntos: DaviPay conserva las
+sesiones y cargos que abrió la imagen nueva, aunque la base restaurada no los
+conozca. Después de restaurar y antes de dar la reversión por buena:
+
+- **Cargos y sesiones.** Comparar `card_payments` y `subscription_charges`
+  (por `reference`, la que el proveedor ya conoce) contra el estado en DaviPay:
+  cargos que el proveedor tiene como pagados y la base restaurada no → hay que
+  registrarlos o reembolsarlos, no ignorarlos; cargos que la base da por
+  pendientes con sesión cerrada en el proveedor → cierre explícito.
+- **Webhooks en vuelo.** DaviPay reintenta `POST /webhooks/davipay` y
+  `POST /webhooks/davipay/subscriptions`. Tras la reversión pueden llegar
+  eventos de referencias que la base restaurada no tiene: se registran y se
+  investigan contra el proveedor; no se crean cargos nuevos a mano desde un
+  webhook huérfano. Los eventos ya aplicados deben ser idempotentes: un
+  reintento no puede duplicar cargos ni períodos.
+- **Reservas con hold.** Los holds de tarjeta que quedaron bloqueando franja
+  mientras su pago se confirmaba fuera se liberan o confirman según lo que diga
+  el proveedor, no según el estado de la base restaurada.
+- **Avisos ya enviados.** Un correo o un push enviado no se puede desenviar:
+  `notification_pushes.sent_at` y el transporte de correo ya salieron. Si la
+  reversión deja datos distintos de los que el aviso anunciaba, se manda un
+  aviso de corrección y se respeta `dedupe_key` para no duplicar el original al
+  reprocesar.
+- **Cierres y liquidaciones.** Si la release tocó cierres de día o
+  liquidaciones, se contrastan contra el extracto de DaviPay antes de reabrir
+  el tráfico; un cierre restaurado a un estado anterior se vuelve a correr, no
+  se edita.
+
+## Cuándo no revertir: arreglo hacia adelante
+
+La reversión no es la opción por defecto. Se descarta —y se arregla hacia
+adelante con una migración compensatoria revisada y su propia ventana— cuando:
+
+- el delta de escrituras posteriores al snapshot es grande o contiene dinero, y
+  reinyectarlo sería más arriesgado que corregir;
+- las migraciones son aditivas y compatibles hacia atrás: la imagen nueva puede
+  seguir sirviendo mientras se publica el arreglo, sin volver al esquema viejo;
+- el defecto no corrompe datos: es de comportamiento (un cálculo, un estado que
+  no avanza, una validación de más) y se corrige con código o con un `UPDATE`
+  acotado dentro de una migración compensatoria;
+- hay procesos externos a medias que solo la imagen nueva sabe cerrar
+  (suscripciones, ascensos, intentos de cobro), y bajarla dejaría cargos
+  abiertos en DaviPay;
+- el preflight de autorización rechaza la imagen anterior aunque se restaure el
+  esquema, o la ventana de indisponibilidad no es aceptable para el negocio.
+
+Se revierte, en cambio, cuando la imagen nueva escribió datos que la anterior
+no puede leer, cuando el defecto toca dinero o permisos y la corrección no cabe
+en una migración compensatoria segura, o cuando el respaldo y el delta están
+controlados y la ventana ya está acordada.
+
 ## Checklist de verificación post-reversión
+
+Sobre la base restaurada, **antes** de cambiar el tráfico:
+
+```bash
+# Ledger íntegro: ninguna migración a medias en el snapshot restaurado
+psql -Atc "select count(*) from _prisma_migrations
+            where finished_at is null and rolled_back_at is null"   # 0
+# Conteos clave contra el snapshot (permisos, sedes, reservas, cargos)
+psql -Atc "select count(*) from permissions"
+```
+
+Y ya con la imagen anterior sirviendo:
 
 ```bash
 npm run authz:check          # debe salir 0 con el código de la imagen EN PRODUCCIÓN
