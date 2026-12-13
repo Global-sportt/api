@@ -9,6 +9,7 @@ import {
   EstablishmentSubscriptionsController,
   SubscriptionPlansController,
 } from './subscriptions.controller';
+import { SubscriptionWebhookController } from './davipay-subscription-webhook.controller';
 import { SubscriptionsService } from './subscriptions.service';
 
 @Module({
@@ -16,6 +17,7 @@ import { SubscriptionsService } from './subscriptions.service';
   controllers: [
     SubscriptionPlansController,
     EstablishmentSubscriptionsController,
+    SubscriptionWebhookController,
   ],
   providers: [
     SubscriptionsService,

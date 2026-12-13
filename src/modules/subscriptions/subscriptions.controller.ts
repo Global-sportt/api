@@ -25,8 +25,10 @@ import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AttachPaymentMethodDto } from './dto/attach-payment-method.dto';
+import { ConfirmUpgradeDto } from './dto/confirm-upgrade.dto';
 import { DowngradeDto } from './dto/downgrade.dto';
 import { GrantConsentDto } from './dto/grant-consent.dto';
+import { StartSubscriptionDto } from './dto/start-subscription.dto';
 import { UpgradeQuoteDto } from './dto/upgrade-quote.dto';
 import { SubscriptionsService } from './subscriptions.service';
 
@@ -67,6 +69,65 @@ export class EstablishmentSubscriptionsController {
   @ApiOkResponse({ description: 'Estado de la suscripción.' })
   getCurrent(@Param('establishmentId') establishmentId: string) {
     return this.subscriptions.getCurrent(establishmentId);
+  }
+
+  @Post('subscription')
+  @Authorize('establishment', 'update')
+  @ApiOperation({
+    summary: 'Contratar un plan',
+    description:
+      'Crea la suscripción y el primer período, y devuelve la sesión de checkout. El plan no se aplica hasta que el webhook confirme el pago: mientras tanto la sede sigue con los límites Free. Repetir el alta responde 409.',
+  })
+  @ApiCreatedResponse({ description: 'Suscripción creada con sesión de pago.' })
+  @ApiResponse({ status: 409, description: 'La sede ya tiene suscripción.' })
+  @ApiResponse({ status: 503, description: 'Cobro no habilitado.' })
+  start(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Body() dto: StartSubscriptionDto,
+  ) {
+    return this.subscriptions.start(establishmentId, user.userId, dto);
+  }
+
+  @Post('subscription/payment-session')
+  @Authorize('establishment', 'update')
+  @ApiOperation({
+    summary: 'Sesión de pago del período pendiente',
+    description:
+      'Reutiliza la sesión viva del período. Tras un rechazo definitivo abre el siguiente intento sobre el mismo período; el proceso diario nunca crea ese reintento.',
+  })
+  @ApiCreatedResponse({ description: 'Sesión de pago creada o reutilizada.' })
+  @ApiResponse({ status: 409, description: 'No hay período pendiente o ya está pagado.' })
+  startPayment(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+  ) {
+    return this.subscriptions.createPaymentSession(
+      establishmentId,
+      user.userId,
+    );
+  }
+
+  @Post('subscription/upgrade')
+  @Authorize('establishment', 'update')
+  @ApiOperation({
+    summary: 'Activar una cotización de ascenso',
+    description:
+      'Exige `confirmed: true` y crea el cargo por el importe restante del ciclo. El plan nuevo se aplica solo cuando el webhook confirma el pago.',
+  })
+  @ApiCreatedResponse({ description: 'Cargo creado con sesión de pago.' })
+  @ApiResponse({ status: 409, description: 'Cotización caducada, ya confirmada o no vigente.' })
+  confirmUpgrade(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Body() dto: ConfirmUpgradeDto,
+  ) {
+    return this.subscriptions.confirmUpgrade(
+      establishmentId,
+      user.userId,
+      dto.quoteId,
+      dto.confirmed,
+    );
   }
 
   @Post('subscription/upgrade-quote')

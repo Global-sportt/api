@@ -119,3 +119,16 @@ export interface SubscriptionConfirmationResult {
   appliedPlanId: PlanId;
   alreadyProcessed: boolean;
 }
+
+export interface SubscriptionCheckoutView {
+  subscriptionId: string;
+  chargeId: string;
+  reference: string;
+  amountMinor: string;
+  currency: string;
+  checkout: {
+    sessionId: string;
+    checkoutScriptUrl: string;
+    testMode: boolean;
+  };
+}

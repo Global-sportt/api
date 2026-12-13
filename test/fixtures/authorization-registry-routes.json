@@ -227,5 +227,28 @@
     "key": "POST /establishments/:establishmentId/subscription/payment-method",
     "policy": "authorize",
     "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/payment-session",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/upgrade",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /webhooks/davipay/subscriptions",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay/subscriptions",
+    "policy": "public"
   }
 ]
