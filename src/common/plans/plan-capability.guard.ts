@@ -124,19 +124,30 @@ export class PlanCapabilityGuard implements CanActivate {
   /**
    * Establecimiento del recurso.
    *
-   * El path y la query mandan. Las rutas de cliente sin sede en el path
-   * (`/me/bookings/:bookingId/call`) la resuelven desde el recurso: se lee la
-   * sede del `bookingId` (o del `callId`/`newsId`) antes de evaluar el plan,
-   * así la capacidad se comprueba antes del controlador y no dentro de él.
+   * Orden: sede del path, sede del recurso y, solo si la ruta no nombra ningún
+   * recurso, la query. Las rutas de cliente sin sede en el path
+   * (`/me/bookings/:bookingId/call`) la resuelven desde la reserva; la query
+   * nunca puede sustituirla, porque un `?establishmentId=` ajeno haría que el
+   * plan de otra sede autorizara una acción sobre esta. Un recurso inexistente
+   * deniega en vez de caer a la query.
    */
   private async resolveEstablishmentId(
     request: Request,
   ): Promise<string | undefined> {
-    const fromPath = readEstablishmentId(request);
+    const fromPath = readEstablishmentPath(request);
     if (fromPath) return fromPath;
 
     const params = request.params as Record<string, unknown> | undefined;
+    const fromResource = await this.readResourceEstablishmentId(params);
+    if (fromResource !== NO_RESOURCE) return fromResource;
 
+    return readEstablishmentQuery(request);
+  }
+
+  /** `NO_RESOURCE` distingue "la ruta no trae recurso" de "el recurso no existe". */
+  private async readResourceEstablishmentId(
+    params: Record<string, unknown> | undefined,
+  ): Promise<string | undefined | typeof NO_RESOURCE> {
     try {
       if (isUuid(params?.bookingId)) {
         const booking = await this.prisma.booking.findUnique({
@@ -167,9 +178,11 @@ export class PlanCapabilityGuard implements CanActivate {
       return undefined;
     }
 
-    return undefined;
+    return NO_RESOURCE;
   }
 }
+
+const NO_RESOURCE = Symbol('no-resource');
 
 function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_PATTERN.test(value);
@@ -185,13 +198,10 @@ function denial(): AppError {
 
 /**
  * El establecimiento sale del path, igual que en `TenantGuard` y
- * `AuthorizationGuard`: `params.establishmentId` o `params.id`. Las rutas de
- * cliente que no llevan la sede en el path deben declarar la capacidad solo
- * cuando el establecimiento ya está en el contexto del recurso.
+ * `AuthorizationGuard`: `params.establishmentId` o `params.id`.
  */
-function readEstablishmentId(request: Request): string | undefined {
+function readEstablishmentPath(request: Request): string | undefined {
   const params = request.params as Record<string, unknown> | undefined;
-  const query = request.query as Record<string, unknown> | undefined;
 
   if (typeof params?.establishmentId === 'string' && params.establishmentId) {
     return params.establishmentId;
@@ -200,6 +210,16 @@ function readEstablishmentId(request: Request): string | undefined {
   if (typeof params?.id === 'string' && params.id) {
     return params.id;
   }
+
+  return undefined;
+}
+
+/**
+ * Fallback para rutas sin path ni recurso. Nunca se consulta cuando la ruta
+ * nombra un recurso: ahí la sede del recurso es la única válida.
+ */
+function readEstablishmentQuery(request: Request): string | undefined {
+  const query = request.query as Record<string, unknown> | undefined;
 
   if (typeof query?.establishmentId === 'string' && query.establishmentId) {
     return query.establishmentId;
