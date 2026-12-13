@@ -36,17 +36,36 @@ type ContractTerms = {
   priceMinor: bigint;
   periodEnd: Date;
 };
-/** Contract of an expired subscription, kept to give the row back on failure. */
+/**
+ * Every field the claim overwrites on an expired subscription, kept to give
+ * the row back exactly as it was if the start does not finish.
+ */
 type ContractSnapshot = {
   planId: string;
   periodicity: BillingPeriodicity;
   priceMinor: bigint;
   currency: string;
-  autoRenew: boolean;
+  currentPeriodStart: Date | null;
+  currentPeriodEnd: Date | null;
   nextChargeAt: Date | null;
+  autoRenew: boolean;
+  cancelAtPeriodEnd: boolean;
+  pendingPlanId: string | null;
+  pendingPlanEffectiveAt: Date | null;
+  pausedAt: Date | null;
+  lastFailureAt: Date | null;
 };
-/** Expired subscription already claimed by this start, before its checkout. */
-type ExpiredClaim = { subscriptionId: string; snapshot: ContractSnapshot };
+/**
+ * Expired subscription already claimed by this start, before its checkout.
+ * `claimedUpdatedAt` is the row's version right after the claim: the release
+ * only overwrites a row nobody else touched (a confirmed payment moves the
+ * status away from `pending_payment` and any concurrent write moves this).
+ */
+type ExpiredClaim = {
+  subscriptionId: string;
+  snapshot: ContractSnapshot;
+  claimedUpdatedAt: Date;
+};
 /** Data of the contract a start is opening (first one or a re-contract). */
 type ContractOpeningInput = ContractTerms & {
   actorId: string;
@@ -120,8 +139,9 @@ export class SubscriptionPaymentsService {
       description: `Plan ${plan.name} · ${input.periodicity}`,
     });
 
+    let created: { subscriptionId: string; charge: { id: string; reference: string } };
     try {
-      const created =
+      created =
         claim === null
           ? await this.createFirstContract(establishmentId, {
               ...opening,
@@ -137,15 +157,13 @@ export class SubscriptionPaymentsService {
               reference,
               checkoutSessionId: session.sessionId,
             });
-
-      return checkoutView(
-        created.subscriptionId,
-        created.charge,
-        session,
-        priceMinor,
-        DEFAULT_CURRENCY,
-      );
     } catch (error) {
+      // The transaction rolled back: the claimed row has no period, so give it
+      // back before surfacing the original error. A failure after the commit
+      // (formatting the view) is not compensated.
+      if (claim !== null) {
+        await releaseExpiredClaim(this.prisma, claim);
+      }
       if (isUniqueViolation(error)) {
         throw new AppError(
           409,
@@ -155,6 +173,14 @@ export class SubscriptionPaymentsService {
       }
       throw error;
     }
+
+    return checkoutView(
+      created.subscriptionId,
+      created.charge,
+      session,
+      priceMinor,
+      DEFAULT_CURRENCY,
+    );
   }
 
   /**
@@ -484,12 +510,54 @@ async function createPeriodAndCharge(
   });
 }
 
+/** Columns of an expired contract needed to claim it and to give it back. */
+const EXPIRED_CONTRACT_SELECT = {
+  id: true,
+  status: true,
+  planId: true,
+  periodicity: true,
+  priceMinor: true,
+  currency: true,
+  currentPeriodStart: true,
+  currentPeriodEnd: true,
+  autoRenew: true,
+  nextChargeAt: true,
+  cancelAtPeriodEnd: true,
+  pendingPlanId: true,
+  pendingPlanEffectiveAt: true,
+  pausedAt: true,
+  lastFailureAt: true,
+} satisfies Prisma.SubscriptionSelect;
+
+type ExpiredContractRow = Prisma.SubscriptionGetPayload<{
+  select: typeof EXPIRED_CONTRACT_SELECT;
+}>;
+
+/** Snapshot of every field the claim overwrites. */
+function contractSnapshot(row: ExpiredContractRow): ContractSnapshot {
+  return {
+    planId: row.planId,
+    periodicity: row.periodicity,
+    priceMinor: row.priceMinor,
+    currency: row.currency,
+    currentPeriodStart: row.currentPeriodStart,
+    currentPeriodEnd: row.currentPeriodEnd,
+    nextChargeAt: row.nextChargeAt,
+    autoRenew: row.autoRenew,
+    cancelAtPeriodEnd: row.cancelAtPeriodEnd,
+    pendingPlanId: row.pendingPlanId,
+    pendingPlanEffectiveAt: row.pendingPlanEffectiveAt,
+    pausedAt: row.pausedAt,
+    lastFailureAt: row.lastFailureAt,
+  };
+}
+
 /**
  * Claims the expired subscription of the venue for a new contract, or answers
  * 409 when there is one that cannot be re-contracted.
  *
  * The claim is a conditional update on `expired`: of two simultaneous starts
- * only one gets `count = 1`, and the loser is refused *before* it can open a
+ * only one gets a row back, and the loser is refused *before* it can open a
  * second checkout session. Returning `null` means the venue has no subscription
  * yet and the start has to create it.
  */
@@ -500,16 +568,7 @@ async function claimExpiredContract(
 ): Promise<ExpiredClaim | null> {
   const existing = await prisma.subscription.findUnique({
     where: { establishmentId },
-    select: {
-      id: true,
-      status: true,
-      planId: true,
-      periodicity: true,
-      priceMinor: true,
-      currency: true,
-      autoRenew: true,
-      nextChargeAt: true,
-    },
+    select: EXPIRED_CONTRACT_SELECT,
   });
   if (existing === null) return null;
 
@@ -521,7 +580,7 @@ async function claimExpiredContract(
     );
   }
 
-  const { count } = await prisma.subscription.updateMany({
+  const [claimed] = await prisma.subscription.updateManyAndReturn({
     where: { id: existing.id, status: SubscriptionStatus.expired },
     data: {
       planId: opening.planId,
@@ -539,8 +598,9 @@ async function claimExpiredContract(
       pausedAt: null,
       lastFailureAt: null,
     },
+    select: { updatedAt: true },
   });
-  if (count === 0) {
+  if (claimed === undefined) {
     // Another start claimed the row between the read and the update.
     throw new AppError(
       409,
@@ -551,21 +611,18 @@ async function claimExpiredContract(
 
   return {
     subscriptionId: existing.id,
-    snapshot: {
-      planId: existing.planId,
-      periodicity: existing.periodicity,
-      priceMinor: existing.priceMinor,
-      currency: existing.currency,
-      autoRenew: existing.autoRenew,
-      nextChargeAt: existing.nextChargeAt,
-    },
+    claimedUpdatedAt: claimed.updatedAt,
+    snapshot: contractSnapshot(existing),
   };
 }
 
 /**
- * Gives the claimed row back when the checkout could not be opened: an expired
+ * Gives the claimed row back when the start did not finish: an expired
  * subscription left claimed without a period would neither pay nor contract
- * again. Best effort — the start's own error is what the caller sees.
+ * again. Conditional on the row still being the one this start claimed
+ * (`pending_payment` at `claimedUpdatedAt`), so a concurrent change or an
+ * already confirmed payment is never overwritten. Best effort — the start's
+ * own error is what the caller sees.
  */
 async function releaseExpiredClaim(
   prisma: PrismaService,
@@ -573,7 +630,11 @@ async function releaseExpiredClaim(
 ): Promise<void> {
   try {
     await prisma.subscription.updateMany({
-      where: { id: claim.subscriptionId, status: SubscriptionStatus.pending_payment },
+      where: {
+        id: claim.subscriptionId,
+        status: SubscriptionStatus.pending_payment,
+        updatedAt: claim.claimedUpdatedAt,
+      },
       data: { ...claim.snapshot, status: SubscriptionStatus.expired },
     });
   } catch {
