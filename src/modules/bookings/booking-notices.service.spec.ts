@@ -524,3 +524,73 @@ describe('BookingNoticesService — consulta y marcado leído del destinatario',
     ).rejects.toMatchObject({ code: 'NOTICE_NOT_FOUND', status: 404 });
   });
 });
+
+describe('BookingNoticesService — orden de destinatarios', () => {
+  it('ordena staff antes que owner y por userId dentro de cada rol', async () => {
+    const staffA = '22222222-2222-4222-8222-22222222222a';
+    const staffB = '22222222-2222-4222-8222-22222222222b';
+    const { service, prisma } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({
+        establishment: {
+          name: 'Sede Norte',
+          timezone: 'America/Bogota',
+          notifyOwnerOnBooking: true,
+        },
+      }),
+    );
+    prisma.membership.findMany.mockResolvedValue([
+      membership(OWNER_ID, 'establishment:owner'),
+      membership(staffB, 'establishment:staff'),
+      membership(staffA, 'establishment:staff'),
+    ]);
+
+    await service.createForBooking(BOOKING_ID);
+
+    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
+      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    expect(data.map((delivery) => delivery.recipientUserId)).toEqual([
+      staffA,
+      staffB,
+      OWNER_ID,
+    ]);
+    expect(data.map((delivery) => delivery.recipientRole)).toEqual([
+      BookingNoticeRecipientRole.staff,
+      BookingNoticeRecipientRole.staff,
+      BookingNoticeRecipientRole.owner,
+    ]);
+  });
+
+  it('prioriza el rol sobre el orden alfabético de los userId', async () => {
+    // Sin la rama por rol, este fixture ordenaría al owner primero por userId.
+    const earlyOwner = '00000000-0000-4000-8000-000000000001';
+    const lateStaff = '99999999-9999-4999-8999-999999999999';
+    const { service, prisma } = buildService();
+    prisma.booking.findUnique.mockResolvedValue(
+      booking({
+        establishment: {
+          name: 'Sede Norte',
+          timezone: 'America/Bogota',
+          notifyOwnerOnBooking: true,
+        },
+      }),
+    );
+    prisma.membership.findMany.mockResolvedValue([
+      membership(earlyOwner, 'establishment:owner'),
+      membership(lateStaff, 'establishment:staff'),
+    ]);
+
+    await service.createForBooking(BOOKING_ID);
+
+    const data = prisma.bookingNoticeDelivery.createMany.mock.calls[0][0]
+      .data as Array<{ recipientUserId: string; recipientRole: string }>;
+    expect(data.map((delivery) => delivery.recipientUserId)).toEqual([
+      lateStaff,
+      earlyOwner,
+    ]);
+    expect(data.map((delivery) => delivery.recipientRole)).toEqual([
+      BookingNoticeRecipientRole.staff,
+      BookingNoticeRecipientRole.owner,
+    ]);
+  });
+});
