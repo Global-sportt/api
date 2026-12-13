@@ -11,6 +11,7 @@ import {
 } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { reminderSkipReason } from './booking-reminder-policy';
 
 /**
  * Outbox de push persistente.
@@ -73,6 +74,11 @@ export interface DispatchSummary {
   skippedNoDevice: number;
   /** Otra instancia reclamó la fila (o cambió de estado) antes de entregarla. */
   skippedBusy: number;
+  /**
+   * El hecho ya no aplica al entregar: reserva cancelada, destinatario
+   * cambiado o recordatorio vencido. No se entrega ni se reintenta.
+   */
+  skippedStale: number;
   retried: number;
   failed: number;
 }
@@ -201,6 +207,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       },
       select: {
         id: true,
+        kind: true,
+        dedupeKey: true,
         recipientUserId: true,
         payload: true,
         attempts: true,
@@ -213,6 +221,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       sent: 0,
       skippedNoDevice: 0,
       skippedBusy: 0,
+      skippedStale: 0,
       retried: 0,
       failed: 0,
     };
@@ -222,6 +231,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       if (outcome === NotificationPushStatus.sent) summary.sent += 1;
       else if (outcome === NotificationPushStatus.skipped_no_device) {
         summary.skippedNoDevice += 1;
+      } else if (outcome === NotificationPushStatus.skipped_stale) {
+        summary.skippedStale += 1;
       } else if (outcome === NotificationPushStatus.failed) summary.failed += 1;
       else if (outcome === null) summary.skippedBusy += 1;
       else summary.retried += 1;
@@ -233,6 +244,8 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
   private async deliverRow(
     row: {
       id: string;
+      kind: NotificationPushKind;
+      dedupeKey: string;
       recipientUserId: string;
       payload: Prisma.JsonValue;
       attempts: number;
@@ -243,6 +256,17 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     const claimed = await this.claim(row.id, attempts, now);
 
     if (!claimed) return null;
+
+    // El hecho se revalida en cada entrega, también en los reintentos: entre
+    // el encolado y este punto la reserva pudo cancelarse, el destinatario
+    // pudo cambiar o el recordatorio pudo vencer. Una fila que ya no aplica
+    // se cierra sin tocar el transporte y sin volver a reintentarse.
+    const staleReason = await this.reminderStaleReason(row, now);
+
+    if (staleReason) {
+      await this.markSkippedStale(row.id, staleReason);
+      return NotificationPushStatus.skipped_stale;
+    }
 
     const devices = await this.prisma.notificationDevice.findMany({
       where: { userId: row.recipientUserId, revokedAt: null },
@@ -265,6 +289,70 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     } catch (error) {
       return this.recordDeliveryFailure(row.id, attempts, error, now);
     }
+  }
+
+  /**
+   * Revalida el hecho de un push de recordatorio justo antes de entregarlo.
+   *
+   * El `dedupeKey` ya identifica el recordatorio (`booking_reminder:<id>`), así
+   * que no hace falta otra referencia. Se lee la reserva actual y se aplica la
+   * misma regla de vigencia que usó el despacho del recordatorio, incluida la
+   * tolerancia de inicio. Devuelve `null` para los demás tipos de push: su
+   * entrega no cambia.
+   */
+  private async reminderStaleReason(
+    row: {
+      kind: NotificationPushKind;
+      dedupeKey: string;
+      recipientUserId: string;
+    },
+    now: Date,
+  ): Promise<string | null> {
+    if (row.kind !== NotificationPushKind.booking_reminder) return null;
+
+    const reminderId = bookingReminderIdFromDedupeKey(row.dedupeKey);
+    if (!reminderId) return 'REMINDER_MISSING';
+
+    const reminder = await this.prisma.bookingReminder.findUnique({
+      where: { id: reminderId },
+      select: {
+        kind: true,
+        booking: {
+          select: { playerId: true, status: true, startsAt: true },
+        },
+      },
+    });
+
+    if (!reminder) return 'REMINDER_MISSING';
+    if (reminder.booking.playerId !== row.recipientUserId) {
+      return 'RECIPIENT_CHANGED';
+    }
+
+    return reminderSkipReason(reminder, now);
+  }
+
+  /** Cierra la fila sin entrega ni reintento: el hecho ya no aplica. */
+  private async markSkippedStale(
+    rowId: string,
+    reason: string,
+  ): Promise<void> {
+    await this.prisma.notificationPush.updateMany({
+      where: { id: rowId, status: NotificationPushStatus.pending },
+      data: {
+        status: NotificationPushStatus.skipped_stale,
+        failureReason: reason,
+        nextAttemptAt: null,
+      },
+    });
+
+    this.logger.raw.info(
+      {
+        event: 'notification_push.stale',
+        pushId: rowId,
+        reason,
+      },
+      'notification_push_stale',
+    );
   }
 
   /**
@@ -372,6 +460,19 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
 function compareCodeUnits(a: string, b: string): number {
   if (a === b) return 0;
   return a < b ? -1 : 1;
+}
+
+/**
+ * Forma exacta del `dedupeKey` de un recordatorio. Se limita a UUID para que
+ * un valor corrupto no llegue nunca a una consulta con `::uuid`.
+ */
+const BOOKING_REMINDER_DEDUPE_KEY =
+  /^booking_reminder:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** Id del recordatorio referenciado por el `dedupeKey`, o `null`. */
+function bookingReminderIdFromDedupeKey(dedupeKey: string): string | null {
+  const match = BOOKING_REMINDER_DEDUPE_KEY.exec(dedupeKey);
+  return match ? match[1] : null;
 }
 
 /** Backoff exponencial acotado entre 1 y 30 minutos. */

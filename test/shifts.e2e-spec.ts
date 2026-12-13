@@ -5,10 +5,12 @@ import {
   BookingStatus,
   GroupScope,
   NotificationPushKind,
+  NotificationPushStatus,
   PaymentMethod,
   SpaceStatus,
 } from '@prisma/client';
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
 import { AppModule } from '@/app.module';
 import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
@@ -1003,5 +1005,72 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       where: { dedupeKey: `booking_reminder:${reminder.id}` },
     });
     expect(pushes).toBe(0);
+  });
+
+  it('revalida el push del recordatorio: una cancelación posterior al encolado no se entrega', async () => {
+    const now = new Date();
+    // Un horario lejano evita el constraint de solape con las reservas que ya
+    // crearon los demás casos de la suite.
+    const startsAt = new Date(now.getTime() + 5 * 24 * 60 * 60_000);
+    const bookingId = await insertBooking(e1.id, {
+      spaceId: s1,
+      playerId: playerA.userId,
+      createdByUserId: owner1.userId,
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 60 * 60_000),
+      publicCode: `SHIFT-REM-PUSH-${Date.now()}`,
+    });
+    const reminder = await prisma.bookingReminder.create({
+      data: {
+        establishmentId: e1.id,
+        bookingId,
+        playerId: playerA.userId,
+        kind: 'h1',
+        scheduledAt: now,
+      },
+      select: { id: true },
+    });
+
+    // Con dispositivo activo el push queda `pending`, no `skipped_no_device`.
+    await prisma.notificationDevice.create({
+      data: {
+        userId: playerA.userId,
+        token: `e2e-reminder-push-${randomUUID()}`,
+        platform: 'android',
+        lastSeenAt: now,
+      },
+    });
+
+    const outbox = app.get(NotificationOutboxService);
+    await outbox.enqueue(prisma, {
+      establishmentId: e1.id,
+      kind: NotificationPushKind.booking_reminder,
+      dedupeKey: `booking_reminder:${reminder.id}`,
+      recipientUserId: playerA.userId,
+      message: {
+        title: 'Recordatorio',
+        body: 'Tu reserva empieza pronto',
+        data: { event: 'reserva.recordatorio' },
+      },
+    });
+
+    // La reserva se cancela entre el encolado y la entrega (o en un reintento).
+    await prisma.booking.update({
+      where: { id: bookingId },
+      data: { status: BookingStatus.cancelled },
+    });
+
+    const summary = await outbox.dispatchPending(now);
+
+    expect(summary.skippedStale).toBeGreaterThanOrEqual(1);
+    const push = await prisma.notificationPush.findUniqueOrThrow({
+      where: { dedupeKey: `booking_reminder:${reminder.id}` },
+      select: { status: true, sentAt: true, failureReason: true },
+    });
+    expect(push).toEqual({
+      status: NotificationPushStatus.skipped_stale,
+      sentAt: null,
+      failureReason: 'BOOKING_CANCELLED',
+    });
   });
 });
