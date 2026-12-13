@@ -16,6 +16,7 @@ import { SubscriptionBillingService } from '@/modules/subscriptions/subscription
 import { SubscriptionConfirmationsService } from '@/modules/subscriptions/subscriptions-confirmations.service';
 import { SubscriptionConsentService } from '@/modules/subscriptions/subscriptions-consents.service';
 import { SubscriptionLifecycleService } from '@/modules/subscriptions/subscriptions-lifecycle.service';
+import { SubscriptionPaymentsService } from '@/modules/subscriptions/subscriptions-payments.service';
 
 /**
  * Flujo de suscripciones contra PostgreSQL real.
@@ -45,6 +46,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
   let lifecycle: SubscriptionLifecycleService;
   let confirmations: SubscriptionConfirmationsService;
   let billing: SubscriptionBillingService;
+  let payments: SubscriptionPaymentsService;
   let consents: SubscriptionConsentService;
   let config: AppConfigService;
   let sessionCount: number;
@@ -165,6 +167,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       logger as never,
       gateway,
     );
+    payments = new SubscriptionPaymentsService(prisma, config, gateway);
     consents = new SubscriptionConsentService(prisma, logger as never);
   });
 
@@ -207,9 +210,10 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       where: { id: subscriptionId },
       select: { planId: true, priceMinor: true, pendingPlanId: true },
     });
-    // Confirmar la cotización no mueve el plan.
+    // Confirmar la cotización no mueve ni programa el plan: `pendingPlanId`
+    // pertenece a la baja que la sede agende, no al ascenso sin cobrar.
     expect(pending.planId).toBe('basic');
-    expect(pending.pendingPlanId).toBe('premium');
+    expect(pending.pendingPlanId).toBeNull();
 
     (gateway.parseConfirmation as jest.Mock).mockReturnValue(
       confirmationOf({ reference: checkout.reference }),
@@ -296,7 +300,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       where: { id: subscriptionId },
       select: { planId: true, pendingPlanId: true },
     });
-    expect(subscription).toEqual({ planId: 'basic', pendingPlanId: 'premium' });
+    expect(subscription).toEqual({ planId: 'basic', pendingPlanId: null });
   });
 
   it('rechaza la cotización de un ciclo que ya terminó', async () => {
@@ -647,5 +651,274 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       where: { subscriptionId, type: 'auto_charge_consent_granted' },
     });
     expect(events).toBe(1);
+  });
+
+  it('un período anterior a la columna toma su plan del importe y no asciende la sede', async () => {
+    const { establishmentId, subscriptionId } = await createFixture({ planId: 'premium' });
+    await prisma.subscription.update({
+      where: { id: subscriptionId },
+      data: { priceMinor: 99_900n },
+    });
+
+    // Período creado antes de que existiera `plan_id`, por el precio Básico.
+    const period = await prisma.subscriptionPeriod.create({
+      data: {
+        subscriptionId,
+        startsAt: CYCLE_START,
+        endsAt: CYCLE_END,
+        dueAt: CYCLE_START,
+        amountMinor: 49_900n,
+        currency: 'COP',
+        status: SubscriptionPeriodStatus.pending,
+      },
+      select: { id: true },
+    });
+    const charge = await prisma.subscriptionCharge.create({
+      data: {
+        subscriptionId,
+        periodId: period.id,
+        attempt: 1,
+        reference: `sub_${randomUUID()}`,
+        amountMinor: 49_900n,
+        currency: 'COP',
+      },
+      select: { reference: true },
+    });
+
+    (gateway.parseConfirmation as jest.Mock).mockReturnValue(
+      confirmationOf({ reference: charge.reference, amountMinor: 49_900n }),
+    );
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({ chargeStatus: 'paid', appliedPlanId: 'basic' });
+    const applied = await prisma.subscription.findUniqueOrThrow({
+      where: { id: subscriptionId },
+      select: { planId: true, priceMinor: true, currentPeriodStart: true },
+    });
+    expect(applied).toEqual({
+      planId: 'basic',
+      priceMinor: 49_900n,
+      currentPeriodStart: CYCLE_START,
+    });
+    const establishment = await prisma.establishment.findUniqueOrThrow({
+      where: { id: establishmentId },
+      select: { planId: true },
+    });
+    expect(establishment.planId).toBe('basic');
+    // La migración no rellenó la columna: sigue sin evidencia explícita.
+    const stored = await prisma.subscriptionPeriod.findUniqueOrThrow({
+      where: { id: period.id },
+      select: { planId: true, status: true },
+    });
+    expect(stored).toEqual({ planId: null, status: SubscriptionPeriodStatus.paid });
+  });
+
+  async function supersededPeriodFixture(): Promise<{
+    establishmentId: string;
+    subscriptionId: string;
+    periodId: string;
+    reference: string;
+  }> {
+    const renewalStart = new Date('2027-02-01T00:00:00.000Z');
+    const fixture = await createFixture({
+      planId: 'premium',
+      currentPeriodStart: renewalStart,
+      currentPeriodEnd: new Date('2027-03-01T00:00:00.000Z'),
+      nextChargeAt: new Date('2027-03-01T00:00:00.000Z'),
+    });
+    await prisma.subscription.update({
+      where: { id: fixture.subscriptionId },
+      data: { priceMinor: 99_900n },
+    });
+
+    // Ciclo del contrato anterior: la recontratación lo dejó `skipped`.
+    const period = await prisma.subscriptionPeriod.create({
+      data: {
+        subscriptionId: fixture.subscriptionId,
+        startsAt: CYCLE_START,
+        endsAt: CYCLE_END,
+        dueAt: CYCLE_START,
+        amountMinor: 49_900n,
+        currency: 'COP',
+        planId: 'basic',
+        status: SubscriptionPeriodStatus.skipped,
+      },
+      select: { id: true },
+    });
+    const charge = await prisma.subscriptionCharge.create({
+      data: {
+        subscriptionId: fixture.subscriptionId,
+        periodId: period.id,
+        attempt: 1,
+        reference: `sub_${randomUUID()}`,
+        amountMinor: 49_900n,
+        currency: 'COP',
+      },
+      select: { reference: true },
+    });
+
+    return {
+      establishmentId: fixture.establishmentId,
+      subscriptionId: fixture.subscriptionId,
+      periodId: period.id,
+      reference: charge.reference,
+    };
+  }
+
+  it('un cobro aprobado de un período skipped no desplaza el contrato nuevo', async () => {
+    const fixture = await supersededPeriodFixture();
+    (gateway.parseConfirmation as jest.Mock).mockReturnValue(
+      confirmationOf({ reference: fixture.reference, amountMinor: 49_900n }),
+    );
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({ chargeStatus: 'paid_unmatched' });
+    const subscription = await prisma.subscription.findUniqueOrThrow({
+      where: { id: fixture.subscriptionId },
+      select: { planId: true, status: true, currentPeriodEnd: true },
+    });
+    expect(subscription).toEqual({
+      planId: 'premium',
+      status: SubscriptionStatus.active,
+      currentPeriodEnd: new Date('2027-03-01T00:00:00.000Z'),
+    });
+    const establishment = await prisma.establishment.findUniqueOrThrow({
+      where: { id: fixture.establishmentId },
+      select: { planId: true },
+    });
+    expect(establishment.planId).toBe('premium');
+    const period = await prisma.subscriptionPeriod.findUniqueOrThrow({
+      where: { id: fixture.periodId },
+      select: { status: true },
+    });
+    expect(period.status).toBe(SubscriptionPeriodStatus.skipped);
+    const events = await prisma.subscriptionEvent.count({
+      where: {
+        subscriptionId: fixture.subscriptionId,
+        type: 'payment_requires_reconciliation',
+      },
+    });
+    expect(events).toBe(1);
+  });
+
+  it('un rechazo tardío de un período skipped no pausa el contrato nuevo', async () => {
+    const fixture = await supersededPeriodFixture();
+    (gateway.parseConfirmation as jest.Mock).mockReturnValue(
+      confirmationOf({
+        reference: fixture.reference,
+        amountMinor: 49_900n,
+        status: 'declined',
+        rawStatus: 'Rechazada',
+      }),
+    );
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({
+      chargeStatus: 'declined',
+      subscriptionStatus: SubscriptionStatus.active,
+      appliedPlanId: 'premium',
+    });
+    const subscription = await prisma.subscription.findUniqueOrThrow({
+      where: { id: fixture.subscriptionId },
+      select: { status: true, planId: true, pausedAt: true },
+    });
+    expect(subscription).toEqual({
+      status: SubscriptionStatus.active,
+      planId: 'premium',
+      pausedAt: null,
+    });
+    const establishment = await prisma.establishment.findUniqueOrThrow({
+      where: { id: fixture.establishmentId },
+      select: { planId: true },
+    });
+    expect(establishment.planId).toBe('premium');
+    const period = await prisma.subscriptionPeriod.findUniqueOrThrow({
+      where: { id: fixture.periodId },
+      select: { status: true },
+    });
+    expect(period.status).toBe(SubscriptionPeriodStatus.skipped);
+  });
+
+  it('dos altas simultáneas sobre una vencida abren una sola sesión', async () => {
+    const { establishmentId, subscriptionId } = await createFixture({
+      status: SubscriptionStatus.expired,
+      currentPeriodStart: null,
+      currentPeriodEnd: null,
+      nextChargeAt: null,
+    });
+
+    const results = await Promise.allSettled([
+      payments.start(
+        establishmentId,
+        actorId,
+        { planId: 'basic', periodicity: 'monthly' },
+        PRICED_AT,
+      ),
+      payments.start(
+        establishmentId,
+        actorId,
+        { planId: 'basic', periodicity: 'monthly' },
+        PRICED_AT,
+      ),
+    ]);
+
+    // La fila se reclama antes de abrir sesión: solo una llega al gateway.
+    expect(sessionCount).toBe(1);
+    expect(results.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter(
+      (item): item is PromiseRejectedResult => item.status === 'rejected',
+    );
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].reason).toMatchObject({
+      code: 'SUBSCRIPTION_ALREADY_EXISTS',
+    });
+
+    const periods = await prisma.subscriptionPeriod.count({
+      where: { subscriptionId },
+    });
+    const charges = await prisma.subscriptionCharge.count({
+      where: { subscriptionId },
+    });
+    expect({ periods, charges }).toEqual({ periods: 1, charges: 1 });
+  });
+
+  it('el cron cobra el importe y la moneda persistidos del período', async () => {
+    const due = new Date('2027-01-01T00:00:00.000Z');
+    const now = new Date('2027-01-02T00:00:00.000Z');
+    const { subscriptionId } = await createFixture({
+      planId: 'basic',
+      currentPeriodStart: new Date('2026-12-01T00:00:00.000Z'),
+      currentPeriodEnd: due,
+      nextChargeAt: due,
+      autoChargeConsentAt: new Date('2026-12-01T00:00:00.000Z'),
+    });
+
+    // Período ya abierto con un importe pactado distinto al del catálogo.
+    const period = await prisma.subscriptionPeriod.create({
+      data: {
+        subscriptionId,
+        startsAt: due,
+        endsAt: CYCLE_END,
+        dueAt: due,
+        amountMinor: 12_345n,
+        currency: 'COP',
+        planId: 'basic',
+        status: SubscriptionPeriodStatus.pending,
+      },
+      select: { id: true },
+    });
+
+    await billing.runDailyBilling(now);
+
+    // El gateway de este suite no es un doble de jest: se comprueba el cargo
+    // persistido, que es lo que el cobro habría enviado.
+    const charge = await prisma.subscriptionCharge.findUniqueOrThrow({
+      where: { periodId_attempt: { periodId: period.id, attempt: 1 } },
+      select: { amountMinor: true, currency: true },
+    });
+    expect(charge).toEqual({ amountMinor: 12_345n, currency: 'COP' });
+    expect(sessionCount).toBe(1);
   });
 });

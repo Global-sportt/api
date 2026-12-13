@@ -156,6 +156,7 @@ function buildHarness(
     },
     subscriptionCharge: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
     },
     subscriptionQuote: {
@@ -760,5 +761,244 @@ describe('Cola diaria — más de un lote', () => {
         take: 100,
       }),
     );
+  });
+});
+
+describe('Plan del período — lo persistido, nunca el plan vigente', () => {
+  it('una renovación Básica pendiente de una sede Premium no la asciende', async () => {
+    const { confirmations, tx, gateway } = buildHarness(
+      subscriptionRow({ planId: 'premium', priceMinor: 99_900n }),
+    );
+    gateway.parseConfirmation.mockReturnValue(confirmation({ amountMinor: 49_900n }));
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        quote_id: null,
+        to_plan_id: null,
+        period_id: 'period-basic',
+        period_starts_at: CYCLE_START,
+        period_ends_at: CYCLE_END,
+        period_plan_id: null,
+        period_status: 'pending',
+        amount_minor: 49_900n,
+        plan_id: 'premium',
+      }),
+    ]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    // El importe persistido identifica el plan comprado: el período se pagó
+    // como Básico y así se aplica, aunque hoy la sede tenga Premium.
+    expect(tx.subscription.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ planId: 'basic', priceMinor: 49_900n }),
+      }),
+    );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'basic' },
+    });
+    expect(result).toMatchObject({ appliedPlanId: 'basic' });
+  });
+
+  it('sin evidencia no toca el plan: deja el evento para conciliar', async () => {
+    const { confirmations, tx, gateway } = buildHarness(
+      subscriptionRow({ planId: 'premium', priceMinor: 99_900n }),
+    );
+    gateway.parseConfirmation.mockReturnValue(confirmation({ amountMinor: 12_345n }));
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        quote_id: null,
+        to_plan_id: null,
+        period_id: 'period-legacy',
+        period_starts_at: CYCLE_START,
+        period_ends_at: CYCLE_END,
+        period_plan_id: null,
+        period_status: 'pending',
+        amount_minor: 12_345n,
+        plan_id: 'premium',
+      }),
+    ]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    const data = (tx.subscription.update as jest.Mock).mock.calls[0][0].data as Row;
+    expect(data).not.toHaveProperty('planId');
+    expect(data).not.toHaveProperty('priceMinor');
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'period_plan_unresolved' }),
+    });
+    expect(result).toMatchObject({ appliedPlanId: 'premium' });
+  });
+});
+
+describe('Cobro automático — importe y moneda persistidos', () => {
+  it('cobra lo que el período guarda, no un precio recalculado', async () => {
+    const { billing, prisma, gateway } = buildHarness();
+    prisma.subscription.findMany.mockResolvedValue([
+      {
+        id: SUBSCRIPTION_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        planId: 'premium',
+        periodicity: 'monthly',
+        priceMinor: 99_900n,
+        currency: 'COP',
+        currentPeriodEnd: CYCLE_END,
+        pendingPlanId: null,
+        pendingPlanEffectiveAt: null,
+        cancelAtPeriodEnd: false,
+        autoRenew: true,
+        autoChargeConsentAt: CYCLE_START,
+        autoChargeRevokedAt: null,
+      },
+    ]);
+    prisma.subscriptionPeriod.findUnique.mockResolvedValue({
+      id: 'period-1',
+      amountMinor: 12_345n,
+      currency: 'USD',
+      planId: 'basic',
+    });
+
+    await billing.runDailyBilling(CYCLE_END);
+
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({ amountMinor: 12_345n, currency: 'USD' }),
+    );
+    expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          periodId: 'period-1',
+          amountMinor: 12_345n,
+          currency: 'USD',
+        }),
+      }),
+    );
+  });
+});
+
+describe('Webhook — cotización y período de un contrato superado', () => {
+  it('el pago de una cotización de un ciclo anterior va a conciliación', async () => {
+    const { confirmations, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        // La sede ya renovó: el ciclo vigente empieza donde terminaba la
+        // cotización, aunque su TTL siga vivo.
+        current_period_start: CYCLE_END,
+        current_period_end: new Date('2027-03-01T00:00:00.000Z'),
+      }),
+    ]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({ chargeStatus: 'paid_unmatched' });
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        type: 'payment_requires_reconciliation',
+        metadata: expect.objectContaining({ reason: 'quote_cycle_moved' }),
+      }),
+    });
+  });
+
+  it('un cobro aprobado de un período skipped no desplaza el contrato nuevo', async () => {
+    const { confirmations, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation({ amountMinor: 49_900n }));
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        quote_id: null,
+        to_plan_id: null,
+        period_id: 'period-old',
+        period_starts_at: CYCLE_START,
+        period_ends_at: CYCLE_END,
+        period_plan_id: 'basic',
+        period_status: 'skipped',
+        amount_minor: 49_900n,
+      }),
+    ]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({ chargeStatus: 'paid_unmatched' });
+    expect(tx.subscriptionPeriod.update).not.toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('un rechazo tardío de un período skipped no pausa el plan nuevo', async () => {
+    const { confirmations, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ status: 'declined', rawStatus: 'Rechazada', amountMinor: 49_900n }),
+    );
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        quote_id: null,
+        to_plan_id: null,
+        period_id: 'period-old',
+        period_starts_at: CYCLE_START,
+        period_ends_at: CYCLE_END,
+        period_plan_id: 'basic',
+        period_status: 'skipped',
+        amount_minor: 49_900n,
+      }),
+    ]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(result).toMatchObject({
+      chargeStatus: 'declined',
+      subscriptionStatus: 'active',
+      appliedPlanId: 'basic',
+    });
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionPeriod.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ascenso — un solo intento vivo', () => {
+  it('cotizar de nuevo expira la cotización anterior', async () => {
+    const { lifecycle, prisma } = buildHarness();
+
+    await lifecycle.quoteUpgrade(ESTABLISHMENT_ID, ACTOR_ID, 'premium', PRICED_AT);
+
+    expect(prisma.subscriptionQuote.updateMany).toHaveBeenCalledWith({
+      where: {
+        subscriptionId: SUBSCRIPTION_ID,
+        status: 'pending',
+        NOT: { id: QUOTE_ID },
+      },
+      data: { status: 'expired' },
+    });
+  });
+
+  it('no abre una segunda sesión si otro ascenso tiene el pago abierto', async () => {
+    const { lifecycle, prisma, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    prisma.subscriptionCharge.findFirst.mockResolvedValue({ id: 'charge-otro' });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ code: 'UPGRADE_ALREADY_IN_PROGRESS' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('reintentar una cotización rechazada no devuelve el checkout muerto', async () => {
+    const { lifecycle, prisma, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({ status: 'confirmed', confirmedAt: PRICED_AT }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-1',
+      reference: 'sub_ref',
+      checkoutSessionId: 'sess-old',
+      status: 'declined',
+    });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ code: 'QUOTE_NOT_PAYABLE' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 });
