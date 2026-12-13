@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   BookingStatus,
   EstablishmentStatus,
@@ -6,7 +6,9 @@ import {
   SpaceStatus,
 } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
+import { isStoredMediaUrl } from '@/common/media/media-url';
 import { isValidDateOnly } from '@/common/time/zoned-time';
+import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { CreateSpaceDto } from './dto/create-space.dto';
 import type { ListSpacesQueryDto } from './dto/list-spaces-query.dto';
@@ -134,6 +136,7 @@ export class SpacesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly slots: SlotsService,
+    @Optional() private readonly config?: AppConfigService,
   ) {}
 
   async listSpaces(
@@ -271,6 +274,13 @@ export class SpacesService {
           throw validationError(
             'presentationImageUrl',
             'presentationImageUrl no puede superar 500 caracteres.',
+          );
+        } else if (
+          !isStoredMediaUrl(url, this.config?.r2Config?.publicBaseUrl)
+        ) {
+          throw validationError(
+            'presentationImageUrl',
+            'presentationImageUrl debe ser una URL https del dominio de imágenes configurado.',
           );
         } else {
           data.presentationImageUrl = url;

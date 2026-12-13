@@ -174,6 +174,7 @@ describe('EstablishmentsService', () => {
   };
   let logger: { raw: { info: jest.Mock } };
   let permissions: { resolve: jest.Mock };
+  let config: { r2Config: { publicBaseUrl: string } | null };
   let service: EstablishmentsService;
 
   beforeEach(() => {
@@ -192,6 +193,7 @@ describe('EstablishmentsService', () => {
     );
     logger = { raw: { info: jest.fn() } };
     permissions = { resolve: jest.fn() };
+    config = { r2Config: null };
     provisionMock.mockReset();
     provisionMock.mockResolvedValue(undefined);
 
@@ -199,6 +201,7 @@ describe('EstablishmentsService', () => {
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
       permissions as never,
+      config as never,
     );
   });
 
@@ -933,6 +936,63 @@ describe('EstablishmentsService', () => {
       );
 
       expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('guarda la foto de sede sólo si es del dominio configurado', async () => {
+      const imageUrl = 'https://cdn.example.com/establishments/e1/profile/a.jpg';
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl,
+      });
+
+      const result = await service.update('owner-1', ESTABLISHMENT.id, {
+        imageUrl,
+      });
+
+      expect(prisma.establishment.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { imageUrl } }),
+      );
+      expect(result.imageUrl).toBe(imageUrl);
+    });
+
+    it('rechaza la foto de sede de un dominio ajeno sin tocar la base', async () => {
+      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          imageUrl: 'https://cdn.example.com.evil.test/a.jpg',
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+      await expectAppError(
+        service.update('owner-1', ESTABLISHMENT.id, {
+          imageUrl: 'https://otro.example.com/a.jpg',
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+
+      expect(prisma.establishment.update).not.toHaveBeenCalled();
+    });
+
+    it('limpia la foto de sede con null o cadena vacía', async () => {
+      config.r2Config = null;
+      prisma.establishment.update.mockResolvedValue({
+        ...ESTABLISHMENT,
+        imageUrl: null,
+      });
+
+      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: null });
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { imageUrl: null } }),
+      );
+
+      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: '   ' });
+      expect(prisma.establishment.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { imageUrl: null } }),
+      );
     });
 
     it('rechaza textos por encima del límite del contrato', async () => {

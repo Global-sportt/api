@@ -132,6 +132,30 @@ export const envSchema = z
     DAVIPAY_PRIVATE_KEY: optionalString,
     DAVIPAY_CUSTOMER_ID: optionalString,
     DAVIPAY_P_KEY: optionalString,
+
+    // Object storage (Cloudflare R2, API compatible con S3). La API sólo firma
+    // URLs de carga: no crea buckets ni habla con el proveedor.
+    R2_ACCOUNT_ID: optionalString,
+    R2_BUCKET: optionalString,
+    R2_ACCESS_KEY_ID: optionalString,
+    R2_SECRET_ACCESS_KEY: optionalString,
+    R2_PUBLIC_BASE_URL: optionalHttpsUrl,
+    R2_ENDPOINT: optionalHttpsUrl,
+    R2_UPLOAD_URL_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(900)
+      .default(300),
+    R2_MAX_IMAGE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(20 * 1024 * 1024)
+      .default(5 * 1024 * 1024),
+    R2_ALLOWED_CONTENT_TYPES: z
+      .string()
+      .default('image/jpeg,image/png,image/webp'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.AUTH_DEV_EXPOSE_TOKENS) {
@@ -229,6 +253,29 @@ export const envSchema = z
           path: ['DAVIPAY_TEST_MODE'],
           message: 'no puede estar activo en producción',
         });
+      }
+    }
+
+    // Storage: una configuración a medias firmaría URLs inválidas o guardaría
+    // URLs de un dominio que no se publica. O están las cinco piezas o ninguna.
+    const r2Keys = [
+      'R2_ACCOUNT_ID',
+      'R2_BUCKET',
+      'R2_ACCESS_KEY_ID',
+      'R2_SECRET_ACCESS_KEY',
+      'R2_PUBLIC_BASE_URL',
+    ] as const;
+    const hasStorage = r2Keys.some((key) => Boolean(env[key]));
+    if (hasStorage) {
+      for (const key of r2Keys) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message:
+              'es obligatoria cuando el almacenamiento de imágenes está configurado',
+          });
+        }
       }
     }
   });
