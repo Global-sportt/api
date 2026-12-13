@@ -3,6 +3,7 @@
 jest.mock('@cerbos/orm-prisma', () => ({ queryPlanToPrisma: jest.fn() }));
 
 import 'reflect-metadata';
+import { GeocodingStatus } from '@prisma/client';
 import { RequestMethod } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { plainToInstance } from 'class-transformer';
@@ -11,8 +12,12 @@ import {
   AUTHORIZE_METADATA_KEY,
   type AuthorizeMetadata,
 } from '@/common/authz/authorize.decorator';
+import { AppError } from '@/common/errors/app-error';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
-import { EstablishmentsController } from './establishments.controller';
+import {
+  AdminEstablishmentsController,
+  EstablishmentsController,
+} from './establishments.controller';
 import type { EstablishmentLocationService } from './establishment-location.service';
 import { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import { EstablishmentResponseDto } from './dto/establishment-response.dto';
@@ -122,5 +127,74 @@ describe('establishment DTOs with the transfer key and notice fields', () => {
     expect(errors.map((error) => error.property)).toEqual([
       'notifyOwnerOnBooking',
     ]);
+  });
+});
+
+describe('establishment location enrichment after the write', () => {
+  const confirmedUpdate = {
+    id: 'e1',
+    name: 'Sede',
+    address: 'Calle 1',
+    // Coordinates of the previous address still in the row after the update.
+    latitude: 4.6533,
+    longitude: -74.0836,
+    geocodingStatus: GeocodingStatus.ok,
+  };
+
+  it('devuelve la edición confirmada sin coordenadas si el enriquecimiento falla', async () => {
+    const update = jest.fn().mockResolvedValue(confirmedUpdate);
+    const trySync = jest.fn().mockResolvedValue(null);
+    const controller = new EstablishmentsController(
+      { update } as unknown as EstablishmentsService,
+      { trySync } as unknown as EstablishmentLocationService,
+    );
+
+    await expect(
+      controller.update('e1', user, {} as UpdateEstablishmentDto),
+    ).resolves.toEqual({
+      ...confirmedUpdate,
+      latitude: null,
+      longitude: null,
+      geocodingStatus: GeocodingStatus.pending,
+    });
+    expect(trySync).toHaveBeenCalledWith('e1');
+  });
+
+  it('propaga el error de la edición principal y no intenta enriquecer', async () => {
+    const failure = new AppError(
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+      'El establecimiento no existe.',
+    );
+    const update = jest.fn().mockRejectedValue(failure);
+    const trySync = jest.fn();
+    const controller = new EstablishmentsController(
+      { update } as unknown as EstablishmentsService,
+      { trySync } as unknown as EstablishmentLocationService,
+    );
+
+    await expect(
+      controller.update('e1', user, {} as UpdateEstablishmentDto),
+    ).rejects.toBe(failure);
+    expect(trySync).not.toHaveBeenCalled();
+  });
+
+  it('traslada el alta al enriquecimiento tolerante a fallos', async () => {
+    const created = { id: 'e1', name: 'Sede', city: 'Bogotá' };
+    const create = jest.fn().mockResolvedValue(created);
+    const trySync = jest.fn().mockResolvedValue(null);
+    const controller = new AdminEstablishmentsController(
+      { create } as unknown as EstablishmentsService,
+      { trySync } as unknown as EstablishmentLocationService,
+    );
+
+    await expect(
+      controller.create(user, {} as CreateEstablishmentDto),
+    ).resolves.toEqual({
+      ...created,
+      latitude: null,
+      longitude: null,
+      geocodingStatus: GeocodingStatus.pending,
+    });
   });
 });
