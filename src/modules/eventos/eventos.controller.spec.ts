@@ -13,6 +13,7 @@ import type { EventNotificationsService } from './event-notifications.service';
 import type { EventRegistrationPaymentsService } from './event-registration-payments.service';
 import type { EventRegistrationsService } from './event-registrations.service';
 import type { EventSportsService } from './event-sports.service';
+import type { EventScheduleService } from './event-schedule.service';
 import type { EventStandingsService } from './event-standings.service';
 import type { EventTeamsService } from './event-teams.service';
 const USER = { userId: 'user-1', sessionId: 'session-1' } as AuthenticatedPrincipal;
@@ -28,6 +29,7 @@ const TENANT_POLICIES: TenantPolicyCase[] = [
   { method: 'listSports', action: 'read', verb: RequestMethod.GET, path: 'deportes' },
   { method: 'createCompetition', action: 'create', verb: RequestMethod.POST, path: 'competencias' },
   { method: 'listCompetitions', action: 'read', verb: RequestMethod.GET, path: 'competencias' },
+  { method: 'listEstablishmentCalendar', action: 'read', verb: RequestMethod.GET, path: 'calendario' },
   { method: 'getCompetition', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId' },
   { method: 'updateCompetition', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId' },
   { method: 'listGroups', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/grupos' },
@@ -40,6 +42,10 @@ const TENANT_POLICIES: TenantPolicyCase[] = [
   { method: 'payRegistration', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/inscripciones/:registrationId/pago' },
   { method: 'listMatches', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/partidos' },
   { method: 'createMatch', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos' },
+  { method: 'listCalendar', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/calendario' },
+  { method: 'createBlock', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/bloque' },
+  { method: 'updateBlock', action: 'manage', verb: RequestMethod.PATCH, path: 'competencias/:competitionId/calendario/:blockId' },
+  { method: 'deleteBlock', action: 'manage', verb: RequestMethod.DELETE, path: 'competencias/:competitionId/calendario/:blockId' },
   { method: 'registerResult', action: 'manage', verb: RequestMethod.POST, path: 'competencias/:competitionId/partidos/:matchId/resultado' },
   { method: 'getStandings', action: 'read', verb: RequestMethod.GET, path: 'competencias/:competitionId/tabla' },
 ];
@@ -61,6 +67,13 @@ function buildTenantController() {
     payManual: jest.fn(),
   };
   const matches = { list: jest.fn(), create: jest.fn(), registerResult: jest.fn() };
+  const schedule = {
+    create: jest.fn(),
+    update: jest.fn(),
+    remove: jest.fn(),
+    listForCompetition: jest.fn(),
+    listForEstablishment: jest.fn(),
+  };
   const standings = { get: jest.fn() };
 
   return {
@@ -69,12 +82,14 @@ function buildTenantController() {
       competitions as unknown as EventCompetitionsService,
       registrations as unknown as EventRegistrationsService,
       matches as unknown as EventMatchesService,
+      schedule as unknown as EventScheduleService,
       standings as unknown as EventStandingsService,
     ),
     sports,
     competitions,
     registrations,
     matches,
+    schedule,
     standings,
   };
 }
@@ -101,15 +116,15 @@ describe('EstablishmentEventosController', () => {
     },
   );
 
-  it('delega la creación con la sede y el DTO', async () => {
+  it('delega la creación con el actor, la sede y el DTO', async () => {
     const { controller, competitions } = buildTenantController();
     const dto = { name: 'Copa', sportId: 'sport-1', modality: 'teams' as const };
     competitions.create.mockResolvedValue({ id: 'c1' });
 
-    await expect(controller.createCompetition('e1', dto)).resolves.toEqual({
-      id: 'c1',
-    });
-    expect(competitions.create).toHaveBeenCalledWith('e1', dto);
+    await expect(
+      controller.createCompetition('e1', dto, USER),
+    ).resolves.toEqual({ id: 'c1' });
+    expect(competitions.create).toHaveBeenCalledWith('user-1', 'e1', dto);
   });
 
   it('delega el cambio de estado con solo el valor del DTO', async () => {

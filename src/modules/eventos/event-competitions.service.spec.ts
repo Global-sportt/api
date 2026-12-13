@@ -1,6 +1,12 @@
-import { CompetitionModality, CompetitionStatus, Prisma } from '@prisma/client';
+import {
+  CompetitionModality,
+  CompetitionStatus,
+  CompetitionVisibility,
+  Prisma,
+} from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { EventCompetitionsService } from './event-competitions.service';
+import type { EventVenueAccessService } from './event-venue-access.service';
 
 const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
 const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
@@ -10,6 +16,8 @@ const TEAM_ID = '55555555-5555-4555-8555-555555555555';
 const REGISTRATION_ID = '66666666-6666-4666-8666-666666666666';
 
 const NOW = new Date('2026-12-02T12:00:00.000Z');
+const ACTOR_ID = '99999999-9999-4999-8999-999999999999';
+const VENUE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 function sport() {
   return { id: SPORT_ID, code: 'futbol', name: 'Fútbol' };
@@ -23,6 +31,7 @@ function competition(overrides: Record<string, unknown> = {}) {
     name: 'Copa 2027',
     modality: CompetitionModality.teams,
     status: CompetitionStatus.draft,
+    visibility: CompetitionVisibility.public,
     registrationFeeMinor: 50000n,
     currency: 'COP',
     tiebreakCriteria: ['puntos'],
@@ -36,6 +45,13 @@ function competition(overrides: Record<string, unknown> = {}) {
     createdAt: NOW,
     updatedAt: NOW,
     sport: sport(),
+    venues: [
+      {
+        establishmentId: ESTABLISHMENT_ID,
+        isPrimary: true,
+        establishment: { name: 'Sede Centro', slug: 'sede-centro' },
+      },
+    ],
     ...overrides,
   };
 }
@@ -58,6 +74,8 @@ interface CompetitionsPrismaMock {
   };
   team: { findMany: jest.Mock; updateMany: jest.Mock };
   registration: { findMany: jest.Mock; updateMany: jest.Mock };
+  establishment: { findMany: jest.Mock };
+  matchSchedule: { count: jest.Mock };
   $transaction: jest.Mock;
 }
 
@@ -74,6 +92,24 @@ function groupRow(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+const COMPETITION_INCLUDE_EXPECTED = {
+  sport: true,
+  venues: {
+    select: {
+      establishmentId: true,
+      isPrimary: true,
+      establishment: { select: { name: true, slug: true } },
+    },
+  },
+};
+
+const COMPETITION_SCOPE_EXPECTED = {
+  OR: [
+    { establishmentId: ESTABLISHMENT_ID },
+    { venues: { some: { establishmentId: ESTABLISHMENT_ID } } },
+  ],
+};
 
 const GROUP_INCLUDE_EXPECTED = {
   teams: { select: { id: true, name: true } },
@@ -112,6 +148,8 @@ function buildService() {
     },
     team: { findMany: jest.fn(), updateMany: jest.fn() },
     registration: { findMany: jest.fn(), updateMany: jest.fn() },
+    establishment: { findMany: jest.fn() },
+    matchSchedule: { count: jest.fn() },
     $transaction: jest.fn(async (operations: unknown): Promise<unknown> => {
       if (typeof operations === 'function') {
         return (operations as (tx: unknown) => unknown)(prisma);
@@ -120,9 +158,19 @@ function buildService() {
     }),
   };
 
+  const venues = {
+    assertManages: jest.fn(),
+    assertCapability: jest.fn(),
+    manages: jest.fn(),
+  };
+
   return {
-    service: new EventCompetitionsService(prisma as unknown as PrismaService),
+    service: new EventCompetitionsService(
+      prisma as unknown as PrismaService,
+      venues as unknown as EventVenueAccessService,
+    ),
     prisma,
+    venues,
   };
 }
 
@@ -140,7 +188,7 @@ describe('EventCompetitionsService', () => {
       prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
       prisma.competition.create.mockResolvedValue(competition());
 
-      const result = await service.create(ESTABLISHMENT_ID, {
+      const result = await service.create(ACTOR_ID, ESTABLISHMENT_ID, {
         name: 'Copa 2027',
         sportId: SPORT_ID,
         modality: CompetitionModality.teams,
@@ -156,10 +204,19 @@ describe('EventCompetitionsService', () => {
           tiebreakCriteria: [],
           phases: [],
         }),
-        include: { sport: true },
+        include: COMPETITION_INCLUDE_EXPECTED,
       });
       expect(result.registrationFeeMinor).toBe('50000');
       expect(result.sport).toEqual(sport());
+      expect(result.visibility).toBe(CompetitionVisibility.public);
+      expect(result.venues).toEqual([
+        {
+          establishmentId: ESTABLISHMENT_ID,
+          name: 'Sede Centro',
+          slug: 'sede-centro',
+          isPrimary: true,
+        },
+      ]);
     });
 
     it('responde 404 cuando el deporte no existe', async () => {
@@ -167,7 +224,7 @@ describe('EventCompetitionsService', () => {
       prisma.sport.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.create(ESTABLISHMENT_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
           name: 'Copa',
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
@@ -181,7 +238,7 @@ describe('EventCompetitionsService', () => {
       prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
 
       await expect(
-        service.create(ESTABLISHMENT_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
           name: 'Copa',
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
@@ -199,7 +256,7 @@ describe('EventCompetitionsService', () => {
       prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
 
       await expect(
-        service.create(ESTABLISHMENT_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
           name: 'Copa',
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
@@ -218,7 +275,7 @@ describe('EventCompetitionsService', () => {
       prisma.competition.create.mockRejectedValue(uniqueViolation());
 
       await expect(
-        service.create(ESTABLISHMENT_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
           name: 'Copa',
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
@@ -232,12 +289,94 @@ describe('EventCompetitionsService', () => {
       prisma.competition.create.mockRejectedValue(new Error('db down'));
 
       await expect(
-        service.create(ESTABLISHMENT_ID, {
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
           name: 'Copa',
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
         }),
       ).rejects.toThrow('db down');
+    });
+
+    it('crea una competencia multisede validando la gestión de cada sede', async () => {
+      const { service, prisma, venues } = buildService();
+      prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
+      prisma.establishment.findMany.mockResolvedValue([{ id: VENUE_ID }]);
+      prisma.competition.create.mockResolvedValue(
+        competition({
+          venues: [
+            {
+              establishmentId: ESTABLISHMENT_ID,
+              isPrimary: true,
+              establishment: { name: 'Sede Centro', slug: 'sede-centro' },
+            },
+            {
+              establishmentId: VENUE_ID,
+              isPrimary: false,
+              establishment: { name: 'Sede Norte', slug: 'sede-norte' },
+            },
+          ],
+        }),
+      );
+
+      const result = await service.create(ACTOR_ID, ESTABLISHMENT_ID, {
+        name: 'Copa 2027',
+        sportId: SPORT_ID,
+        modality: CompetitionModality.teams,
+        venueEstablishmentIds: [VENUE_ID],
+      });
+
+      expect(prisma.establishment.findMany).toHaveBeenCalledWith({
+        where: { id: { in: [VENUE_ID] }, status: 'active' },
+        select: { id: true },
+      });
+      expect(venues.assertManages).toHaveBeenCalledWith(ACTOR_ID, VENUE_ID);
+      expect(prisma.competition.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          venues: {
+            create: [
+              { establishmentId: ESTABLISHMENT_ID, isPrimary: true },
+              { establishmentId: VENUE_ID, isPrimary: false },
+            ],
+          },
+        }),
+        include: COMPETITION_INCLUDE_EXPECTED,
+      });
+      expect(result.venues).toHaveLength(2);
+    });
+
+    it('rechaza una sede inexistente o inactiva sin crear la competencia', async () => {
+      const { service, prisma } = buildService();
+      prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
+      prisma.establishment.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
+          name: 'Copa',
+          sportId: SPORT_ID,
+          modality: CompetitionModality.teams,
+          venueEstablishmentIds: [VENUE_ID],
+        }),
+      ).rejects.toMatchObject({ code: 'VENUE_NOT_FOUND', status: 404 });
+      expect(prisma.competition.create).not.toHaveBeenCalled();
+    });
+
+    it('rechaza una sede que el actor no gestiona y no consulta sus canchas', async () => {
+      const { service, prisma, venues } = buildService();
+      prisma.sport.findUnique.mockResolvedValue({ id: SPORT_ID });
+      prisma.establishment.findMany.mockResolvedValue([{ id: VENUE_ID }]);
+      venues.assertManages.mockRejectedValue(
+        Object.assign(new Error('forbidden'), { code: 'VENUE_FORBIDDEN' }),
+      );
+
+      await expect(
+        service.create(ACTOR_ID, ESTABLISHMENT_ID, {
+          name: 'Copa',
+          sportId: SPORT_ID,
+          modality: CompetitionModality.teams,
+          venueEstablishmentIds: [VENUE_ID],
+        }),
+      ).rejects.toMatchObject({ code: 'VENUE_FORBIDDEN' });
+      expect(prisma.competition.create).not.toHaveBeenCalled();
     });
   });
 
@@ -253,11 +392,11 @@ describe('EventCompetitionsService', () => {
 
       expect(prisma.competition.findMany).toHaveBeenCalledWith({
         where: {
-          establishmentId: ESTABLISHMENT_ID,
+          ...COMPETITION_SCOPE_EXPECTED,
           status: CompetitionStatus.published,
           sport: { code: 'futbol' },
         },
-        include: { sport: true },
+        include: COMPETITION_INCLUDE_EXPECTED,
         orderBy: { createdAt: 'desc' },
       });
       expect(result).toHaveLength(1);
@@ -301,14 +440,14 @@ describe('EventCompetitionsService', () => {
         competition({ name: 'Copa renombrada' }),
       );
 
-      const result = await service.update(ESTABLISHMENT_ID, COMPETITION_ID, {
+      const result = await service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
         name: 'Copa renombrada',
       });
 
       expect(prisma.competition.update).toHaveBeenCalledWith({
         where: { id: COMPETITION_ID },
         data: { name: 'Copa renombrada' },
-        include: { sport: true },
+        include: COMPETITION_INCLUDE_EXPECTED,
       });
       expect(result.name).toBe('Copa renombrada');
     });
@@ -323,8 +462,102 @@ describe('EventCompetitionsService', () => {
       prisma.sport.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.update(ESTABLISHMENT_ID, COMPETITION_ID, { sportId: SPORT_ID }),
+        service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, { sportId: SPORT_ID }),
       ).rejects.toMatchObject({ code: 'SPORT_NOT_FOUND' });
+      expect(prisma.competition.update).not.toHaveBeenCalled();
+    });
+
+    it('cambia la visibilidad a privada sin tocar las sedes', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        startsAt: null,
+        endsAt: null,
+        registrationClosesAt: null,
+        venues: [{ establishmentId: ESTABLISHMENT_ID, isPrimary: true }],
+      });
+      prisma.competition.update.mockResolvedValue(
+        competition({ visibility: CompetitionVisibility.private }),
+      );
+
+      const result = await service.update(
+        ACTOR_ID,
+        ESTABLISHMENT_ID,
+        COMPETITION_ID,
+        { visibility: CompetitionVisibility.private },
+      );
+
+      expect(prisma.competition.update).toHaveBeenCalledWith({
+        where: { id: COMPETITION_ID },
+        data: { visibility: CompetitionVisibility.private },
+        include: COMPETITION_INCLUDE_EXPECTED,
+      });
+      expect(result.visibility).toBe(CompetitionVisibility.private);
+    });
+
+    it('agrega una sede validando su gestión y quita otra sin partidos', async () => {
+      const { service, prisma, venues } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        startsAt: null,
+        endsAt: null,
+        registrationClosesAt: null,
+        venues: [
+          { establishmentId: ESTABLISHMENT_ID, isPrimary: true },
+          { establishmentId: VENUE_ID, isPrimary: false },
+        ],
+      });
+      prisma.establishment.findMany.mockResolvedValue([
+        { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+      ]);
+      prisma.matchSchedule.count.mockResolvedValue(0);
+      prisma.competition.update.mockResolvedValue(competition());
+
+      await service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+        venueEstablishmentIds: ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'],
+      });
+
+      expect(venues.assertManages).toHaveBeenCalledWith(
+        ACTOR_ID,
+        'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      );
+      expect(venues.assertManages).toHaveBeenCalledWith(ACTOR_ID, VENUE_ID);
+      expect(prisma.competition.update).toHaveBeenCalledWith({
+        where: { id: COMPETITION_ID },
+        data: {
+          venues: {
+            deleteMany: {
+              establishmentId: { in: [VENUE_ID] },
+              isPrimary: false,
+            },
+            create: [
+              { establishmentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+            ],
+          },
+        },
+        include: COMPETITION_INCLUDE_EXPECTED,
+      });
+    });
+
+    it('no quita una sede que ya tiene partidos programados', async () => {
+      const { service, prisma } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({
+        establishmentId: ESTABLISHMENT_ID,
+        startsAt: null,
+        endsAt: null,
+        registrationClosesAt: null,
+        venues: [
+          { establishmentId: ESTABLISHMENT_ID, isPrimary: true },
+          { establishmentId: VENUE_ID, isPrimary: false },
+        ],
+      });
+      prisma.matchSchedule.count.mockResolvedValue(1);
+
+      await expect(
+        service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
+          venueEstablishmentIds: [],
+        }),
+      ).rejects.toMatchObject({ code: 'VENUE_HAS_SCHEDULE', status: 409 });
       expect(prisma.competition.update).not.toHaveBeenCalled();
     });
   });
@@ -649,9 +882,10 @@ describe('EventCompetitionsService', () => {
         where: {
           establishmentId: ESTABLISHMENT_ID,
           status: { in: ['published', 'in_progress', 'finished'] },
+          visibility: 'public',
           sport: { code: 'futbol' },
         },
-        include: { sport: true },
+        include: COMPETITION_INCLUDE_EXPECTED,
         orderBy: [
           { startsAt: { sort: 'asc', nulls: 'last' } },
           { createdAt: 'asc' },

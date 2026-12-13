@@ -33,7 +33,7 @@ function teamRow(overrides: Record<string, unknown> = {}) {
 }
 
 interface TeamsPrismaMock {
-  competition: { findUnique: jest.Mock };
+  competition: { findFirst: jest.Mock };
   team: {
     create: jest.Mock;
     findFirst: jest.Mock;
@@ -54,7 +54,7 @@ interface TeamsPrismaMock {
 
 function buildService() {
   const prisma: TeamsPrismaMock = {
-    competition: { findUnique: jest.fn() },
+    competition: { findFirst: jest.fn() },
     team: {
       create: jest.fn(),
       findFirst: jest.fn(),
@@ -505,19 +505,27 @@ describe('EventTeamsService', () => {
   });
 
   describe('listByCompetition', () => {
-    it('lista equipos de una competencia publicada', async () => {
+    it('lista equipos de una competencia publicada y visible', async () => {
       const { service, prisma } = buildService();
-      prisma.competition.findUnique.mockResolvedValue({ status: 'published' });
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.team.findMany.mockResolvedValue([teamRow({ _count: { members: 4 } })]);
 
       const result = await service.listByCompetition(COMPETITION_ID);
 
       expect(result[0].memberCount).toBe(4);
+      expect(prisma.competition.findFirst).toHaveBeenCalledWith({
+        where: {
+          id: COMPETITION_ID,
+          status: { notIn: ['draft', 'cancelled'] },
+          visibility: 'public',
+        },
+        select: { id: true },
+      });
     });
 
-    it('oculta una competencia en borrador', async () => {
+    it('oculta una competencia en borrador o privada', async () => {
       const { service, prisma } = buildService();
-      prisma.competition.findUnique.mockResolvedValue({ status: 'draft' });
+      prisma.competition.findFirst.mockResolvedValue(null);
 
       await expect(
         service.listByCompetition(COMPETITION_ID),

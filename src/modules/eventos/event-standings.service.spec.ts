@@ -385,6 +385,7 @@ describe('EventStandingsService', () => {
       where: {
         id: COMPETITION_ID,
         status: { in: ['published', 'in_progress', 'finished'] },
+        visibility: 'public',
       },
       select: {
         id: true,
