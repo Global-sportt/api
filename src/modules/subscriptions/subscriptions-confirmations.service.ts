@@ -58,7 +58,10 @@ export class SubscriptionConfirmationsService {
     return this.prisma.$transaction(async (tx) => {
       const charge = await lockCharge(tx, confirmation.reference);
 
-      if (charge.provider_transaction_id !== null) {
+      if (
+        charge.provider_transaction_id !== null &&
+        !resolvesPendingCharge(charge, confirmation)
+      ) {
         return this.repeatConfirmation(charge, confirmation);
       }
       if (confirmation.status === 'approved') {
@@ -455,6 +458,23 @@ function paidResult(reference: string, planId: string): SubscriptionConfirmation
     appliedPlanId: requirePlan(planId).id,
     alreadyProcessed: false,
   };
+}
+
+/**
+ * A charge left `pending` by an earlier webhook is still open: the same
+ * transaction arriving later as `Aceptada` (or as a rejection) resolves it
+ * instead of being acknowledged as already processed. A different transaction
+ * id keeps the `SUBSCRIPTION_REFERENCE_REUSED` path.
+ */
+function resolvesPendingCharge(
+  charge: WebhookRow,
+  confirmation: GatewayConfirmation,
+): boolean {
+  return (
+    charge.charge_status === SubscriptionChargeStatus.pending &&
+    confirmation.status !== 'pending' &&
+    charge.provider_transaction_id === confirmation.providerTransactionId
+  );
 }
 
 function touchOf(confirmation: GatewayConfirmation): ChargeTouch {

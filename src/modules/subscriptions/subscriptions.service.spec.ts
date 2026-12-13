@@ -866,6 +866,32 @@ describe('SubscriptionsService — webhook', () => {
     expect(tx.subscription.update).not.toHaveBeenCalled();
   });
 
+  it('un cobro Pendiente se resuelve luego con Aceptada', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw.mockResolvedValue([
+      webhookRow({
+        charge_status: 'pending',
+        provider_transaction_id: 'tx-1',
+        subscription_status: 'pending_payment',
+        plan_id: 'basic',
+      }),
+    ]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(tx.subscriptionPeriod.update).toHaveBeenCalledWith({
+      where: { id: 'period-1' },
+      data: { status: 'paid', paidAt: NOW },
+    });
+    expect(result).toMatchObject({
+      chargeStatus: 'paid',
+      subscriptionStatus: 'active',
+      appliedPlanId: 'basic',
+      alreadyProcessed: false,
+    });
+  });
+
   it('misma referencia con otra transacción es 409', async () => {
     const { service, gateway, tx } = buildService();
     gateway.parseConfirmation.mockReturnValue(confirmation());
