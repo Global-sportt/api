@@ -109,7 +109,6 @@ export class EstablishmentNoticesService {
       return 0;
     }
 
-    const dedupeKey = `day_close:${input.dayCloseId}`;
     const url = dayCloseUrl(input.establishmentId, input.date);
     const payload = dayClosedPayload(input, url);
     const message = {
@@ -118,12 +117,40 @@ export class EstablishmentNoticesService {
       data: payload,
     };
 
+    await this.persistDayClosedNotices(input, owners, message, url, payload);
+
+    this.logger.raw.info(
+      {
+        event: 'establishment_notice.created',
+        noticeKind: EstablishmentNoticeKind.day_closed,
+        dayCloseId: input.dayCloseId,
+        establishmentId: input.establishmentId,
+        recipients: owners.length,
+      },
+      'establishment_notice_created',
+    );
+
+    return owners.length;
+  }
+
+  /**
+   * Persiste un aviso por Dueño y congela su push en la misma transacción.
+   * `skipDuplicates` sobre `(dedupe_key, recipient_user_id)` hace idempotente
+   * el recálculo de un día reabierto.
+   */
+  private async persistDayClosedNotices(
+    input: DayClosedNoticeInput,
+    owners: ReadonlyArray<{ userId: string }>,
+    message: { title: string; body: string; data: Record<string, unknown> },
+    url: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       await tx.establishmentNotice.createMany({
         data: owners.map((owner) => ({
           establishmentId: input.establishmentId,
           kind: EstablishmentNoticeKind.day_closed,
-          dedupeKey,
+          dedupeKey: `day_close:${input.dayCloseId}`,
           recipientUserId: owner.userId,
           recipientRole: BookingNoticeRecipientRole.owner,
           title: message.title,
@@ -144,19 +171,6 @@ export class EstablishmentNoticesService {
         });
       }
     });
-
-    this.logger.raw.info(
-      {
-        event: 'establishment_notice.created',
-        noticeKind: EstablishmentNoticeKind.day_closed,
-        dayCloseId: input.dayCloseId,
-        establishmentId: input.establishmentId,
-        recipients: owners.length,
-      },
-      'establishment_notice_created',
-    );
-
-    return owners.length;
   }
 
   /**

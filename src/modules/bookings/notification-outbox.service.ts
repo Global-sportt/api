@@ -227,16 +227,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     });
 
     if (devices.length === 0) {
-      await this.prisma.notificationPush.updateMany({
-        where: {
-          id: row.id,
-          status: NotificationPushStatus.pending,
-        },
-        data: {
-          status: NotificationPushStatus.skipped_no_device,
-          failureReason: 'NO_DEVICE',
-        },
-      });
+      await this.markSkippedNoDevice(row.id);
       return NotificationPushStatus.skipped_no_device;
     }
 
@@ -245,54 +236,82 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         row.payload as unknown as PushMessage,
         devices,
       );
-
-      await this.prisma.notificationPush.updateMany({
-        where: { id: row.id, status: NotificationPushStatus.pending },
-        data: {
-          status: NotificationPushStatus.sent,
-          attempts: { increment: 1 },
-          sentAt: now,
-          failureReason: null,
-          nextAttemptAt: null,
-        },
-      });
+      await this.markSent(row.id, now);
 
       return NotificationPushStatus.sent;
     } catch (error) {
-      const attempts = row.attempts + 1;
-      const exhausted = attempts >= MAX_PUSH_ATTEMPTS;
-      const failureReason =
-        error instanceof Error ? error.name : 'UnknownError';
-
-      await this.prisma.notificationPush.updateMany({
-        where: { id: row.id, status: NotificationPushStatus.pending },
-        data: {
-          status: exhausted
-            ? NotificationPushStatus.failed
-            : NotificationPushStatus.pending,
-          attempts,
-          failureReason,
-          nextAttemptAt: exhausted
-            ? null
-            : new Date(now.getTime() + retryDelayMs(attempts)),
-        },
-      });
-
-      this.logger.raw.error(
-        {
-          event: 'notification_push.failed',
-          pushId: row.id,
-          attempts,
-          exhausted,
-          failureReason,
-        },
-        'notification_push_failed',
-      );
-
-      return exhausted
-        ? NotificationPushStatus.failed
-        : NotificationPushStatus.pending;
+      return this.recordDeliveryFailure(row, error, now);
     }
+  }
+
+  /** Sin dispositivo activo la fila queda `skipped_no_device` y el aviso sigue. */
+  private async markSkippedNoDevice(rowId: string): Promise<void> {
+    await this.prisma.notificationPush.updateMany({
+      where: {
+        id: rowId,
+        status: NotificationPushStatus.pending,
+      },
+      data: {
+        status: NotificationPushStatus.skipped_no_device,
+        failureReason: 'NO_DEVICE',
+      },
+    });
+  }
+
+  private async markSent(rowId: string, now: Date): Promise<void> {
+    await this.prisma.notificationPush.updateMany({
+      where: { id: rowId, status: NotificationPushStatus.pending },
+      data: {
+        status: NotificationPushStatus.sent,
+        attempts: { increment: 1 },
+        sentAt: now,
+        failureReason: null,
+        nextAttemptAt: null,
+      },
+    });
+  }
+
+  /**
+   * Persiste el fallo con backoff acotado y lo registra. Devuelve el estado
+   * que queda en la fila: `failed` cuando se agotaron los intentos.
+   */
+  private async recordDeliveryFailure(
+    row: { id: string; attempts: number },
+    error: unknown,
+    now: Date,
+  ): Promise<NotificationPushStatus> {
+    const attempts = row.attempts + 1;
+    const exhausted = attempts >= MAX_PUSH_ATTEMPTS;
+    const failureReason = error instanceof Error ? error.name : 'UnknownError';
+
+    await this.prisma.notificationPush.updateMany({
+      where: { id: row.id, status: NotificationPushStatus.pending },
+      data: {
+        status: exhausted
+          ? NotificationPushStatus.failed
+          : NotificationPushStatus.pending,
+        attempts,
+        failureReason,
+        nextAttemptAt: exhausted
+          ? null
+          : new Date(now.getTime() + retryDelayMs(attempts)),
+      },
+    });
+
+    this.logger.raw.error(
+      {
+        event: 'notification_push.failed',
+        pushId: row.id,
+        attempts,
+        exhausted,
+        failureReason,
+      },
+      'notification_push_failed',
+    );
+
+    return exhausted
+      ? NotificationPushStatus.failed
+      : NotificationPushStatus.pending;
   }
 }
 

@@ -27,6 +27,7 @@ import type { DiscountCodesService } from '@/modules/discounts/discount-codes.se
 import type { BookingNotificationsService } from './booking-notifications.service';
 import type { BookingNoticesService } from './booking-notices.service';
 import type { BookingRemindersService } from './booking-reminders.service';
+import { BookingInsertService } from './booking-insert.service';
 import { BookingsService } from './bookings.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
@@ -71,6 +72,11 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
   const reminders = {
     scheduleForBooking: jest.fn().mockResolvedValue({ scheduled: 0, kinds: [] }),
   };
+  const config = { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService;
+  const discountCodes = {
+    resolveForBooking: jest.fn(),
+    claimForBooking: jest.fn(),
+  } as unknown as DiscountCodesService;
 
   return {
     service: new BookingsService(
@@ -82,8 +88,14 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       notifications as unknown as BookingNotificationsService,
       notices as unknown as BookingNoticesService,
       reminders as unknown as BookingRemindersService,
-      { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
-      { resolveForBooking: jest.fn(), claimForBooking: jest.fn() } as unknown as DiscountCodesService,
+      config,
+      discountCodes,
+      new BookingInsertService(
+        prisma as unknown as PrismaService,
+        config,
+        discountCodes,
+        logger as unknown as AppLogger,
+      ),
     ),
     prisma,
     permissions,

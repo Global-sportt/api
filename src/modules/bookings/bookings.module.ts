@@ -8,6 +8,7 @@ import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { DiscountsModule } from '@/modules/discounts/discounts.module';
 import { SpacesModule } from '@/modules/spaces/spaces.module';
+import { BookingInsertService } from './booking-insert.service';
 import { BookingNotificationsService } from './booking-notifications.service';
 import { EstablishmentBookingNoticesController } from './booking-notices.controller';
 import { BookingNoticesService } from './booking-notices.service';
@@ -43,6 +44,7 @@ import {
   ],
   providers: [
     BookingsService,
+    BookingInsertService,
     BookingNotificationsService,
     BookingNoticesService,
     BookingRemindersService,
