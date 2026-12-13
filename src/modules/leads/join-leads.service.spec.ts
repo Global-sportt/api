@@ -169,6 +169,24 @@ describe('JoinLeadsService', () => {
     expect(transport.deliverStrict).toHaveBeenCalledTimes(4);
   });
 
+  it('no confunde el negocio con la ciudad cuando el valor trae el separador', async () => {
+    // `'Club Norte|Bogotá'` + `'Medellín'` y `'Club Norte'` + `'Bogotá|Medellín'`
+    // coincidían al unir la huella con `|`: la segunda se descartaba como
+    // duplicada y nunca llegaba al buzón de negocio.
+    const { service, transport } = buildHarness();
+
+    await service.submit(
+      { ...lead, businessName: 'Club Norte|Bogotá', city: 'Medellín' },
+      meta,
+    );
+    await service.submit(
+      { ...lead, businessName: 'Club Norte', city: 'Bogotá|Medellín' },
+      meta,
+    );
+
+    expect(transport.deliverStrict).toHaveBeenCalledTimes(2);
+  });
+
   it('normaliza mayúsculas y espacios al comparar la huella', async () => {
     const { service, transport } = buildHarness();
 
