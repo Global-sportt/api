@@ -1,201 +1,99 @@
 import { Injectable } from '@nestjs/common';
 import type { CardFeeRates } from '@/common/payments/card-totals';
 import type { ClientType } from '@/common/types/client';
-import { normalizeOrigin, parseOriginList } from '@/common/http/request-origin';
+import {
+  apiPublicUrlFor,
+  cardFeeRatesFor,
+  corsOriginsFor,
+  davipayConfigFor,
+  daysToMs,
+  googleOAuthFor,
+  minutesToMs,
+  r2ConfigFor,
+  smtpFor,
+  type DavipayConfig,
+  type GoogleOAuthConfig,
+  type R2Config,
+  type SmtpConfig,
+} from './app-config.blocks';
 import { Env, validateEnv } from './env';
 
-/** Gateway credentials and endpoints. Null when the gateway is disabled. */
-export interface DavipayConfig {
-  baseUrl: string;
-  checkoutScriptUrl: string;
-  publicKey: string;
-  privateKey: string;
-  customerId: string;
-  pKey: string;
-  testMode: boolean;
-  rejectInternational: boolean;
-  internationalSurchargeRate: number;
-}
+export type {
+  DavipayConfig,
+  GoogleOAuthConfig,
+  R2Config,
+  SmtpConfig,
+} from './app-config.blocks';
 
-/** Storage credentials and limits. Only the uploads service reads this. */
-export interface R2Config {
-  endpoint: string;
-  bucket: string;
-  accessKeyId: string;
-  secretAccessKey: string;
-  publicBaseUrl: string;
-  uploadTtlSeconds: number;
-  maxImageBytes: number;
-  allowedContentTypes: string[];
-}
-
+/**
+ * Typed view of the environment.
+ *
+ * The pass-through values are resolved once in the constructor; the blocks a
+ * caller may not touch (gateway, storage, SMTP, OAuth) stay lazy so a disabled
+ * block costs nothing and never fails a caller that does not read it.
+ */
 @Injectable()
 export class AppConfigService {
   readonly env: Env;
+  readonly isProduction: boolean;
+  readonly isTest: boolean;
+  readonly accessTokenTtlSeconds: number;
+  readonly refreshTokenTtlMs: number;
+  readonly sessionAbsoluteTtlMs: number;
+  readonly jwtAudience: string;
+  readonly jwtMobileAudience: string;
+  readonly jwtAudiences: [string, ...string[]];
+  readonly cookieSecure: boolean;
+  readonly cookieSameSite: 'lax' | 'strict' | 'none';
+  readonly docsEnabled: boolean;
+  readonly cardHoldTtlMs: number;
+  readonly davipayUseMock: boolean;
+  readonly apiPublicUrl: string;
 
   constructor() {
-    this.env = validateEnv(process.env);
-  }
-
-  get isProduction(): boolean {
-    return this.env.NODE_ENV === 'production';
-  }
-
-  get isTest(): boolean {
-    return this.env.NODE_ENV === 'test';
-  }
-
-  get accessTokenTtlSeconds(): number {
-    return this.env.ACCESS_TOKEN_TTL_SECONDS;
-  }
-
-  get refreshTokenTtlMs(): number {
-    return this.env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000;
-  }
-
-  get sessionAbsoluteTtlMs(): number {
-    return this.env.SESSION_ABSOLUTE_TTL_DAYS * 24 * 60 * 60 * 1000;
+    const env = validateEnv(process.env);
+    this.env = env;
+    this.isProduction = env.NODE_ENV === 'production';
+    this.isTest = env.NODE_ENV === 'test';
+    this.accessTokenTtlSeconds = env.ACCESS_TOKEN_TTL_SECONDS;
+    this.refreshTokenTtlMs = daysToMs(env.REFRESH_TOKEN_TTL_DAYS);
+    this.sessionAbsoluteTtlMs = daysToMs(env.SESSION_ABSOLUTE_TTL_DAYS);
+    this.jwtAudience = env.JWT_AUDIENCE;
+    this.jwtMobileAudience = env.JWT_AUDIENCE_MOBILE;
+    this.jwtAudiences = [env.JWT_AUDIENCE, env.JWT_AUDIENCE_MOBILE];
+    this.cookieSecure = env.COOKIE_SECURE ?? this.isProduction;
+    this.cookieSameSite = env.COOKIE_SAME_SITE;
+    this.docsEnabled = env.ENABLE_DOCS;
+    this.cardHoldTtlMs = minutesToMs(env.CARD_HOLD_TTL_MINUTES);
+    this.davipayUseMock = env.DAVIPAY_USE_MOCK;
+    this.apiPublicUrl = apiPublicUrlFor(env);
   }
 
   get corsOrigins(): string[] {
-    const { origins, invalid } = parseOriginList(this.env.CORS_ORIGINS);
-    if (invalid.length > 0) {
-      // La validación de entorno ya lo impide; si llega aquí, falla cerrado.
-      throw new Error(
-        `CORS_ORIGINS solo admite orígenes exactos: ${invalid.join(', ')}`,
-      );
-    }
-
-    // El origen del front se añade siempre, exacto y normalizado, y la lista
-    // nunca contiene comodines: `enableCors` compara origen por origen.
-    const webOrigin = normalizeOrigin(this.env.WEB_APP_URL);
-    const allowed = webOrigin ? [...origins, webOrigin] : origins;
-    return Array.from(new Set(allowed));
+    return corsOriginsFor(this.env);
   }
 
-  /** Audiencia firmada de los tokens del portal web. */
-  get jwtAudience(): string {
-    return this.env.JWT_AUDIENCE;
-  }
-
-  /** Audiencia firmada de los tokens de la app móvil. */
-  get jwtMobileAudience(): string {
-    return this.env.JWT_AUDIENCE_MOBILE;
-  }
-
-  /** Audiencias aceptadas al verificar; el valor recibido decide el cliente. */
-  get jwtAudiences(): [string, ...string[]] {
-    return [this.jwtAudience, this.jwtMobileAudience];
-  }
-
+  /** Audiencia firmada según el cliente que resolvió el controlador. */
   jwtAudienceFor(client: ClientType): string {
     return client === 'mobile' ? this.jwtMobileAudience : this.jwtAudience;
   }
 
-  get cookieSecure(): boolean {
-    return this.env.COOKIE_SECURE ?? this.isProduction;
+  get googleOAuth(): GoogleOAuthConfig | null {
+    return googleOAuthFor(this.env);
   }
 
-  get cookieSameSite(): 'lax' | 'strict' | 'none' {
-    return this.env.COOKIE_SAME_SITE;
-  }
-
-  get docsEnabled(): boolean {
-    return this.env.ENABLE_DOCS;
-  }
-
-  get googleOAuth():
-    | {
-        clientId: string;
-        clientSecret: string;
-        redirectUri: string;
-      }
-    | null {
-    if (
-      !this.env.GOOGLE_CLIENT_ID ||
-      !this.env.GOOGLE_CLIENT_SECRET ||
-      !this.env.GOOGLE_REDIRECT_URI
-    ) {
-      return null;
-    }
-
-    return {
-      clientId: this.env.GOOGLE_CLIENT_ID,
-      clientSecret: this.env.GOOGLE_CLIENT_SECRET,
-      redirectUri: this.env.GOOGLE_REDIRECT_URI,
-    };
-  }
-
-  get smtp():
-    | {
-        host: string;
-        port: number;
-        secure: boolean;
-        user?: string;
-        pass?: string;
-        from: string;
-      }
-    | null {
-    if (!this.env.SMTP_HOST || !this.env.MAIL_FROM) {
-      return null;
-    }
-
-    return {
-      host: this.env.SMTP_HOST,
-      port: this.env.SMTP_PORT,
-      secure: this.env.SMTP_SECURE,
-      user: this.env.SMTP_USER,
-      pass: this.env.SMTP_PASS,
-      from: this.env.MAIL_FROM,
-    };
-  }
-
-  /** How long a card booking keeps the slot while the customer pays. */
-  get cardHoldTtlMs(): number {
-    return this.env.CARD_HOLD_TTL_MINUTES * 60 * 1000;
+  get smtp(): SmtpConfig | null {
+    return smtpFor(this.env);
   }
 
   /** Fee schedule used to solve the card total. */
   get cardFeeRates(): CardFeeRates {
-    return {
-      platformFeeRate: this.env.PLATFORM_FEE_RATE,
-      gatewayFeeRate: this.env.DAVIPAY_FEE_RATE,
-      gatewayFixedFeeMinor: BigInt(this.env.DAVIPAY_FIXED_FEE_MINOR),
-      ivaRate: this.env.DAVIPAY_IVA_RATE,
-    };
+    return cardFeeRatesFor(this.env);
   }
 
   /** Null when card payments are disabled or the keys are incomplete. */
   get davipayConfig(): DavipayConfig | null {
-    const {
-      DAVIPAY_BASE_URL,
-      DAVIPAY_CHECKOUT_SCRIPT_URL,
-      DAVIPAY_PUBLIC_KEY,
-      DAVIPAY_PRIVATE_KEY,
-      DAVIPAY_CUSTOMER_ID,
-      DAVIPAY_P_KEY,
-    } = this.env;
-
-    if (
-      !DAVIPAY_PUBLIC_KEY ||
-      !DAVIPAY_PRIVATE_KEY ||
-      !DAVIPAY_CUSTOMER_ID ||
-      !DAVIPAY_P_KEY
-    ) {
-      return null;
-    }
-
-    return {
-      baseUrl: DAVIPAY_BASE_URL.replace(/\/$/, ''),
-      checkoutScriptUrl: DAVIPAY_CHECKOUT_SCRIPT_URL,
-      publicKey: DAVIPAY_PUBLIC_KEY,
-      privateKey: DAVIPAY_PRIVATE_KEY,
-      customerId: DAVIPAY_CUSTOMER_ID,
-      pKey: DAVIPAY_P_KEY,
-      testMode: this.env.DAVIPAY_TEST_MODE,
-      rejectInternational: this.env.DAVIPAY_REJECT_INTERNATIONAL,
-      internationalSurchargeRate: this.env.DAVIPAY_INTL_SURCHARGE_RATE,
-    };
+    return davipayConfigFor(this.env);
   }
 
   /** Card payments need the switch on and both key pairs configured. */
@@ -203,54 +101,7 @@ export class AppConfigService {
     return this.env.DAVIPAY_ENABLED && this.davipayConfig !== null;
   }
 
-  /** The e2e suite creates sessions locally instead of calling the provider. */
-  get davipayUseMock(): boolean {
-    return this.env.DAVIPAY_USE_MOCK;
-  }
-
-  /** Public base used to build the response and confirmation URLs. */
-  get apiPublicUrl(): string {
-    const base = this.env.API_PUBLIC_URL.replace(/\/$/, '');
-    return `${base}/${this.env.API_PREFIX}`.replace(/\/$/, '');
-  }
-
-  /**
-   * Storage configuration. `null` when the block is empty; the env validator
-   * already rejects a partially filled block at boot.
-   */
   get r2Config(): R2Config | null {
-    const {
-      R2_ACCOUNT_ID,
-      R2_BUCKET,
-      R2_ACCESS_KEY_ID,
-      R2_SECRET_ACCESS_KEY,
-      R2_PUBLIC_BASE_URL,
-      R2_ENDPOINT,
-    } = this.env;
-
-    if (
-      !R2_ACCOUNT_ID ||
-      !R2_BUCKET ||
-      !R2_ACCESS_KEY_ID ||
-      !R2_SECRET_ACCESS_KEY ||
-      !R2_PUBLIC_BASE_URL
-    ) {
-      return null;
-    }
-
-    return {
-      endpoint: (
-        R2_ENDPOINT ?? `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
-      ).replace(/\/+$/, ''),
-      bucket: R2_BUCKET,
-      accessKeyId: R2_ACCESS_KEY_ID,
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
-      publicBaseUrl: R2_PUBLIC_BASE_URL.replace(/\/+$/, ''),
-      uploadTtlSeconds: this.env.R2_UPLOAD_URL_TTL_SECONDS,
-      maxImageBytes: this.env.R2_MAX_IMAGE_BYTES,
-      allowedContentTypes: this.env.R2_ALLOWED_CONTENT_TYPES.split(',')
-        .map((type) => type.trim().toLowerCase())
-        .filter((type) => type.length > 0),
-    };
+    return r2ConfigFor(this.env);
   }
 }
