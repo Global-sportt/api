@@ -6,6 +6,19 @@
  * mismo Prisma que usa la API, cuántos viajes y cuánto tarda cada consulta
  * frente a una única consulta agregada ("resumen experimental").
  *
+ * Medición de viajes (instrumentación real, sin literales):
+ *   El `PrismaClient` se crea con `log: [{ emit: 'event', level: 'query' }]`
+ *   y un listener incrementa un contador por cada sentencia que el driver
+ *   envía a PostgreSQL (operaciones Prisma y `$queryRawUnsafe`/`$executeRaw`
+ *   por igual). `measure()` pone el contador a cero antes de cada muestra y
+ *   lo lee tras drenar la cola de eventos, así que el número de "viajes" se
+ *   cuenta muestra a muestra en lugar de declararse a mano. Los `SELECT 1`
+ *   que Prisma envía para validar una conexión del pool se cuentan aparte y
+ *   no suman viajes. Se reportan mínimo/mediana/máximo por muestra: si
+ *   difieren, el escenario no es determinista y se marca en la salida. Una
+ *   función SQL invocada en un solo `SELECT` cuenta como 1 viaje aunque
+ *   internamente lea varias tablas, porque el cliente hace un único envío.
+ *
  * Uso (siempre a través del entorno efímero, que fija TEST_DATABASE_URL):
  *
  *   ./scripts/cu-test-env.sh up
@@ -89,7 +102,10 @@ function assertSafeTarget(): { databaseUrl: string; schema: string } {
 
 interface ScenarioResult {
   name: string;
-  roundTrips: number;
+  /** Viajes efectivos por muestra (sin contar pings de conexión). */
+  queriesPerSample: { min: number; p50: number; max: number };
+  /** `SELECT 1` de validación de conexión emitidos durante las repeticiones. */
+  connectionPings: number;
   rows: number;
   warmup: number;
   reps: number;
@@ -99,26 +115,77 @@ interface ScenarioResult {
   maxMs: number;
 }
 
+/**
+ * Contador de sentencias enviadas a PostgreSQL. Lo incrementa el listener
+ * `query` del `PrismaClient` instrumentado; `measure()` lo reinicia antes de
+ * cada muestra.
+ *
+ * Los `SELECT 1` que Prisma manda para validar una conexión del pool no son
+ * trabajo del escenario: se cuentan aparte (`pings`) en lugar de sumarse a los
+ * viajes.
+ */
+const queryCounter = { queries: 0, pings: 0 };
+
+function isConnectionPing(query: string): boolean {
+  return /^select\s+1$/i.test(query.trim());
+}
+
+/**
+ * Espera a que la cola de eventos se estabilice y devuelve el conteo de la
+ * muestra. Sin esto, un evento tardío de la muestra anterior podría sumarse a
+ * la siguiente y falsear el número de viajes.
+ */
+async function settleQueryEvents(): Promise<number> {
+  let previous = -1;
+  let stableTicks = 0;
+  while (stableTicks < 3) {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (queryCounter.queries === previous) {
+      stableTicks += 1;
+    } else {
+      previous = queryCounter.queries;
+      stableTicks = 0;
+    }
+  }
+  return queryCounter.queries;
+}
+
 async function measure(
   name: string,
-  roundTrips: number,
   run: () => Promise<number>,
 ): Promise<ScenarioResult> {
-  for (let i = 0; i < WARMUP; i += 1) await run();
+  for (let i = 0; i < WARMUP; i += 1) {
+    queryCounter.queries = 0;
+    queryCounter.pings = 0;
+    await run();
+  }
 
   const samples: number[] = [];
+  const queries: number[] = [];
+  let pings = 0;
   let rows = 0;
   for (let i = 0; i < REPS; i += 1) {
+    queryCounter.queries = 0;
+    queryCounter.pings = 0;
     const startedAt = process.hrtime.bigint();
     rows = await run();
     const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+    const queriesInSample = await settleQueryEvents();
+    pings += queryCounter.pings;
     samples.push(elapsedMs);
+    queries.push(queriesInSample);
   }
 
   samples.sort((a, b) => a - b);
+  queries.sort((a, b) => a - b);
   return {
     name,
-    roundTrips,
+    queriesPerSample: {
+      min: queries[0],
+      p50: round(percentile(queries, 0.5)),
+      max: queries[queries.length - 1],
+    },
+    connectionPings: pings,
     rows,
     warmup: WARMUP,
     reps: REPS,
@@ -140,10 +207,6 @@ function percentile(sorted: readonly number[], p: number): number {
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-function sqlLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
 }
 
 // ---------------------------------------------------------------------------
@@ -369,7 +432,6 @@ function bogotaDayWindow(): { start: Date; end: Date; date: string } {
 
 async function runScenarios(
   prisma: PrismaClient,
-  schema: string,
 ): Promise<{ results: ScenarioResult[]; plans: Record<string, unknown> }> {
   const month = currentMonthWindow();
   const day = bogotaDayWindow();
@@ -393,9 +455,10 @@ async function runScenarios(
     orderBy: { startsAt: 'desc' },
   });
 
-  // 1) Resumen mensual: 9 viajes (equivalente a DashboardService) -----------
+  // 1) Resumen mensual: equivalente a DashboardService (8 consultas en
+  //    Promise.all + 1 para nombres de sedes) ------------------------------
   results.push(
-    await measure('resumen_mensual_prisma', 9, async () => {
+    await measure('resumen_mensual_prisma', async () => {
       const periodWhere: Prisma.BookingWhereInput = {
         startsAt: { gte: month.from, lt: month.to },
       };
@@ -489,10 +552,10 @@ async function runScenarios(
     }),
   );
 
-  // 2) Resumen mensual: una función experimental, 1 viaje -------------------
+  // 2) Resumen mensual: una función experimental (un solo SELECT) ----------
   await ensureSummaryFunction(prisma);
   results.push(
-    await measure('resumen_mensual_funcion', 1, async () => {
+    await measure('resumen_mensual_funcion', async () => {
       const rows = await prisma.$queryRawUnsafe<{ summary: unknown }[]>(
         'SELECT cu_bench_month_summary($1::timestamptz, $2::timestamptz) AS summary',
         month.from,
@@ -502,9 +565,9 @@ async function runScenarios(
     }),
   );
 
-  // 3) Ranking clientes fieles: 2 viajes (CustomersService) ----------------
+  // 3) Ranking clientes fieles: dos consultas (CustomersService) ------------
   results.push(
-    await measure('clientes_fieles_prisma', 2, async () => {
+    await measure('clientes_fieles_prisma', async () => {
       const groups = await prisma.booking.groupBy({
         by: ['playerId'],
         where: { establishmentId: sampleEstablishment.id },
@@ -525,9 +588,9 @@ async function runScenarios(
     }),
   );
 
-  // 4) Ranking clientes fieles por reservas: 1 viaje (propuesta) -----------
+  // 4) Ranking clientes fieles por reservas: una consulta (propuesta) ------
   results.push(
-    await measure('clientes_fieles_ranking_sql', 1, async () => {
+    await measure('clientes_fieles_ranking_sql', async () => {
       const rows = await prisma.$queryRawUnsafe<unknown[]>(
         `SELECT u.id, p.display_name, u.email, p.phone,
                 count(*)::int AS bookings_count,
@@ -545,9 +608,9 @@ async function runScenarios(
     }),
   );
 
-  // 5) Listado de reservas del tenant: 1 viaje -----------------------------
+  // 5) Listado de reservas del tenant: una consulta -----------------------
   results.push(
-    await measure('listado_reservas_tenant', 1, async () => {
+    await measure('listado_reservas_tenant', async () => {
       const rows = await prisma.booking.findMany({
         where: { establishmentId: sampleEstablishment.id },
         select: {
@@ -569,9 +632,9 @@ async function runScenarios(
     }),
   );
 
-  // 6) Detalle con contacto: 2 viajes (función SQL + visibilidad) ---------
+  // 6) Detalle con contacto: función SQL + re-chequeo de visibilidad -------
   results.push(
-    await measure('detalle_reserva_contacto', 2, async () => {
+    await measure('detalle_reserva_contacto', async () => {
       const rows = await prisma.$queryRawUnsafe<unknown[]>(
         'SELECT * FROM get_booking_with_player_contact($1::uuid, $2::uuid)',
         sampleEstablishment.id,
@@ -588,9 +651,9 @@ async function runScenarios(
     }),
   );
 
-  // 7) Cierre de día: 2 viajes (sede + reservas del día) -------------------
+  // 7) Cierre de día: sede + reservas del día (patrón actual) --------------
   results.push(
-    await measure('cierre_dia_prisma', 2, async () => {
+    await measure('cierre_dia_prisma', async () => {
       const establishment = await prisma.establishment.findUnique({
         where: { id: sampleEstablishment.id },
         select: { timezone: true, currency: true },
@@ -607,9 +670,9 @@ async function runScenarios(
     }),
   );
 
-  // 8) Cierre de día: 1 viaje agregado (propuesta) -------------------------
+  // 8) Cierre de día: agregado por cancha (propuesta) ---------------------
   results.push(
-    await measure('cierre_dia_agregado_sql', 1, async () => {
+    await measure('cierre_dia_agregado_sql', async () => {
       const rows = await prisma.$queryRawUnsafe<unknown[]>(
         `SELECT space_id,
                 count(*) FILTER (WHERE status IN ('confirmed','checked_in','completed','no_show'))::int AS bookings_count,
@@ -632,7 +695,7 @@ async function runScenarios(
     }),
   );
 
-  // 9) Consolidado maestro: 2 viajes por sede (bucle ingenuo) -------------
+  // 9) Consolidado maestro: dos consultas por sede (bucle ingenuo) --------
   const establishmentIds = await prisma.establishment.findMany({
     select: { id: true },
     orderBy: { slug: 'asc' },
@@ -640,7 +703,6 @@ async function runScenarios(
   results.push(
     await measure(
       'consolidado_maestro_bucle',
-      establishmentIds.length * 2,
       async () => {
         let rows = 0;
         for (const establishment of establishmentIds) {
@@ -667,9 +729,9 @@ async function runScenarios(
     ),
   );
 
-  // 10) Consolidado maestro: 1 viaje agregado (propuesta) ------------------
+  // 10) Consolidado maestro: agregado por sede (propuesta) ----------------
   results.push(
-    await measure('consolidado_maestro_sql', 1, async () => {
+    await measure('consolidado_maestro_sql', async () => {
       const rows = await prisma.$queryRawUnsafe<unknown[]>(
         `SELECT e.id, e.name, e.city,
                 count(*)::int AS bookings,
@@ -692,9 +754,9 @@ async function runScenarios(
     }),
   );
 
-  // 11) Listado por ciudad: 1 viaje Prisma + agrupación en memoria ---------
+  // 11) Listado por ciudad: Prisma + agrupación en memoria ----------------
   results.push(
-    await measure('listado_ciudad_prisma', 1, async () => {
+    await measure('listado_ciudad_prisma', async () => {
       const rows = await prisma.establishment.findMany({
         select: {
           id: true,
@@ -711,9 +773,9 @@ async function runScenarios(
     }),
   );
 
-  // 12) Listado por ciudad: 1 viaje agregado (propuesta) -------------------
+  // 12) Listado por ciudad: agregado SQL (propuesta) ----------------------
   results.push(
-    await measure('listado_ciudad_sql', 1, async () => {
+    await measure('listado_ciudad_sql', async () => {
       const rows = await prisma.$queryRawUnsafe<unknown[]>(
         `SELECT coalesce(e.city, '(sin ciudad)') AS city,
                 count(DISTINCT e.id)::int AS establishments,
@@ -813,23 +875,50 @@ async function runScenarios(
 // CLI
 // ---------------------------------------------------------------------------
 
+function formatQueries(result: ScenarioResult): string {
+  const { min, p50, max } = result.queriesPerSample;
+  if (min === max) return String(min);
+  return `${min}/${round(p50)}/${max}`;
+}
+
 function printTable(results: readonly ScenarioResult[]): void {
+  const unstable = results.filter(
+    (result) => result.queriesPerSample.min !== result.queriesPerSample.max,
+  );
+  const pings = results.reduce(
+    (total, result) => total + result.connectionPings,
+    0,
+  );
+
   console.log('');
   console.log(
     'escenario'.padEnd(30) +
-      'viajes'.padStart(7) +
+      'viajes'.padStart(10) +
       'p50 ms'.padStart(9) +
       'p95 ms'.padStart(9) +
       'filas'.padStart(8),
   );
-  console.log('-'.repeat(63));
+  console.log('-'.repeat(66));
   for (const result of results) {
     console.log(
       result.name.padEnd(30) +
-        String(result.roundTrips).padStart(7) +
+        formatQueries(result).padStart(10) +
         result.p50Ms.toFixed(2).padStart(9) +
         result.p95Ms.toFixed(2).padStart(9) +
         String(result.rows).padStart(8),
+    );
+  }
+  if (unstable.length > 0) {
+    console.log('');
+    console.log(
+      `aviso: consultas por muestra inestables en ${unstable
+        .map((result) => result.name)
+        .join(', ')} (se muestra min/mediana/máx)`,
+    );
+  }
+  if (pings > 0) {
+    console.log(
+      `pings de conexión (SELECT 1, fuera del conteo de viajes): ${pings}`,
     );
   }
   console.log('');
@@ -839,7 +928,18 @@ async function main(): Promise<void> {
   const command = process.argv[2] ?? 'all';
   const { databaseUrl, schema } = assertSafeTarget();
 
-  const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
+  const prisma = new PrismaClient({
+    datasourceUrl: databaseUrl,
+    // Instrumentación real: un evento por sentencia enviada a PostgreSQL.
+    log: [{ emit: 'event', level: 'query' }],
+  });
+  prisma.$on('query', (event: { query: string }) => {
+    if (isConnectionPing(event.query)) {
+      queryCounter.pings += 1;
+      return;
+    }
+    queryCounter.queries += 1;
+  });
   try {
     if (command === 'clean') {
       await prisma.$executeRawUnsafe('TRUNCATE TABLE establishments, users CASCADE');
@@ -858,7 +958,7 @@ async function main(): Promise<void> {
 
     if (command === 'run' || command === 'all') {
       const startedAt = Date.now();
-      const { results, plans } = await runScenarios(prisma, schema);
+      const { results, plans } = await runScenarios(prisma);
 
       const payload = {
         generatedAt: new Date().toISOString(),
@@ -874,6 +974,11 @@ async function main(): Promise<void> {
         },
         warmup: WARMUP,
         reps: REPS,
+        instrumentation: {
+          roundTrips: 'query events del PrismaClient (log level "query")',
+          perSample: 'sentencias por repetición medida: min/p50/max',
+          connectionPings: 'SELECT 1 de validación de conexión, excluidos de los viajes',
+        },
         scenarios: results,
         plans,
       };
