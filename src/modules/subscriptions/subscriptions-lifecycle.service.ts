@@ -267,7 +267,7 @@ export class SubscriptionLifecycleService {
 
     const sessionId = await saveUpgradeSession(
       this.prisma,
-      claim.charge.id,
+      claim.charge,
       session.sessionId,
     );
 

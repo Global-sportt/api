@@ -96,6 +96,7 @@ interface Mocks {
     };
     subscriptionCharge: {
       findFirst: jest.Mock;
+      findMany: jest.Mock;
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
@@ -129,6 +130,7 @@ interface Mocks {
       updateMany: jest.Mock;
       deleteMany: jest.Mock;
       findFirst: jest.Mock;
+      findMany: jest.Mock;
       findUnique: jest.Mock;
     };
     subscriptionQuote: {
@@ -166,6 +168,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
     },
     subscriptionQuote: {
@@ -203,6 +206,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     },
     subscriptionCharge: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest
         .fn()
@@ -237,6 +241,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
   tx.subscriptionQuote.create = prisma.subscriptionQuote.create;
   tx.subscriptionEvent.create = prisma.subscriptionEvent.create;
   tx.subscriptionCharge.findFirst = prisma.subscriptionCharge.findFirst;
+  tx.subscriptionCharge.findMany = prisma.subscriptionCharge.findMany;
 
   const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
   const gateway = {
