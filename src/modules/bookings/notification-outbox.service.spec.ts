@@ -7,6 +7,7 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import {
   MAX_PUSH_ATTEMPTS,
   NotificationOutboxService,
+  OUTBOX_CLAIM_LEASE_MS,
   retryDelayMs,
   type PushTransport,
 } from './notification-outbox.service';
@@ -17,7 +18,11 @@ const PUSH_ID = '99999999-9999-4999-8999-999999999999';
 
 interface PrismaMock {
   notificationDevice: { count: jest.Mock; findMany: jest.Mock };
-  notificationPush: { create: jest.Mock; findMany: jest.Mock; updateMany: jest.Mock };
+  notificationPush: {
+    createMany: jest.Mock;
+    findMany: jest.Mock;
+    updateMany: jest.Mock;
+  };
 }
 
 const message = {
@@ -33,7 +38,7 @@ function buildService(options: { transportError?: Error } = {}) {
       findMany: jest.fn().mockResolvedValue([]),
     },
     notificationPush: {
-      create: jest.fn().mockResolvedValue({ id: PUSH_ID }),
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -81,14 +86,17 @@ describe('NotificationOutboxService — outbox persistente', () => {
     expect(prisma.notificationDevice.count).toHaveBeenCalledWith({
       where: { userId: USER_ID, revokedAt: null },
     });
-    expect(prisma.notificationPush.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        establishmentId: ESTABLISHMENT_ID,
-        kind: NotificationPushKind.booking_notice,
-        dedupeKey: 'booking_notice:abc:created:user',
-        recipientUserId: USER_ID,
-        status: NotificationPushStatus.skipped_no_device,
-      }),
+    expect(prisma.notificationPush.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          establishmentId: ESTABLISHMENT_ID,
+          kind: NotificationPushKind.booking_notice,
+          dedupeKey: 'booking_notice:abc:created:user',
+          recipientUserId: USER_ID,
+          status: NotificationPushStatus.skipped_no_device,
+        }),
+      ],
+      skipDuplicates: true,
     });
     expect(status).toBe(NotificationPushStatus.skipped_no_device);
   });
@@ -102,15 +110,18 @@ describe('NotificationOutboxService — outbox persistente', () => {
       enqueueInput(),
     );
 
-    expect(prisma.notificationPush.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ status: NotificationPushStatus.pending }),
+    expect(prisma.notificationPush.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({ status: NotificationPushStatus.pending }),
+      ],
+      skipDuplicates: true,
     });
     expect(status).toBe(NotificationPushStatus.pending);
   });
 
-  it('un dedupeKey repetido no duplica ni propaga la violación de unicidad', async () => {
-    const { service, prisma } = buildService();
-    prisma.notificationPush.create.mockRejectedValue({ code: '23505' });
+  it('un dedupeKey repetido no duplica: ON CONFLICT DO NOTHING deja la transacción viva', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.notificationPush.createMany.mockResolvedValue({ count: 0 });
 
     await expect(
       service.enqueue(
@@ -118,6 +129,19 @@ describe('NotificationOutboxService — outbox persistente', () => {
         enqueueInput(),
       ),
     ).resolves.toBe(NotificationPushStatus.skipped_no_device);
+
+    // No hay `create` que falle dentro de la transacción compartida: la
+    // deduplicación la resuelve la base y el llamador puede seguir escribiendo.
+    expect(prisma.notificationPush.createMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skipDuplicates: true }),
+    );
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'notification_push.enqueued',
+        deduplicated: true,
+      }),
+      'notification_push_enqueued',
+    );
   });
 
   it('solo toma filas pendientes vencidas y las entrega al transporte', async () => {
@@ -143,20 +167,51 @@ describe('NotificationOutboxService — outbox persistente', () => {
     expect(transport.deliver).toHaveBeenCalledWith(message, [
       { token: 'token-1', platform: 'android' },
     ]);
-    expect(prisma.notificationPush.updateMany).toHaveBeenCalledWith({
+    expect(prisma.notificationPush.updateMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        id: PUSH_ID,
+        status: NotificationPushStatus.pending,
+        attempts: 0,
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      data: {
+        attempts: 1,
+        nextAttemptAt: new Date(now.getTime() + OUTBOX_CLAIM_LEASE_MS),
+      },
+    });
+    expect(prisma.notificationPush.updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: PUSH_ID, status: NotificationPushStatus.pending },
       data: expect.objectContaining({
         status: NotificationPushStatus.sent,
         sentAt: now,
-        attempts: { increment: 1 },
       }),
     });
     expect(summary).toEqual({
       sent: 1,
       skippedNoDevice: 0,
+      skippedBusy: 0,
       retried: 0,
       failed: 0,
     });
+  });
+
+  it('dos despachos concurrentes entregan el push una sola vez', async () => {
+    const { service, prisma, transport } = buildService();
+    prisma.notificationPush.findMany.mockResolvedValue([
+      { id: PUSH_ID, recipientUserId: USER_ID, payload: message, attempts: 0 },
+    ]);
+    prisma.notificationDevice.findMany.mockResolvedValue([
+      { token: 'token-1', platform: 'android' },
+    ]);
+    // El otro despachador ya reclamó la fila: el UPDATE optimista no encuentra
+    // el `attempts` leído y no afecta ninguna fila.
+    prisma.notificationPush.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const summary = await service.dispatchPending(new Date());
+
+    expect(transport.deliver).not.toHaveBeenCalled();
+    expect(summary.skippedBusy).toBe(1);
+    expect(summary.sent).toBe(0);
   });
 
   it('un destinatario sin dispositivo pasa a skipped_no_device sin llamar al transporte', async () => {
@@ -168,7 +223,7 @@ describe('NotificationOutboxService — outbox persistente', () => {
     const summary = await service.dispatchPending();
 
     expect(transport.deliver).not.toHaveBeenCalled();
-    expect(prisma.notificationPush.updateMany).toHaveBeenCalledWith({
+    expect(prisma.notificationPush.updateMany).toHaveBeenLastCalledWith({
       where: { id: PUSH_ID, status: NotificationPushStatus.pending },
       data: expect.objectContaining({
         status: NotificationPushStatus.skipped_no_device,

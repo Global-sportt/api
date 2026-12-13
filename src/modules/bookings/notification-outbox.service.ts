@@ -11,7 +11,6 @@ import {
 } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { isUniqueViolation } from './booking-errors';
 
 /**
  * Outbox de push persistente.
@@ -28,6 +27,13 @@ export const OUTBOX_DISPATCH_INTERVAL_MS = 60_000;
 
 /** Intentos antes de marcar el push como `failed`. */
 export const MAX_PUSH_ATTEMPTS = 5;
+
+/**
+ * Ventana en la que una fila reclamada por un despachador no se vuelve a
+ * tomar. Si el proceso muere después de reclamar, la fila queda `pending` con
+ * `nextAttemptAt` vencido y el siguiente despacho la retoma.
+ */
+export const OUTBOX_CLAIM_LEASE_MS = 5 * 60_000;
 
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 30 * 60_000;
@@ -65,6 +71,8 @@ export interface EnqueueNotificationPushInput {
 export interface DispatchSummary {
   sent: number;
   skippedNoDevice: number;
+  /** Otra instancia reclamó la fila (o cambió de estado) antes de entregarla. */
+  skippedBusy: number;
   retried: number;
   failed: number;
 }
@@ -129,6 +137,11 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
    * Encola el push del hecho. Sin dispositivos activos la fila se guarda como
    * `skipped_no_device`: el aviso persistente sigue en la bandeja y el push
    * queda disponible cuando el usuario registre un dispositivo.
+   *
+   * `createMany … skipDuplicates` resuelve el duplicado con
+   * `ON CONFLICT DO NOTHING`: a diferencia de un `create` que falla y se
+   * captura, no deja la transacción en aborto (`25P02`) cuando el hecho
+   * original, el aviso y el push comparten transacción.
    */
   async enqueue(
     client: OutboxClient,
@@ -143,9 +156,9 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         ? NotificationPushStatus.pending
         : NotificationPushStatus.skipped_no_device;
 
-    try {
-      await client.notificationPush.create({
-        data: {
+    const inserted = await client.notificationPush.createMany({
+      data: [
+        {
           establishmentId: input.establishmentId,
           kind: input.kind,
           dedupeKey: input.dedupeKey,
@@ -153,11 +166,9 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
           payload: input.message as unknown as Prisma.InputJsonValue,
           status,
         },
-      });
-    } catch (error) {
-      // El hecho ya se encoló (reintento, reenvío o carrera): no se duplica.
-      if (!isUniqueViolation(error)) throw error;
-    }
+      ],
+      skipDuplicates: true,
+    });
 
     this.logger.raw.info(
       {
@@ -165,6 +176,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
         pushKind: input.kind,
         status,
         dedupeKey: input.dedupeKey,
+        deduplicated: inserted.count === 0,
       },
       'notification_push_enqueued',
     );
@@ -174,7 +186,9 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
 
   /**
    * Entrega las filas pendientes vencidas. Es idempotente y nunca propaga el
-   * fallo de un destinatario: cada fila se resuelve por separado.
+   * fallo de un destinatario: cada fila se resuelve por separado. Cada fila se
+   * reclama antes de entregarla, así dos despachos concurrentes (el intervalo
+   * del proceso o dos instancias) no envían el mismo push dos veces.
    */
   async dispatchPending(
     now: Date = new Date(),
@@ -198,6 +212,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     const summary: DispatchSummary = {
       sent: 0,
       skippedNoDevice: 0,
+      skippedBusy: 0,
       retried: 0,
       failed: 0,
     };
@@ -208,6 +223,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       else if (outcome === NotificationPushStatus.skipped_no_device) {
         summary.skippedNoDevice += 1;
       } else if (outcome === NotificationPushStatus.failed) summary.failed += 1;
+      else if (outcome === null) summary.skippedBusy += 1;
       else summary.retried += 1;
     }
 
@@ -222,7 +238,12 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       attempts: number;
     },
     now: Date,
-  ): Promise<NotificationPushStatus> {
+  ): Promise<NotificationPushStatus | null> {
+    const attempts = row.attempts + 1;
+    const claimed = await this.claim(row.id, attempts, now);
+
+    if (!claimed) return null;
+
     const devices = await this.prisma.notificationDevice.findMany({
       where: { userId: row.recipientUserId, revokedAt: null },
       select: { token: true, platform: true },
@@ -242,8 +263,34 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
 
       return NotificationPushStatus.sent;
     } catch (error) {
-      return this.recordDeliveryFailure(row, error, now);
+      return this.recordDeliveryFailure(row.id, attempts, error, now);
     }
+  }
+
+  /**
+   * Reclama la fila con un bloqueo optimista sobre `attempts`: solo el
+   * despachador que encuentra el valor que leyó gana el `UPDATE`. El perdedor
+   * no entrega ni toca la fila, así el push nunca sale dos veces.
+   */
+  private async claim(
+    rowId: string,
+    attempts: number,
+    now: Date,
+  ): Promise<boolean> {
+    const claimed = await this.prisma.notificationPush.updateMany({
+      where: {
+        id: rowId,
+        status: NotificationPushStatus.pending,
+        attempts: attempts - 1,
+        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+      },
+      data: {
+        attempts,
+        nextAttemptAt: new Date(now.getTime() + OUTBOX_CLAIM_LEASE_MS),
+      },
+    });
+
+    return claimed.count === 1;
   }
 
   /** Sin dispositivo activo la fila queda `skipped_no_device` y el aviso sigue. */
@@ -265,7 +312,6 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
       where: { id: rowId, status: NotificationPushStatus.pending },
       data: {
         status: NotificationPushStatus.sent,
-        attempts: { increment: 1 },
         sentAt: now,
         failureReason: null,
         nextAttemptAt: null,
@@ -274,20 +320,22 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
   }
 
   /**
-   * Persiste el fallo con backoff acotado y lo registra. Devuelve el estado
-   * que queda en la fila: `failed` cuando se agotaron los intentos.
+   * Persiste el fallo con backoff acotado y lo registra. `attempts` es el
+   * número ya reclamado antes de entregar, así el reintento no cuenta dos
+   * veces el mismo intento. Devuelve el estado que queda en la fila: `failed`
+   * cuando se agotaron los intentos.
    */
   private async recordDeliveryFailure(
-    row: { id: string; attempts: number },
+    rowId: string,
+    attempts: number,
     error: unknown,
     now: Date,
   ): Promise<NotificationPushStatus> {
-    const attempts = row.attempts + 1;
     const exhausted = attempts >= MAX_PUSH_ATTEMPTS;
     const failureReason = error instanceof Error ? error.name : 'UnknownError';
 
     await this.prisma.notificationPush.updateMany({
-      where: { id: row.id, status: NotificationPushStatus.pending },
+      where: { id: rowId, status: NotificationPushStatus.pending },
       data: {
         status: exhausted
           ? NotificationPushStatus.failed
@@ -303,7 +351,7 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
     this.logger.raw.error(
       {
         event: 'notification_push.failed',
-        pushId: row.id,
+        pushId: rowId,
         attempts,
         exhausted,
         failureReason,
