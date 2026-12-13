@@ -44,7 +44,7 @@ import {
 } from './booking-errors';
 import {
   findAlternativeSlots,
-  findRequestedSlot,
+  findRequestedRange,
   type BookingAlternative,
   type BookingRange,
 } from './booking-slot';
@@ -1420,13 +1420,14 @@ export class BookingsService {
       priceRules: space.priceRules,
     });
 
-    const slot = findRequestedSlot(
+    const range = findRequestedRange(
       allSlots,
       params.startsAtIso,
       params.endsAtIso,
+      space.bufferMinutes,
     );
 
-    if (!slot) {
+    if (!range) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
@@ -1443,12 +1444,14 @@ export class BookingsService {
     return {
       spaceId: space.id,
       establishmentId: space.establishmentId,
-      startsAtIso: slot.startsAt,
-      endsAtIso: slot.endsAt,
-      startsAt: new Date(slot.startsAt),
-      endsAt: new Date(slot.endsAt),
-      totalMinor: BigInt(slot.priceMinor),
-      currency: slot.currency,
+      startsAtIso: range.startsAt,
+      endsAtIso: range.endsAt,
+      startsAt: new Date(range.startsAt),
+      endsAt: new Date(range.endsAt),
+      // Suma de las franjas cubiertas: el importe siempre lo calcula el
+      // servidor, también cuando la reserva abarca varias franjas.
+      totalMinor: BigInt(range.priceMinor),
+      currency: range.currency,
       timezone,
       localDate,
       allSlots,
@@ -1674,7 +1677,7 @@ export class BookingsService {
     return findAlternativeSlots(
       resolved.allSlots,
       occupied,
-      resolved.startsAtIso,
+      { startsAt: resolved.startsAtIso, endsAt: resolved.endsAtIso },
       3,
     );
   }
