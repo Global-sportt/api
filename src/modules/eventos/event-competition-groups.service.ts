@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -174,25 +175,33 @@ export class EventCompetitionGroupsService {
       );
     }
 
-    const siblingGroups = await this.prisma.competitionGroup.findMany({
-      where: { competitionId, phase: group.phase, id: { not: groupId } },
-      select: { id: true },
-    });
-    const siblingIds = new Set(siblingGroups.map((sibling) => sibling.id));
+    // Validación y escrituras en la MISMA transacción: si un equipo o una
+    // inscripción no pertenecen a la competencia, la asignación no movió nada
+    // (antes se escribía primero y luego se respondía 404 con cambios ya
+    // aplicados).
+    await this.prisma.$transaction(async (tx) => {
+      const siblingGroups = await tx.competitionGroup.findMany({
+        where: { competitionId, phase: group.phase, id: { not: groupId } },
+        select: { id: true },
+      });
+      const siblingIds = new Set(siblingGroups.map((sibling) => sibling.id));
 
-    if (teamIds.length > 0) {
-      await this.assignTeams(competitionId, groupId, group.phase, teamIds, siblingIds);
-    }
-
-    if (registrationIds.length > 0) {
-      await this.assignRegistrations(
+      await this.assertTeamsAssignable(
+        tx,
         competitionId,
-        groupId,
+        group.phase,
+        teamIds,
+        siblingIds,
+      );
+      await this.assertRegistrationsAssignable(
+        tx,
+        competitionId,
         group.phase,
         registrationIds,
         siblingIds,
       );
-    }
+      await assignToGroup(tx, { competitionId, groupId }, teamIds, registrationIds);
+    });
 
     const updated = await this.prisma.competitionGroup.findUniqueOrThrow({
       where: { id: groupId },
@@ -202,15 +211,17 @@ export class EventCompetitionGroupsService {
     return toGroupDto(updated);
   }
 
-  /** Mueve los equipos y su inscripción al grupo, sin romper su fase. */
-  private async assignTeams(
+  /** Valida los equipos de la asignación sin escribir nada. */
+  private async assertTeamsAssignable(
+    tx: Prisma.TransactionClient,
     competitionId: string,
-    groupId: string,
     phase: string,
     teamIds: string[],
     siblingIds: Set<string>,
   ): Promise<void> {
-    const teams = await this.prisma.team.findMany({
+    if (teamIds.length === 0) return;
+
+    const teams = await tx.team.findMany({
       where: { id: { in: teamIds }, competitionId },
       select: { id: true, groupId: true, name: true },
     });
@@ -232,28 +243,19 @@ export class EventCompetitionGroupsService {
         `El equipo ${alreadyInPhase.name} ya está en otro grupo de la fase ${phase}.`,
       );
     }
-
-    await this.prisma.$transaction([
-      this.prisma.team.updateMany({
-        where: { id: { in: teamIds }, competitionId },
-        data: { groupId },
-      }),
-      this.prisma.registration.updateMany({
-        where: { teamId: { in: teamIds }, competitionId },
-        data: { groupId },
-      }),
-    ]);
   }
 
-  /** Mueve inscripciones individuales al grupo, sin romper su fase. */
-  private async assignRegistrations(
+  /** Valida las inscripciones de la asignación sin escribir nada. */
+  private async assertRegistrationsAssignable(
+    tx: Prisma.TransactionClient,
     competitionId: string,
-    groupId: string,
     phase: string,
     registrationIds: string[],
     siblingIds: Set<string>,
   ): Promise<void> {
-    const registrations = await this.prisma.registration.findMany({
+    if (registrationIds.length === 0) return;
+
+    const registrations = await tx.registration.findMany({
       where: { id: { in: registrationIds }, competitionId },
       select: { id: true, groupId: true },
     });
@@ -276,11 +278,6 @@ export class EventCompetitionGroupsService {
         `La inscripción ya está en otro grupo de la fase ${phase}.`,
       );
     }
-
-    await this.prisma.registration.updateMany({
-      where: { id: { in: registrationIds }, competitionId },
-      data: { groupId },
-    });
   }
 
   /**
@@ -298,5 +295,34 @@ export class EventCompetitionGroupsService {
       select: { id: true },
     });
     if (!competition) throw competitionNotFound();
+  }
+}
+
+/**
+ * Mueve al grupo los equipos (con su inscripción) y las inscripciones
+ * individuales, dentro de la transacción que ya validó ambos conjuntos.
+ */
+async function assignToGroup(
+  tx: Prisma.TransactionClient,
+  target: { competitionId: string; groupId: string },
+  teamIds: string[],
+  registrationIds: string[],
+): Promise<void> {
+  if (teamIds.length > 0) {
+    await tx.team.updateMany({
+      where: { id: { in: teamIds }, competitionId: target.competitionId },
+      data: { groupId: target.groupId },
+    });
+    await tx.registration.updateMany({
+      where: { teamId: { in: teamIds }, competitionId: target.competitionId },
+      data: { groupId: target.groupId },
+    });
+  }
+
+  if (registrationIds.length > 0) {
+    await tx.registration.updateMany({
+      where: { id: { in: registrationIds }, competitionId: target.competitionId },
+      data: { groupId: target.groupId },
+    });
   }
 }

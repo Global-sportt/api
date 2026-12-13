@@ -797,6 +797,33 @@ describe('EventCompetitionsService', () => {
       });
     });
 
+    it('no mueve ningún equipo si una de las inscripciones no existe', async () => {
+      // El fallo del hallazgo: se movían los equipos y luego se respondía 404.
+      const { prisma, groups } = buildService();
+      prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
+      prisma.competitionGroup.findFirst.mockResolvedValue({
+        id: GROUP_ID,
+        phase: 'grupos',
+      });
+      prisma.competitionGroup.findMany.mockResolvedValue([]);
+      prisma.team.findMany.mockResolvedValue([
+        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+      ]);
+      prisma.registration.findMany.mockResolvedValue([]);
+
+      await expect(
+        groups.assignGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, GROUP_ID, {
+          teamIds: [TEAM_ID],
+          registrationIds: [REGISTRATION_ID],
+        }),
+      ).rejects.toMatchObject({ code: 'REGISTRATION_NOT_FOUND', status: 404 });
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.team.updateMany).not.toHaveBeenCalled();
+      expect(prisma.registration.updateMany).not.toHaveBeenCalled();
+      expect(prisma.competitionGroup.findUniqueOrThrow).not.toHaveBeenCalled();
+    });
+
     it('falla si un equipo no pertenece a la competencia', async () => {
       const { prisma, groups } = buildService();
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
