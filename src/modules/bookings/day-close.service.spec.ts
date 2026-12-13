@@ -22,6 +22,7 @@ import {
   formatLocalDate,
   summarizeDayBookings,
 } from './day-close.service';
+import type { EstablishmentNoticesService } from './establishment-notices.service';
 
 const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
@@ -121,7 +122,8 @@ function buildService(): {
   service: DayCloseService;
   prisma: PrismaMock;
   tx: TxMock;
-  logger: { raw: { info: jest.Mock } };
+  logger: { raw: { info: jest.Mock; error: jest.Mock } };
+  notices: { notifyDayClosed: jest.Mock };
 } {
   const tx: TxMock = {
     dayClose: { findUnique: jest.fn(), create: jest.fn(), update: jest.fn() },
@@ -144,16 +146,19 @@ function buildService(): {
     ),
   };
 
-  const logger = { raw: { info: jest.fn() } };
+  const logger = { raw: { info: jest.fn(), error: jest.fn() } };
+  const notices = { notifyDayClosed: jest.fn().mockResolvedValue(1) };
 
   return {
     service: new DayCloseService(
       prisma as unknown as PrismaService,
       logger as unknown as AppLogger,
+      notices as unknown as EstablishmentNoticesService,
     ),
     prisma,
     tx,
     logger,
+    notices,
   };
 }
 
@@ -240,6 +245,7 @@ describe('DayCloseService.closeDay', () => {
     serviceMocks: ReturnType<typeof buildService>,
   ): ReturnType<typeof buildService> {
     serviceMocks.prisma.establishment.findUnique.mockResolvedValue({
+      name: 'Sede Norte',
       timezone: 'America/Bogota',
       currency: 'COP',
     });
@@ -329,6 +335,55 @@ describe('DayCloseService.closeDay', () => {
         reclose: false,
       }),
       'day.closed',
+    );
+  });
+
+  it('emite cierre.dia_cerrado al Dueño con el snapshot del cierre', async () => {
+    const mocks = primeClose(buildService());
+    mocks.tx.dayClose.findUnique.mockResolvedValue(null);
+    mocks.tx.dayClose.create.mockResolvedValue(dayCloseRow());
+
+    await mocks.service.closeDay(ACTOR_ID, ESTABLISHMENT_ID, DATE);
+
+    expect(mocks.notices.notifyDayClosed).toHaveBeenCalledWith({
+      dayCloseId: dayCloseRow().id,
+      establishmentId: ESTABLISHMENT_ID,
+      establishmentName: 'Sede Norte',
+      date: DATE,
+      bookingsCount: 3,
+      noShowCount: 1,
+      cancelledCount: 1,
+      totalMinor: 90_000n,
+      currency: 'COP',
+      spaceTotals: [
+        { spaceId: SPACE_A, bookingsCount: 2, noShowCount: 1, totalMinor: 50_000n },
+        { spaceId: SPACE_B, bookingsCount: 1, noShowCount: 0, totalMinor: 40_000n },
+      ],
+    });
+  });
+
+  it('un fallo del aviso no revierte el cierre persistido', async () => {
+    const mocks = primeClose(buildService());
+    mocks.tx.dayClose.findUnique.mockResolvedValue(null);
+    mocks.tx.dayClose.create.mockResolvedValue(dayCloseRow());
+    mocks.notices.notifyDayClosed.mockRejectedValue(new Error('aviso caído'));
+
+    const result = await mocks.service.closeDay(
+      ACTOR_ID,
+      ESTABLISHMENT_ID,
+      DATE,
+    );
+
+    expect(result.created).toBe(true);
+    expect(mocks.logger.raw.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'establishment_notice.failed',
+        noticeKind: 'day_closed',
+        establishmentId: ESTABLISHMENT_ID,
+        date: DATE,
+        errorName: 'Error',
+      }),
+      'establishment_notice_failed',
     );
   });
 
@@ -581,6 +636,7 @@ describe('turnos en el cierre diario', () => {
     const service = new DayCloseService(
       mocks.prisma as unknown as PrismaService,
       mocks.logger as unknown as AppLogger,
+      mocks.notices as unknown as EstablishmentNoticesService,
       permissions as unknown as PermissionResolver,
       authorization as unknown as AuthorizationService,
     );

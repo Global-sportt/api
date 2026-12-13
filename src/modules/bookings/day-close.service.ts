@@ -16,6 +16,7 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { isUniqueViolation } from './booking-errors';
 import type { ListDayClosesQueryDto } from './dto/day-close.dto';
+import { EstablishmentNoticesService } from './establishment-notices.service';
 
 /** Rango máximo que un listado de cierres puede abarcar, en días inclusivos. */
 export const DAY_CLOSE_MAX_RANGE_DAYS = 92;
@@ -265,6 +266,7 @@ export class DayCloseService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    private readonly notices: EstablishmentNoticesService,
     @Optional()
     @Inject(AUTHZ_PERMISSION_RESOLVER)
     private readonly permissions?: PermissionResolver,
@@ -348,6 +350,35 @@ export class DayCloseService {
       openShiftsCount: shifts.openShiftsCount,
       reclose: !result.created,
     });
+
+    // Evento `cierre.dia_cerrado` para el Dueño: idempotente por cierre
+    // (`dayCloseId`), así que recalcular un día reabierto no lo reemite. Un
+    // fallo del aviso no revierte un cierre ya persistido.
+    try {
+      await this.notices.notifyDayClosed({
+        dayCloseId: result.row.id,
+        establishmentId,
+        establishmentName: establishment.name,
+        date: localDate,
+        bookingsCount: snapshot.bookingsCount,
+        noShowCount: snapshot.noShowCount,
+        cancelledCount: snapshot.cancelledCount,
+        totalMinor: snapshot.totalMinor,
+        currency: establishment.currency,
+        spaceTotals: snapshot.spaces,
+      });
+    } catch (error) {
+      this.logger.raw.error(
+        {
+          event: 'establishment_notice.failed',
+          noticeKind: 'day_closed',
+          establishmentId,
+          date: localDate,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'establishment_notice_failed',
+      );
+    }
 
     return {
       dayClose: toDayCloseResponse(result.row),
@@ -476,10 +507,10 @@ export class DayCloseService {
 
   private async loadEstablishment(
     establishmentId: string,
-  ): Promise<{ timezone: string; currency: string }> {
+  ): Promise<{ name: string; timezone: string; currency: string }> {
     const establishment = await this.prisma.establishment.findUnique({
       where: { id: establishmentId },
-      select: { timezone: true, currency: true },
+      select: { name: true, timezone: true, currency: true },
     });
 
     if (!establishment) {

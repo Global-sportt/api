@@ -216,7 +216,7 @@ check('checks y FK de aislamiento de la foto de turno', async () => {
   const migrations = await query<{ count: bigint }>(
     `SELECT count(*) AS count
        FROM "_prisma_migrations"
-      WHERE migration_name = '20261213121000_shift_snapshot_responsible'
+      WHERE migration_name = '20261213130100_shift_snapshot_responsible'
         AND finished_at IS NOT NULL
         AND rolled_back_at IS NULL`,
   );
