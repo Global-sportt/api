@@ -963,6 +963,50 @@ enum RegistrationPaymentStatus {
   failed
 }
 
+/// Periodicidad comercial de una suscripción. `monthly`, `quarterly` y
+/// `yearly` son las únicas frecuencias que el catálogo vende; cada una fija la
+/// duración del período y, por tanto, la fecha del próximo cobro.
+enum BillingPeriodicity {
+  monthly
+  quarterly
+  yearly
+}
+
+/// Ciclo de vida de la suscripción de una sede.
+///
+/// `pending_payment` es el alta sin primer pago confirmado: la sede sigue en
+/// Free. `paused` es el resultado de un rechazo definitivo del proveedor y
+/// aplica los límites Free hasta que un pago confirmado la restaure. `expired`
+/// cierra el descenso a Free al terminar el período pagado.
+enum SubscriptionStatus {
+  pending_payment
+  active
+  paused
+  expired
+}
+
+/// Estado de un período facturable. `failed` conserva el período tras un
+/// rechazo definitivo para permitir un reintento manual; `skipped` queda
+/// reservado para períodos que no se cobran (por ejemplo, un descenso a Free
+/// aplicado al cierre).
+enum SubscriptionPeriodStatus {
+  pending
+  paid
+  failed
+  skipped
+}
+
+/// Estado de un intento de cobro. `paid_unmatched` es dinero aprobado por el
+/// proveedor cuyo importe o moneda no concilia con el cargo: se conserva para
+/// conciliación manual y nunca activa el plan.
+enum SubscriptionChargeStatus {
+  pending
+  paid
+  paid_unmatched
+  declined
+  failed
+}
+
 /// Tipo de aviso in-app del módulo de eventos. El alcance es deliberadamente
 /// mínimo: hoy solo existe la solicitud de ingreso a un equipo privado.
 enum EventNotificationType {
@@ -1273,4 +1317,183 @@ model EventNotification {
   @@index([userId, readAt, createdAt])
   @@index([competitionId])
   @@map("event_notifications")
+}
+
+/// Consentimientos que este CU exige por separado y que el cliente puede
+/// revocar sin tocar el cobro automático.
+enum SubscriptionConsentType {
+  stored_reference
+  masked_card_data
+}
+
+enum SubscriptionQuoteStatus {
+  pending
+  confirmed
+  expired
+}
+
+/// Suscripción comercial de una sede.
+///
+/// `establishmentId` y los identificadores de actor son escalares con FK
+/// manual (ver migración): así este CU no reescribe los modelos `Establishment`
+/// y `User`, que otro CU está tocando en paralelo.
+///
+/// No hay datos de tarjeta. `provider_token_ref` y `maskedCard` solo se
+/// escriben con consentimiento explícito y con un proveedor que emita
+/// referencias tokenizadas; hoy DaviPay no expone ese contrato.
+model Subscription {
+  id              String         @id @default(uuid()) @db.Uuid
+  establishmentId String         @unique @map("establishment_id") @db.Uuid
+  /// Plan contratado (mismo identificador que el catálogo de planes).
+  planId          String         @map("plan_id")
+  status          SubscriptionStatus @default(pending_payment)
+  periodicity     BillingPeriodicity
+  priceMinor      BigInt         @map("price_minor")
+  currency        String         @default("COP")
+  currentPeriodStart DateTime?   @map("current_period_start") @db.Timestamptz(6)
+  /// Fin exclusivo del período pagado; también es la fecha del próximo cobro.
+  currentPeriodEnd   DateTime?   @map("current_period_end") @db.Timestamptz(6)
+  nextChargeAt    DateTime?      @map("next_charge_at") @db.Timestamptz(6)
+  autoRenew       Boolean        @default(true) @map("auto_renew")
+  /// Consentimiento de cobro automático, separado del de almacenar datos.
+  autoChargeConsentAt   DateTime? @map("auto_charge_consent_at") @db.Timestamptz(6)
+  autoChargeRevokedAt   DateTime? @map("auto_charge_revoked_at") @db.Timestamptz(6)
+  cancelAtPeriodEnd Boolean      @default(false) @map("cancel_at_period_end")
+  pendingPlanId   String?        @map("pending_plan_id")
+  pendingPlanEffectiveAt DateTime? @map("pending_plan_effective_at") @db.Timestamptz(6)
+  /// Referencia tokenizada emitida por el proveedor (nunca el PAN).
+  providerTokenRef String?       @map("provider_token_ref")
+  /// Últimos cuatro dígitos enmascarados, solo con consentimiento.
+  maskedCard      String?        @map("masked_card")
+  pausedAt        DateTime?      @map("paused_at") @db.Timestamptz(6)
+  lastFailureAt   DateTime?      @map("last_failure_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  periods  SubscriptionPeriod[]
+  charges  SubscriptionCharge[]
+  quotes   SubscriptionQuote[]
+  consents SubscriptionConsent[]
+  events   SubscriptionEvent[]
+
+  @@index([status, nextChargeAt])
+  @@map("subscriptions")
+}
+
+/// Período facturable. La unicidad `(subscription_id, starts_at)` es el
+/// candado de idempotencia del proceso diario: dos ejecuciones simultáneas no
+/// pueden abrir dos períodos para la misma fecha.
+model SubscriptionPeriod {
+  id             String                  @id @default(uuid()) @db.Uuid
+  subscriptionId String                  @map("subscription_id") @db.Uuid
+  startsAt       DateTime                @map("starts_at") @db.Timestamptz(6)
+  endsAt         DateTime                @map("ends_at") @db.Timestamptz(6)
+  /// Momento en que el período debía cobrarse (inicio del período).
+  dueAt          DateTime                @map("due_at") @db.Timestamptz(6)
+  amountMinor    BigInt                  @map("amount_minor")
+  currency       String
+  status         SubscriptionPeriodStatus @default(pending)
+  paidAt         DateTime?               @map("paid_at") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription         @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  charges      SubscriptionCharge[]
+
+  @@unique([subscriptionId, startsAt])
+  @@index([status, dueAt])
+  @@map("subscription_periods")
+}
+
+/// Intento de cobro de un período o de una cotización de ascenso.
+///
+/// `reference` es el asa de idempotencia que viaja al proveedor como factura y
+/// `provider_transaction_id` es único para que una confirmación repetida se
+/// reconozca sin procesarse dos veces. `(period_id, attempt)` impide que el
+/// proceso diario cree más de un cobro automático por período.
+model SubscriptionCharge {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  subscriptionId        String                   @map("subscription_id") @db.Uuid
+  periodId              String?                  @map("period_id") @db.Uuid
+  quoteId               String?                  @unique @map("quote_id") @db.Uuid
+  attempt               Int                      @default(1)
+  reference             String                   @unique
+  providerRef           String?                  @unique @map("provider_ref")
+  providerTransactionId String?                  @unique @map("provider_transaction_id")
+  status                SubscriptionChargeStatus @default(pending)
+  /// `x_response` crudo del proveedor, para soporte.
+  providerStatus        String?                  @map("provider_status")
+  amountMinor           BigInt                   @map("amount_minor")
+  currency              String
+  checkoutSessionId     String?                  @map("checkout_session_id")
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt           DateTime?                @map("confirmed_at") @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription       @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  period       SubscriptionPeriod? @relation(fields: [periodId], references: [id], onDelete: SetNull)
+  quote        SubscriptionQuote?  @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+
+  @@unique([periodId, attempt])
+  @@index([subscriptionId, status])
+  @@map("subscription_charges")
+}
+
+/// Cotización de ascenso por el importe restante del ciclo. Nace `pending` y
+/// solo se convierte en cargo cuando el cliente envía `confirmed: true`.
+model SubscriptionQuote {
+  id             String                  @id @default(uuid()) @db.Uuid
+  subscriptionId String                  @map("subscription_id") @db.Uuid
+  fromPlanId     String                  @map("from_plan_id")
+  toPlanId       String                  @map("to_plan_id")
+  amountMinor    BigInt                  @map("amount_minor")
+  currency       String
+  periodStart    DateTime                @map("period_start") @db.Timestamptz(6)
+  periodEnd      DateTime                @map("period_end") @db.Timestamptz(6)
+  /// Días (redondeados hacia arriba) que quedan del ciclo al cotizar.
+  remainingDays  Int                     @map("remaining_days")
+  status         SubscriptionQuoteStatus @default(pending)
+  expiresAt      DateTime                @map("expires_at") @db.Timestamptz(6)
+  confirmedAt    DateTime?               @map("confirmed_at") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription       @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  charge       SubscriptionCharge?
+
+  @@index([subscriptionId, status])
+  @@map("subscription_quotes")
+}
+
+/// Consentimiento explícito y revocable para almacenar referencia tokenizada o
+/// datos enmascarados. Se guarda como historial: el vigente es la última fila
+/// sin `revoked_at` de su tipo.
+model SubscriptionConsent {
+  id              String                  @id @default(uuid()) @db.Uuid
+  subscriptionId  String                  @map("subscription_id") @db.Uuid
+  type            SubscriptionConsentType
+  grantedByUserId String                  @map("granted_by_user_id") @db.Uuid
+  grantedAt       DateTime                @default(now()) @map("granted_at") @db.Timestamptz(6)
+  revokedAt       DateTime?               @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?                 @map("revoked_by_user_id") @db.Uuid
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, type, revokedAt])
+  @@map("subscription_consents")
+}
+
+/// Bitácora de la suscripción. `type` es texto libre para no bloquear la
+/// migración con un enum que cambia con cada flujo nuevo.
+model SubscriptionEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  subscriptionId String   @map("subscription_id") @db.Uuid
+  type           String
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_events")
 }

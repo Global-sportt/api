@@ -377,5 +377,77 @@
     "key": "PATCH /me/eventos/notificaciones/:notificationId/leida",
     "policy": "authorize",
     "permission": "eventos:read"
+  },
+  {
+    "key": "GET /subscriptions/plans",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/subscription",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/upgrade-quote",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/downgrade",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/subscription/consents",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/consents",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/subscription/consents/:type",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/auto-charge-consent",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/subscription/auto-charge-consent",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/payment-method",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/payment-session",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/upgrade",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /webhooks/davipay/subscriptions",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay/subscriptions",
+    "policy": "public"
   }
 ]

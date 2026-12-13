@@ -33,6 +33,7 @@ import { PlansModule } from './modules/plans/plans.module';
 import { NewsModule } from './modules/news/news.module';
 import { CallsModule } from './modules/calls/calls.module';
 import { EventosModule } from './modules/eventos/eventos.module';
+import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 
 @Module({
   imports: [
@@ -71,6 +72,7 @@ import { EventosModule } from './modules/eventos/eventos.module';
     NewsModule,
     CallsModule,
     EventosModule,
+    SubscriptionsModule,
   ],
   providers: [
     EventsAccessMiddleware,
