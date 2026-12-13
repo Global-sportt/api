@@ -215,7 +215,12 @@ function resourceAttrs(
   if (input.establishmentId !== undefined) {
     attrs.establishmentId = input.establishmentId;
   }
-  if (permission.resource === 'booking' && input.playerId !== undefined) {
+  if (
+    (permission.resource === 'booking' || permission.resource === 'chat') &&
+    input.playerId !== undefined
+  ) {
+    // El alcance `own` de chat/booking se decide comparando `request.principal.id`
+    // con el jugador del recurso.
     attrs.playerId = input.playerId;
   }
   if (permissionCode === 'user:block') {
@@ -226,7 +231,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (116 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (136 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 

@@ -2388,10 +2388,23 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
         ),
       ).toBe(false);
 
-      // Otro destinatario no puede marcar el aviso ajeno.
+      // Un aviso del que el actor no es destinatario responde 404 y no revela
+      // que exista: en e4 no hay Administrador y el Dueño tiene el aviso
+      // apagado, así que el aviso se persiste sin entregas.
+      const orphan = await createTenantBooking(
+        owner1.token,
+        e4.id,
+        s5,
+        playerB.userId,
+        slotAt(localDate(7), 11),
+      ).expect(201);
+      const orphanNotice = await noticeFor(orphan.body.id as string);
+      expect(orphanNotice?.status).toBe('failed');
+      expect(orphanNotice?.deliveries).toEqual([]);
+
       const foreign = await bearer(
         request(server()).post(
-          `/api/v1/establishments/${e1.id}/booking-notices/${notice?.id}/read`,
+          `/api/v1/establishments/${e4.id}/booking-notices/${orphanNotice?.id}/read`,
         ),
         owner1.token,
       ).expect(404);
