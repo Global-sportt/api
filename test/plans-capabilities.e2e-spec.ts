@@ -12,11 +12,14 @@ import {
   type QueryPlan,
 } from '../src/common/authz/authorization.types';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { E2E_ORIGIN, E2E_TEST_PASSWORD } from './e2e-fixtures';
+import { buildE2eRegisterBody } from './e2e-register-body';
+import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 
 jest.setTimeout(180_000);
 
-const ORIGIN = 'http://localhost:5173';
-const PASSWORD = 'frase-segura-2026';
+const ORIGIN = E2E_ORIGIN;
+const PASSWORD = E2E_TEST_PASSWORD;
 const TIMEZONE = 'America/Bogota';
 
 interface TestUser {
@@ -91,7 +94,7 @@ async function registerUser(label: string): Promise<TestUser> {
     .post('/api/v1/auth/register')
     .set('Origin', ORIGIN)
     .set('X-Forwarded-For', ip)
-    .send({ email, password: PASSWORD, displayName: label })
+    .send(buildE2eRegisterBody(email, PASSWORD, label))
     .expect(201);
 
   const verificationToken = registered.body?.dev?.verificationToken as
@@ -180,14 +183,16 @@ describe('Planes y capacidades (e2e)', () => {
     const created = await bearer(
       request(server())
         .post('/api/v1/admin/establishments')
-        .send({
-          name: 'E2E Planes',
-          slug: `e2e-plans-${Date.now()}`,
-          timezone: TIMEZONE,
-          currency: 'COP',
-          transferKey: 'llave-transferencia-planes-e2e',
-          ownerUserId: owner.userId,
-        }),
+        .send(
+          withE2eEstablishmentOnboarding({
+            name: 'E2E Planes',
+            slug: `e2e-plans-${Date.now()}`,
+            timezone: TIMEZONE,
+            currency: 'COP',
+            transferKey: 'llave-transferencia-planes-e2e',
+            ownerUserId: owner.userId,
+          }),
+        ),
       admin.token,
     ).expect(201);
 
