@@ -34,7 +34,7 @@ export class EstablishmentCustomersController {
   @ApiOperation({
     summary: 'Listar los clientes fieles del establecimiento',
     description:
-      'Clientes (jugadores) con al menos una reserva en la sede, con su cantidad de reservas y la fecha de la última. Orden estable por id de cliente; el ranking por cantidad llega en una entrega posterior. `limit` opcional entre 1 y 100 (por defecto 50).',
+      'Clientes (jugadores) con al menos una reserva no cancelada en la sede, ordenados por cantidad de reservas, acumulado y última reserva (todos excluyendo canceladas). `limit` opcional entre 1 y 100 (por defecto 50).',
   })
   @ApiOkResponse({
     type: [EstablishmentCustomerDto],

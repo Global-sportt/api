@@ -12,12 +12,16 @@ const USER_C = '44444444-4444-4444-8444-444444444444';
 
 interface PrismaMock {
   booking: { groupBy: jest.Mock };
+  establishment: { findUnique: jest.Mock };
   user: { findMany: jest.Mock };
 }
 
 function buildService() {
   const prisma: PrismaMock = {
     booking: { groupBy: jest.fn() },
+    establishment: {
+      findUnique: jest.fn().mockResolvedValue({ currency: 'COP' }),
+    },
     user: { findMany: jest.fn() },
   };
 
@@ -30,11 +34,13 @@ function buildService() {
 function group(
   playerId: string,
   bookingsCount: number,
+  totalMinor: bigint,
   lastBookingAt: Date | null,
 ) {
   return {
     playerId,
     _count: { _all: bookingsCount },
+    _sum: { totalMinor },
     _max: { startsAt: lastBookingAt },
   };
 }
@@ -49,17 +55,17 @@ function user(
 }
 
 describe('CustomersService — clientes fieles por establecimiento', () => {
-  it('agrupa por jugador, conserva el orden del agregado y expone la última reserva', async () => {
+  it('respeta el ranking del agregado y expone acumulado, moneda y última reserva', async () => {
     const { service, prisma } = buildService();
     const lastA = new Date('2026-11-20T15:00:00.000Z');
     const lastB = new Date('2026-11-10T09:30:00.000Z');
 
     prisma.booking.groupBy.mockResolvedValue([
-      group(USER_A, 3, lastA),
-      group(USER_B, 1, lastB),
+      group(USER_A, 3, 150_000n, lastA),
+      group(USER_B, 1, 50_000n, lastB),
     ]);
     // The users query returns a different order on purpose: the service must
-    // keep the aggregate order (playerId asc), not the lookup order.
+    // keep the aggregate ranking, not the lookup order.
     prisma.user.findMany.mockResolvedValue([
       user(USER_B, 'bruno@example.test', null),
       user(USER_A, 'ana@example.test', 'Ana Cliente'),
@@ -77,6 +83,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'ana@example.test',
         phone: null,
         bookingsCount: 3,
+        totalSpentMinor: '150000',
+        currency: 'COP',
         lastBookingAt: lastA.toISOString(),
       },
       {
@@ -85,16 +93,18 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'bruno@example.test',
         phone: null,
         bookingsCount: 1,
+        totalSpentMinor: '50000',
+        currency: 'COP',
         lastBookingAt: lastB.toISOString(),
       },
     ]);
   });
 
-  it('filtra estrictamente por establishmentId y aplica el límite pedido', async () => {
+  it('excluye canceladas, filtra por establishmentId y aplica el límite pedido', async () => {
     const { service, prisma } = buildService();
     prisma.booking.groupBy.mockResolvedValue([
-      group(USER_A, 2, new Date('2026-11-20T15:00:00.000Z')),
-      group(USER_C, 1, new Date('2026-11-01T15:00:00.000Z')),
+      group(USER_A, 2, 100_000n, new Date('2026-11-20T15:00:00.000Z')),
+      group(USER_C, 1, 25_000n, new Date('2026-11-01T15:00:00.000Z')),
     ]);
     prisma.user.findMany.mockResolvedValue([
       user(USER_A, 'ana@example.test', 'Ana Cliente'),
@@ -105,10 +115,19 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
 
     expect(prisma.booking.groupBy).toHaveBeenCalledWith({
       by: ['playerId'],
-      where: { establishmentId: ESTABLISHMENT_ID },
+      where: {
+        establishmentId: ESTABLISHMENT_ID,
+        status: { not: 'cancelled' },
+      },
       _count: { _all: true },
+      _sum: { totalMinor: true },
       _max: { startsAt: true },
-      orderBy: { playerId: 'asc' },
+      orderBy: [
+        { _count: { playerId: 'desc' } },
+        { _sum: { totalMinor: 'desc' } },
+        { _max: { startsAt: 'desc' } },
+        { playerId: 'asc' },
+      ],
       take: 2,
     });
     // Only ids returned by the scoped aggregate are looked up: a booking from
@@ -151,9 +170,9 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
   it('no inventa clientes cuando el usuario o la fecha no están disponibles', async () => {
     const { service, prisma } = buildService();
     prisma.booking.groupBy.mockResolvedValue([
-      group(USER_A, 1, new Date('2026-11-20T15:00:00.000Z')),
-      group(USER_B, 1, null),
-      group(USER_C, 1, new Date('2026-11-01T15:00:00.000Z')),
+      group(USER_A, 1, 25_000n, new Date('2026-11-20T15:00:00.000Z')),
+      group(USER_B, 1, 25_000n, null),
+      group(USER_C, 1, 25_000n, new Date('2026-11-01T15:00:00.000Z')),
     ]);
     // USER_A has no user row (defensive) and USER_B has no max date.
     prisma.user.findMany.mockResolvedValue([
@@ -173,6 +192,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'carla@example.test',
         phone: null,
         bookingsCount: 1,
+        totalSpentMinor: '25000',
+        currency: 'COP',
         lastBookingAt: new Date('2026-11-01T15:00:00.000Z').toISOString(),
       },
     ]);
@@ -181,7 +202,9 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
   it('expone el teléfono del perfil cuando está definido', async () => {
     const { service, prisma } = buildService();
     const lastAt = new Date('2026-11-20T15:00:00.000Z');
-    prisma.booking.groupBy.mockResolvedValue([group(USER_A, 1, lastAt)]);
+    prisma.booking.groupBy.mockResolvedValue([
+      group(USER_A, 1, 25_000n, lastAt),
+    ]);
     prisma.user.findMany.mockResolvedValue([
       user(USER_A, 'ana@example.test', 'Ana', '3007654321'),
     ]);
@@ -195,8 +218,43 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         email: 'ana@example.test',
         phone: '****4321',
         bookingsCount: 1,
+        totalSpentMinor: '25000',
+        currency: 'COP',
         lastBookingAt: lastAt.toISOString(),
       },
     ]);
+  });
+
+  it('responde 404 cuando la sede no existe', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishment.findUnique.mockResolvedValue(null);
+    prisma.booking.groupBy.mockResolvedValue([]);
+
+    await expect(
+      service.listForEstablishment(ESTABLISHMENT_ID, {}),
+    ).rejects.toMatchObject({
+      status: 404,
+      code: 'ESTABLISHMENT_NOT_FOUND',
+    });
+  });
+
+  it('clampea el límite al rango 1–100 aunque se llame sin el pipe del DTO', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.groupBy.mockResolvedValue([]);
+
+    await service.listForEstablishment(ESTABLISHMENT_ID, { limit: 0 });
+    expect(prisma.booking.groupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: 1 }),
+    );
+
+    await service.listForEstablishment(ESTABLISHMENT_ID, { limit: 500 });
+    expect(prisma.booking.groupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: CUSTOMERS_MAX_LIMIT }),
+    );
+
+    await service.listForEstablishment(ESTABLISHMENT_ID, {});
+    expect(prisma.booking.groupBy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ take: CUSTOMERS_DEFAULT_LIMIT }),
+    );
   });
 });

@@ -27,9 +27,11 @@ import { SpacesModule } from './modules/spaces/spaces.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { CardPaymentsModule } from './modules/card-payments/card-payments.module';
 import { CreditsModule } from './modules/credits/credits.module';
+import { DiscountsModule } from './modules/discounts/discounts.module';
 
 @Module({
   imports: [
@@ -62,9 +64,11 @@ import { CreditsModule } from './modules/credits/credits.module';
     BookingsModule,
     DashboardModule,
     CustomersModule,
+    ReportsModule,
     PaymentsModule,
     CardPaymentsModule,
     CreditsModule,
+    DiscountsModule,
   ],
   providers: [
     {

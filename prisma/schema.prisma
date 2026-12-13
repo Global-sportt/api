@@ -162,6 +162,7 @@ model User {
   bookingNoticeDeliveries BookingNoticeDelivery[]
   settlementsCreated      Settlement[]                   @relation("SettlementCreatedBy")
   establishmentCreations  EstablishmentCreationRequest[]
+  discountCodesCreated    DiscountCode[]                 @relation("DiscountCodeCreatedBy")
   creditsAsDebtor         BookingCredit[]                @relation("CreditDebtor")
   creditsClosed           BookingCredit[]                @relation("CreditClosedBy")
   creditPaymentsCreated   CreditPayment[]
@@ -396,6 +397,8 @@ model Establishment {
   spaces         Space[]
   bookings       Booking[]
   credits        BookingCredit[]
+  discountCodes  DiscountCode[]
+  promotions     Promotion[]
   bookingNotices BookingNotice[]
   dayCloses      DayClose[]
   cardPayments   BookingPayment[]
@@ -474,6 +477,7 @@ model Space {
   priceRules     PriceRule[]
   bookings       Booking[]           @relation("BookingSpace")
   bookingsTenant Booking[]           @relation("BookingSpaceTenant")
+  promotions     Promotion[]
 
   @@unique([establishmentId, slug])
   // Composite key used by bookings FK (space_id, establishment_id): a space
@@ -549,6 +553,12 @@ model Booking {
   // bookings predate the snapshot.
   transferKeySnapshot    String?       @map("transfer_key_snapshot")
   totalMinor             BigInt        @map("total_minor")
+  /// Código de descuento aplicado (texto congelado) y su efecto. `totalMinor`
+  /// ya es el importe final; `discountMinor` es lo que se restó de la tarifa
+  /// calculada por el servidor.
+  discountCode           String?       @map("discount_code")
+  discountPercent        Int?          @map("discount_percent")
+  discountMinor          BigInt        @default(0) @map("discount_minor")
   currency               String
   idempotencyKey         String?       @map("idempotency_key")
   requestHash            String?       @map("request_hash")
@@ -569,9 +579,11 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
-  notice       BookingNotice?
-  cardPayments BookingPayment[]
-  credit       BookingCredit?
+  notice              BookingNotice?
+  cardPayments        BookingPayment[]
+  credit              BookingCredit?
+  /// Reclamo del código de descuento que consume esta reserva (si hubo).
+  appliedDiscountCode DiscountCode?    @relation("BookingDiscount")
 
   @@unique([createdByUserId, idempotencyKey])
   // Clave compuesta usada por la FK de `booking_credits`: un crédito no puede
@@ -708,6 +720,62 @@ model DayCloseSpaceTotal {
 
   @@unique([dayCloseId, spaceId])
   @@map("day_close_space_totals")
+}
+
+/// Código de descuento de una sede. Es de un solo uso: `booking_id` guarda la
+/// reserva que lo reclamó y la creación de la reserva hace el UPDATE
+/// condicional dentro de su propia transacción, así que dos peticiones
+/// concurrentes no pueden consumirlo dos veces.
+model DiscountCode {
+  id              String    @id @default(uuid()) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  /// Normalizado a mayúsculas; único por sede, no global.
+  code            String
+  /// Porcentaje entero: 0 < percentage <= 100.
+  percentage      Int
+  validFrom       DateTime  @map("valid_from") @db.Timestamptz(6)
+  validUntil      DateTime  @map("valid_until") @db.Timestamptz(6)
+  /// El dueño puede cortar la vigencia sin borrar el código ni su historial.
+  active          Boolean   @default(true)
+  bookingId       String?   @unique @map("booking_id") @db.Uuid
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(6)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User          @relation("DiscountCodeCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  booking       Booking?      @relation("BookingDiscount", fields: [bookingId], references: [id], onDelete: SetNull)
+  promotions    Promotion[]
+
+  @@unique([establishmentId, code])
+  @@index([establishmentId, validUntil])
+  @@map("discount_codes")
+}
+
+/// Promoción comercial de una sede. Puede apuntar a una cancha y a un código
+/// de descuento de la MISMA sede; el servicio valida esa pertenencia al crear
+/// y al editar porque las FKs simples no expresan el aislamiento multi-sede.
+model Promotion {
+  id              String    @id @default(uuid()) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  spaceId         String?   @map("space_id") @db.Uuid
+  discountCodeId  String?   @map("discount_code_id") @db.Uuid
+  name            String
+  description     String?
+  active          Boolean   @default(true)
+  startsAt        DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime? @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  space         Space?        @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  discountCode  DiscountCode? @relation(fields: [discountCodeId], references: [id], onDelete: SetNull)
+
+  @@unique([establishmentId, name])
+  @@index([establishmentId, active])
+  @@map("promotions")
 }
 
 /// One internal notice per booking. It snapshots the court, schedule, client,

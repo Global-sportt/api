@@ -13,6 +13,13 @@ export interface BookingRequestIdentity {
   startsAt: Date | string;
   endsAt: Date | string;
   paymentMethod: PaymentMethod;
+  /**
+   * Código de descuento normalizado. Opcional y compatible hacia atrás: una
+   * petición sin código conserva el hash exacto de la versión 2, así que las
+   * claves de idempotencia ya emitidas siguen reproduciéndose. Con código, el
+   * hash cambia porque el importe final también cambia.
+   */
+  discountCode?: string | null;
 }
 
 /**
@@ -32,6 +39,9 @@ export function canonicalBookingRequest(input: BookingRequestIdentity): string {
     startsAt: toUtcIso(input.startsAt),
     endsAt: toUtcIso(input.endsAt),
     paymentMethod: input.paymentMethod,
+    // Only present when a discount code was sent. Keeping the key out of the
+    // payload otherwise preserves the pre-discount canonical form.
+    ...(input.discountCode ? { discountCode: input.discountCode } : {}),
   };
 
   return JSON.stringify(payload, Object.keys(payload).sort());

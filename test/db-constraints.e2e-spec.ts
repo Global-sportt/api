@@ -237,7 +237,7 @@ describe('Grilla semanal con varias franjas (operating_hours)', () => {
     >(
       `SELECT indexname, indexdef
          FROM pg_indexes
-        WHERE schemaname = 'public' AND tablename = 'operating_hours'`,
+        WHERE schemaname = current_schema() AND tablename = 'operating_hours'`,
     );
     const indexes = new Map(rows.map((row) => [row.indexname, row.indexdef]));
 

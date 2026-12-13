@@ -72,6 +72,8 @@ interface CustomerBody {
   email: string;
   phone: string | null;
   bookingsCount: number;
+  totalSpentMinor: string;
+  currency: string;
   lastBookingAt: string;
 }
 
@@ -310,9 +312,9 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       startsAt: Date;
       status: BookingStatus;
     }> = [
-      // Player A: three bookings in E1 (one cancelled, the count still includes
-      // it until the "exclude cancelled" task lands) and a later one in E2 that
-      // must never leak into the E1 response.
+      // Player A: three bookings in E1 (one cancelled, excluded from the
+      // ranking and the accumulated) and a later one in E2 that must never
+      // leak into the E1 response.
       {
         establishmentId: e1,
         spaceId: spaceE1,
@@ -422,62 +424,74 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     });
   });
 
-  it('devuelve los clientes de la sede con cantidad y última reserva', async () => {
+  it('devuelve los clientes de la sede rankeados, con acumulado y última reserva', async () => {
     const response = await getCustomers('ownerE1', e1).expect(200);
     const body = response.body as CustomerBody[];
 
-    expect(byId(body)).toEqual(
-      [
-        {
-          id: playerIds.a,
-          displayName: 'Jugador Fiel',
-          email: users.player!.email,
-          phone: '****4567',
-          bookingsCount: 3,
-          lastBookingAt: at('2026-10-12', 9).toISOString(),
-        },
-        {
-          id: playerIds.b,
-          displayName: 'Cliente Dos',
-          email: expect.any(String),
-          phone: null,
-          bookingsCount: 1,
-          lastBookingAt: at('2026-09-15', 18).toISOString(),
-        },
-        // Los ids son UUIDs aleatorios: la expectativa se ordena igual que
-        // `byId` para no asumir que playerIds.a < playerIds.b.
-      ].sort((left, right) => left.id.localeCompare(right.id)),
-    );
+    // Ranking: player A has two non-cancelled bookings (the cancelled one in
+    // E1 must not count) and player B one; the accumulated value excludes the
+    // cancelled booking too.
+    expect(body).toEqual([
+      {
+        id: playerIds.a,
+        displayName: 'Jugador Fiel',
+        email: users.player!.email,
+        phone: '****4567',
+        bookingsCount: 2,
+        totalSpentMinor: '100000',
+        currency: 'COP',
+        lastBookingAt: at('2026-10-12', 9).toISOString(),
+      },
+      {
+        id: playerIds.b,
+        displayName: 'Cliente Dos',
+        email: expect.any(String),
+        phone: null,
+        bookingsCount: 1,
+        totalSpentMinor: '50000',
+        currency: 'COP',
+        lastBookingAt: at('2026-09-15', 18).toISOString(),
+      },
+    ]);
 
-    // Stable order by player id, independent of the lookup order.
-    expect(body.map((customer) => customer.id)).toEqual(
-      [...body.map((customer) => customer.id)].sort(),
-    );
+    expect(body.map((customer) => customer.id)).toEqual([
+      playerIds.a,
+      playerIds.b,
+    ]);
     expect(body.map((customer) => customer.id)).not.toContain(playerIds.c);
   });
 
   it('aísla el agregado: E2 cuenta solo sus reservas y no filtra clientes de E1', async () => {
     const response = await getCustomers('ownerE2', e2).expect(200);
-    const body = byId(response.body as CustomerBody[]);
+    const body = response.body as CustomerBody[];
 
-    expect(body.map((customer) => customer.id)).toEqual(
-      [playerIds.a, playerIds.b, playerIds.c].sort(),
-    );
+    // Ranked by count (desc), accumulated (desc) and last booking (desc).
+    expect(body.map((customer) => customer.id)).toEqual([
+      playerIds.b,
+      playerIds.a,
+      playerIds.c,
+    ]);
     expect(body).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           id: playerIds.a,
           bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
           lastBookingAt: at('2026-11-20', 8).toISOString(),
         }),
         expect.objectContaining({
           id: playerIds.b,
           bookingsCount: 2,
+          totalSpentMinor: '100000',
+          currency: 'COP',
           lastBookingAt: at('2026-11-02', 20).toISOString(),
         }),
         expect.objectContaining({
           id: playerIds.c,
           bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
           lastBookingAt: at('2026-10-30', 16).toISOString(),
         }),
       ]),
@@ -510,7 +524,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
   it('aplica el tope de paginación y valida limit', async () => {
     const limited = await getCustomers('ownerE1', e1, '?limit=1').expect(200);
     expect(limited.body).toHaveLength(1);
-    expect(limited.body[0].id).toBe([playerIds.a, playerIds.b].sort()[0]);
+    // The bounded page keeps the ranking, not the first UUID.
+    expect(limited.body[0].id).toBe(playerIds.a);
 
     expectProblem(
       await getCustomers('ownerE1', e1, '?limit=0'),

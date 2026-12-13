@@ -5,6 +5,7 @@ import { AuthzModule } from '@/common/authz/authz.module';
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import { AuthModule } from '@/modules/auth/auth.module';
+import { DiscountsModule } from '@/modules/discounts/discounts.module';
 import { SpacesModule } from '@/modules/spaces/spaces.module';
 import { BookingNotificationsService } from './booking-notifications.service';
 import { EstablishmentBookingNoticesController } from './booking-notices.controller';
@@ -21,7 +22,7 @@ import { DayCloseController } from './day-close.controller';
 import { DayCloseService } from './day-close.service';
 
 @Module({
-  imports: [AuthzModule, SpacesModule, AuthModule],
+  imports: [AuthzModule, SpacesModule, AuthModule, DiscountsModule],
   controllers: [
     BookingsController,
     MyBookingsController,

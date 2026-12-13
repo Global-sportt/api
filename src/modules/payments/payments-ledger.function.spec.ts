@@ -65,6 +65,7 @@ describe('payments-ledger.function', () => {
       status: BookingStatus.confirmed,
       payment_method: PaymentMethod.transfer,
       total_minor: '25000',
+      discount_minor: '0',
       currency: 'COP',
       updated_at: '2026-11-08T12:00:00.000Z',
     };
@@ -76,6 +77,7 @@ describe('payments-ledger.function', () => {
       publicCode: 'BK1',
       paymentMethod: PaymentMethod.transfer,
       totalMinor: 25_000n,
+      discountMinor: 0n,
       space: { id: 's1', name: 'Cancha 1' },
       player: { id: 'u1', profile: { displayName: 'Ana' } },
     });
@@ -95,12 +97,37 @@ describe('payments-ledger.function', () => {
       status: BookingStatus.confirmed,
       payment_method: PaymentMethod.cash,
       total_minor: '1000',
+      discount_minor: '0',
       currency: 'COP',
       updated_at: '2026-11-08T12:00:00.000Z',
     };
 
     const [row] = movementRowsFromLedgerSql([movement]);
     expect(row.player.profile?.displayName).toBeNull();
+  });
+
+  it('mapea un descuento persistido junto al importe final', () => {
+    const movement: PaymentLedgerMovementJson = {
+      booking_id: 'b3',
+      public_code: 'BK3',
+      space_id: 's1',
+      space_name: 'Cancha 1',
+      player_id: 'u1',
+      player_display_name: 'Ana',
+      starts_at: '2026-11-10T15:00:00.000Z',
+      ends_at: '2026-11-10T16:00:00.000Z',
+      status: BookingStatus.confirmed,
+      payment_method: PaymentMethod.cash,
+      total_minor: '27000',
+      discount_minor: '3000',
+      currency: 'COP',
+      updated_at: '2026-11-08T12:00:00.000Z',
+    };
+
+    const [row] = movementRowsFromLedgerSql([movement]);
+
+    expect(row.totalMinor).toBe(27_000n);
+    expect(row.discountMinor).toBe(3_000n);
   });
 });
 
