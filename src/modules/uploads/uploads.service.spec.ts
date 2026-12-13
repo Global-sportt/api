@@ -113,7 +113,6 @@ describe('UploadsService', () => {
       expect(ticket.uploadUrl).not.toContain(STORAGE.secretAccessKey);
       expect(ticket.headers).toEqual({
         'Content-Type': 'image/jpeg',
-        'Content-Length': '512',
       });
       expect(ticket.publicUrl).toBe(
         `${STORAGE.publicBaseUrl}/${ticket.key}`,
@@ -132,7 +131,7 @@ describe('UploadsService', () => {
       );
     });
 
-    it('firma el content-length declarado para acotar el tamaño real', async () => {
+    it('firma el content-length declarado sin exigírselo al navegador', async () => {
       prisma.membership.findUnique.mockResolvedValue(
         membership(SYSTEM_KEY_OWNER),
       );
@@ -147,10 +146,35 @@ describe('UploadsService', () => {
         .get('X-Amz-SignedHeaders')
         ?.split(';');
 
+      // La firma cubre el tamaño real: R2 rechaza un cuerpo de otro tamaño.
       expect(signedHeaders).toEqual(
         expect.arrayContaining(['content-length', 'content-type', 'host']),
       );
-      expect(ticket.headers['Content-Length']).toBe('1024');
+      expect(ticket.sizeBytes).toBe(1024);
+      // El ticket no pide a JS una cabecera prohibida: la pone el navegador.
+      expect(ticket.headers).not.toHaveProperty('Content-Length');
+      expect(Object.keys(ticket.headers)).toEqual(['Content-Type']);
+    });
+
+    it('firma tamaños distintos de forma distinta', async () => {
+      prisma.membership.findUnique.mockResolvedValue(
+        membership(SYSTEM_KEY_OWNER),
+      );
+
+      const small = await service.presignEstablishmentImage(
+        OWNER_ID,
+        ESTABLISHMENT_ID,
+        { kind: 'establishment', contentType: 'image/jpeg', sizeBytes: 512 },
+      );
+      const large = await service.presignEstablishmentImage(
+        OWNER_ID,
+        ESTABLISHMENT_ID,
+        { kind: 'establishment', contentType: 'image/jpeg', sizeBytes: 1024 },
+      );
+
+      const signature = (url: string) =>
+        new URL(url).searchParams.get('X-Amz-Signature');
+      expect(signature(small.uploadUrl)).not.toBe(signature(large.uploadUrl));
     });
 
     it('permite al administrador de plataforma sin membresía en la sede', async () => {
@@ -316,7 +340,6 @@ describe('UploadsService', () => {
       expect(ticket.key.endsWith('.jpg')).toBe(true);
       expect(ticket.headers).toEqual({
         'Content-Type': 'image/jpeg',
-        'Content-Length': '512',
       });
     });
 

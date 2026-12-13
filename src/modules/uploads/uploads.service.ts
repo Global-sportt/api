@@ -24,11 +24,19 @@ const UUID_PATTERN =
 export interface UploadTicket {
   uploadUrl: string;
   method: 'PUT';
+  /**
+   * Cabeceras que el cliente debe reenviar. `Content-Length` no aparece aquí a
+   * propósito: va firmado con `sizeBytes`, pero es una cabecera prohibida en
+   * JavaScript y la pone el navegador al enviar el archivo. El cuerpo debe
+   * pesar exactamente `sizeBytes`; cualquier otro tamaño invalida la firma.
+   */
   headers: Record<string, string>;
   key: string;
   publicUrl: string;
   expiresAt: string;
   maxBytes: number;
+  /** Tamaño exacto con el que se firmó la URL. */
+  sizeBytes: number;
 }
 
 interface ImageRequest {
@@ -187,6 +195,8 @@ export class UploadsService {
       // `content-length` va firmado con el tamaño declarado y validado: R2
       // rechaza la subida si el cuerpo no coincide, así que nadie puede
       // exceder `R2_MAX_IMAGE_BYTES` con una URL firmada de un archivo menor.
+      // No se devuelve al cliente: el navegador la calcula y JS no puede
+      // fijarla (cabecera prohibida por la especificación Fetch).
       headers: {
         'content-type': image.contentType,
         'content-length': String(image.sizeBytes),
@@ -196,11 +206,12 @@ export class UploadsService {
     const ticket: UploadTicket = {
       uploadUrl: presigned.url,
       method: 'PUT',
-      headers: presigned.headers,
+      headers: clientUploadHeaders(presigned.headers),
       key,
       publicUrl: buildPublicMediaUrl(storage.publicBaseUrl, key),
       expiresAt: presigned.expiresAt.toISOString(),
       maxBytes: storage.maxImageBytes,
+      sizeBytes: image.sizeBytes,
     };
 
     this.audit('media.upload_presigned', {
@@ -256,6 +267,25 @@ function assertImageRequest(
   }
 
   return { contentType, extension, sizeBytes: dto.sizeBytes };
+}
+
+/**
+ * Cabeceras que el navegador debe reenviar. `Content-Length` sigue firmada pero
+ * se omite de la respuesta: es una cabecera prohibida para `fetch`/XHR y el
+ * navegador la deriva del cuerpo. Un `fetch` que copiara el ticket tal cual
+ * tampoco podría enviarla, así que publicarla solo induce a error.
+ */
+function clientUploadHeaders(
+  headers: Record<string, string>,
+): Record<string, string> {
+  const client: Record<string, string> = {};
+
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === 'content-length') continue;
+    client[name] = value;
+  }
+
+  return client;
 }
 
 function assertUuid(value: string, field: string): void {

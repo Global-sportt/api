@@ -50,6 +50,26 @@ describe('r2-presign', () => {
     ).toThrow(/https/);
   });
 
+  it('rechaza un endpoint con ruta, query o fragmento', () => {
+    for (const endpoint of [
+      'https://acct123.r2.cloudflarestorage.com/bucket',
+      'https://acct123.r2.cloudflarestorage.com?x=1',
+      'https://acct123.r2.cloudflarestorage.com#frag',
+    ]) {
+      expect(() => presignR2Request({ ...FROZEN, endpoint })).toThrow(
+        /no puede incluir/,
+      );
+    }
+
+    // La barra final es solo normalización, no una ruta.
+    expect(() =>
+      presignR2Request({
+        ...FROZEN,
+        endpoint: 'https://acct123.r2.cloudflarestorage.com/',
+      }),
+    ).not.toThrow();
+  });
+
   it('codifica la key y el bucket según RFC 3986', () => {
     expect(buildCanonicalUri('bucket', 'a b/c+d.jpg')).toBe(
       '/bucket/a%20b/c%2Bd.jpg',
