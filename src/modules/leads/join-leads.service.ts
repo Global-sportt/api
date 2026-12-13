@@ -115,10 +115,21 @@ export class JoinLeadsService {
    * Huella del envío: dos solicitudes idénticas seguidas no vuelven a enviar
    * correo (evita usar el formulario como repetidor contra el buzón de
    * negocio), pero la primera respuesta fue real, así que se acepta igual.
+   *
+   * Incluye la ciudad, los deportes y el nombre de contacto normalizados: dos
+   * solicitudes del mismo negocio para sedes, deportes o contactos distintos
+   * son solicitudes distintas y no deben descartarse como duplicadas.
    */
   private fingerprint(dto: JoinLeadDto): string {
     return this.hash(
-      [dto.contactEmail, dto.contactPhone, dto.businessName].join('|'),
+      [
+        normalizeFingerprintPart(dto.contactEmail),
+        normalizeFingerprintPart(dto.contactPhone),
+        normalizeFingerprintPart(dto.businessName),
+        normalizeFingerprintPart(dto.city),
+        normalizeFingerprintPart([...dto.sports].sort().join(',')),
+        normalizeFingerprintPart(dto.contactName),
+      ].join('|'),
     );
   }
 
@@ -160,4 +171,12 @@ export class JoinLeadsService {
       if (removed >= overflow) break;
     }
   }
+}
+
+/**
+ * Normaliza una parte de la huella: recorta, colapsa espacios y unifica
+ * mayúsculas, para que «Medellín» y « medellín » cuenten como lo mismo.
+ */
+function normalizeFingerprintPart(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
