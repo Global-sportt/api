@@ -58,6 +58,7 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.confirmed,
     paymentMethod: PaymentMethod.cash,
     totalMinor: 30_000n,
+    discountMinor: 0n,
     currency: 'COP',
     space: { id: SPACE_A, name: 'Cancha Norte' },
     player: {
@@ -242,6 +243,30 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       paymentMethod: PaymentMethod.cash,
       status: BookingStatus.confirmed,
       currency: 'COP',
+    });
+  });
+
+  it('reconstruye original y conserva descuento y final de una reserva descontada', async () => {
+    const { service, prisma } = buildService();
+    prisma.booking.findMany.mockResolvedValue([
+      bookingRow({ totalMinor: 27_000n, discountMinor: 3_000n }),
+    ]);
+
+    const report = await service.getMonthlyReport(
+      ACTOR_ID,
+      ESTABLISHMENT_ID,
+      { month: '2026-12' },
+    );
+
+    expect(report.bookings[0]).toMatchObject({
+      originalMinor: '30000',
+      discountMinor: '3000',
+      finalMinor: '27000',
+    });
+    // El resumen agrupa el importe final, no el original.
+    expect(report.summary.nonCancelled).toMatchObject({
+      count: 1,
+      amountMinor: '27000',
     });
   });
 

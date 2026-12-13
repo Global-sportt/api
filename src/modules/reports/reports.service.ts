@@ -27,9 +27,9 @@ import { REPORT_MONTH_PATTERN } from './reports.constants';
  *   (`totalMinor` is never zeroed on cancellation) and its method.
  * - The booking list includes cancelled rows and carries court, local date,
  *   local time range, customer, original/discount/final amounts, method and
- *   status. There is no persisted discount yet, so `discountMinor` is zero and
- *   `originalMinor` equals the stored total; the shape is stable for the
- *   promo-code delivery that will persist it.
+ *   status. `discountMinor` is the amount persisted on the booking and
+ *   `originalMinor` is reconstructed as `totalMinor + discountMinor`; a
+ *   cancellation keeps both, so the original transaction value stays visible.
  * - Isolation is the `establishmentId` filter of every query: the day, the
  *   aggregates and the totals can never include another establishment.
  * - No N+1: one establishment read plus one booking read with `space` and
@@ -116,6 +116,7 @@ const monthlyReportBookingSelect = {
   status: true,
   paymentMethod: true,
   totalMinor: true,
+  discountMinor: true,
   currency: true,
   space: { select: { id: true, name: true } },
   player: {
@@ -307,10 +308,9 @@ function toMonthlyReportBooking(
 ): MonthlyReportBooking {
   const start = toLocalSlotTime(row.startsAt, timezone);
   const end = toLocalSlotTime(row.endsAt, timezone);
-  // No discount is persisted in `bookings` yet; the promo-code delivery owns
-  // that column. Keeping the three fields separate means the UI contract does
-  // not change when the discount starts being stored.
-  const discountMinor = 0n;
+  // `totalMinor` ya es el importe final cobrado y `discountMinor` el monto
+  // restado de la tarifa original; el valor original se reconstruye con ambos.
+  const discountMinor = row.discountMinor;
   const finalMinor = row.totalMinor;
 
   return {
