@@ -55,6 +55,37 @@
       "sensitive": false
     },
     {
+      "code": "call:create",
+      "resource": "call",
+      "action": "create",
+      "allowedScopes": [
+        "own",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "call:join",
+      "resource": "call",
+      "action": "join",
+      "allowedScopes": [
+        "own",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "call:read",
+      "resource": "call",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "day:close",
       "resource": "day",
       "action": "close",
@@ -133,6 +164,26 @@
       "sensitive": false
     },
     {
+      "code": "news:create",
+      "resource": "news",
+      "action": "create",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "news:read",
+      "resource": "news",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "payment:read",
       "resource": "payment",
       "action": "read",
@@ -150,6 +201,15 @@
         "platform"
       ],
       "sensitive": true
+    },
+    {
+      "code": "plan:manage",
+      "resource": "plan",
+      "action": "manage",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": false
     },
     {
       "code": "price:manage",
@@ -274,7 +334,10 @@
     "player": [
       "booking:cancel",
       "booking:create",
-      "booking:read"
+      "booking:read",
+      "call:create",
+      "call:join",
+      "call:read"
     ],
     "staff": [
       "booking:cancel",
@@ -284,6 +347,7 @@
       "booking:read",
       "day:close",
       "establishment:read",
+      "news:read",
       "payment:read",
       "price:read",
       "report:read",
@@ -302,6 +366,8 @@
       "establishment:update",
       "membership:manage",
       "membership:read",
+      "news:create",
+      "news:read",
       "payment:read",
       "price:manage",
       "price:read",
@@ -320,6 +386,9 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "call:create",
+      "call:join",
+      "call:read",
       "day:close",
       "establishment:create",
       "establishment:read",
@@ -328,8 +397,11 @@
       "establishment:update",
       "membership:manage",
       "membership:read",
+      "news:create",
+      "news:read",
       "payment:read",
       "payment:settle",
+      "plan:manage",
       "price:manage",
       "price:read",
       "report:read",

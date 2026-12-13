@@ -249,6 +249,55 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.platform],
     isSensitive: false,
   },
+  /**
+   * Noticias generales (sin sede) y noticias de la sede. Publicar una noticia
+   * de sede exige además la capacidad `noticias.crear` del plan; el Maestro
+   * publica las generales con alcance de plataforma.
+   */
+  {
+    code: 'news:create',
+    resource: 'news',
+    action: 'create',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'news:read',
+    resource: 'news',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  /**
+   * Convocatorias: el jugador las lanza sobre una reserva propia y otros
+   * jugadores se adhieren. La capacidad `convocatorias.lanzar` se valida
+   * aparte, en el plan de la sede de la reserva.
+   */
+  {
+    code: 'call:create',
+    resource: 'call',
+    action: 'create',
+    allowedScopes: [PermissionScope.own, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'call:read',
+    resource: 'call',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    code: 'call:join',
+    resource: 'call',
+    action: 'join',
+    allowedScopes: [PermissionScope.own, PermissionScope.platform],
+    isSensitive: false,
+  },
 ] as const satisfies readonly PermissionDefinition[];
 
 export type PermissionCode = (typeof PERMISSION_CATALOG)[number]['code'];
@@ -277,6 +326,9 @@ export const PLAYER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'call:create',
+  'call:read',
+  'call:join',
 ];
 
 export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES];
@@ -304,6 +356,8 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'payment:read',
   'day:close',
   'user:block',
+  'news:read',
+  'news:create',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -319,4 +373,5 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'news:read',
 ];
