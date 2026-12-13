@@ -63,6 +63,7 @@ interface RegistrationsPrismaMock {
     findMany: jest.Mock;
     create: jest.Mock;
     update: jest.Mock;
+    updateMany: jest.Mock;
   };
 }
 
@@ -76,6 +77,7 @@ function buildService() {
       findMany: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
 
@@ -418,7 +420,7 @@ describe('EventRegistrationsService', () => {
   });
 
   describe('payManual', () => {
-    it('registra efectivo y confirma la inscripción', async () => {
+    it('registra efectivo con una escritura condicional y confirma', async () => {
       const { service, prisma } = buildService();
       prisma.registration.findFirst.mockResolvedValue({
         id: REGISTRATION_ID,
@@ -435,18 +437,73 @@ describe('EventRegistrationsService', () => {
         { method: PaymentMethod.cash },
       );
 
-      expect(prisma.registration.update).toHaveBeenCalledWith({
-        where: { id: REGISTRATION_ID },
+      // El `where` es la garantía: solo escribe si nadie pagó todavía y la
+      // inscripción sigue vigente.
+      expect(prisma.registration.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: REGISTRATION_ID,
+          competitionId: COMPETITION_ID,
+          competition: { establishmentId: ESTABLISHMENT_ID },
+          paidAt: null,
+          status: {
+            notIn: [RegistrationStatus.rejected, RegistrationStatus.cancelled],
+          },
+        },
         data: {
           status: RegistrationStatus.confirmed,
           paymentMethod: PaymentMethod.cash,
           paidAt: expect.any(Date),
         },
       });
+      expect(prisma.registration.update).not.toHaveBeenCalled();
       expect(result).toMatchObject({
         status: RegistrationStatus.confirmed,
         amountMinor: '50000',
       });
+    });
+
+    it('responde 409 al que pierde la carrera del pago manual', async () => {
+      const { service, prisma } = buildService();
+      prisma.registration.findFirst
+        .mockResolvedValueOnce({
+          id: REGISTRATION_ID,
+          status: RegistrationStatus.pending_payment,
+          amountMinor: 50000n,
+          paidAt: null,
+        })
+        .mockResolvedValueOnce({
+          status: RegistrationStatus.confirmed,
+          paidAt: NOW,
+        });
+      prisma.registration.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+          method: PaymentMethod.cash,
+        }),
+      ).rejects.toMatchObject({ code: 'ALREADY_PAID', status: 409 });
+    });
+
+    it('responde 409 si la inscripción se canceló antes de escribir', async () => {
+      const { service, prisma } = buildService();
+      prisma.registration.findFirst
+        .mockResolvedValueOnce({
+          id: REGISTRATION_ID,
+          status: RegistrationStatus.pending_payment,
+          amountMinor: 50000n,
+          paidAt: null,
+        })
+        .mockResolvedValueOnce({
+          status: RegistrationStatus.cancelled,
+          paidAt: null,
+        });
+      prisma.registration.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        service.payManual(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, REGISTRATION_ID, {
+          method: PaymentMethod.cash,
+        }),
+      ).rejects.toMatchObject({ code: 'REGISTRATION_CLOSED', status: 409 });
     });
 
     it('rechaza card en el pago manual', async () => {
@@ -675,8 +732,13 @@ describe('EventRegistrationsService', () => {
         STAFF_ID,
         ESTABLISHMENT_ID,
       );
-      expect(prisma.registration.update).toHaveBeenCalledWith({
-        where: { id: REGISTRATION_ID },
+      expect(prisma.registration.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          id: REGISTRATION_ID,
+          competitionId: COMPETITION_ID,
+          competition: { establishmentId: ESTABLISHMENT_ID },
+          paidAt: null,
+        }),
         data: {
           status: RegistrationStatus.confirmed,
           paymentMethod: PaymentMethod.cash,

@@ -242,72 +242,66 @@ export class EventRegistrationsService {
     registrationId: string,
     dto: RegisterRegistrationPaymentDto,
   ): Promise<RegistrationPaymentResponseDto> {
-    if (dto.method === PaymentMethod.card) {
-      throw new AppError(
-        400,
-        'CARD_PAYMENT_REQUIRES_DAVIPAY',
-        'El pago con tarjeta se inicia con el endpoint de DaviPay.',
-      );
-    }
+    if (dto.method === PaymentMethod.card) throw cardPaymentRequiresGateway();
 
     await this.venues.assertManages(actorId, establishmentId);
-    const registration = await this.prisma.registration.findFirst({
-      where: {
-        id: registrationId,
-        competitionId,
-        competition: { establishmentId },
-      },
-      select: {
-        id: true,
-        status: true,
-        amountMinor: true,
-        paidAt: true,
-      },
-    });
 
-    if (!registration) throw registrationNotFound();
-
-    if (isClosed(registration.status)) {
-      throw new AppError(
-        409,
-        'REGISTRATION_CLOSED',
-        'La inscripción está cerrada y no admite pagos.',
-      );
-    }
-
-    if (registration.paidAt !== null) {
-      throw new AppError(
-        409,
-        'ALREADY_PAID',
-        'La inscripción ya tiene un pago registrado.',
-      );
-    }
-
-    if (registration.amountMinor === 0n) {
-      throw new AppError(
-        409,
-        'REGISTRATION_FREE',
-        'La inscripción no tiene costo y no requiere pago.',
-      );
-    }
-
-    const paidAt = new Date();
-    await this.prisma.registration.update({
-      where: { id: registrationId },
-      data: {
-        status: RegistrationStatus.confirmed,
-        paymentMethod: dto.method,
-        paidAt,
-      },
+    const payment = await this.registerManualPayment({
+      establishmentId,
+      competitionId,
+      registrationId,
+      method: dto.method,
     });
 
     return {
       registrationId,
       status: RegistrationStatus.confirmed,
       paymentMethod: dto.method,
-      paidAt: paidAt.toISOString(),
-      amountMinor: registration.amountMinor.toString(),
+      paidAt: payment.paidAt.toISOString(),
+      amountMinor: payment.amountMinor.toString(),
     };
+  }
+
+  /**
+   * Registra el pago manual de una inscripción pendiente.
+   *
+   * La escritura es condicional (`paidAt` nulo y estado vigente): dos cobros
+   * simultáneos leen lo mismo y solo el primero escribe. El que pierde recibe
+   * 409 con el estado que encontró después, así que no sobrescribe el método ni
+   * la fecha del ganador ni revive una cancelación concurrente.
+   */
+  private async registerManualPayment(
+    input: ManualPaymentInput,
+  ): Promise<{ amountMinor: bigint; paidAt: Date }> {
+    const scope = registrationScope(input);
+    const registration = await this.prisma.registration.findFirst({
+      where: scope,
+      select: { status: true, amountMinor: true, paidAt: true },
+    });
+
+    if (!registration) throw registrationNotFound();
+    assertPaymentOpen(registration);
+
+    const paidAt = new Date();
+    const written = await this.prisma.registration.updateMany({
+      where: { ...scope, paidAt: null, status: { notIn: CLOSED_STATUSES } },
+      data: {
+        status: RegistrationStatus.confirmed,
+        paymentMethod: input.method,
+        paidAt,
+      },
+    });
+
+    if (written.count === 0) {
+      throw manualPaymentConflict(
+        await this.prisma.registration.findFirst({
+          where: scope,
+          select: { status: true, paidAt: true },
+        }),
+      );
+    }
+
+    return { amountMinor: registration.amountMinor, paidAt };
   }
 
   /**
@@ -496,6 +490,88 @@ function registrationNotFound(): AppError {
   );
 }
 
+interface ManualPaymentInput {
+  establishmentId: string;
+  competitionId: string;
+  registrationId: string;
+  method: PaymentMethod;
+}
+
+/** Alcance de una inscripción de la sede: todo cobro manual pasa por aquí. */
+function registrationScope(
+  input: Pick<
+    ManualPaymentInput,
+    'establishmentId' | 'competitionId' | 'registrationId'
+  >,
+): Prisma.RegistrationWhereInput {
+  return {
+    id: input.registrationId,
+    competitionId: input.competitionId,
+    competition: { establishmentId: input.establishmentId },
+  };
+}
+
+/** Rechaza una inscripción que no admite un cobro. */
+function assertPaymentOpen(registration: {
+  status: RegistrationStatus;
+  amountMinor: bigint;
+  paidAt: Date | null;
+}): void {
+  if (isClosed(registration.status)) throw registrationClosedForPayment();
+  if (registration.paidAt !== null) throw alreadyPaid();
+  if (registration.amountMinor === 0n) throw registrationFree();
+}
+
+/**
+ * El que perdió la carrera de la escritura condicional: 409 con el estado real
+ * que encontró después, no con el que leyó antes de escribir.
+ */
+function manualPaymentConflict(
+  current: { status: RegistrationStatus; paidAt: Date | null } | null,
+): AppError {
+  if (!current) return registrationNotFound();
+  if (current.paidAt !== null) return alreadyPaid();
+  if (isClosed(current.status)) return registrationClosedForPayment();
+
+  return new AppError(
+    409,
+    'REGISTRATION_CHANGED',
+    'La inscripción cambió de estado y no admite el pago.',
+  );
+}
+
+function registrationClosedForPayment(): AppError {
+  return new AppError(
+    409,
+    'REGISTRATION_CLOSED',
+    'La inscripción está cerrada y no admite pagos.',
+  );
+}
+
+function alreadyPaid(): AppError {
+  return new AppError(
+    409,
+    'ALREADY_PAID',
+    'La inscripción ya tiene un pago registrado.',
+  );
+}
+
+function registrationFree(): AppError {
+  return new AppError(
+    409,
+    'REGISTRATION_FREE',
+    'La inscripción no tiene costo y no requiere pago.',
+  );
+}
+
+function cardPaymentRequiresGateway(): AppError {
+  return new AppError(
+    400,
+    'CARD_PAYMENT_REQUIRES_DAVIPAY',
+    'El pago con tarjeta se inicia con el endpoint de DaviPay.',
+  );
+}
+
 /** `rejected` y `cancelled` son estados finales: no admiten cambios ni pagos. */
 function isClosed(status: RegistrationStatus): boolean {
   return (
@@ -503,3 +579,9 @@ function isClosed(status: RegistrationStatus): boolean {
     status === RegistrationStatus.cancelled
   );
 }
+
+/** Los mismos estados finales, para el `where` de una escritura condicional. */
+const CLOSED_STATUSES: RegistrationStatus[] = [
+  RegistrationStatus.rejected,
+  RegistrationStatus.cancelled,
+];
