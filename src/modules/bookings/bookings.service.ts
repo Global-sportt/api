@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   BookingNoticeKind,
   BookingStatus,
@@ -8,7 +8,6 @@ import {
   SpaceStatus,
   UserStatus,
 } from '@prisma/client';
-import { randomBytes, randomUUID } from 'node:crypto';
 import { queryPlanToPrisma } from '@cerbos/orm-prisma';
 import {
   AUTHORIZATION_SERVICE,
@@ -25,7 +24,10 @@ import {
 } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
 import { AppConfigService } from '@/config/app-config.service';
-import type { GeneratedSlot } from '@/modules/spaces/slot-generator.types';
+import type {
+  GeneratedSlot,
+  SlotScheduleException,
+} from '@/modules/spaces/slot-generator.types';
 import { SlotsService } from '@/modules/spaces/slots.service';
 import {
   computeBookingRequestHash,
@@ -34,21 +36,10 @@ import {
 import { BookingNotificationsService } from './booking-notifications.service';
 import { BookingNoticesService } from './booking-notices.service';
 import { BookingRemindersService } from './booking-reminders.service';
+import { assertBookingTransition } from './booking-state';
+import { establishmentNotFound, spaceNotFound } from './booking-errors';
 import {
-  assertBookingTransition,
-  replayErrorForBooking,
-} from './booking-state';
-import {
-  isExclusionViolation,
-  isForeignKeyViolation,
-  isUniqueViolation,
-  slotTakenError,
-} from './booking-errors';
-import {
-  findAlternativeSlots,
   findRequestedRange,
-  type BookingAlternative,
-  type BookingRange,
 } from './booking-slot';
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
 import type { CreateBookingDto } from './dto/create-booking.dto';
@@ -83,37 +74,15 @@ import {
 } from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
 import { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
+import { normalizeDiscountCode } from '@/modules/discounts/discount-code';
+import { logBookingAudit } from './booking-audit';
+import { BookingInsertService } from './booking-insert.service';
 import {
-  applyDiscount,
-  normalizeDiscountCode,
-} from '@/modules/discounts/discount-code';
-
-const bookingSelect = {
-  id: true,
-  publicCode: true,
-  establishmentId: true,
-  spaceId: true,
-  playerId: true,
-  createdByUserId: true,
-  startsAt: true,
-  endsAt: true,
-  status: true,
-  paymentMethod: true,
-  totalMinor: true,
-  discountCode: true,
-  discountPercent: true,
-  discountMinor: true,
-  currency: true,
-  idempotencyKey: true,
-  requestHash: true,
-  expiresAt: true,
-  lastPaymentReminderAt: true,
-  lastPaymentLinkEmailAt: true,
-  createdAt: true,
-  updatedAt: true,
-} satisfies Prisma.BookingSelect;
-
-type BookingRow = Prisma.BookingGetPayload<{ select: typeof bookingSelect }>;
+  bookingSelect,
+  toBookingResponse,
+  type BookingRow,
+} from './booking-row';
+import type { ResolvedSlot } from './booking-creation.types';
 
 /**
  * Transfer instructions need the frozen key snapshot. It is selected only by
@@ -163,8 +132,6 @@ const AGENDA_REVENUE_STATUSES: ReadonlySet<BookingStatus> = new Set([
 type PlanResourcesResponseShape = Parameters<
   typeof queryPlanToPrisma
 >[0]['queryPlan'];
-
-const MAX_IDEMPOTENCY_INSERT_ATTEMPTS = 3;
 
 /**
  * A booking may start a few seconds in the past only to absorb clock skew
@@ -261,39 +228,15 @@ export interface AgendaResponse {
   totals: AgendaTotals;
 }
 
-interface ResolvedSlot {
-  spaceId: string;
-  establishmentId: string;
-  startsAtIso: string;
-  endsAtIso: string;
-  startsAt: Date;
-  endsAt: Date;
-  totalMinor: bigint;
-  currency: string;
-  timezone: string;
-  localDate: string;
-  allSlots: GeneratedSlot[];
-}
-
-interface InsertBookingInput {
-  actorId: string;
-  playerId: string;
-  establishmentId: string;
-  spaceId: string;
-  startsAt: Date;
-  endsAt: Date;
-  paymentMethod: PaymentMethod;
-  totalMinor: bigint;
-  currency: string;
-  idempotencyKey: string | null;
-  requestHash: string | null;
-  resolved: ResolvedSlot;
-  /** Código ya validado contra la sede; el reclamo real ocurre en la tx. */
-  discount: { id: string; code: string; percentage: number } | null;
-}
-
 @Injectable()
 export class BookingsService {
+  /**
+   * Autoridad de persistencia del alta. Se construye con las mismas
+   * dependencias cuando el contenedor no la inyecta, para que la clase siga
+   * siendo usable con el constructor posicional de los specs.
+   */
+  private readonly inserts: BookingInsertService;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly slots: SlotsService,
@@ -307,7 +250,12 @@ export class BookingsService {
     private readonly bookingReminders: BookingRemindersService,
     private readonly config: AppConfigService,
     private readonly discountCodes: DiscountCodesService,
-  ) {}
+    @Optional() insertService?: BookingInsertService,
+  ) {
+    this.inserts =
+      insertService ??
+      new BookingInsertService(prisma, config, discountCodes, logger);
+  }
 
   /**
    * `POST /bookings`: a player books for themself. The controller always
@@ -337,13 +285,12 @@ export class BookingsService {
         })
       : null;
 
-    if (idempotencyKey) {
-      const existing = await this.findIdempotentBooking(
-        actorId,
-        idempotencyKey,
-      );
-      if (existing) return this.replayOrThrow(existing, requestHash);
-    }
+    const replay = await this.inserts.replayOf(
+      actorId,
+      idempotencyKey,
+      requestHash,
+    );
+    if (replay) return replay;
 
     // F-01: a fresh booking must start in the future. Replays above keep
     // their idempotent 200 even after the slot has started.
@@ -362,16 +309,10 @@ export class BookingsService {
       resolved.timezone,
     );
 
-    const result = await this.insertBooking({
+    const result = await this.inserts.insert({
       actorId,
       playerId: actorId,
-      establishmentId: resolved.establishmentId,
-      spaceId: resolved.spaceId,
-      startsAt: resolved.startsAt,
-      endsAt: resolved.endsAt,
       paymentMethod: dto.paymentMethod,
-      totalMinor: resolved.totalMinor,
-      currency: resolved.currency,
       idempotencyKey,
       requestHash,
       resolved,
@@ -383,16 +324,7 @@ export class BookingsService {
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
-    if (!result.replay) {
-      void this.notifications.notifyCreated(result.booking.id);
-      // Internal establishment notice, after the booking transaction has
-      // committed. The service never throws, so it cannot turn a persisted
-      // booking into an error response.
-      await this.bookingNotices.createForBooking(result.booking.id);
-      // Recordatorios del cliente (-3 h, -1 h, inicio). El servicio omite las
-      // reservas que no están confirmadas y los horarios ya pasados.
-      await this.scheduleReminders(result.booking.id);
-    }
+    if (!result.replay) await this.announceCreation(result.booking.id);
 
     return result;
   }
@@ -428,13 +360,12 @@ export class BookingsService {
         })
       : null;
 
-    if (idempotencyKey) {
-      const existing = await this.findIdempotentBooking(
-        actorId,
-        idempotencyKey,
-      );
-      if (existing) return this.replayOrThrow(existing, requestHash);
-    }
+    const replay = await this.inserts.replayOf(
+      actorId,
+      idempotencyKey,
+      requestHash,
+    );
+    if (replay) return replay;
 
     // F-01: applies to tenant creation too; only real replays skip it.
     assertStartsAtNotInPast(new Date(times.startsAtIso));
@@ -455,16 +386,10 @@ export class BookingsService {
       resolved.timezone,
     );
 
-    const result = await this.insertBooking({
+    const result = await this.inserts.insert({
       actorId,
       playerId: dto.playerId,
-      establishmentId,
-      spaceId: resolved.spaceId,
-      startsAt: resolved.startsAt,
-      endsAt: resolved.endsAt,
       paymentMethod: dto.paymentMethod,
-      totalMinor: resolved.totalMinor,
-      currency: resolved.currency,
       idempotencyKey,
       requestHash,
       resolved,
@@ -476,18 +401,23 @@ export class BookingsService {
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
-    if (!result.replay) {
-      void this.notifications.notifyCreated(result.booking.id);
-      // Internal establishment notice, after the booking transaction has
-      // committed. The service never throws, so it cannot turn a persisted
-      // booking into an error response.
-      await this.bookingNotices.createForBooking(result.booking.id);
-      // Recordatorios del cliente (-3 h, -1 h, inicio). El servicio omite las
-      // reservas que no están confirmadas y los horarios ya pasados.
-      await this.scheduleReminders(result.booking.id);
-    }
+    if (!result.replay) await this.announceCreation(result.booking.id);
 
     return result;
+  }
+
+  /**
+   * Efectos posteriores al commit de un alta real: correo al cliente, aviso
+   * interno de la sede y recordatorios. Ninguno convierte una reserva ya
+   * persistida en una respuesta de error. Se omite en los replays idempotentes.
+   */
+  private async announceCreation(bookingId: string): Promise<void> {
+    void this.notifications.notifyCreated(bookingId);
+    // El aviso interno nunca lanza; si falla queda registrado.
+    await this.bookingNotices.createForBooking(bookingId);
+    // Recordatorios del cliente (-3 h, -1 h, inicio). El servicio omite las
+    // reservas que no están confirmadas y los horarios ya pasados.
+    await this.scheduleReminders(bookingId);
   }
 
   /**
@@ -637,7 +567,7 @@ export class BookingsService {
       });
     });
 
-    this.audit('booking.cancelled', {
+    logBookingAudit(this.logger, 'booking.cancelled', {
       actorId,
       bookingId: updated.id,
       establishmentId: updated.establishmentId,
@@ -1199,7 +1129,7 @@ export class BookingsService {
       });
     });
 
-    this.audit(auditEvent, {
+    logBookingAudit(this.logger, auditEvent, {
       actorId,
       bookingId: updated.id,
       establishmentId: updated.establishmentId,
@@ -1450,15 +1380,7 @@ export class BookingsService {
       date: localDate,
       currency: space.establishment.currency,
       operatingHours: space.operatingHours,
-      exception: exception
-        ? {
-            date: localDate,
-            isClosed: exception.isClosed,
-            opensAtMinutes: exception.opensAtMinutes,
-            closesAtMinutes: exception.closesAtMinutes,
-            reason: exception.reason,
-          }
-        : null,
+      exception: toSlotException(exception, localDate),
       priceRules: space.priceRules,
     });
 
@@ -1500,264 +1422,6 @@ export class BookingsService {
     };
   }
 
-  /**
-   * Inserts inside a transaction. PostgreSQL is the concurrency authority:
-   * exclusion violation 23P01 -> SLOT_TAKEN, unique violation 23505 on the
-   * idempotency key -> replay/reuse. A public-code collision is retried.
-   */
-  private async insertBooking(
-    input: InsertBookingInput,
-  ): Promise<BookingActionResult> {
-    for (
-      let attempt = 0;
-      attempt < MAX_IDEMPOTENCY_INSERT_ATTEMPTS;
-      attempt += 1
-    ) {
-      const id = randomUUID();
-      const publicCode = generatePublicCode();
-
-      // A card booking is a hold: the slot stays blocked while the customer
-      // pays inside the gateway checkout, and only a verified confirmation
-      // turns it into `confirmed`. Cash and transfer keep being confirmed on
-      // creation, exactly as before.
-      const isCardHold = input.paymentMethod === PaymentMethod.card;
-      const status = isCardHold
-        ? BookingStatus.pending_payment
-        : BookingStatus.confirmed;
-      const expiresAt = isCardHold
-        ? new Date(Date.now() + this.config.cardHoldTtlMs)
-        : null;
-
-      // El importe base lo calcula el servidor; el descuento se resta aquí y el
-      // total que se persiste ya es el final.
-      const amounts = input.discount
-        ? applyDiscount(input.totalMinor, input.discount.percentage)
-        : null;
-      const bookingTotalMinor = amounts ? amounts.totalMinor : input.totalMinor;
-      const bookingDiscountMinor = amounts ? amounts.discountMinor : 0n;
-
-      try {
-        const row = await this.prisma.$transaction(async (tx) => {
-          // The snapshot and the insert share the transaction. `FOR SHARE`
-          // pins the establishment row so a concurrent key rotation cannot
-          // land between the read and the booking write.
-          const transferKeySnapshot =
-            input.paymentMethod === PaymentMethod.transfer
-              ? await lockTransferKeyForBooking(tx, input.establishmentId)
-              : null;
-
-          await tx.$executeRaw`
-            INSERT INTO "bookings" (
-              "id",
-              "public_code",
-              "establishment_id",
-              "space_id",
-              "player_id",
-              "created_by_user_id",
-              "starts_at",
-              "ends_at",
-              "status",
-              "payment_method",
-              "transfer_key_snapshot",
-              "total_minor",
-              "discount_code",
-              "discount_percent",
-              "discount_minor",
-              "currency",
-              "idempotency_key",
-              "request_hash",
-              "expires_at",
-              "created_at",
-              "updated_at"
-            )
-            VALUES (
-              ${id}::uuid,
-              ${publicCode},
-              ${input.establishmentId}::uuid,
-              ${input.spaceId}::uuid,
-              ${input.playerId}::uuid,
-              ${input.actorId}::uuid,
-              CAST(${input.startsAt} AS timestamptz),
-              CAST(${input.endsAt} AS timestamptz),
-              CAST(${status} AS "BookingStatus"),
-              CAST(${input.paymentMethod} AS "PaymentMethod"),
-              CAST(${transferKeySnapshot} AS text),
-              ${bookingTotalMinor},
-              CAST(${input.discount?.code ?? null} AS text),
-              CAST(${input.discount?.percentage ?? null} AS integer),
-              ${bookingDiscountMinor},
-              ${input.currency},
-              CAST(${input.idempotencyKey} AS text),
-              CAST(${input.requestHash} AS text),
-              CAST(${expiresAt} AS timestamptz),
-              NOW(),
-              NOW()
-            )
-          `;
-
-          if (input.discount) {
-            // Reclamo atómico del código dentro de la misma transacción: si
-            // otra petición lo consumió primero, esto lanza y la reserva que
-            // acaba de insertarse se revierte con el resto de la tx.
-            await this.discountCodes.claimForBooking(tx, {
-              discountCodeId: input.discount.id,
-              establishmentId: input.establishmentId,
-              bookingId: id,
-              percentage: input.discount.percentage,
-            });
-          }
-
-          return tx.booking.findUniqueOrThrow({
-            where: { id },
-            select: bookingSelect,
-          });
-        });
-
-        this.audit('booking.created', {
-          actorId: input.actorId,
-          bookingId: row.id,
-          establishmentId: row.establishmentId,
-          spaceId: row.spaceId,
-          playerId: row.playerId,
-          status: row.status,
-        });
-
-        return { booking: toBookingResponse(row), replay: false };
-      } catch (error) {
-        if (isForeignKeyViolation(error)) {
-          // The space/establishment pair disappeared or was never valid. The
-          // composite FK is the backstop, but the API keeps the 404 contract.
-          throw spaceNotFound();
-        }
-
-        if (isExclusionViolation(error)) {
-          // Two constraints can fire for the same concurrent request: the
-          // exclusion (same slot) and the idempotency unique key. If this
-          // actor already owns this key, idempotency wins and the caller gets
-          // the same replay/terminal semantics as a sequential retry.
-          if (input.idempotencyKey) {
-            const existing = await this.findIdempotentBooking(
-              input.actorId,
-              input.idempotencyKey,
-            );
-            if (existing) {
-              return this.replayOrThrow(existing, input.requestHash);
-            }
-          }
-
-          const alternatives = await this.loadAlternatives(input.resolved);
-          throw slotTakenError(input.spaceId, alternatives);
-        }
-
-        if (isUniqueViolation(error)) {
-          if (input.idempotencyKey) {
-            const existing = await this.findIdempotentBooking(
-              input.actorId,
-              input.idempotencyKey,
-            );
-
-            if (existing) {
-              return this.replayOrThrow(existing, input.requestHash);
-            }
-          }
-
-          // public_code collision: regenerate the code and retry.
-          if (attempt < MAX_IDEMPOTENCY_INSERT_ATTEMPTS - 1) continue;
-        }
-
-        throw error;
-      }
-    }
-
-    throw new AppError(
-      500,
-      'INTERNAL_ERROR',
-      'No se pudo generar un código público único para la reserva.',
-    );
-  }
-
-  private async findIdempotentBooking(
-    actorId: string,
-    idempotencyKey: string,
-  ): Promise<BookingRow | null> {
-    return this.prisma.booking.findFirst({
-      where: {
-        createdByUserId: actorId,
-        idempotencyKey,
-      },
-      select: bookingSelect,
-    });
-  }
-
-  private replayOrThrow(
-    row: BookingRow,
-    requestHash: string | null,
-  ): BookingActionResult {
-    if (!requestHash || row.requestHash !== requestHash) {
-      throw new AppError(
-        409,
-        'IDEMPOTENCY_KEY_REUSED',
-        'La clave de idempotencia ya se usó con otra solicitud.',
-      );
-    }
-
-    const terminalError = replayErrorForBooking(row.status, row.expiresAt);
-    if (terminalError) throw terminalError;
-
-    return { booking: toBookingResponse(row), replay: true };
-  }
-
-  private async loadAlternatives(
-    resolved: ResolvedSlot,
-  ): Promise<BookingAlternative[]> {
-    const occupied = await this.loadOccupiedRanges(
-      resolved.spaceId,
-      resolved.localDate,
-      resolved.timezone,
-    );
-
-    return findAlternativeSlots(
-      resolved.allSlots,
-      occupied,
-      { startsAt: resolved.startsAtIso, endsAt: resolved.endsAtIso },
-      3,
-    );
-  }
-
-  /**
-   * Active bookings for the local day. A `pending_payment` hold is only
-   * blocking while `expires_at > now()`, matching the availability contract
-   * even if the expiry job has not run yet.
-   */
-  private async loadOccupiedRanges(
-    spaceId: string,
-    localDate: string,
-    timezone: string,
-  ): Promise<BookingRange[]> {
-    const dayStart = wallClockToUtc(localDate, 0, timezone).instant;
-    const dayEnd = wallClockToUtc(localDate, 1440, timezone).instant;
-    const now = new Date();
-
-    return this.prisma.booking.findMany({
-      where: {
-        spaceId,
-        startsAt: { lt: dayEnd },
-        endsAt: { gt: dayStart },
-        OR: [
-          {
-            status: {
-              in: [BookingStatus.confirmed, BookingStatus.checked_in],
-            },
-          },
-          {
-            status: BookingStatus.pending_payment,
-            expiresAt: { gt: now },
-          },
-        ],
-      },
-      select: { startsAt: true, endsAt: true },
-    });
-  }
 
   /**
    * Resolves the local calendar day of an establishment to real UTC instants
@@ -1824,16 +1488,6 @@ export class BookingsService {
     return null;
   }
 
-  private audit(event: string, fields: Record<string, unknown>): void {
-    this.logger.raw.info(
-      {
-        event,
-        ...fields,
-        decision: 'allow',
-      },
-      event,
-    );
-  }
 }
 
 function normalizeRequestTimes(
@@ -1977,35 +1631,6 @@ function toBookingWithPlayerContact(
   };
 }
 
-function toBookingResponse(row: BookingRow): BookingResponse {
-  return {
-    id: row.id,
-    publicCode: row.publicCode,
-    establishmentId: row.establishmentId,
-    spaceId: row.spaceId,
-    playerId: row.playerId,
-    createdByUserId: row.createdByUserId,
-    startsAt: row.startsAt.toISOString(),
-    endsAt: row.endsAt.toISOString(),
-    status: row.status,
-    paymentMethod: row.paymentMethod,
-    totalMinor: row.totalMinor.toString(),
-    discountCode: row.discountCode,
-    discountPercent: row.discountPercent,
-    discountMinor: row.discountMinor.toString(),
-    currency: row.currency,
-    expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-    lastPaymentReminderAt: row.lastPaymentReminderAt
-      ? row.lastPaymentReminderAt.toISOString()
-      : null,
-    lastPaymentLinkEmailAt: row.lastPaymentLinkEmailAt
-      ? row.lastPaymentLinkEmailAt.toISOString()
-      : null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
 function toAgendaBooking(row: AgendaBookingRow): AgendaBooking {
   return {
     id: row.id,
@@ -2083,8 +1708,16 @@ function toDateOnly(parts: {
   ].join('-');
 }
 
-function generatePublicCode(): string {
-  return `BK${randomBytes(10).toString('hex').toUpperCase()}`;
+/**
+ * La excepción de horario se guarda por fecha local; el generador recibe la
+ * misma forma con la fecha ya resuelta y sin campos de la fila que no usa.
+ */
+function toSlotException(
+  exception: Omit<SlotScheduleException, 'date'> | null,
+  localDate: string,
+): SlotScheduleException | null {
+  if (!exception) return null;
+  return { ...exception, date: localDate };
 }
 
 /**
@@ -2125,52 +1758,6 @@ function toPrismaPlanOperand(node: unknown): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
-}
-
-function spaceNotFound(): AppError {
-  return new AppError(
-    404,
-    'SPACE_NOT_FOUND',
-    'La cancha no existe o no está activa.',
-  );
-}
-
-function establishmentNotFound(): AppError {
-  return new AppError(
-    404,
-    'ESTABLISHMENT_NOT_FOUND',
-    'El establecimiento no existe o no está activo.',
-  );
-}
-
-/**
- * Reads the transfer key inside the booking transaction and fails with the
- * same 422 used for owner assignment when the establishment has none. Cash and
- * card bookings never call this.
- */
-async function lockTransferKeyForBooking(
-  tx: Prisma.TransactionClient,
-  establishmentId: string,
-): Promise<string> {
-  const rows = await tx.$queryRaw<Array<{ transfer_key: string | null }>>`
-    SELECT transfer_key
-    FROM establishments
-    WHERE id = ${establishmentId}::uuid
-    FOR SHARE
-  `;
-
-  if (rows.length === 0) throw establishmentNotFound();
-
-  const transferKey = rows[0].transfer_key;
-  if (!transferKey) {
-    throw new AppError(
-      422,
-      'TRANSFER_KEY_REQUIRED',
-      'La sede no tiene configurada una llave de transferencias; no se puede cobrar por transferencia.',
-    );
-  }
-
-  return transferKey;
 }
 
 function bookingNotFound(): AppError {

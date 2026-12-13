@@ -34,6 +34,7 @@ import type { BookingNotificationsService } from './booking-notifications.servic
 import type { BookingNoticesService } from './booking-notices.service';
 import type { BookingRemindersService } from './booking-reminders.service';
 import { computeBookingRequestHash } from './booking-idempotency';
+import type { BookingInsertService } from './booking-insert.service';
 import {
   BOOKING_START_TOLERANCE_MS,
   BookingsService,
@@ -86,6 +87,8 @@ interface PrismaMock {
 
 interface ServiceMocks {
   service: BookingsService;
+  /** Colaborador del alta; sus métodos privados se ejercitan directamente. */
+  inserts: BookingInsertService;
   prisma: PrismaMock;
   slots: { generate: jest.Mock };
   permissions: { resolve: jest.Mock };
@@ -142,19 +145,22 @@ function buildService(): ServiceMocks {
     scheduleForBooking: jest.fn().mockResolvedValue({ scheduled: 0, kinds: [] }),
   };
 
+  const service = new BookingsService(
+    prisma as unknown as PrismaService,
+    slots as unknown as SlotsService,
+    permissions as unknown as PermissionResolver,
+    authorization as unknown as AuthorizationService,
+    logger as unknown as AppLogger,
+    notifications as unknown as BookingNotificationsService,
+    notices as unknown as BookingNoticesService,
+    reminders as unknown as BookingRemindersService,
+    { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
+    discountCodes as unknown as DiscountCodesService,
+  );
+
   return {
-    service: new BookingsService(
-      prisma as unknown as PrismaService,
-      slots as unknown as SlotsService,
-      permissions as unknown as PermissionResolver,
-      authorization as unknown as AuthorizationService,
-      logger as unknown as AppLogger,
-      notifications as unknown as BookingNotificationsService,
-      notices as unknown as BookingNoticesService,
-      reminders as unknown as BookingRemindersService,
-      { cardHoldTtlMs: 20 * 60 * 1000 } as unknown as AppConfigService,
-      discountCodes as unknown as DiscountCodesService,
-    ),
+    service,
+    inserts: (service as unknown as { inserts: BookingInsertService }).inserts,
     prisma,
     slots,
     permissions,
@@ -1426,7 +1432,9 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     >;
   }
 
-  function privateMethods(service: BookingsService): PrivateBookingMethods {
+  function privateMethods(
+    service: BookingsService | BookingInsertService,
+  ): PrivateBookingMethods {
     return service as unknown as PrivateBookingMethods;
   }
 
@@ -1442,11 +1450,11 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     };
 
     it('consulta el día local completo y solo los estados que bloquean la franja', async () => {
-      const { service, prisma } = buildService();
+      const { inserts, prisma } = buildService();
       prisma.booking.findMany.mockResolvedValue([]);
       const before = Date.now();
 
-      await privateMethods(service).loadOccupiedRanges(
+      await privateMethods(inserts).loadOccupiedRanges(
         SPACE_ID,
         '2030-01-15',
         TIMEZONE,
@@ -1481,7 +1489,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     });
 
     it('devuelve los rangos ocupados que entrega la base', async () => {
-      const { service, prisma } = buildService();
+      const { inserts, prisma } = buildService();
       const occupied = [
         {
           startsAt: wallClockToUtc('2030-01-15', 9 * 60, TIMEZONE).instant,
@@ -1494,7 +1502,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
       ];
       prisma.booking.findMany.mockResolvedValue(occupied);
 
-      const ranges = await privateMethods(service).loadOccupiedRanges(
+      const ranges = await privateMethods(inserts).loadOccupiedRanges(
         SPACE_ID,
         '2030-01-15',
         TIMEZONE,
@@ -1504,11 +1512,11 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     });
 
     it('respeta el día de 23 horas cuando la zona cambia de horario', async () => {
-      const { service, prisma } = buildService();
+      const { inserts, prisma } = buildService();
       prisma.booking.findMany.mockResolvedValue([]);
 
       // 2030-03-10 in America/New_York is a DST start day.
-      await privateMethods(service).loadOccupiedRanges(
+      await privateMethods(inserts).loadOccupiedRanges(
         SPACE_ID,
         '2030-03-10',
         'America/New_York',
@@ -1534,7 +1542,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     }
 
     it('excluye la franja pedida y las ocupadas, ordena por cercanía y limita a tres', async () => {
-      const { service, prisma } = buildService();
+      const { inserts, prisma } = buildService();
       const requested = slot(10 * 60);
       const occupiedStart = wallClockToUtc(
         '2030-01-15',
@@ -1548,7 +1556,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         },
       ]);
 
-      const alternatives = await privateMethods(service).loadAlternatives({
+      const alternatives = await privateMethods(inserts).loadAlternatives({
         spaceId: SPACE_ID,
         localDate: '2030-01-15',
         timezone: TIMEZONE,
@@ -1579,7 +1587,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     });
 
     it('devuelve una lista vacía cuando todas las franjas están ocupadas o es la pedida', async () => {
-      const { service, prisma } = buildService();
+      const { inserts, prisma } = buildService();
       const requested = slot(10 * 60);
       prisma.booking.findMany.mockResolvedValue([
         {
@@ -1588,7 +1596,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         },
       ]);
 
-      const alternatives = await privateMethods(service).loadAlternatives({
+      const alternatives = await privateMethods(inserts).loadAlternatives({
         spaceId: SPACE_ID,
         localDate: '2030-01-15',
         timezone: TIMEZONE,

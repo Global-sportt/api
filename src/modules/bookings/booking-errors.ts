@@ -107,6 +107,22 @@ export function slotTakenError(
   );
 }
 
+export function spaceNotFound(): AppError {
+  return new AppError(
+    404,
+    'SPACE_NOT_FOUND',
+    'La cancha no existe o no está activa.',
+  );
+}
+
+export function establishmentNotFound(): AppError {
+  return new AppError(
+    404,
+    'ESTABLISHMENT_NOT_FOUND',
+    'El establecimiento no existe o no está activo.',
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object';
 }
