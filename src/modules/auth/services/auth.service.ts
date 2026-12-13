@@ -6,6 +6,7 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
+import type { ClientType } from '@/common/types/client';
 import { normalizeEmail } from '@/common/utils/crypto.util';
 import { UsersService } from '@/modules/users/users.service';
 import {
@@ -80,7 +81,15 @@ export class AuthService {
     return { message: 'Correo verificado. Ya puedes iniciar sesión.' };
   }
 
-  async login(dto: LoginDto, meta: RequestMetadata): Promise<IssuedSession> {
+  async login(
+    dto: LoginDto,
+    meta: RequestMetadata,
+    /**
+     * Cliente resuelto por el controlador con evidencia del servidor; decide
+     * la audiencia del access token.
+     */
+    client: ClientType = 'web',
+  ): Promise<IssuedSession> {
     const email = normalizeEmail(dto.email);
     const lockout = await this.events.getLockout(email);
     if (lockout.locked) {
@@ -159,7 +168,7 @@ export class AuthService {
       );
     }
 
-    const session = await this.sessions.createSession(user, meta);
+    const session = await this.sessions.createSession(user, meta, client);
     await this.users.touchLastLogin(user.id);
     await this.events.record({
       type: AuthEventType.login_succeeded,

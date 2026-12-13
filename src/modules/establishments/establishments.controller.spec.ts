@@ -27,6 +27,7 @@ const SUBJECT = EstablishmentsController.prototype as unknown as Record<
 const user: AuthenticatedPrincipal = {
   userId: 'user-1',
   sessionId: 'session-1',
+  client: 'web',
 };
 
 describe('EstablishmentsController transfer key rotation', () => {

@@ -87,4 +87,58 @@ describe('envSchema', () => {
       expect(secure.success).toBe(true);
     }
   });
+
+  it('acepta varios orígenes exactos del front', () => {
+    expect(
+      parse({
+        CORS_ORIGINS: 'https://app.example.com, https://admin.example.com:8443',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('rechaza comodines en CORS_ORIGINS', () => {
+    for (const value of ['*', 'https://*.example.com', 'https://app.test/#x']) {
+      const result = parse({ CORS_ORIGINS: value });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(
+          result.error.issues.some((issue) => issue.path[0] === 'CORS_ORIGINS'),
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('rechaza una lista de CORS vacía', () => {
+    const result = parse({ CORS_ORIGINS: ' , ' });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(
+        result.error.issues.some((issue) => issue.path[0] === 'CORS_ORIGINS'),
+      ).toBe(true);
+    }
+  });
+
+  it('exige audiencias JWT distintas para portal y móvil', () => {
+    const result = parse({
+      JWT_AUDIENCE: 'reservas',
+      JWT_AUDIENCE_MOBILE: 'reservas',
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(
+        result.error.issues.some(
+          (issue) => issue.path[0] === 'JWT_AUDIENCE_MOBILE',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it('por defecto separa la audiencia móvil de la del portal', () => {
+    const result = parse();
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.JWT_AUDIENCE).toBe('reservas-web');
+      expect(result.data.JWT_AUDIENCE_MOBILE).toBe('reservas-mobile');
+    }
+  });
 });
