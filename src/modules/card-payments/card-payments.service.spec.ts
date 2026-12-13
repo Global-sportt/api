@@ -554,6 +554,33 @@ describe('CardPaymentsService — confirmación del gateway', () => {
     expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
   });
 
+  it('mide el hold con el reloj posterior a la validación del proveedor', async () => {
+    // El hallazgo: el `now` se capturaba al entrar, pero `verifyConfirmation`
+    // puede tardar hasta su timeout. Un hold que vencía durante esa espera se
+    // confirmaba igual; ahora el vencimiento se mira con el reloj de después.
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: NOW,
+        },
+      ]);
+
+    const afterValidation = new Date(NOW.getTime() + 30_000);
+    const result = await service.handleConfirmation({}, () => afterValidation);
+
+    expect(tx.booking.update).not.toHaveBeenCalled();
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.bookingPayment.update).toHaveBeenCalledWith({
+      where: { id: PAYMENT_ID },
+      data: expect.objectContaining({ approvedAt: afterValidation }),
+    });
+  });
+
   it('deja el pago en declined sin tocar la reserva', async () => {
     const { service, gateway, tx } = buildMocks();
     gateway.parseConfirmation.mockReturnValue(
