@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
   IsISO8601,
   IsInt,
@@ -24,6 +25,7 @@ export class CreateDiscountCodeDto {
   })
   @IsString()
   @Length(3, 32)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @Matches(DISCOUNT_CODE_PATTERN, {
     message:
       'El código debe empezar por letra o número y solo admite letras, números, guiones y guiones bajos.',

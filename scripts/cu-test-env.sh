@@ -10,6 +10,10 @@
 #   scripts/cu-test-env.sh status          estado del contenedor y recursos
 #   scripts/cu-test-env.sh down            elimina contenedor, volumen y credenciales
 #
+# Aislamiento: contenedor, volumen, puerto y lock propios (cu-reservas-pg,
+# 54347), de modo que convive con otros entornos efímeros del host sin
+# compartir esquema ni credenciales.
+#
 # Garantías:
 #   - Puerto publicado solo en 127.0.0.1 (nunca 0.0.0.0).
 #   - Contenedor con --memory/--memory-swap/--cpus/--pids-limit.
@@ -30,13 +34,13 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-CONTAINER="${CU_TEST_CONTAINER:-cu-test-postgres}"
+CONTAINER="${CU_TEST_CONTAINER:-cu-reservas-pg}"
 IMAGE="${CU_TEST_IMAGE:-postgres:16-alpine}"
-HOST_PORT="${CU_TEST_PORT:-54329}"
+HOST_PORT="${CU_TEST_PORT:-54347}"
 MEMORY="${CU_TEST_MEMORY:-768m}"
 CPUS="${CU_TEST_CPUS:-1}"
 STATE_DIR="${CU_TEST_STATE_DIR:-$REPO_ROOT/.cu-test}"
-LOCK_FILE="${CU_TEST_LOCK:-/tmp/cu-api-test.lock}"
+LOCK_FILE="${CU_TEST_LOCK:-/tmp/cu-reservas-test.lock}"
 
 DB_NAME="reservas_test"
 DB_USER="reservas"
