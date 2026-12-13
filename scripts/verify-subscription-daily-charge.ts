@@ -1,0 +1,501 @@
+/**
+ * Verificación contra PostgreSQL real de la carrera del cobro diario de
+ * suscripciones (PR #80, hallazgo adicional).
+ *
+ * Comprueba lo que un mock no puede probar:
+ *
+ *  1. Dos ejecuciones simultáneas del cron abren **una** sesión y dejan **un**
+ *     cobro: la reserva del intento es la que serializa, no la llamada al
+ *     gateway.
+ *  2. Una reserva muerta (el proceso cayó entre la reserva y el gateway) se
+ *     reclama en la pasada siguiente con la **misma referencia**, sin abrir un
+ *     segundo cobro ni quedar bloqueada para siempre.
+ *  3. Un fallo del gateway deja el intento `failed` y sin sesión; la pasada
+ *     posterior lo recupera.
+ *  4. La revalidación justo antes del checkout no abre sesión si el socio
+ *     revocó el consentimiento entre la lectura del lote y la apertura.
+ *
+ * Uso (base efímera, nunca la de producción):
+ *
+ *   DATABASE_URL='postgresql://…/reservas_test?schema=public' \
+ *     npx ts-node scripts/verify-subscription-daily-charge.ts
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  BillingPeriodicity,
+  PrismaClient,
+  SubscriptionChargeStatus,
+  SubscriptionPeriodStatus,
+  SubscriptionStatus,
+} from '@prisma/client';
+import type { AppLogger } from '../src/common/logging/app-logger.service';
+import type { AppConfigService } from '../src/config/app-config.service';
+import type { PaymentGateway } from '../src/modules/card-payments/gateway/payment-gateway.types';
+import type { PrismaService } from '../src/prisma/prisma.service';
+import { SubscriptionBillingService } from '../src/modules/subscriptions/subscriptions-billing.service';
+import {
+  DAILY_RESERVATION_LEASE_MS,
+  dailyChargeReference,
+  loadDailyReservation,
+  openDailyChargeAttempt,
+} from '../src/modules/subscriptions/subscriptions-daily-attempt';
+
+const prisma = new PrismaClient();
+
+let failures = 0;
+
+function check(name: string, condition: boolean, detail?: unknown): void {
+  if (condition) {
+    console.log(`[OK]   ${name}`);
+    return;
+  }
+  failures += 1;
+  console.log(`[FAIL] ${name}`, detail === undefined ? '' : detail);
+}
+
+function assertTestDatabase(url: string | undefined): void {
+  if (!url) throw new Error('DATABASE_URL es obligatoria');
+  if (!/reservas_test/.test(url)) {
+    throw new Error('DATABASE_URL debe apuntar a reservas_test');
+  }
+}
+
+const logger = {
+  raw: { info: () => undefined, warn: () => undefined, error: () => undefined },
+} as unknown as AppLogger;
+
+const config = {
+  apiPublicUrl: 'http://localhost:3000/api/v1',
+  env: { WEB_APP_URL: 'http://localhost:5173' },
+} as unknown as AppConfigService;
+
+/** Gateway falso: cuenta sesiones y puede fallar las primeras N llamadas. */
+function buildGateway(failuresToInject = 0) {
+  const sessions: { reference: string; amountMinor: bigint; currency: string }[] = [];
+  let pending = failuresToInject;
+  const gateway = {
+    async createCheckoutSession(input: {
+      reference: string;
+      amountMinor: bigint;
+      currency: string;
+    }) {
+      if (pending > 0) {
+        pending -= 1;
+        throw new Error('gateway down');
+      }
+      sessions.push(input);
+      return {
+        sessionId: `sess-${sessions.length}`,
+        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        testMode: true,
+      };
+    },
+  };
+  return { gateway: gateway as unknown as PaymentGateway, sessions };
+}
+
+const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
+const PERIOD_END = new Date('2027-01-01T00:00:00.000Z');
+
+interface Fixture {
+  establishmentId: string;
+  subscriptionId: string;
+}
+
+async function seedSubscription(options: {
+  autoChargeConsentAt?: Date | null;
+  autoRenew?: boolean;
+  withPeriod?: boolean;
+  due?: boolean;
+} = {}): Promise<Fixture> {
+  const suffix = randomUUID().slice(0, 8);
+  const establishment = await prisma.establishment.create({
+    data: {
+      name: `Sede cobro ${suffix}`,
+      slug: `sede-cobro-${suffix}`,
+      timezone: 'America/Bogota',
+      currency: 'COP',
+      planId: 'basic',
+    },
+    select: { id: true },
+  });
+
+  const subscription = await prisma.subscription.create({
+    data: {
+      establishmentId: establishment.id,
+      planId: 'basic',
+      status: SubscriptionStatus.active,
+      periodicity: BillingPeriodicity.monthly,
+      priceMinor: 49_900n,
+      currency: 'COP',
+      currentPeriodStart: PERIOD_START,
+      currentPeriodEnd: PERIOD_END,
+      nextChargeAt: options.due === false ? null : PERIOD_END,
+      autoRenew: options.autoRenew ?? true,
+      autoChargeConsentAt:
+        options.autoChargeConsentAt === undefined
+          ? PERIOD_START
+          : options.autoChargeConsentAt,
+    },
+    select: { id: true },
+  });
+
+  if (options.withPeriod === true) {
+    await prisma.subscriptionPeriod.create({
+      data: {
+        subscriptionId: subscription.id,
+        startsAt: PERIOD_END,
+        endsAt: new Date('2027-02-01T00:00:00.000Z'),
+        dueAt: PERIOD_END,
+        amountMinor: 49_900n,
+        currency: 'COP',
+        planId: 'basic',
+        status: SubscriptionPeriodStatus.pending,
+      },
+    });
+  }
+
+  return { establishmentId: establishment.id, subscriptionId: subscription.id };
+}
+
+function billingService(gateway: PaymentGateway): SubscriptionBillingService {
+  return new SubscriptionBillingService(
+    prisma as unknown as PrismaService,
+    config,
+    logger,
+    gateway,
+  );
+}
+
+async function main(): Promise<void> {
+  assertTestDatabase(process.env.DATABASE_URL);
+
+  await prisma.plan.upsert({
+    where: { id: 'free' },
+    update: {},
+    create: { id: 'free', name: 'Free' },
+  });
+  await prisma.plan.upsert({
+    where: { id: 'basic' },
+    update: {},
+    create: { id: 'basic', name: 'Basic' },
+  });
+
+  // Vencido en el pasado: el cron lo recoge en la misma pasada.
+  const NOW = new Date('2027-01-01T00:00:05.000Z');
+
+  // 1. Colisión determinista de la reserva: dos pasadas leen el período sin
+  //    cobro (lo que hacen los dos cron antes de reservar) y ambas intentan
+  //    reservar el mismo intento.
+  const collision = await seedSubscription({ withPeriod: true });
+  const collisionPeriod = await prisma.subscriptionPeriod.findFirst({
+    where: { subscriptionId: collision.subscriptionId },
+    select: { id: true },
+  });
+  const collisionGateway = buildGateway();
+  const collisionDeps = {
+    prisma: prisma as unknown as PrismaService,
+    config,
+    logger,
+    gateway: collisionGateway.gateway,
+  };
+  const [seenA, seenB] = await Promise.all([
+    loadDailyReservation(collisionDeps.prisma, collisionPeriod!.id, NOW),
+    loadDailyReservation(collisionDeps.prisma, collisionPeriod!.id, NOW),
+  ]);
+  const collisionInput = {
+    subscriptionId: collision.subscriptionId,
+    period: { id: collisionPeriod!.id, amountMinor: 49_900n, currency: 'COP' },
+    periodStart: PERIOD_END,
+    now: NOW,
+  };
+  const collisionOutcomes = await Promise.all([
+    openDailyChargeAttempt(collisionDeps, { ...collisionInput, reservation: seenA.row }),
+    openDailyChargeAttempt(collisionDeps, { ...collisionInput, reservation: seenB.row }),
+  ]);
+  const collisionRows = await prisma.subscriptionCharge.count({
+    where: { subscriptionId: collision.subscriptionId },
+  });
+  const collisionEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: collision.subscriptionId },
+  });
+
+  check(
+    'las dos pasadas leen el período sin cobro',
+    seenA.row === null && seenB.row === null && seenA.blocked === false,
+    { seenA, seenB },
+  );
+  check(
+    'la colisión de reserva abre una sola sesión',
+    collisionGateway.sessions.length === 1 &&
+      collisionOutcomes.sort().join(',') === 'charged,skipped',
+    { outcomes: collisionOutcomes, sessions: collisionGateway.sessions.length },
+  );
+  check(
+    'la colisión deja un solo cobro y un solo evento',
+    collisionRows === 1 && collisionEvents === 1,
+    { rows: collisionRows, events: collisionEvents },
+  );
+
+  // 2. Dos cron simultáneos completos: una sola sesión, un solo cobro.
+  const race = await seedSubscription();
+  const raceGateway = buildGateway();
+  const raceService = billingService(raceGateway.gateway);
+  const [first, second] = await Promise.all([
+    raceService.runDailyBilling(NOW),
+    raceService.runDailyBilling(NOW),
+  ]);
+
+  const raceCharges = await prisma.subscriptionCharge.findMany({
+    where: { subscriptionId: race.subscriptionId },
+    select: { id: true, reference: true, checkoutSessionId: true },
+  });
+  const raceEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: race.subscriptionId, type: 'daily_charge_opened' },
+  });
+
+  check(
+    'dos ejecuciones simultáneas abren una sola sesión',
+    raceGateway.sessions.length === 1,
+    { sessions: raceGateway.sessions.length },
+  );
+  check(
+    'dos ejecuciones simultáneas dejan un solo cobro',
+    raceCharges.length === 1,
+    { charges: raceCharges.length },
+  );
+  check(
+    'el cobro guarda la sesión abierta',
+    raceCharges[0]?.checkoutSessionId !== null,
+    raceCharges[0],
+  );
+  check(
+    'el evento daily_charge_opened se escribe una sola vez',
+    raceEvents === 1,
+    { events: raceEvents },
+  );
+  check(
+    'los resúmenes de las dos ejecuciones se reparten el período',
+    [first.charged, second.charged].sort().join(',') === '0,1',
+    { first, second },
+  );
+
+  // 2. Reserva muerta: el proceso cayó entre la reserva y el gateway.
+  const orphan = await seedSubscription({ withPeriod: true });
+  const orphanPeriod = await prisma.subscriptionPeriod.findFirst({
+    where: { subscriptionId: orphan.subscriptionId },
+    select: { id: true },
+  });
+  const orphanReference = dailyChargeReference(orphanPeriod!.id);
+  const crashed = await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: orphan.subscriptionId,
+      periodId: orphanPeriod!.id,
+      attempt: 1,
+      reference: orphanReference,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.pending,
+      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+    },
+    select: { id: true },
+  });
+
+  const orphanGateway = buildGateway();
+  const orphanSummary = await billingService(orphanGateway.gateway).runDailyBilling(
+    NOW,
+  );
+  const reclaimed = await prisma.subscriptionCharge.findUnique({
+    where: { id: crashed.id },
+    select: { reference: true, checkoutSessionId: true },
+  });
+  const orphanRows = await prisma.subscriptionCharge.count({
+    where: { subscriptionId: orphan.subscriptionId },
+  });
+
+  check(
+    'la reserva muerta se reclama: una sola sesión',
+    orphanGateway.sessions.length === 1 && orphanSummary.charged === 1,
+    { sessions: orphanGateway.sessions.length, summary: orphanSummary },
+  );
+  check(
+    'el reclamo reusa la referencia estable del primer intento',
+    orphanGateway.sessions[0]?.reference === orphanReference &&
+      reclaimed?.reference === orphanReference,
+    { sent: orphanGateway.sessions[0]?.reference, stored: reclaimed?.reference },
+  );
+  check(
+    'no abre un segundo cobro del período',
+    orphanRows === 1,
+    { charges: orphanRows },
+  );
+  check(
+    'el intento recuperado queda vivo con su sesión',
+    reclaimed?.checkoutSessionId === 'sess-1',
+    reclaimed,
+  );
+
+  // 3. Fallo del gateway: intento marcado y recuperable.
+  const failing = await seedSubscription();
+  const failingGateway = buildGateway(1);
+  const failingService = billingService(failingGateway.gateway);
+
+  const failedSummary = await failingService.runDailyBilling(NOW);
+  const failedRow = await prisma.subscriptionCharge.findFirst({
+    where: { subscriptionId: failing.subscriptionId },
+    select: { id: true, status: true, checkoutSessionId: true, reference: true },
+  });
+  const failedEvents = await prisma.subscriptionEvent.count({
+    where: { subscriptionId: failing.subscriptionId, type: 'daily_charge_failed' },
+  });
+
+  check(
+    'el fallo del gateway no guarda sesión',
+    failingGateway.sessions.length === 0 &&
+      failedRow?.checkoutSessionId === null &&
+      failedSummary.withoutSession === 1,
+    { summary: failedSummary, row: failedRow },
+  );
+  check(
+    'el intento fallido queda marcado y con su evento',
+    failedRow?.status === SubscriptionChargeStatus.failed && failedEvents === 1,
+    { row: failedRow, events: failedEvents },
+  );
+
+  // La pasada siguiente, ya pasado el margen, lo recupera.
+  const later = new Date(NOW.getTime() + DAILY_RESERVATION_LEASE_MS + 60_000);
+  const retrySummary = await failingService.runDailyBilling(later);
+  const retriedRow = await prisma.subscriptionCharge.findFirst({
+    where: { subscriptionId: failing.subscriptionId },
+    select: { status: true, checkoutSessionId: true },
+  });
+  const retriedRows = await prisma.subscriptionCharge.count({
+    where: { subscriptionId: failing.subscriptionId },
+  });
+
+  check(
+    'el intento fallido se recupera sin quedar bloqueado',
+    failingGateway.sessions.length === 1 &&
+      retrySummary.charged === 1 &&
+      retriedRows === 1,
+    { summary: retrySummary, charges: retriedRows },
+  );
+  check(
+    'el intento recuperado queda pendiente con sesión',
+    retriedRow?.status === SubscriptionChargeStatus.pending &&
+      retriedRow?.checkoutSessionId === 'sess-1',
+    retriedRow,
+  );
+
+  // 4. Revocación entre la lectura del lote y la apertura del checkout.
+  const revoked = await seedSubscription({ due: false });
+  const revokedGateway = buildGateway();
+
+  // Reserva el intento como lo haría el cron…
+  const revokedPeriod = await prisma.subscriptionPeriod.create({
+    data: {
+      subscriptionId: revoked.subscriptionId,
+      startsAt: PERIOD_END,
+      endsAt: new Date('2027-02-01T00:00:00.000Z'),
+      dueAt: PERIOD_END,
+      amountMinor: 49_900n,
+      currency: 'COP',
+      planId: 'basic',
+      status: SubscriptionPeriodStatus.pending,
+    },
+    select: { id: true },
+  });
+  await prisma.subscriptionCharge.create({
+    data: {
+      subscriptionId: revoked.subscriptionId,
+      periodId: revokedPeriod.id,
+      attempt: 1,
+      reference: dailyChargeReference(revokedPeriod.id),
+      amountMinor: 49_900n,
+      currency: 'COP',
+      status: SubscriptionChargeStatus.pending,
+    },
+  });
+  // …y el socio revoca antes de que la pasada abra la sesión.
+  await prisma.subscription.update({
+    where: { id: revoked.subscriptionId },
+    data: { autoChargeRevokedAt: new Date(NOW.getTime() - 1_000) },
+  });
+
+  const reservation = await loadDailyReservation(
+    prisma as unknown as PrismaService,
+    revokedPeriod.id,
+    NOW,
+  );
+  const revokedOutcome = await openDailyChargeAttempt(
+    {
+      prisma: prisma as unknown as PrismaService,
+      config,
+      logger,
+      gateway: revokedGateway.gateway,
+    },
+    {
+      subscriptionId: revoked.subscriptionId,
+      period: { id: revokedPeriod.id, amountMinor: 49_900n, currency: 'COP' },
+      periodStart: PERIOD_END,
+      reservation: reservation.row,
+      now: NOW,
+    },
+  );
+
+  check(
+    'la revocación no abre sesión y libera el intento',
+    revokedOutcome === 'withoutSession' && revokedGateway.sessions.length === 0,
+    { outcome: revokedOutcome, sessions: revokedGateway.sessions.length },
+  );
+
+  const dryRunFixture = await seedSubscription();
+  const dryRunGateway = buildGateway();
+  const before = await prisma.subscriptionCharge.count({
+    where: { subscriptionId: dryRunFixture.subscriptionId },
+  });
+  const dryRunSummary = await billingService(dryRunGateway.gateway).runDailyBilling(
+    NOW,
+    { dryRun: true },
+  );
+  const after = await prisma.subscriptionCharge.count({
+    where: { subscriptionId: dryRunFixture.subscriptionId },
+  });
+
+  check(
+    'dry-run reporta la intención sin escribir ni abrir sesión',
+    dryRunSummary.charged === 1 &&
+      dryRunGateway.sessions.length === 0 &&
+      before === after &&
+      after === 0,
+    { summary: dryRunSummary, before, after },
+  );
+
+  // Limpieza: las suscripciones cuelgan de la sede (cascade).
+  const establishments = await prisma.establishment.findMany({
+    where: {
+      slug: { startsWith: 'sede-cobro-' },
+      createdAt: { gte: new Date(Date.now() - 60 * 60_000) },
+    },
+    select: { id: true },
+  });
+  await prisma.establishment.deleteMany({
+    where: { id: { in: establishments.map((row) => row.id) } },
+  });
+
+  if (failures > 0) {
+    console.log(`\n${failures} comprobaciones fallaron.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log('\nTodas las comprobaciones pasaron.');
+}
+
+main()
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

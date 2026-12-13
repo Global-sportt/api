@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { SubscriptionPeriodStatus, SubscriptionStatus, type Prisma } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
@@ -7,10 +6,15 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import { addPeriod } from './billing-cycle';
 import { FREE_PLAN_ID, priceFor, type Periodicity } from './plan-catalog';
 import {
-  hasAutoChargeConsent,
+  DRY_RUN_PERIOD_ID,
+  acceptsAutomaticCharge,
+  loadDailyReservation,
+  openDailyChargeAttempt,
+  reasonOf,
+} from './subscriptions-daily-attempt';
+import {
   isUniqueViolation,
   logSubscriptionEvent,
-  openCheckout,
   syncEstablishmentPlan,
 } from './subscriptions.support';
 import type { DailyBillingOptions, DailyBillingSummary } from './subscriptions.types';
@@ -34,9 +38,6 @@ const DUE_SELECT = {
 
 /** Subscriptions read per round: the daily run walks every due row, not just the first page. */
 const DUE_BATCH_SIZE = 100;
-
-/** Placeholder period of a `dryRun`: no row exists and none is written. */
-const DRY_RUN_PERIOD_ID = 'dry-run-period';
 
 /** What the charge takes from the period: the persisted values, never a re-price. */
 const PERIOD_FOR_CHARGE_SELECT = {
@@ -195,40 +196,44 @@ export class SubscriptionBillingService {
       return;
     }
 
-    // The placeholder period of a dry run has no row: querying it would send a
-    // non-UUID to a UUID column.
-    const existingCharge =
-      period.id === DRY_RUN_PERIOD_ID
-        ? null
-        : await this.prisma.subscriptionCharge.findFirst({
-            where: { periodId: period.id },
-            select: { id: true },
-          });
-    if (existingCharge) {
+    // Reserva del intento antes de hablar con el gateway: `(period, attempt)`
+    // es único, así que dos ejecuciones solapadas no abren dos sesiones. Una
+    // reserva muerta (sin sesión, pasado el margen) se reclama aquí mismo.
+    const reservation = await loadDailyReservation(this.prisma, period.id, now);
+    if (reservation.blocked) {
       summary.skipped += 1;
       return;
     }
 
-    // Everything is charged from the period row: if the subscription was
-    // re-priced after the period was opened, what the venue was billed for is
-    // still what it owes and what its checkout has to show.
-    if (
-      !subscription.autoRenew ||
-      !hasAutoChargeConsent(subscription) ||
-      period.amountMinor <= 0n
-    ) {
+    // El consentimiento y el importe se leen del lote; se reconfirman justo
+    // antes de abrir la sesión (más abajo, contra la fila actual).
+    if (!acceptsAutomaticCharge(subscription, period.amountMinor)) {
       summary.withoutSession += 1;
       return;
     }
 
-    await this.openDailyCharge(
-      subscription,
-      period,
-      periodStart,
-      now,
-      summary,
-      dryRun,
+    if (dryRun) {
+      // No session, no charge, no event: the round only reports the intent.
+      summary.charged += 1;
+      return;
+    }
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma: this.prisma,
+        config: this.config,
+        logger: this.logger,
+        gateway: this.gateway,
+      },
+      {
+        subscriptionId: subscription.id,
+        period,
+        periodStart,
+        reservation: reservation.row,
+        now,
+      },
     );
+    summary[outcome] += 1;
   }
 
   /**
@@ -335,68 +340,6 @@ export class SubscriptionBillingService {
       });
     }
   }
-
-  /** Opens the session and its single charge; a lost race just skips the day. */
-  private async openDailyCharge(
-    subscription: DueSubscription,
-    period: PeriodForCharge,
-    periodStart: Date,
-    now: Date,
-    summary: DailyBillingSummary,
-    dryRun: boolean,
-  ): Promise<void> {
-    const reference = `sub_${randomUUID()}`;
-
-    if (dryRun) {
-      // No session, no charge, no event: the round only reports the intent.
-      summary.charged += 1;
-      return;
-    }
-
-    try {
-      const session = await openCheckout(
-        this.gateway,
-        this.config,
-        reference,
-        period.amountMinor,
-        period.currency,
-        `Período ${periodStart.toISOString().slice(0, 10)}`,
-      );
-      await this.prisma.subscriptionCharge.create({
-        data: {
-          subscriptionId: subscription.id,
-          periodId: period.id,
-          attempt: 1,
-          reference,
-          amountMinor: period.amountMinor,
-          currency: period.currency,
-          checkoutSessionId: session.sessionId,
-        },
-      });
-      await logSubscriptionEvent(
-        this.prisma,
-        subscription.id,
-        'daily_charge_opened',
-        null,
-        { periodId: period.id, reference, now: now.toISOString() },
-      );
-      summary.charged += 1;
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        summary.skipped += 1;
-        return;
-      }
-      this.logger.raw.warn(
-        {
-          event: 'subscription_daily_charge_failed',
-          subscriptionId: subscription.id,
-          reason: reasonOf(error),
-        },
-        'subscription_daily_charge_failed',
-      );
-      summary.withoutSession += 1;
-    }
-  }
 }
 
 /** A scheduled change applies only once the new period starts. */
@@ -409,8 +352,4 @@ function applyPendingPlan(
     subscription.pendingPlanEffectiveAt !== null &&
     subscription.pendingPlanEffectiveAt.getTime() <= periodStart.getTime();
   return applyPending ? subscription.pendingPlanId! : subscription.planId;
-}
-
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
