@@ -24,7 +24,33 @@ const TEAM_INCLUDE = {
   _count: { select: { members: true } },
 } satisfies Prisma.TeamInclude;
 
+/** Datos del equipo que necesita `join`: inscripción, competencia y visibilidad. */
+const JOINABLE_TEAM_SELECT = {
+  id: true,
+  name: true,
+  leaderId: true,
+  competitionId: true,
+  visibility: true,
+  competition: {
+    select: {
+      status: true,
+      registrationClosesAt: true,
+      establishmentId: true,
+    },
+  },
+  registrations: {
+    select: {
+      id: true,
+      status: true,
+      amountMinor: true,
+      paidAt: true,
+    },
+    take: 1,
+  },
+} satisfies Prisma.TeamSelect;
+
 type TeamRecord = Prisma.TeamGetPayload<{ include: typeof TEAM_INCLUDE }>;
+type JoinableTeam = Prisma.TeamGetPayload<{ select: typeof JOINABLE_TEAM_SELECT }>;
 
 export interface TeamWithRegistration {
   team: TeamDto;
@@ -119,34 +145,7 @@ export class EventTeamsService {
   }
 
   async join(actorId: string, teamId: string): Promise<JoinTeamResponseDto> {
-    const team = await this.prisma.team.findUnique({
-      where: { id: teamId },
-      select: {
-        id: true,
-        name: true,
-        leaderId: true,
-        competitionId: true,
-        visibility: true,
-        competition: {
-          select: {
-            status: true,
-            registrationClosesAt: true,
-            establishmentId: true,
-          },
-        },
-        registrations: {
-          select: {
-            id: true,
-            status: true,
-            amountMinor: true,
-            paidAt: true,
-          },
-          take: 1,
-        },
-      },
-    });
-
-    if (!team) throw teamNotFound();
+    const team = await this.loadJoinableTeam(teamId);
     this.registrations.assertRegistrationOpen(team.competition);
     this.assertTeamRegistrationPaid(team.registrations[0]);
 
@@ -180,12 +179,27 @@ export class EventTeamsService {
       return { teamId, status: 'requested', requestId: existing.id };
     }
 
-    // Reintentar una solicitud rechazada la vuelve a dejar pendiente y genera
-    // un aviso nuevo para el líder.
+    const requestId = await this.requestApproval(actorId, team);
+
+    return { teamId, status: 'requested', requestId };
+  }
+
+  /**
+   * Reintentar una solicitud rechazada la vuelve a dejar pendiente y genera un
+   * aviso nuevo para el líder.
+   */
+  private async requestApproval(
+    actorId: string,
+    team: JoinableTeam,
+  ): Promise<string> {
     const request = await this.prisma.$transaction(async (tx) => {
       const created = await tx.teamJoinRequest.upsert({
-        where: { teamId_userId: { teamId, userId: actorId } },
-        create: { teamId, userId: actorId, status: JoinRequestStatus.pending },
+        where: { teamId_userId: { teamId: team.id, userId: actorId } },
+        create: {
+          teamId: team.id,
+          userId: actorId,
+          status: JoinRequestStatus.pending,
+        },
         update: {
           status: JoinRequestStatus.pending,
           resolvedAt: null,
@@ -204,7 +218,18 @@ export class EventTeamsService {
       return created;
     });
 
-    return { teamId, status: 'requested', requestId: request.id };
+    return request.id;
+  }
+
+  private async loadJoinableTeam(teamId: string): Promise<JoinableTeam> {
+    const team = await this.prisma.team.findUnique({
+      where: { id: teamId },
+      select: JOINABLE_TEAM_SELECT,
+    });
+
+    if (!team) throw teamNotFound();
+
+    return team;
   }
 
   /**
