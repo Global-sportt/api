@@ -7,12 +7,16 @@ import {
 } from '@prisma/client';
 import { SYSTEM_KEY_OWNER } from '../../common/authz/permissions';
 import { AppLogger } from '../../common/logging/app-logger.service';
+import { isValidDateOnly } from '../../common/time/zoned-time';
 import { PrismaService } from '../../prisma/prisma.service';
 import { formatBookingAmount } from './booking-notifications.service';
 import { NotificationOutboxService } from './notification-outbox.service';
 
 /** Evento de cierre diario consumido por el cliente. */
 export const DAY_CLOSED_EVENT = 'cierre.dia_cerrado';
+
+/** Límite por defecto del buzón de avisos de cierre. */
+export const DAY_CLOSE_NOTICES_DEFAULT_LIMIT = 50;
 
 export interface DayClosedNoticeInput {
   dayCloseId: string;
@@ -31,6 +35,24 @@ export interface DayClosedNoticeInput {
     noShowCount: number;
     totalMinor: bigint;
   }>;
+}
+
+/** Aviso de cierre tal como lo consume la bandeja del portal. */
+export interface DayCloseNoticeResponse {
+  id: string;
+  /** Fecha local del cierre, YYYY-MM-DD. */
+  date: string;
+  establishmentId: string;
+  title: string;
+  /** Resumen persistido del cierre (reservas, no-show y total). */
+  body: string;
+  /** Enlace exacto al cierre: `/establecimientos/{id}/cierres/{fecha}`. */
+  url: string;
+  createdAt: string;
+}
+
+export interface DayCloseNoticeListResponse {
+  items: DayCloseNoticeResponse[];
 }
 
 /** Enlace al cierre que comparten aviso persistente y push. */
@@ -136,6 +158,87 @@ export class EstablishmentNoticesService {
 
     return owners.length;
   }
+
+  /**
+   * Bandeja de avisos de cierre del usuario autenticado en una sede.
+   *
+   * La frontera de autorización es el destinatario persistido: se filtra por
+   * `recipientUserId` **y** `establishmentId` en la misma consulta, así que un
+   * miembro del staff (que nunca es destinatario de este aviso) recibe una
+   * lista vacía y ningún aviso de otra sede puede colarse aunque el actor
+   * pertenezca a ambas. El enlace se reconstruye con `dayCloseUrl` a partir de
+   * la sede y la fecha del snapshot, de modo que el contrato no depende de un
+   * `url` almacenado que pudiera estar desalineado.
+   */
+  async listDayClosedForRecipient(
+    recipientUserId: string,
+    establishmentId: string,
+    limit: number = DAY_CLOSE_NOTICES_DEFAULT_LIMIT,
+  ): Promise<DayCloseNoticeListResponse> {
+    const rows = await this.prisma.establishmentNotice.findMany({
+      where: {
+        recipientUserId,
+        establishmentId,
+        kind: EstablishmentNoticeKind.day_closed,
+      },
+      select: {
+        id: true,
+        establishmentId: true,
+        title: true,
+        body: true,
+        payload: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+    });
+
+    return { items: rows.flatMap(toDayCloseNoticeResponse) };
+  }
+}
+
+type EstablishmentNoticeRow = Prisma.EstablishmentNoticeGetPayload<{
+  select: {
+    id: true;
+    establishmentId: true;
+    title: true;
+    body: true;
+    payload: true;
+    createdAt: true;
+  };
+}>;
+
+/**
+ * El aviso de cierre guarda la fecha local en su snapshot. Una fila sin fecha
+ * válida no se publica: el contrato exige `YYYY-MM-DD` y es preferible omitir
+ * un registro corrupto antes que inventar el día a partir de `createdAt`.
+ */
+function toDayCloseNoticeResponse(
+  row: EstablishmentNoticeRow,
+): DayCloseNoticeResponse[] {
+  const date = dayClosedDate(row.payload);
+  if (!date) return [];
+
+  return [
+    {
+      id: row.id,
+      date,
+      establishmentId: row.establishmentId,
+      title: row.title,
+      body: row.body,
+      url: dayCloseUrl(row.establishmentId, date),
+      createdAt: row.createdAt.toISOString(),
+    },
+  ];
+}
+
+function dayClosedDate(payload: Prisma.JsonValue): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+
+  const date = (payload as Record<string, Prisma.JsonValue>).date;
+  return typeof date === 'string' && isValidDateOnly(date) ? date : null;
 }
 
 function dayClosedPayload(
