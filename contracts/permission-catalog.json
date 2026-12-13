@@ -202,6 +202,56 @@
       "sensitive": false
     },
     {
+      "code": "shift:close",
+      "resource": "shift",
+      "action": "close",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:open",
+      "resource": "shift",
+      "action": "open",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:read",
+      "resource": "shift",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "shift:reassign",
+      "resource": "shift",
+      "action": "reassign",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:reopen",
+      "resource": "shift",
+      "action": "reopen",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
       "code": "space:create",
       "resource": "space",
       "action": "create",
@@ -288,6 +338,7 @@
       "price:read",
       "report:read",
       "schedule:read",
+      "shift:read",
       "space:read"
     ],
     "owner": [
@@ -308,6 +359,11 @@
       "report:read",
       "schedule:manage",
       "schedule:read",
+      "shift:close",
+      "shift:open",
+      "shift:read",
+      "shift:reassign",
+      "shift:reopen",
       "space:create",
       "space:delete",
       "space:read",
@@ -335,6 +391,11 @@
       "report:read",
       "schedule:manage",
       "schedule:read",
+      "shift:close",
+      "shift:open",
+      "shift:read",
+      "shift:reassign",
+      "shift:reopen",
       "space:create",
       "space:delete",
       "space:read",

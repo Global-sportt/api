@@ -133,6 +133,118 @@ check('exclusión bookings_no_overlap (GiST)', async () => {
   );
 });
 
+async function tableConstraintDefinition(
+  table: string,
+  name: string,
+): Promise<string | null> {
+  const rows = await query<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition
+       FROM pg_constraint
+      WHERE conrelid = $1::regclass
+        AND conname = $2`,
+    `public.${table}`,
+    name,
+  );
+  return rows[0]?.definition ?? null;
+}
+
+check('exclusiones de turnos (sede y responsable)', async () => {
+  const expected: Record<string, readonly string[]> = {
+    shifts_no_establishment_overlap: [
+      'EXCLUDE USING gist',
+      'establishment_id WITH =',
+      "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
+      "status = 'open'",
+    ],
+    shifts_no_responsible_overlap: [
+      'EXCLUDE USING gist',
+      'responsible_user_id WITH =',
+      "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
+      "status = 'open'",
+    ],
+  };
+
+  for (const [name, fragments] of Object.entries(expected)) {
+    const definition = await tableConstraintDefinition('shifts', name);
+    assert(definition, `Falta ${name}`);
+    assert(
+      includesAll(definition, fragments),
+      `Definición inesperada de ${name}: ${definition}`,
+    );
+  }
+});
+
+check('checks y FK de aislamiento de la foto de turno', async () => {
+  const statusCheck = await tableConstraintDefinition(
+    'shifts',
+    'shifts_status_close_check',
+  );
+  assert(statusCheck, 'Falta shifts_status_close_check');
+  assert(
+    includesAll(statusCheck, ['status', 'closed_at', 'closed_by_user_id']),
+    `Definición inesperada de shifts_status_close_check: ${statusCheck}`,
+  );
+
+  const countsCheck = await tableConstraintDefinition(
+    'shift_closes',
+    'shift_closes_counts_check',
+  );
+  assert(countsCheck, 'Falta shift_closes_counts_check');
+  assert(
+    includesAll(countsCheck, [
+      'bookings_count >= 0',
+      'no_show_count <= bookings_count',
+      'cancelled_count >= 0',
+    ]),
+    `Definición inesperada de shift_closes_counts_check: ${countsCheck}`,
+  );
+
+  const isolationFk = await tableConstraintDefinition(
+    'shift_closes',
+    'shift_closes_shift_id_establishment_id_fkey',
+  );
+  assert(isolationFk, 'Falta la FK compuesta shift_closes → shifts');
+  assert(
+    includesAll(isolationFk, [
+      'FOREIGN KEY (shift_id, establishment_id)',
+      'REFERENCES shifts(id, establishment_id)',
+      'ON DELETE CASCADE',
+    ]),
+    `FK de aislamiento inesperada: ${isolationFk}`,
+  );
+
+  const migrations = await query<{ count: bigint }>(
+    `SELECT count(*) AS count
+       FROM "_prisma_migrations"
+      WHERE migration_name = '20261213121000_shift_snapshot_responsible'
+        AND finished_at IS NOT NULL
+        AND rolled_back_at IS NULL`,
+  );
+  assert(
+    migrations[0]?.count === 1n,
+    'La migración 20261213121000_shift_snapshot_responsible no está aplicada',
+  );
+});
+
+check('trigger de responsable en bookings', async () => {
+  const rows = await query<{ definition: string; function_name: string }>(
+    `SELECT pg_get_triggerdef(t.oid) AS definition, p.proname AS function_name
+       FROM pg_trigger t
+       JOIN pg_proc p ON p.oid = t.tgfoid
+      WHERE t.tgname = 'bookings_set_responsible_admin'
+        AND NOT t.tgisinternal`,
+  );
+  assert(rows.length === 1, 'Falta bookings_set_responsible_admin');
+  assert(
+    rows[0].function_name === 'set_booking_responsible_admin',
+    'El trigger no ejecuta set_booking_responsible_admin',
+  );
+  assert(
+    includesAll(rows[0].definition, ['BEFORE INSERT ON', 'FOR EACH ROW']),
+    `Evento inesperado del trigger: ${rows[0].definition}`,
+  );
+});
+
 check('checks de bookings (rango, total, hold)', async () => {
   const expected: Record<string, readonly string[]> = {
     bookings_time_range_check: ['CHECK', 'ends_at > starts_at'],

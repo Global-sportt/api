@@ -178,5 +178,35 @@
   {
     "key": "GET /webhooks/davipay",
     "policy": "public"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts",
+    "policy": "authorize",
+    "permission": "shift:open"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/shifts",
+    "policy": "authorize",
+    "permission": "shift:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/shifts/:shiftId",
+    "policy": "authorize",
+    "permission": "shift:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts/:shiftId/close",
+    "policy": "authorize",
+    "permission": "shift:close"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts/:shiftId/reopen",
+    "policy": "authorize",
+    "permission": "shift:reopen"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/shifts/:shiftId/responsible",
+    "policy": "authorize",
+    "permission": "shift:reassign"
   }
 ]

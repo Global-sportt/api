@@ -135,6 +135,12 @@ export function statesForAction(action: UiActionDefinition): string[] {
   if (action.id === 'day.close' || action.id === 'day.reopen') {
     return [...DAY_STATES];
   }
+  if (action.id === 'shift.open') return ['shift-none'];
+  if (action.id === 'shift.close' || action.id === 'shift.reassign') {
+    return ['shift-open'];
+  }
+  if (action.id === 'shift.reopen') return ['shift-closed'];
+  if (action.id === 'shift.read') return ['none'];
   if (action.id === 'user.block') return ['target-staff', 'target-owner'];
   return ['none'];
 }
@@ -166,6 +172,13 @@ export function transitionAllows(actionId: string, state: string): boolean {
       return state === 'day-open' || state === 'day-reopened';
     case 'day.reopen':
       return state === 'day-closed';
+    case 'shift.open':
+      return state === 'shift-none';
+    case 'shift.close':
+    case 'shift.reassign':
+      return state === 'shift-open';
+    case 'shift.reopen':
+      return state === 'shift-closed';
     default:
       return true;
   }
@@ -223,6 +236,19 @@ export function resourceFor(
         localDate: '2026-12-05',
         closed: state === 'day-closed',
         reopened: state === 'day-reopened',
+      },
+    };
+  }
+
+  if (action.resource === 'shift') {
+    return {
+      kind: 'shift',
+      id: 'shift-1',
+      attr: {
+        establishmentId: 'E1',
+        localDate: '2026-12-05',
+        status: state === 'shift-closed' ? 'closed' : 'open',
+        responsibleUserId: 'user-staff',
       },
     };
   }
