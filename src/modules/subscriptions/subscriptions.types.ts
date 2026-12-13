@@ -123,34 +123,33 @@ export interface SubscriptionConfirmationResult {
 /**
  * Oferta de plan del catálogo público (`GET /public/plans`).
  *
- * Es el contrato que consume el portal: un precio y una periodicidad por
- * oferta, con los beneficios del plan tal como están en la base. El portal no
- * calcula importes ni inventa capacidades.
+ * Misma forma que `GET /subscriptions/plans` en lo público: identificador,
+ * nombre visible y precios por periodicidad. Se omiten los datos internos
+ * (`tier`, `limits`) y se añaden las prestaciones públicas del plan
+ * (`benefits`), que salen de `plan_benefits`.
  */
 export interface PublicPlanOffer {
   id: string;
   name: string;
-  /** Precio del período en la unidad mínima, como string decimal. */
-  priceMinor: string;
-  currency: string;
-  periodicity: 'monthly';
+  /** Precio por periodicidad en unidad mínima; `null` en el plan Free. */
+  prices: PlanPriceView | null;
+  /** Prestaciones públicas: capacidad encendida y texto visible. */
   benefits: Array<{ capability: string; label: string }>;
 }
 
 /**
- * Catálogo público. `checkout.supported` es `false` a propósito: el contrato
- * del portal espera `POST .../subscription/checkout` y una URL hospedada que
- * DaviPay no ofrece todavía para suscripciones (solo sesión de checkout de
- * reservas y confirmación por webhook). Sin soporte declarado el portal no
- * ofrece botón de pago ni casillas de consentimiento.
+ * Catálogo comercial anónimo que consume el sitio (`m3af`).
+ *
+ * Mismo sobre que `GET /subscriptions/plans` (`currency`, `periodicities`,
+ * `plans`) sin datos internos ni de la sede: no incluye `tier`, `limits`,
+ * establecimientos ni suscripciones. Solo publica la oferta activa del
+ * catálogo comercial (los planes que este CU sabe vender y que existen en la
+ * base); un plan creado a mano sin precio no se inventa.
  */
 export interface PublicPlanCatalogView {
   currency: string;
+  periodicities: readonly Periodicity[];
   plans: PublicPlanOffer[];
-  checkout: {
-    supported: boolean;
-    consents: { savedCard: boolean; autoCharge: boolean };
-  };
 }
 
 export interface SubscriptionCheckoutView {

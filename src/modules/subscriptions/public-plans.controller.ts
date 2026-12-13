@@ -5,15 +5,13 @@ import { SubscriptionsService } from './subscriptions.service';
 import type { PublicPlanCatalogView } from './subscriptions.types';
 
 /**
- * Catálogo público de planes para el portal.
+ * Catálogo comercial anónimo para el sitio (m3af).
  *
- * Sin sesión: el comparador público y la vista del dueño piden el catálogo
- * antes de autenticar. Solo expone datos comerciales (nombre, precio, beneficio
- * y capacidad); nada de suscripciones, cobros ni datos de la sede.
- *
- * `checkout.supported` viaja en `false` porque el portal espera una URL
- * hospedada de suscripción y el contrato verificado de DaviPay no la ofrece:
- * el portal muestra el catálogo sin botón de pago en vez de simular un cobro.
+ * Sin sesión y sin datos internos: publica la oferta activa (los planes del
+ * catálogo comercial presentes en la base), sus precios por periodicidad y sus
+ * prestaciones públicas. No expone `tier`, `limits`, establecimientos,
+ * suscripciones ni cobros, y no abre ninguna otra ruta: las privadas siguen
+ * detrás de su guard.
  */
 @ApiTags('plans', 'Portal web')
 @Controller('public/plans')
@@ -23,11 +21,14 @@ export class PublicPlansController {
   @Get()
   @Public()
   @ApiOperation({
-    summary: 'Catálogo público de planes',
+    summary: 'Catálogo comercial público de planes',
     description:
-      'Precio mensual por plan, moneda, periodicidad y beneficios con su capacidad. No incluye datos de la sede ni de cobro; el portal no calcula importes.',
+      'Anónimo. Misma forma que `GET /subscriptions/plans` en lo público: `currency`, `periodicities` y `plans[{ id, name, prices, benefits }]`. `prices` va por periodicidad (mensual, trimestral, anual) en la unidad mínima de la moneda, como string, y es `null` en el plan Free. `benefits` son las prestaciones públicas del plan (capacidad + texto visible). No incluye `tier`, `limits` ni datos de la sede.',
   })
-  @ApiOkResponse({ description: 'Catálogo vigente.' })
+  @ApiOkResponse({
+    description:
+      'Catálogo vigente: oferta activa con precios y prestaciones públicas.',
+  })
   catalog(): Promise<PublicPlanCatalogView> {
     return this.subscriptions.publicCatalog();
   }

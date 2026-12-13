@@ -43,36 +43,43 @@ Por eso `fetchVenueSubscription` no debe habilitarse todavía: con esta forma re
 
 ## 2. Catálogo público — `GET /public/plans`
 
-Sin sesión. Respuesta:
+Anónimo (sin sesión), para el sitio `m3af`. Misma forma que
+`GET /subscriptions/plans` en lo público, sin datos internos:
 
 ```json
 {
   "currency": "COP",
+  "periodicities": ["monthly", "quarterly", "yearly"],
   "plans": [
     {
+      "id": "basic",
+      "name": "Básico",
+      "prices": { "monthly": "4999000", "quarterly": "13497000", "yearly": "49990000" },
+      "benefits": [{ "capability": "eventos.gestionar", "label": "Crear competencias, inscripciones y tablas de posiciones" }]
+    },
+    {
       "id": "free",
-      "name": "Free",
-      "priceMinor": "0",
-      "currency": "COP",
-      "periodicity": "monthly",
-      "benefits": [{ "capability": "plans.promotions", "label": "Promociones" }]
+      "name": "Gratuito",
+      "prices": null,
+      "benefits": []
     }
-  ],
-  "checkout": { "supported": false, "consents": { "savedCard": false, "autoCharge": false } }
+  ]
 }
 ```
 
-`plans` sale de `plan_benefits` (lo que edita el Maestro) con el precio mensual del
-catálogo comercial; `free` viaja con `priceMinor: "0"`. `checkout.supported` es
-`false` porque no hay URL hospedada de suscripción ni tokenización verificada en
-DaviPay: el portal muestra el catálogo sin botón de pago (§5).
+- Solo publica la **oferta activa**: los planes del catálogo comercial que existen en la
+  base. Un plan creado a mano sin precio no se publica; no se inventan importes.
+- `prices` va por periodicidad en la unidad mínima, como string; `null` en Free (no se cobra).
+- `benefits` son las prestaciones públicas de `plan_benefits` (capacidad + texto visible).
+- **No** incluye `tier`, `limits`, `checkout`, datos de sede, suscripciones ni consentimientos.
+- El resto de rutas del módulo sigue privada: `GET /subscriptions/plans`, `GET /admin/plans`
+  y `GET /establishments/:id/subscription` responden 401 sin sesión.
 
-Reglas del cliente (`src/api/subscriptions.ts`):
-- `priceMinor` va en la unidad mínima y como string (`"4999000"`); también se acepta un entero.
-- Un plan sin `id`, `name`, `priceMinor` o `periodicity` (`monthly` | `yearly`) se descarta.
-- `checkout.supported` solo se interpreta como `true` si llega `true` explícito; sin soporte los
-  consentimientos se normalizan a `false` para que la UI no ofrezca casillas que la API no admite.
-- Si falta `plans` o no es un array se lanza `PLAN_CATALOG_CONTRACT_INVALID` (502).
+**Adaptación pendiente en el portal (`cliente-cu-planes`).** Su
+`src/api/subscriptions.ts` espera la forma anterior (`priceMinor`, `periodicity`,
+`checkout.supported`). Con este contrato debe mapear: `prices.monthly → priceMinor`,
+`periodicity: 'monthly'`, `benefits` tal cual y `checkout.supported: false`
+(no hay URL hospedada de suscripción ni tokenización verificada en DaviPay, §5).
 
 ## 3. Suscripción de la sede — `GET /establishments/:id/subscription`
 

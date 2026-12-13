@@ -95,18 +95,16 @@ export class SubscriptionsService {
   }
 
   /**
-   * `GET /public/plans`: catálogo del portal, sin sesión.
+   * `GET /public/plans`: catálogo comercial sin sesión para el sitio.
    *
-   * Los beneficios salen de `plan_benefits` (lo que el Maestro puede cambiar) y
-   * el precio del catálogo comercial del bloque. Solo se publican los planes
-   * que este CU sabe vender (`free`, `basic`, `premium`); un plan creado a mano
-   * sin precio no se inventa.
+   * Mismo sobre que `listPlans` (`currency`, `periodicities`, `plans`) y, por
+   * plan, identificador, nombre visible y `prices`. Se omiten los datos
+   * internos (`tier`, `limits`) y no se expone nada de la sede: ni
+   * `establishments.plan_id`, ni suscripciones, ni cobros.
    *
-   * `checkout.supported` es `false`: el portal pide una URL hospedada
-   * (`POST .../subscription/checkout`) que el contrato verificado de DaviPay no
-   * emite para suscripciones, y no hay tokenización ni cobro automático que
-   * ofrecer. Declararlo así evita que el portal muestre un botón de pago que la
-   * API no puede cumplir.
+   * Solo publica la oferta activa: los planes del catálogo comercial que este
+   * CU sabe vender y que además existen en la base. Un plan creado a mano sin
+   * precio no se publica en vez de inventarle uno.
    */
   async publicCatalog(): Promise<PublicPlanCatalogView> {
     const rows = await this.prisma.plan.findMany({
@@ -124,22 +122,16 @@ export class SubscriptionsService {
 
     return {
       currency: DEFAULT_CURRENCY,
+      periodicities: PERIODICITIES,
       plans: PLAN_IDS.flatMap((planId) => {
         const plan = byId.get(planId);
-        if (!plan) return [];
         const definition = findPlan(planId);
-        if (!definition) return [];
+        if (!plan || !definition) return [];
         return [
           {
             id: plan.id,
             name: plan.name,
-            // Free no se cobra: la capa gratuita se publica con precio `0`.
-            priceMinor:
-              definition.prices === null
-                ? '0'
-                : priceFor(planId, 'monthly').toString(),
-            currency: DEFAULT_CURRENCY,
-            periodicity: 'monthly' as const,
+            prices: toPlanPrices(definition.prices),
             benefits: plan.benefits.map((benefit) => ({
               capability: benefit.capabilityCode,
               label: benefit.label,
@@ -147,10 +139,6 @@ export class SubscriptionsService {
           },
         ];
       }),
-      checkout: {
-        supported: false,
-        consents: { savedCard: false, autoCharge: false },
-      },
     };
   }
 
@@ -1648,6 +1636,22 @@ export class SubscriptionsService {
         : null,
     };
   }
+}
+
+/**
+ * Precios de una oferta como strings decimales (unidad mínima). `null` cuando
+ * el plan no se cobra (Free). Reutiliza el mismo criterio que el catálogo
+ * privado para que ambas vistas coincidan.
+ */
+function toPlanPrices(
+  prices: { monthly: bigint; quarterly: bigint; yearly: bigint } | null,
+): { monthly: string; quarterly: string; yearly: string } | null {
+  if (!prices) return null;
+  return {
+    monthly: prices.monthly.toString(),
+    quarterly: prices.quarterly.toString(),
+    yearly: prices.yearly.toString(),
+  };
 }
 
 function toPlanView(plan: (typeof PLAN_CATALOG)[number]): PlanView {
