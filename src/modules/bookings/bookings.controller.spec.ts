@@ -49,6 +49,7 @@ describe('EstablishmentBookingsController approve', () => {
     const user: AuthenticatedPrincipal = {
       userId: 'user-1',
       sessionId: 'session-1',
+      client: 'web',
     };
 
     await expect(
@@ -82,6 +83,7 @@ describe('EstablishmentBookingsController approve', () => {
     const user: AuthenticatedPrincipal = {
       userId: 'user-1',
       sessionId: 'session-1',
+      client: 'web',
     };
 
     await expect(
@@ -124,6 +126,7 @@ describe('EstablishmentBookingsController approve', () => {
     const user: AuthenticatedPrincipal = {
       userId: 'user-1',
       sessionId: 'session-1',
+      client: 'web',
     };
 
     await expect(
@@ -186,6 +189,7 @@ describe('MyBookingsController transfer instructions', () => {
     const user: AuthenticatedPrincipal = {
       userId: 'user-1',
       sessionId: 'session-1',
+      client: 'web',
     };
 
     await expect(
