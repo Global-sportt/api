@@ -29,6 +29,7 @@ const created: CreatedEstablishment = {
   cancellationPolicy: null,
   usagePolicy: null,
   rules: null,
+  imageUrl: null,
   transferKey: input.transferKey,
   paymentReminderMessageTemplate: null,
   status: 'active',

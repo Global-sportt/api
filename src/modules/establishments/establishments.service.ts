@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   EstablishmentStatus,
   GroupScope,
@@ -17,8 +17,10 @@ import {
 } from '@/common/authz/permissions';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
+import { isStoredMediaUrl } from '@/common/media/media-url';
 import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { TenantRequestContext } from '@/common/types/express';
+import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
@@ -49,6 +51,7 @@ const establishmentSelect = {
   usagePolicy: true,
   rules: true,
   transferKey: true,
+  imageUrl: true,
   paymentReminderMessageTemplate: true,
   status: true,
   notifyOwnerOnBooking: true,
@@ -71,6 +74,7 @@ const publicEstablishmentSelect = {
   cancellationPolicy: true,
   usagePolicy: true,
   rules: true,
+  imageUrl: true,
   status: true,
 } satisfies Prisma.EstablishmentSelect;
 
@@ -179,6 +183,7 @@ export interface PublicEstablishment {
   cancellationPolicy: string | null;
   usagePolicy: string | null;
   rules: string | null;
+  imageUrl: string | null;
 }
 
 @Injectable()
@@ -188,6 +193,8 @@ export class EstablishmentsService {
     private readonly logger: AppLogger,
     @Inject(AUTHZ_PERMISSION_RESOLVER)
     private readonly permissions: PermissionResolver,
+    @Optional()
+    private readonly config?: AppConfigService,
   ) {}
 
   /** Creates the establishment, first owner and default space atomically. */
@@ -345,6 +352,21 @@ export class EstablishmentsService {
         PROFILE_TEXT_LIMITS.paymentReminderMessageTemplate,
       );
       changedFields.push('paymentReminderMessageTemplate');
+    }
+
+    if (dto.imageUrl !== undefined) {
+      const imageUrl = normalizeProfileText(dto.imageUrl, 'imageUrl', 500);
+      if (
+        imageUrl !== null &&
+        !isStoredMediaUrl(imageUrl, this.config?.r2Config?.publicBaseUrl)
+      ) {
+        throw validationError(
+          'imageUrl',
+          'imageUrl debe ser una URL https del dominio de imágenes configurado.',
+        );
+      }
+      data.imageUrl = imageUrl;
+      changedFields.push('imageUrl');
     }
 
     if (changedFields.length === 0) {

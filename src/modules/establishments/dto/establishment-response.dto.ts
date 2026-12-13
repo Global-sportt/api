@@ -65,6 +65,13 @@ export class EstablishmentResponseDto {
   })
   notifyOwnerOnBooking!: boolean;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Foto principal de la sede.',
+  })
+  imageUrl!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }
@@ -103,4 +110,11 @@ export class PublicEstablishmentResponseDto {
 
   @ApiPropertyOptional({ nullable: true, maxLength: 4000 })
   rules!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Foto principal de la sede.',
+  })
+  imageUrl!: string | null;
 }

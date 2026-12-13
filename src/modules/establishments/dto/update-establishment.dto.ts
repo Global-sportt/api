@@ -121,6 +121,18 @@ export class UpdateEstablishmentDto {
   rules?: string | null;
 
   @ApiPropertyOptional({
+    example: 'https://cdn.example.com/establishments/<id>/profile/<uuid>.jpg',
+    maxLength: 500,
+    nullable: true,
+    description:
+      'Foto principal de la sede. Debe ser la URL pública devuelta por POST /establishments/:id/uploads/images.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  imageUrl?: string | null;
+
+  @ApiPropertyOptional({
     example: true,
     description:
       'Notificar al Dueño cuando se crea una reserva. El Administrador (staff) se notifica siempre.',
