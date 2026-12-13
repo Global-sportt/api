@@ -242,6 +242,8 @@ describe('PermissionResolver', () => {
         'call:create': PermissionScope.own,
         'call:read': PermissionScope.own,
         'call:join': PermissionScope.own,
+        'eventos:read': PermissionScope.own,
+        'eventos:register': PermissionScope.own,
       },
       role: 'player',
       isPlatformAdmin: false,
