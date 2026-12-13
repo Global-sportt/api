@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { CardPaymentStatus, Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
@@ -140,22 +140,7 @@ export class CreditsService {
       );
     }
 
-    if (!CREDIT_ELIGIBLE_BOOKING_STATUSES.includes(booking.status)) {
-      throw new AppError(
-        409,
-        'BOOKING_NOT_CREDITABLE',
-        'Solo una reserva confirmada, con check-in, completada o no-show puede convertirse en crédito.',
-        { bookingStatus: booking.status },
-      );
-    }
-
-    if (booking.totalMinor <= 0n) {
-      throw new AppError(
-        409,
-        'BOOKING_NOT_CREDITABLE',
-        'La reserva no tiene un valor cobrable.',
-      );
-    }
+    await this.assertCreditableBooking(booking, establishmentId);
 
     const existing = await this.prisma.bookingCredit.findUnique({
       where: { bookingId: booking.id },
@@ -224,22 +209,15 @@ export class CreditsService {
     establishmentId: string,
     creditId: string,
   ): Promise<CreditDetailDto> {
-    const row = await this.prisma.bookingCredit.findFirst({
-      where: { id: creditId, establishmentId },
-      select: creditDetailSelect,
-    });
-
-    if (!row) throw creditNotFound();
-
-    return {
-      ...toCreditDto(row),
-      payments: row.payments.map(toPaymentDto),
-    };
+    return this.loadDetail(this.prisma, establishmentId, creditId);
   }
 
   /**
    * Abono parcial o total. La fila del crédito se bloquea antes de calcular el
-   * saldo, así que dos peticiones simultáneas no pueden sobreabonar.
+   * saldo, el límite se aplica también en el `UPDATE` y el detalle que se
+   * devuelve se lee dentro de la misma transacción: la respuesta es el estado
+   * exacto que el abono dejó, no una lectura posterior que otra petición pudo
+   * cambiar.
    */
   async recordPayment(
     establishmentId: string,
@@ -251,7 +229,7 @@ export class CreditsService {
     const amountMinor = BigInt(dto.amountMinor);
     const paidAt = dto.paidAt ? new Date(dto.paidAt) : now;
 
-    await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<LockedCreditRow[]>`
         SELECT id, total_minor, paid_minor, status
         FROM booking_credits
@@ -265,22 +243,11 @@ export class CreditsService {
       const total = BigInt(credit.total_minor);
       const paid = BigInt(credit.paid_minor);
 
-      if (credit.status === 'paid' || paid >= total) {
-        throw new AppError(
-          409,
-          'CREDIT_ALREADY_PAID',
-          'El crédito ya está cerrado y no admite abonos.',
-        );
-      }
+      if (credit.status === 'paid' || paid >= total) throw creditAlreadyPaid();
 
       const balance = total - paid;
       if (amountMinor > balance) {
-        throw new AppError(
-          409,
-          'CREDIT_PAYMENT_EXCEEDS_BALANCE',
-          'El abono supera el saldo pendiente.',
-          { balanceMinor: balance.toString(), amountMinor: amountMinor.toString() },
-        );
+        throw creditPaymentExceedsBalance(balance, amountMinor);
       }
 
       await tx.creditPayment.create({
@@ -296,22 +263,105 @@ export class CreditsService {
         select: { id: true },
       });
 
-      const nextPaid = paid + amountMinor;
-      const closes = nextPaid === total;
+      // El límite de saldo viaja en el UPDATE: la fila se escribe solo si el
+      // importe cabe en el saldo, así que la invariante no depende del cálculo
+      // hecho antes. Cerrar el crédito también es parte de la misma sentencia:
+      // `paid` y los campos de cierre se derivan del saldo resultante.
+      const updated = await tx.$queryRaw<Array<{ id: string }>>`
+        UPDATE "booking_credits"
+           SET "paid_minor" = "paid_minor" + ${amountMinor}::bigint,
+               "status" = CASE
+                 WHEN "paid_minor" + ${amountMinor}::bigint = "total_minor"
+                   THEN 'paid'::"CreditStatus"
+                 ELSE 'open'::"CreditStatus"
+               END,
+               "closed_at" = CASE
+                 WHEN "paid_minor" + ${amountMinor}::bigint = "total_minor"
+                   THEN ${now}::timestamptz
+                 ELSE NULL
+               END,
+               "closed_by_user_id" = CASE
+                 WHEN "paid_minor" + ${amountMinor}::bigint = "total_minor"
+                   THEN ${actorId}::uuid
+                 ELSE NULL
+               END,
+               "updated_at" = NOW()
+         WHERE "id" = ${creditId}::uuid
+           AND "establishment_id" = ${establishmentId}::uuid
+           AND "status" = 'open'
+           AND "paid_minor" + ${amountMinor}::bigint <= "total_minor"
+        RETURNING "id"`;
 
-      await tx.bookingCredit.update({
-        where: { id_establishmentId: { id: creditId, establishmentId } },
-        data: {
-          paidMinor: nextPaid,
-          status: closes ? 'paid' : 'open',
-          closedAt: closes ? now : null,
-          closedByUserId: closes ? actorId : null,
-        },
-        select: { id: true },
-      });
+      if (updated.length !== 1) {
+        throw creditPaymentExceedsBalance(balance, amountMinor);
+      }
+
+      return this.loadDetail(tx, establishmentId, creditId);
+    });
+  }
+
+  private async loadDetail(
+    client: Prisma.TransactionClient | PrismaService,
+    establishmentId: string,
+    creditId: string,
+  ): Promise<CreditDetailDto> {
+    const row = await client.bookingCredit.findFirst({
+      where: { id: creditId, establishmentId },
+      select: creditDetailSelect,
     });
 
-    return this.getDetail(establishmentId, creditId);
+    if (!row) throw creditNotFound();
+
+    return {
+      ...toCreditDto(row),
+      payments: row.payments.map(toPaymentDto),
+    };
+  }
+
+  /**
+   * Reglas para que una reserva se convierta en cuenta por cobrar: estado
+   * elegible, valor cobrable y que el dinero no esté ya cobrado con tarjeta.
+   * Una reserva pagada en la pasarela no deja saldo pendiente, así que abrirle
+   * un crédito por el total la cobraría dos veces. Se rechaza antes de crear la
+   * fila y con el mismo código que el resto de reservas no acreditables.
+   */
+  private async assertCreditableBooking(
+    booking: BookingRow,
+    establishmentId: string,
+  ): Promise<void> {
+    if (!CREDIT_ELIGIBLE_BOOKING_STATUSES.includes(booking.status)) {
+      throw new AppError(
+        409,
+        'BOOKING_NOT_CREDITABLE',
+        'Solo una reserva confirmada, con check-in, completada o no-show puede convertirse en crédito.',
+        { bookingStatus: booking.status },
+      );
+    }
+
+    if (booking.totalMinor <= 0n) {
+      throw new AppError(
+        409,
+        'BOOKING_NOT_CREDITABLE',
+        'La reserva no tiene un valor cobrable.',
+      );
+    }
+
+    const collectedByCard = await this.prisma.bookingPayment.findFirst({
+      where: {
+        bookingId: booking.id,
+        establishmentId,
+        status: CardPaymentStatus.paid,
+      },
+      select: { id: true },
+    });
+    if (collectedByCard) {
+      throw new AppError(
+        409,
+        'BOOKING_NOT_CREDITABLE',
+        'La reserva ya está cobrada con tarjeta; no deja saldo pendiente.',
+        { reason: 'CARD_PAYMENT_ALREADY_PAID' },
+      );
+    }
   }
 
   /**
@@ -460,6 +510,26 @@ function creditAlreadyExists(): AppError {
     409,
     'CREDIT_ALREADY_EXISTS',
     'La reserva ya tiene un crédito asociado.',
+  );
+}
+
+function creditAlreadyPaid(): AppError {
+  return new AppError(
+    409,
+    'CREDIT_ALREADY_PAID',
+    'El crédito ya está cerrado y no admite abonos.',
+  );
+}
+
+function creditPaymentExceedsBalance(
+  balance: bigint,
+  amountMinor: bigint,
+): AppError {
+  return new AppError(
+    409,
+    'CREDIT_PAYMENT_EXCEEDS_BALANCE',
+    'El abono supera el saldo pendiente.',
+    { balanceMinor: balance.toString(), amountMinor: amountMinor.toString() },
   );
 }
 

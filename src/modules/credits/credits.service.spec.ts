@@ -1,4 +1,4 @@
-import { BookingStatus, CreditStatus, PaymentMethod } from '@prisma/client';
+import { BookingStatus, CardPaymentStatus, CreditStatus, PaymentMethod } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { CreditsService } from './credits.service';
@@ -18,6 +18,7 @@ const CREATED_AT = new Date('2026-12-02T18:30:00.000Z');
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
   booking: { findFirst: jest.Mock };
+  bookingPayment: { findFirst: jest.Mock };
   bookingCredit: {
     findUnique: jest.Mock;
     findFirst: jest.Mock;
@@ -86,6 +87,7 @@ function buildPrisma(): PrismaMock {
   const prisma: PrismaMock = {
     establishment: { findUnique: jest.fn() },
     booking: { findFirst: jest.fn() },
+    bookingPayment: { findFirst: jest.fn().mockResolvedValue(null) },
     bookingCredit: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
@@ -101,6 +103,11 @@ function buildPrisma(): PrismaMock {
     (callback: (tx: PrismaMock) => Promise<unknown>) => callback(prisma),
   );
   return prisma;
+}
+
+/** SQL de la llamada `$queryRaw` número `index` (0 = SELECT bloqueado, 1 = UPDATE). */
+function rawSqlAt(prisma: PrismaMock, index: number): string {
+  return ((prisma.$queryRaw.mock.calls[index]?.[0] ?? []) as string[]).join('?');
 }
 
 async function expectAppError(
@@ -206,6 +213,29 @@ describe('CreditsService', () => {
         409,
         'CREDIT_ALREADY_EXISTS',
       );
+    });
+
+    it('rechaza abrir saldo sobre una reserva ya cobrada con tarjeta', async () => {
+      prisma.booking.findFirst.mockResolvedValue(bookingRow());
+      prisma.bookingPayment.findFirst.mockResolvedValue({ id: 'card-payment-1' });
+
+      const error = await expectAppError(
+        service.create(ESTABLISHMENT_ID, { bookingId: BOOKING_ID }),
+        409,
+        'BOOKING_NOT_CREDITABLE',
+      );
+
+      expect(error.details).toEqual({ reason: 'CARD_PAYMENT_ALREADY_PAID' });
+      expect(prisma.bookingPayment.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            bookingId: BOOKING_ID,
+            establishmentId: ESTABLISHMENT_ID,
+            status: CardPaymentStatus.paid,
+          },
+        }),
+      );
+      expect(prisma.bookingCredit.create).not.toHaveBeenCalled();
     });
 
     it('traduce la carrera de la clave única a 409', async () => {
@@ -355,7 +385,6 @@ describe('CreditsService', () => {
         },
       ]);
       prisma.creditPayment.create.mockResolvedValue({ id: 'payment-1' });
-      prisma.bookingCredit.update.mockResolvedValue({ id: CREDIT_ID });
       prisma.bookingCredit.findFirst.mockResolvedValue(
         detailRow({ paidMinor: 30_000n }),
       );
@@ -378,16 +407,11 @@ describe('CreditsService', () => {
           }),
         }),
       );
-      expect(prisma.bookingCredit.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: {
-            paidMinor: 30_000n,
-            status: CreditStatus.open,
-            closedAt: null,
-            closedByUserId: null,
-          },
-        }),
-      );
+      // El abono parcial no cierra: el CASE deja `status` en `open` y
+      // `closed_at` en NULL.
+      expect(rawSqlAt(prisma, 1)).toContain('UPDATE "booking_credits"');
+      expect(rawSqlAt(prisma, 1)).toContain("ELSE 'open'::\"CreditStatus\"");
+      expect(rawSqlAt(prisma, 1)).toContain('ELSE NULL');
       expect(result.paidMinor).toBe('30000');
     });
 
@@ -401,7 +425,6 @@ describe('CreditsService', () => {
         },
       ]);
       prisma.creditPayment.create.mockResolvedValue({ id: 'payment-1' });
-      prisma.bookingCredit.update.mockResolvedValue({ id: CREDIT_ID });
       prisma.bookingCredit.findFirst.mockResolvedValue(
         detailRow({
           paidMinor: 100_000n,
@@ -410,7 +433,7 @@ describe('CreditsService', () => {
         }),
       );
 
-      await service.recordPayment(
+      const result = await service.recordPayment(
         ESTABLISHMENT_ID,
         CREDIT_ID,
         ACTOR_ID,
@@ -418,16 +441,101 @@ describe('CreditsService', () => {
         NOW,
       );
 
-      expect(prisma.bookingCredit.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: {
-            paidMinor: 100_000n,
-            status: CreditStatus.paid,
-            closedAt: NOW,
-            closedByUserId: ACTOR_ID,
-          },
-        }),
+      const update = rawSqlAt(prisma, 1);
+      expect(update).toContain("THEN 'paid'::\"CreditStatus\"");
+      expect(update).toContain('"closed_at"');
+      // La fila del abono y el cierre llevan el actor y el instante del abono.
+      const updateArgs = prisma.$queryRaw.mock.calls[1];
+      expect(updateArgs).toContain(60_000n);
+      expect(updateArgs).toContain(NOW);
+      expect(updateArgs).toContain(ACTOR_ID);
+      expect(result.status).toBe(CreditStatus.paid);
+    });
+
+    it('aplica el límite de saldo en el UPDATE, no solo en el cálculo previo', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          id: CREDIT_ID,
+          total_minor: 100_000n,
+          paid_minor: 60_000n,
+          status: 'open',
+        },
+      ]);
+      prisma.creditPayment.create.mockResolvedValue({ id: 'payment-1' });
+      prisma.bookingCredit.findFirst.mockResolvedValue(detailRow());
+
+      await service.recordPayment(
+        ESTABLISHMENT_ID,
+        CREDIT_ID,
+        ACTOR_ID,
+        { amountMinor: 10_000, paymentMethod: PaymentMethod.cash },
+        NOW,
       );
+
+      const update = rawSqlAt(prisma, 1);
+      expect(update).toContain('"paid_minor" +');
+      expect(update).toContain('<= "total_minor"');
+      expect(update).toContain(`"establishment_id" =`);
+    });
+
+    it('responde 409 si el UPDATE no afecta la fila (saldo cambiado)', async () => {
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: CREDIT_ID,
+            total_minor: 100_000n,
+            paid_minor: 60_000n,
+            status: 'open',
+          },
+        ])
+        .mockResolvedValueOnce([]);
+
+      await expectAppError(
+        service.recordPayment(
+          ESTABLISHMENT_ID,
+          CREDIT_ID,
+          ACTOR_ID,
+          { amountMinor: 40_000, paymentMethod: PaymentMethod.cash },
+          NOW,
+        ),
+        409,
+        'CREDIT_PAYMENT_EXCEEDS_BALANCE',
+      );
+    });
+
+    it('lee el detalle dentro de la misma transacción del abono', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          id: CREDIT_ID,
+          total_minor: 100_000n,
+          paid_minor: 0n,
+          status: 'open',
+        },
+      ]);
+      prisma.creditPayment.create.mockResolvedValue({ id: 'payment-1' });
+      prisma.bookingCredit.findFirst.mockResolvedValue(detailRow({ paidMinor: 1n }));
+
+      let readsInsideTransaction = -1;
+      prisma.$transaction.mockImplementation(
+        async (callback: (tx: PrismaMock) => Promise<unknown>) => {
+          const result = await callback(prisma);
+          readsInsideTransaction = prisma.bookingCredit.findFirst.mock.calls.length;
+          return result;
+        },
+      );
+
+      await service.recordPayment(
+        ESTABLISHMENT_ID,
+        CREDIT_ID,
+        ACTOR_ID,
+        { amountMinor: 1, paymentMethod: PaymentMethod.cash },
+        NOW,
+      );
+
+      // La lectura del detalle ocurrió antes de que la transacción terminara y
+      // no hubo una segunda lectura fuera de ella.
+      expect(readsInsideTransaction).toBe(1);
+      expect(prisma.bookingCredit.findFirst).toHaveBeenCalledTimes(1);
     });
 
     it('bloquea la fila antes de calcular el saldo', async () => {
@@ -483,7 +591,8 @@ describe('CreditsService', () => {
         amountMinor: '40001',
       });
       expect(prisma.creditPayment.create).not.toHaveBeenCalled();
-      expect(prisma.bookingCredit.update).not.toHaveBeenCalled();
+      // Solo se leyó la fila bloqueada: no hubo UPDATE.
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
     });
 
     it('serializa dos abonos: el segundo no puede superar el saldo restante', async () => {
@@ -496,6 +605,9 @@ describe('CreditsService', () => {
             status: 'open',
           },
         ])
+        // UPDATE del primer abono: una fila afectada.
+        .mockResolvedValueOnce([{ id: CREDIT_ID }])
+        // Segundo abono: el saldo restante ya es 40.000.
         .mockResolvedValueOnce([
           {
             id: CREDIT_ID,
@@ -505,7 +617,6 @@ describe('CreditsService', () => {
           },
         ]);
       prisma.creditPayment.create.mockResolvedValue({ id: 'payment-1' });
-      prisma.bookingCredit.update.mockResolvedValue({ id: CREDIT_ID });
       prisma.bookingCredit.findFirst.mockResolvedValue(detailRow());
 
       await service.recordPayment(
