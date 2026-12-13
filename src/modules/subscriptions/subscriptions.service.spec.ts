@@ -106,14 +106,18 @@ interface Mocks {
       update: jest.Mock;
       updateMany: jest.Mock;
     };
-    subscriptionConsent: { create: jest.Mock; update: jest.Mock };
+    subscriptionConsent: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
     establishment: { update: jest.Mock };
     $transaction: jest.Mock;
   };
   tx: {
     $queryRaw: jest.Mock;
-    subscription: { update: jest.Mock; updateMany: jest.Mock };
+    subscription: {
+      update: jest.Mock;
+      updateMany: jest.Mock;
+      findUniqueOrThrow: jest.Mock;
+    };
     subscriptionPeriod: { create: jest.Mock; update: jest.Mock };
     subscriptionCharge: {
       create: jest.Mock;
@@ -121,7 +125,7 @@ interface Mocks {
       findFirst: jest.Mock;
     };
     subscriptionQuote: { update: jest.Mock };
-    subscriptionConsent: { update: jest.Mock };
+    subscriptionConsent: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
     establishment: { update: jest.Mock };
   };
@@ -135,6 +139,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     subscription: {
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUniqueOrThrow: jest.fn(async () => row),
     },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: {
@@ -143,7 +148,10 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       findFirst: jest.fn().mockResolvedValue(null),
     },
     subscriptionQuote: { update: jest.fn() },
-    subscriptionConsent: { update: jest.fn() },
+    subscriptionConsent: {
+      create: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
   };
@@ -178,7 +186,10 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
-    subscriptionConsent: { create: jest.fn(), update: jest.fn() },
+    subscriptionConsent: {
+      create: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
     $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
@@ -429,10 +440,7 @@ describe('SubscriptionsService — consentimientos', () => {
     const { service, tx } = buildService(
       subscriptionRow({ consents: [consent] }),
     );
-    tx.subscriptionConsent.update.mockResolvedValue({
-      ...consent,
-      revokedAt: NOW,
-    });
+    tx.subscriptionConsent.updateMany.mockResolvedValue({ count: 1 });
 
     await service.revokeConsent(
       ESTABLISHMENT_ID,
@@ -441,15 +449,49 @@ describe('SubscriptionsService — consentimientos', () => {
       NOW,
     );
 
+    // La revocación se reclama condicionalmente: solo la fila que sigue vigente
+    // se revoca, y el borrado y el evento van en la misma transacción.
+    expect(tx.subscriptionConsent.updateMany).toHaveBeenCalledWith({
+      where: { id: 'c1', revokedAt: null },
+      data: { revokedAt: NOW, revokedByUserId: ACTOR_ID },
+    });
     expect(tx.subscription.update).toHaveBeenCalledWith({
       where: { id: SUBSCRIPTION_ID },
       data: { providerTokenRef: null },
     });
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'consent_revoked' }),
+    });
+  });
+
+  it('no revoca dos veces: la segunda petición no escribe ni audita', async () => {
+    const consent = {
+      id: 'c1',
+      type: SubscriptionConsentType.stored_reference,
+      grantedAt: PERIOD_START,
+      revokedAt: null,
+    };
+    const { service, tx } = buildService(
+      subscriptionRow({ consents: [consent] }),
+    );
+    tx.subscriptionConsent.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.revokeConsent(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        SubscriptionConsentType.stored_reference,
+        NOW,
+      ),
+    ).rejects.toMatchObject({ status: 404, code: 'CONSENT_NOT_GRANTED' });
+
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
   });
 
   it('el consentimiento de cobro automático es independiente y revocable', async () => {
-    const { service, prisma } = buildService();
-    prisma.subscription.update
+    const { service, tx } = buildService();
+    tx.subscription.findUniqueOrThrow
       .mockResolvedValueOnce(subscriptionRow({ autoChargeConsentAt: NOW }))
       .mockResolvedValueOnce(
         subscriptionRow({ autoChargeConsentAt: NOW, autoChargeRevokedAt: NOW }),
@@ -468,7 +510,16 @@ describe('SubscriptionsService — consentimientos', () => {
 
     expect(granted.autoChargeConsent.granted).toBe(true);
     expect(revoked.autoChargeConsent.granted).toBe(false);
-    expect(prisma.subscriptionConsent.create).not.toHaveBeenCalled();
+    expect(tx.subscriptionConsent.create).not.toHaveBeenCalled();
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: SUBSCRIPTION_ID,
+          autoChargeConsentAt: { not: null },
+          autoChargeRevokedAt: null,
+        }),
+      }),
+    );
   });
 });
 
@@ -609,6 +660,7 @@ describe('SubscriptionsService — alta', () => {
         subscriptionCharge: {
           create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
         },
+        subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
       }),
     );
 
@@ -671,6 +723,7 @@ describe('SubscriptionsService — alta', () => {
       subscriptionCharge: {
         create: jest.fn().mockResolvedValue({ id: 'charge-new', reference: 'sub_ref' }),
       },
+      subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     };
     prisma.$transaction = jest.fn(async (callback: (client: unknown) => unknown) =>
       callback(reopened),
@@ -800,7 +853,7 @@ describe('SubscriptionsService — sesión de pago', () => {
   });
 
   it('abre un intento nuevo sobre el mismo período tras un rechazo', async () => {
-    const { service, prisma, gateway } = buildService();
+    const { service, prisma, tx, gateway } = buildService();
     prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
       amountMinor: 49_900n,
@@ -814,7 +867,7 @@ describe('SubscriptionsService — sesión de pago', () => {
       attempt: 1,
       checkoutSessionId: 'sess-old',
     });
-    prisma.subscriptionCharge.create.mockResolvedValue({
+    tx.subscriptionCharge.create.mockResolvedValue({
       id: 'charge-2',
       reference: 'sub_ref_2',
     });
@@ -826,9 +879,14 @@ describe('SubscriptionsService — sesión de pago', () => {
     );
 
     expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
-    expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
+    // El cargo del nuevo intento y su evento van en la misma transacción, y la
+    // sesión del gateway se abrió antes de abrirla.
+    expect(tx.subscriptionCharge.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ attempt: 2 }) }),
     );
+    expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ type: 'payment_session_created' }),
+    });
     expect(view.chargeId).toBe('charge-2');
   });
 
