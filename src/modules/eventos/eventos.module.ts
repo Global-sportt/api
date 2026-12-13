@@ -13,6 +13,9 @@ import {
   type PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
 import { EstablishmentEventosController } from './eventos-tenant.controller';
+import { EstablishmentEventosGroupsController } from './eventos-groups.controller';
+import { EstablishmentEventosRegistrationsController } from './eventos-registrations.controller';
+import { EstablishmentEventosScheduleController } from './eventos-schedule.controller';
 import { EventRegistrationWebhookController } from './davipay-eventos-webhook.controller';
 import {
   EventosPlayerController,
@@ -63,6 +66,9 @@ class DisabledGateway implements PaymentGateway {
   imports: [AuthzModule, PlanCapabilitiesModule],
   controllers: [
     EstablishmentEventosController,
+    EstablishmentEventosGroupsController,
+    EstablishmentEventosRegistrationsController,
+    EstablishmentEventosScheduleController,
     EventosPlayerController,
     MyEventosController,
     PublicEventosController,
