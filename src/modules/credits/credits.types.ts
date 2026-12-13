@@ -17,7 +17,11 @@ export interface CreditPaymentDto {
   paymentMethod: PaymentMethod;
   paidAt: string;
   note: string | null;
-  createdByUserId: string;
+  /**
+   * Autor del abono. Queda en `null` si la cuenta del usuario se eliminó: el
+   * abono es un asiento contable y no se borra con su autor.
+   */
+  createdByUserId: string | null;
   createdAt: string;
 }
 

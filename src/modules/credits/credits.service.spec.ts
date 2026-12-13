@@ -372,6 +372,33 @@ describe('CreditsService', () => {
         paymentMethod: PaymentMethod.transfer,
       });
     });
+
+    it('conserva el abono cuando el autor ya no existe', async () => {
+      // La FK del autor es SET NULL: borrar la cuenta no puede borrar el
+      // historial de abonos del crédito.
+      prisma.bookingCredit.findFirst.mockResolvedValue(
+        detailRow({
+          paidMinor: 10_000n,
+          payments: [
+            {
+              id: 'p1',
+              amountMinor: 10_000n,
+              paymentMethod: PaymentMethod.cash,
+              paidAt: new Date('2026-12-08T15:00:00.000Z'),
+              note: null,
+              createdByUserId: null,
+              createdAt: new Date('2026-12-08T15:00:00.000Z'),
+            },
+          ],
+        }),
+      );
+
+      const result = await service.getDetail(ESTABLISHMENT_ID, CREDIT_ID);
+
+      expect(result.payments).toHaveLength(1);
+      expect(result.payments[0].createdByUserId).toBeNull();
+      expect(result.payments[0].amountMinor).toBe('10000');
+    });
   });
 
   describe('recordPayment', () => {

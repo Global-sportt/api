@@ -1317,11 +1317,13 @@ model CreditPayment {
   paymentMethod   PaymentMethod @map("payment_method")
   paidAt          DateTime      @default(now()) @map("paid_at") @db.Timestamptz(6)
   note            String?
-  createdByUserId String        @map("created_by_user_id") @db.Uuid
+  /// Autor del abono. Nulo si la cuenta se eliminó: el asiento no se borra con
+  /// el autor, porque perdería el historial de pagos del crédito.
+  createdByUserId String?       @map("created_by_user_id") @db.Uuid
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
 
   credit    BookingCredit @relation(fields: [creditId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
-  createdBy User          @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
+  createdBy User?         @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([creditId, paidAt])
   @@index([establishmentId, paidAt])
