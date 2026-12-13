@@ -393,6 +393,24 @@ export const envSchema = z
           message: 'no puede estar activo en producción',
         });
       }
+
+      // Un cobro real sin base de validación abre un checkout que el webhook no
+      // puede autenticar: el cliente paga y la reserva, la inscripción o el
+      // plan no se confirman. El arranque lo rechaza. El modo de pruebas y el
+      // doble determinista (`DAVIPAY_USE_MOCK`) quedan permitidos para
+      // desarrollo y e2e locales, donde no hay dinero real.
+      if (
+        !env.DAVIPAY_VALIDATION_BASE_URL &&
+        !env.DAVIPAY_TEST_MODE &&
+        !env.DAVIPAY_USE_MOCK
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DAVIPAY_VALIDATION_BASE_URL'],
+          message:
+            'es obligatoria cuando DAVIPAY_ENABLED=true en modo real (sin ella el webhook no puede autenticar el cobro)',
+        });
+      }
     }
 
     // Storage: una configuración a medias firmaría URLs inválidas o guardaría
