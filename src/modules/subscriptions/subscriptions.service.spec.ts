@@ -86,6 +86,7 @@ interface Mocks {
       findMany: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
+      updateManyAndReturn: jest.Mock;
     };
     subscriptionPeriod: {
       findFirst: jest.Mock;
@@ -190,6 +191,9 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
         subscriptionRow(data as Partial<SubscriptionRow>),
       ),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      updateManyAndReturn: jest
+        .fn()
+        .mockResolvedValue([{ updatedAt: PERIOD_START }]),
     },
     subscriptionPeriod: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -776,7 +780,7 @@ describe('SubscriptionsService — alta', () => {
     // El alta reclama la fila vencida antes de abrir la sesión: una
     // actualización condicional a `expired`, no un `update` dentro de la
     // transacción posterior al checkout.
-    expect(prisma.subscription.updateMany).toHaveBeenCalledWith(
+    expect(prisma.subscription.updateManyAndReturn).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: SUBSCRIPTION_ID, status: SubscriptionStatus.expired },
         data: expect.objectContaining({
@@ -787,7 +791,7 @@ describe('SubscriptionsService — alta', () => {
         }),
       }),
     );
-    const claimOrder = (prisma.subscription.updateMany as jest.Mock).mock
+    const claimOrder = (prisma.subscription.updateManyAndReturn as jest.Mock).mock
       .invocationCallOrder[0];
     const checkoutOrder = (gateway.createCheckoutSession as jest.Mock).mock
       .invocationCallOrder[0];
@@ -809,7 +813,7 @@ describe('SubscriptionsService — alta', () => {
       subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
     );
     // La otra alta reclamó la fila entre la lectura y la actualización.
-    prisma.subscription.updateMany.mockResolvedValue({ count: 0 });
+    prisma.subscription.updateManyAndReturn.mockResolvedValue([]);
 
     await expect(
       service.start(
@@ -838,7 +842,11 @@ describe('SubscriptionsService — alta', () => {
     ).rejects.toThrow('gateway down');
     expect(prisma.subscription.updateMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { id: SUBSCRIPTION_ID, status: SubscriptionStatus.pending_payment },
+        where: {
+          id: SUBSCRIPTION_ID,
+          status: SubscriptionStatus.pending_payment,
+          updatedAt: PERIOD_START,
+        },
         data: expect.objectContaining({
           status: SubscriptionStatus.expired,
           planId: 'basic',
