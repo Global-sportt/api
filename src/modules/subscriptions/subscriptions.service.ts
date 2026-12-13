@@ -20,10 +20,12 @@ import { addPeriod, quoteRemainingCycle } from './billing-cycle';
 import {
   DEFAULT_CURRENCY,
   effectivePlanId,
+  findPlan,
   FREE_PLAN_ID,
   isUpgrade,
   PERIODICITIES,
   PLAN_CATALOG,
+  PLAN_IDS,
   priceFor,
   requirePaidPlan,
   requirePlan,
@@ -34,6 +36,7 @@ import type {
   DailyBillingSummary,
   PlanCatalogView,
   PlanView,
+  PublicPlanCatalogView,
   SubscriptionCheckoutView,
   SubscriptionConfirmationResult,
   SubscriptionView,
@@ -88,6 +91,66 @@ export class SubscriptionsService {
       currency: DEFAULT_CURRENCY,
       periodicities: PERIODICITIES,
       plans: PLAN_CATALOG.map(toPlanView),
+    };
+  }
+
+  /**
+   * `GET /public/plans`: catálogo del portal, sin sesión.
+   *
+   * Los beneficios salen de `plan_benefits` (lo que el Maestro puede cambiar) y
+   * el precio del catálogo comercial del bloque. Solo se publican los planes
+   * que este CU sabe vender (`free`, `basic`, `premium`); un plan creado a mano
+   * sin precio no se inventa.
+   *
+   * `checkout.supported` es `false`: el portal pide una URL hospedada
+   * (`POST .../subscription/checkout`) que el contrato verificado de DaviPay no
+   * emite para suscripciones, y no hay tokenización ni cobro automático que
+   * ofrecer. Declararlo así evita que el portal muestre un botón de pago que la
+   * API no puede cumplir.
+   */
+  async publicCatalog(): Promise<PublicPlanCatalogView> {
+    const rows = await this.prisma.plan.findMany({
+      select: {
+        id: true,
+        name: true,
+        benefits: {
+          select: { capabilityCode: true, label: true },
+          orderBy: { capabilityCode: 'asc' },
+        },
+      },
+    });
+
+    const byId = new Map(rows.map((plan) => [plan.id, plan]));
+
+    return {
+      currency: DEFAULT_CURRENCY,
+      plans: PLAN_IDS.flatMap((planId) => {
+        const plan = byId.get(planId);
+        if (!plan) return [];
+        const definition = findPlan(planId);
+        if (!definition) return [];
+        return [
+          {
+            id: plan.id,
+            name: plan.name,
+            // Free no se cobra: la capa gratuita se publica con precio `0`.
+            priceMinor:
+              definition.prices === null
+                ? '0'
+                : priceFor(planId, 'monthly').toString(),
+            currency: DEFAULT_CURRENCY,
+            periodicity: 'monthly' as const,
+            benefits: plan.benefits.map((benefit) => ({
+              capability: benefit.capabilityCode,
+              label: benefit.label,
+            })),
+          },
+        ];
+      }),
+      checkout: {
+        supported: false,
+        consents: { savedCard: false, autoCharge: false },
+      },
     };
   }
 
@@ -869,6 +932,7 @@ export class SubscriptionsService {
           c.amount_minor,
           c.currency,
           s.status AS subscription_status,
+          s.establishment_id,
           s.plan_id,
           s.periodicity,
           s.pending_plan_id,
@@ -1046,6 +1110,14 @@ export class SubscriptionsService {
         });
       }
 
+      // Un rechazo definitivo pausa la suscripción y deja la sede en Free: el
+      // plan efectivo no puede seguir siendo el de pago sin un cobro confirmado.
+      await this.syncEstablishmentPlan(
+        tx,
+        charge.establishment_id,
+        FREE_PLAN_ID,
+      );
+
       return {
         reference: confirmation.reference,
         chargeStatus: rejected,
@@ -1080,6 +1152,7 @@ export class SubscriptionsService {
       take: 100,
       select: {
         id: true,
+        establishmentId: true,
         planId: true,
         periodicity: true,
         priceMinor: true,
@@ -1109,6 +1182,11 @@ export class SubscriptionsService {
             },
           });
           await this.logEvent(subscription.id, 'subscription_expired', null);
+          await this.syncEstablishmentPlan(
+            this.prisma,
+            subscription.establishmentId,
+            FREE_PLAN_ID,
+          );
           summary.expired += 1;
           continue;
         }
@@ -1320,6 +1398,12 @@ export class SubscriptionsService {
         },
       },
     });
+
+    // El plan de la sede sigue a la suscripción: solo un pago confirmado lo
+    // mueve. La capacidad efectiva (eventos.gestionar, noticias.crear, …) se
+    // resuelve desde `establishments.plan_id`, así que se sincroniza dentro de
+    // la misma transacción que marca el período como pagado.
+    await this.syncEstablishmentPlan(tx, charge.establishment_id, appliedPlanId);
   }
 
   private async applyPaidQuote(
@@ -1375,6 +1459,8 @@ export class SubscriptionsService {
         },
       },
     });
+
+    await this.syncEstablishmentPlan(tx, charge.establishment_id, toPlanId);
   }
 
   private confirmedResult(
@@ -1456,6 +1542,30 @@ export class SubscriptionsService {
     }
 
     return subscription;
+  }
+
+  /**
+   * Escribe `establishments.plan_id` para que el plan contratado sea el que
+   * resuelve `CapabilityResolver` y, por tanto, `eventos.gestionar`.
+   *
+   * Se llama solo desde estados confirmados (pago aprobado) o desde el paso a
+   * Free (rechazo definitivo, fin de ciclo sin renovación). Un cobro `pending`
+   * o `paid_unmatched` no la invoca: mientras no haya dinero confirmado la sede
+   * conserva el plan que ya tenía.
+   *
+   * La escritura va en la misma transacción que el cambio de estado de la
+   * suscripción. El trigger de `establishments.plan_id` sube la versión global
+   * de autorización e invalida la caché de capacidades.
+   */
+  private async syncEstablishmentPlan(
+    client: PlanSyncClient,
+    establishmentId: string,
+    planId: string,
+  ): Promise<void> {
+    await client.establishment.update({
+      where: { id: establishmentId },
+      data: { planId: requirePlan(planId).id },
+    });
   }
 
   protected async logEvent(
@@ -1608,6 +1718,20 @@ function emptySubscriptionView(establishmentId: string): SubscriptionView {
   };
 }
 
+/**
+ * Write surface needed to keep `establishments.plan_id` aligned with the
+ * subscription. Both `PrismaService` and the interactive transaction client
+ * satisfy it.
+ */
+interface PlanSyncClient {
+  establishment: {
+    update(args: {
+      where: { id: string };
+      data: { planId: string };
+    }): Promise<unknown>;
+  };
+}
+
 /** Row shape of the locked charge read in `handleConfirmation`. */
 interface WebhookRow {
   charge_id: string;
@@ -1620,6 +1744,7 @@ interface WebhookRow {
   amount_minor: bigint;
   currency: string;
   subscription_status: SubscriptionStatus;
+  establishment_id: string;
   plan_id: string;
   periodicity: string;
   pending_plan_id: string | null;

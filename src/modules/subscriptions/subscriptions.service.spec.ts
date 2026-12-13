@@ -106,6 +106,7 @@ interface Mocks {
     };
     subscriptionConsent: { create: jest.Mock; update: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
+    establishment: { update: jest.Mock };
     $transaction: jest.Mock;
   };
   tx: {
@@ -116,6 +117,7 @@ interface Mocks {
     subscriptionQuote: { update: jest.Mock };
     subscriptionConsent: { update: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
+    establishment: { update: jest.Mock };
   };
   logger: { raw: { info: jest.Mock; warn: jest.Mock } };
   gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
@@ -130,6 +132,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     subscriptionQuote: { update: jest.fn() },
     subscriptionConsent: { update: jest.fn() },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
+    establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
   };
 
   const prisma: Mocks['prisma'] = {
@@ -162,6 +165,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     },
     subscriptionConsent: { create: jest.fn(), update: jest.fn() },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
+    establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
     $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
       callback(tx),
     ),
@@ -545,6 +549,7 @@ function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unk
     amount_minor: 49_900n,
     currency: 'COP',
     subscription_status: 'pending_payment',
+    establishment_id: ESTABLISHMENT_ID,
     plan_id: 'basic',
     periodicity: 'monthly',
     pending_plan_id: null,
@@ -818,6 +823,11 @@ describe('SubscriptionsService — webhook', () => {
       appliedPlanId: 'basic',
       alreadyProcessed: false,
     });
+    // Solo un pago confirmado sincroniza `establishments.plan_id`.
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'basic' },
+    });
   });
 
   it('repetición de la misma transacción no procesa dos veces', async () => {
@@ -856,6 +866,9 @@ describe('SubscriptionsService — webhook', () => {
     const result = await service.handleConfirmation({}, NOW);
 
     expect(tx.subscription.update).not.toHaveBeenCalled();
+    // Un cobro pendiente no toca `establishments.plan_id`: la capacidad
+    // contratada no se enciende hasta que el dinero está confirmado.
+    expect(tx.establishment.update).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       chargeStatus: 'pending',
       subscriptionStatus: 'active',
@@ -886,6 +899,10 @@ describe('SubscriptionsService — webhook', () => {
         }),
       }),
     );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'free' },
+    });
     expect(result).toMatchObject({
       chargeStatus: 'declined',
       subscriptionStatus: 'paused',
@@ -911,6 +928,11 @@ describe('SubscriptionsService — webhook', () => {
         data: expect.objectContaining({ status: 'active', pausedAt: null }),
       }),
     );
+    // La recuperación vuelve a encender la capacidad del plan contratado.
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'basic' },
+    });
     expect(result.appliedPlanId).toBe('basic');
   });
 
@@ -943,6 +965,10 @@ describe('SubscriptionsService — webhook', () => {
         data: expect.objectContaining({ planId: 'premium', priceMinor: 99_900n }),
       }),
     );
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'premium' },
+    });
     expect(result).toMatchObject({
       appliedPlanId: 'premium',
       subscriptionStatus: 'active',

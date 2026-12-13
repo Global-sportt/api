@@ -41,8 +41,12 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
 
 - La migración declara las FK a `establishments` y `users` a mano para no
   reescribir modelos que otro CU está tocando; Prisma no las conoce.
-- Mientras el CU de planes no esté en `develop`, la activación no actualiza
-  `establishments.plan_id`; queda como brecha de integración documentada.
+- La activación sincroniza `establishments.plan_id` en la misma transacción que
+  el webhook: un pago confirmado enciende el plan contratado, un rechazo
+  definitivo o el fin de ciclo sin renovación dejan la sede en `free`, y un
+  cobro `pending`/`paid_unmatched` no lo toca. El trigger de `plans` invalida la
+  caché de capacidades, así que `eventos.gestionar` se enciende o apaga en la
+  siguiente petición.
 - No hay scheduler interno: el cron externo ejecuta
   `npm run subscriptions:daily`, idempotente por diseño.
 - Los precios y límites del catálogo son valores iniciales en código; Negocio

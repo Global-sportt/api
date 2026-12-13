@@ -449,5 +449,9 @@
   {
     "key": "GET /webhooks/davipay/subscriptions",
     "policy": "public"
+  },
+  {
+    "key": "GET /public/plans",
+    "policy": "public"
   }
 ]

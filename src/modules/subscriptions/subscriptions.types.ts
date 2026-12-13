@@ -120,6 +120,39 @@ export interface SubscriptionConfirmationResult {
   alreadyProcessed: boolean;
 }
 
+/**
+ * Oferta de plan del catálogo público (`GET /public/plans`).
+ *
+ * Es el contrato que consume el portal: un precio y una periodicidad por
+ * oferta, con los beneficios del plan tal como están en la base. El portal no
+ * calcula importes ni inventa capacidades.
+ */
+export interface PublicPlanOffer {
+  id: string;
+  name: string;
+  /** Precio del período en la unidad mínima, como string decimal. */
+  priceMinor: string;
+  currency: string;
+  periodicity: 'monthly';
+  benefits: Array<{ capability: string; label: string }>;
+}
+
+/**
+ * Catálogo público. `checkout.supported` es `false` a propósito: el contrato
+ * del portal espera `POST .../subscription/checkout` y una URL hospedada que
+ * DaviPay no ofrece todavía para suscripciones (solo sesión de checkout de
+ * reservas y confirmación por webhook). Sin soporte declarado el portal no
+ * ofrece botón de pago ni casillas de consentimiento.
+ */
+export interface PublicPlanCatalogView {
+  currency: string;
+  plans: PublicPlanOffer[];
+  checkout: {
+    supported: boolean;
+    consents: { savedCard: boolean; autoCharge: boolean };
+  };
+}
+
 export interface SubscriptionCheckoutView {
   subscriptionId: string;
   chargeId: string;

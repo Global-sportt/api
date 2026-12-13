@@ -10,11 +10,13 @@ import {
   SubscriptionPlansController,
 } from './subscriptions.controller';
 import { SubscriptionWebhookController } from './davipay-subscription-webhook.controller';
+import { PublicPlansController } from './public-plans.controller';
 import { SubscriptionsService } from './subscriptions.service';
 
 @Module({
   imports: [AuthzModule, CardPaymentsModule],
   controllers: [
+    PublicPlansController,
     SubscriptionPlansController,
     EstablishmentSubscriptionsController,
     SubscriptionWebhookController,
