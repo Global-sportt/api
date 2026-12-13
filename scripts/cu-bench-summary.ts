@@ -1,0 +1,897 @@
+/**
+ * Benchmark reproducible de las lecturas de resumen del panel (CU-DB).
+ *
+ * NO es una migración ni un procedimiento definitivo: siembra datos
+ * sintéticos en la base efímera de una suite (`cu_bench`) y mide, con el
+ * mismo Prisma que usa la API, cuántos viajes y cuánto tarda cada consulta
+ * frente a una única consulta agregada ("resumen experimental").
+ *
+ * Uso (siempre a través del entorno efímero, que fija TEST_DATABASE_URL):
+ *
+ *   ./scripts/cu-test-env.sh up
+ *   ./scripts/cu-test-env.sh suite bench
+ *   ./scripts/cu-test-env.sh run bench -- npx ts-node scripts/cu-bench-summary.ts all
+ *
+ * Subcomandos:
+ *   seed    crea/renueva los datos sintéticos (TRUNCATE de las tablas del
+ *           esquema de la suite; nunca toca otra base ni otro esquema)
+ *   run     mide los escenarios contra los datos ya sembrados
+ *   all     seed + run
+ *   clean   borra los datos sintéticos (deja el esquema y las migraciones)
+ *
+ * Variables (todas opcionales):
+ *   CU_BENCH_ESTABLISHMENTS (40), CU_BENCH_SPACES_PER_ESTABLISHMENT (3),
+ *   CU_BENCH_PLAYERS (6000), CU_BENCH_DAYS (420), CU_BENCH_SLOTS_PER_DAY (4),
+ *   CU_BENCH_WARMUP (3), CU_BENCH_REPS (15),
+ *   CU_BENCH_OUT (.cu-test/bench-results.json).
+ *
+ * El script se niega a ejecutarse si DATABASE_URL no apunta a la base de test
+ * dedicada (mismo guard que los e2e) o si el esquema no empieza por `cu_`.
+ */
+import { Prisma, PrismaClient } from '@prisma/client';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { inspectTestDatabaseUrl } from '../src/config/test-database';
+
+const REPO_ROOT = resolve(__dirname, '..');
+
+const ESTABLISHMENTS = intEnv('CU_BENCH_ESTABLISHMENTS', 40);
+const SPACES_PER_ESTABLISHMENT = intEnv('CU_BENCH_SPACES_PER_ESTABLISHMENT', 3);
+const PLAYERS = intEnv('CU_BENCH_PLAYERS', 6000);
+const DAYS = intEnv('CU_BENCH_DAYS', 420);
+const SLOTS_PER_DAY = intEnv('CU_BENCH_SLOTS_PER_DAY', 4);
+const WARMUP = intEnv('CU_BENCH_WARMUP', 3);
+const REPS = intEnv('CU_BENCH_REPS', 15);
+const OUT_FILE = process.env.CU_BENCH_OUT ?? resolve(REPO_ROOT, '.cu-test/bench-results.json');
+
+// ---------------------------------------------------------------------------
+// Configuración y guardas
+// ---------------------------------------------------------------------------
+
+function intEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} debe ser un entero positivo (recibido: ${raw})`);
+  }
+  return value;
+}
+
+function schemaName(databaseUrl: string | undefined): string {
+  if (!databaseUrl) throw new Error('DATABASE_URL no está definida.');
+  const url = new URL(databaseUrl);
+  return url.searchParams.get('schema') ?? 'public';
+}
+
+function assertSafeTarget(): { databaseUrl: string; schema: string } {
+  const databaseUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
+  const inspection = inspectTestDatabaseUrl(databaseUrl);
+
+  if (!inspection.allowed) {
+    throw new Error(`[bench-guard] ${inspection.reason ?? 'base no permitida'}`);
+  }
+
+  const schema = schemaName(databaseUrl);
+  if (!schema.startsWith('cu_')) {
+    throw new Error(
+      `[bench-guard] el esquema "${schema}" no es de una suite cu_*; ` +
+        'ejecuta el script con scripts/cu-test-env.sh para no tocar datos reales.',
+    );
+  }
+
+  return { databaseUrl: databaseUrl as string, schema };
+}
+
+// ---------------------------------------------------------------------------
+// Utilidades de medición
+// ---------------------------------------------------------------------------
+
+interface ScenarioResult {
+  name: string;
+  roundTrips: number;
+  rows: number;
+  warmup: number;
+  reps: number;
+  minMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+async function measure(
+  name: string,
+  roundTrips: number,
+  run: () => Promise<number>,
+): Promise<ScenarioResult> {
+  for (let i = 0; i < WARMUP; i += 1) await run();
+
+  const samples: number[] = [];
+  let rows = 0;
+  for (let i = 0; i < REPS; i += 1) {
+    const startedAt = process.hrtime.bigint();
+    rows = await run();
+    const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+    samples.push(elapsedMs);
+  }
+
+  samples.sort((a, b) => a - b);
+  return {
+    name,
+    roundTrips,
+    rows,
+    warmup: WARMUP,
+    reps: REPS,
+    minMs: round(samples[0]),
+    p50Ms: round(percentile(samples, 0.5)),
+    p95Ms: round(percentile(samples, 0.95)),
+    maxMs: round(samples[samples.length - 1]),
+  };
+}
+
+function percentile(sorted: readonly number[], p: number): number {
+  if (sorted.length === 0) return Number.NaN;
+  const position = (sorted.length - 1) * p;
+  const lower = Math.floor(position);
+  const upper = Math.ceil(position);
+  if (lower === upper) return sorted[lower];
+  return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+}
+
+function round(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function sqlLiteral(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+// ---------------------------------------------------------------------------
+// Siembra sintética
+// ---------------------------------------------------------------------------
+
+async function seed(prisma: PrismaClient): Promise<Record<string, number>> {
+  const startedAt = Date.now();
+  console.log(
+    `[seed] ${ESTABLISHMENTS} sedes x ${SPACES_PER_ESTABLISHMENT} canchas, ` +
+      `${PLAYERS} jugadores, ${DAYS} días x ${SLOTS_PER_DAY} franjas`,
+  );
+
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE establishments, users CASCADE',
+  );
+
+  await prisma.$executeRawUnsafe(`
+    INSERT INTO establishments (id, name, slug, city, status, currency, timezone, created_at, updated_at)
+    SELECT
+      md5('cu-est-' || g)::uuid,
+      'Sede ' || g,
+      'cu-est-' || g,
+      (ARRAY['Bogota','Medellin','Cali','Barranquilla','Cartagena','Bucaramanga',
+             'Pereira','Santa Marta','Manizales','Cucuta','Ibague','Villavicencio'])[1 + ((g - 1) % 12)],
+      'active'::"EstablishmentStatus",
+      'COP',
+      'America/Bogota',
+      now(),
+      now()
+    FROM generate_series(1, ${ESTABLISHMENTS}) AS g
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    INSERT INTO users (id, email, status, created_at, updated_at)
+    SELECT
+      md5('cu-usr-' || g)::uuid,
+      'cu-player-' || g || '@bench.local',
+      'active'::"UserStatus",
+      now(),
+      now()
+    FROM generate_series(1, ${PLAYERS}) AS g
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    INSERT INTO spaces (id, establishment_id, name, slug, status, created_at, updated_at)
+    SELECT
+      md5('cu-sp-' || est || '-' || s)::uuid,
+      md5('cu-est-' || est)::uuid,
+      'Cancha ' || s,
+      'cancha-' || s,
+      'active'::"SpaceStatus",
+      now(),
+      now()
+    FROM generate_series(1, ${ESTABLISHMENTS}) AS est,
+         generate_series(1, ${SPACES_PER_ESTABLISHMENT}) AS s
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    WITH slots AS (
+      SELECT est, s, d, h
+      FROM generate_series(1, ${ESTABLISHMENTS}) AS est,
+           generate_series(1, ${SPACES_PER_ESTABLISHMENT}) AS s,
+           generate_series(0, ${DAYS - 1}) AS d,
+           generate_series(0, ${SLOTS_PER_DAY - 1}) AS h
+    ), shaped AS (
+      SELECT
+        est, s, d, h,
+        date_trunc('month', now()) - interval '13 months'
+          + (d || ' days')::interval
+          + ((8 + h * 3) || ' hours')::interval AS starts_at,
+        ((est * 7 + d * 13 + s * 11 + h * 3) % 100) AS bucket
+      FROM slots
+    )
+    INSERT INTO bookings (
+      id, public_code, establishment_id, space_id, player_id, created_by_user_id,
+      starts_at, ends_at, status, payment_method, total_minor, currency,
+      expires_at, created_at, updated_at
+    )
+    SELECT
+      md5('cu-bk-' || est || '-' || s || '-' || d || '-' || h)::uuid,
+      'CUB' || lpad(((est * 1000000) + (s * 100000) + d * 10 + h)::text, 10, '0'),
+      md5('cu-est-' || est)::uuid,
+      md5('cu-sp-' || est || '-' || s)::uuid,
+      md5('cu-usr-' || (1 + ((est * 31 + d * 7 + s * 11 + h) % ${PLAYERS})))::uuid,
+      md5('cu-usr-' || (1 + ((est * 31 + d * 7 + s * 11 + h) % ${PLAYERS})))::uuid,
+      starts_at,
+      starts_at + interval '1 hour',
+      (CASE
+         WHEN bucket < 62 THEN 'completed'
+         WHEN bucket < 72 THEN 'confirmed'
+         WHEN bucket < 80 THEN 'checked_in'
+         WHEN bucket < 88 THEN 'no_show'
+         WHEN bucket < 94 THEN 'cancelled'
+         WHEN bucket < 97 THEN 'expired'
+         ELSE 'pending_payment'
+       END)::"BookingStatus",
+      (CASE bucket % 3 WHEN 0 THEN 'cash' WHEN 1 THEN 'transfer' ELSE 'card' END)::"PaymentMethod",
+      (1 + bucket % 9) * 50000,
+      'COP',
+      CASE WHEN bucket >= 97 THEN starts_at - interval '2 hours' ELSE NULL END,
+      starts_at - interval '2 days',
+      starts_at - interval '2 days'
+    FROM shaped
+  `);
+
+  await prisma.$executeRawUnsafe('ANALYZE');
+
+  const [{ bookings }] = await prisma.$queryRawUnsafe<{ bookings: bigint }[]>(
+    'SELECT count(*)::bigint AS bookings FROM bookings',
+  );
+
+  console.log(
+    `[seed] ${Number(bookings)} reservas en ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
+  );
+
+  return {
+    establishments: ESTABLISHMENTS,
+    spaces: ESTABLISHMENTS * SPACES_PER_ESTABLISHMENT,
+    players: PLAYERS,
+    bookings: Number(bookings),
+    days: DAYS,
+    slotsPerDay: SLOTS_PER_DAY,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// "Resumen experimental": función SQL creada solo en el esquema de la suite
+// ---------------------------------------------------------------------------
+
+async function ensureSummaryFunction(prisma: PrismaClient): Promise<void> {
+  await prisma.$executeRawUnsafe(`
+    CREATE OR REPLACE FUNCTION cu_bench_month_summary(p_from timestamptz, p_to timestamptz)
+    RETURNS jsonb
+    LANGUAGE sql
+    STABLE
+    AS $$
+      WITH period AS (
+        SELECT * FROM bookings WHERE starts_at >= p_from AND starts_at < p_to
+      ), status_counts AS (
+        SELECT status::text AS status, count(*)::int AS n
+        FROM period GROUP BY status
+      ), revenue AS (
+        SELECT coalesce(sum(total_minor), 0)::text AS revenue_minor
+        FROM period
+        WHERE status IN ('confirmed','checked_in','completed','no_show')
+      ), top AS (
+        SELECT e.id, e.name, count(*)::int AS bookings,
+               coalesce(sum(b.total_minor) FILTER (
+                 WHERE b.status IN ('confirmed','checked_in','completed','no_show')
+               ), 0) AS revenue_minor
+        FROM period b
+        JOIN establishments e ON e.id = b.establishment_id
+        GROUP BY e.id, e.name
+        ORDER BY bookings DESC, revenue_minor DESC, e.name ASC, e.id ASC
+        LIMIT 5
+      ), top_json AS (
+        SELECT id, name, bookings, revenue_minor::text AS revenue_minor FROM top
+      ), recent AS (
+        SELECT b.id, b.public_code, b.status::text AS status,
+               b.starts_at, b.created_at, b.total_minor::text AS total_minor,
+               b.currency, e.id AS establishment_id, e.name AS establishment_name,
+               s.id AS space_id, s.name AS space_name,
+               u.id AS player_id, p.display_name AS player_name
+        FROM bookings b
+        JOIN establishments e ON e.id = b.establishment_id
+        JOIN spaces s ON s.id = b.space_id
+        JOIN users u ON u.id = b.player_id
+        LEFT JOIN profiles p ON p.user_id = u.id
+        ORDER BY b.created_at DESC, b.id DESC
+        LIMIT 10
+      )
+      SELECT jsonb_build_object(
+        'bookingsPeriod', (SELECT count(*)::int FROM period),
+        'today', (
+          SELECT count(*)::int FROM bookings
+          WHERE starts_at >= date_trunc('day', now() AT TIME ZONE 'America/Bogota')
+                                AT TIME ZONE 'America/Bogota'
+            AND starts_at <  (date_trunc('day', now() AT TIME ZONE 'America/Bogota')
+                                AT TIME ZONE 'America/Bogota') + interval '1 day'
+        ),
+        'byStatus', (SELECT coalesce(jsonb_object_agg(status, n), '{}'::jsonb) FROM status_counts),
+        'revenueMinor', (SELECT revenue_minor FROM revenue),
+        'currency', 'COP',
+        'topEstablishments', (SELECT coalesce(jsonb_agg(to_jsonb(top_json)), '[]'::jsonb) FROM top_json),
+        'recentBookings', (SELECT coalesce(jsonb_agg(to_jsonb(recent)), '[]'::jsonb) FROM recent),
+        'establishments', (SELECT count(*)::int FROM establishments),
+        'users', (SELECT count(*)::int FROM users)
+      )
+    $$
+  `);
+}
+
+// ---------------------------------------------------------------------------
+// Escenarios
+// ---------------------------------------------------------------------------
+
+interface MonthWindow {
+  from: Date;
+  to: Date;
+}
+
+function currentMonthWindow(): MonthWindow {
+  const now = new Date();
+  const from = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 5, 0, 0),
+  );
+  const to = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 5, 0, 0),
+  );
+  return { from, to };
+}
+
+/** Rango UTC del día local de Bogotá (UTC-5, sin horario de verano). */
+function bogotaDayWindow(): { start: Date; end: Date; date: string } {
+  const now = new Date();
+  const local = new Date(now.getTime() - 5 * 60 * 60 * 1000);
+  const date = local.toISOString().slice(0, 10);
+  const start = new Date(`${date}T00:00:00-05:00`);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  return { start, end, date };
+}
+
+async function runScenarios(
+  prisma: PrismaClient,
+  schema: string,
+): Promise<{ results: ScenarioResult[]; plans: Record<string, unknown> }> {
+  const month = currentMonthWindow();
+  const day = bogotaDayWindow();
+  const results: ScenarioResult[] = [];
+  const plans: Record<string, unknown> = {};
+
+  const revenueStatuses = [
+    'confirmed',
+    'checked_in',
+    'completed',
+    'no_show',
+  ] as const;
+
+  const sampleEstablishment = await prisma.establishment.findFirstOrThrow({
+    select: { id: true },
+    orderBy: { slug: 'asc' },
+  });
+  const sampleBooking = await prisma.booking.findFirstOrThrow({
+    where: { establishmentId: sampleEstablishment.id },
+    select: { id: true, playerId: true },
+    orderBy: { startsAt: 'desc' },
+  });
+
+  // 1) Resumen mensual: 9 viajes (equivalente a DashboardService) -----------
+  results.push(
+    await measure('resumen_mensual_prisma', 9, async () => {
+      const periodWhere: Prisma.BookingWhereInput = {
+        startsAt: { gte: month.from, lt: month.to },
+      };
+      const revenueWhere: Prisma.BookingWhereInput = {
+        ...periodWhere,
+        status: { in: [...revenueStatuses] },
+      };
+
+      const [
+        establishmentRows,
+        userRows,
+        bookingStatusRows,
+        todayCount,
+        revenueSum,
+        topCountRows,
+        topRevenueRows,
+        recentRows,
+      ] = await Promise.all([
+        prisma.establishment.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+        }),
+        prisma.user.groupBy({ by: ['status'], _count: { _all: true } }),
+        prisma.booking.groupBy({
+          by: ['status'],
+          where: periodWhere,
+          _count: { _all: true },
+        }),
+        prisma.booking.count({
+          where: { startsAt: { gte: day.start, lt: day.end } },
+        }),
+        prisma.booking.aggregate({
+          where: revenueWhere,
+          _sum: { totalMinor: true },
+        }),
+        prisma.booking.groupBy({
+          by: ['establishmentId'],
+          where: periodWhere,
+          _count: { _all: true },
+        }),
+        prisma.booking.groupBy({
+          by: ['establishmentId'],
+          where: revenueWhere,
+          _sum: { totalMinor: true },
+        }),
+        prisma.booking.findMany({
+          select: {
+            id: true,
+            publicCode: true,
+            status: true,
+            startsAt: true,
+            createdAt: true,
+            totalMinor: true,
+            currency: true,
+            establishment: { select: { id: true, name: true } },
+            space: { select: { id: true, name: true } },
+            player: {
+              select: {
+                id: true,
+                profile: { select: { displayName: true } },
+              },
+            },
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 10,
+        }),
+      ]);
+
+      const topIds = topCountRows.map((row) => row.establishmentId);
+      const names = await prisma.establishment.findMany({
+        where: { id: { in: topIds } },
+        select: { id: true, name: true },
+      });
+
+      const byStatus: Record<string, number> = {};
+      for (const row of bookingStatusRows) {
+        byStatus[row.status] = row._count._all;
+      }
+
+      return (
+        establishmentRows.length +
+        userRows.length +
+        bookingStatusRows.length +
+        todayCount +
+        Number(revenueSum._sum.totalMinor ?? 0n) +
+        topCountRows.length +
+        topRevenueRows.length +
+        recentRows.length +
+        names.length
+      );
+    }),
+  );
+
+  // 2) Resumen mensual: una función experimental, 1 viaje -------------------
+  await ensureSummaryFunction(prisma);
+  results.push(
+    await measure('resumen_mensual_funcion', 1, async () => {
+      const rows = await prisma.$queryRawUnsafe<{ summary: unknown }[]>(
+        'SELECT cu_bench_month_summary($1::timestamptz, $2::timestamptz) AS summary',
+        month.from,
+        month.to,
+      );
+      return rows.length;
+    }),
+  );
+
+  // 3) Ranking clientes fieles: 2 viajes (CustomersService) ----------------
+  results.push(
+    await measure('clientes_fieles_prisma', 2, async () => {
+      const groups = await prisma.booking.groupBy({
+        by: ['playerId'],
+        where: { establishmentId: sampleEstablishment.id },
+        _count: { _all: true },
+        _max: { startsAt: true },
+        orderBy: { playerId: 'asc' },
+        take: 50,
+      });
+      const users = await prisma.user.findMany({
+        where: { id: { in: groups.map((group) => group.playerId) } },
+        select: {
+          id: true,
+          email: true,
+          profile: { select: { displayName: true, phone: true } },
+        },
+      });
+      return groups.length + users.length;
+    }),
+  );
+
+  // 4) Ranking clientes fieles por reservas: 1 viaje (propuesta) -----------
+  results.push(
+    await measure('clientes_fieles_ranking_sql', 1, async () => {
+      const rows = await prisma.$queryRawUnsafe<unknown[]>(
+        `SELECT u.id, p.display_name, u.email, p.phone,
+                count(*)::int AS bookings_count,
+                max(b.starts_at) AS last_booking_at
+           FROM bookings b
+           JOIN users u ON u.id = b.player_id
+           LEFT JOIN profiles p ON p.user_id = u.id
+          WHERE b.establishment_id = $1::uuid
+          GROUP BY u.id, p.display_name, u.email, p.phone
+          ORDER BY bookings_count DESC, last_booking_at DESC, u.id ASC
+          LIMIT 50`,
+        sampleEstablishment.id,
+      );
+      return rows.length;
+    }),
+  );
+
+  // 5) Listado de reservas del tenant: 1 viaje -----------------------------
+  results.push(
+    await measure('listado_reservas_tenant', 1, async () => {
+      const rows = await prisma.booking.findMany({
+        where: { establishmentId: sampleEstablishment.id },
+        select: {
+          id: true,
+          publicCode: true,
+          status: true,
+          startsAt: true,
+          endsAt: true,
+          totalMinor: true,
+          currency: true,
+          paymentMethod: true,
+          player: { select: { id: true, profile: { select: { displayName: true } } } },
+          space: { select: { id: true, name: true } },
+        },
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+        take: 51,
+      });
+      return rows.length;
+    }),
+  );
+
+  // 6) Detalle con contacto: 2 viajes (función SQL + visibilidad) ---------
+  results.push(
+    await measure('detalle_reserva_contacto', 2, async () => {
+      const rows = await prisma.$queryRawUnsafe<unknown[]>(
+        'SELECT * FROM get_booking_with_player_contact($1::uuid, $2::uuid)',
+        sampleEstablishment.id,
+        sampleBooking.id,
+      );
+      const visible = await prisma.booking.findFirst({
+        where: {
+          id: sampleBooking.id,
+          establishmentId: sampleEstablishment.id,
+        },
+        select: { id: true },
+      });
+      return rows.length + (visible ? 1 : 0);
+    }),
+  );
+
+  // 7) Cierre de día: 2 viajes (sede + reservas del día) -------------------
+  results.push(
+    await measure('cierre_dia_prisma', 2, async () => {
+      const establishment = await prisma.establishment.findUnique({
+        where: { id: sampleEstablishment.id },
+        select: { timezone: true, currency: true },
+      });
+      if (!establishment) throw new Error('sede de muestra no encontrada');
+      const rows = await prisma.booking.findMany({
+        where: {
+          establishmentId: sampleEstablishment.id,
+          startsAt: { gte: day.start, lt: day.end },
+        },
+        select: { spaceId: true, status: true, totalMinor: true },
+      });
+      return rows.length;
+    }),
+  );
+
+  // 8) Cierre de día: 1 viaje agregado (propuesta) -------------------------
+  results.push(
+    await measure('cierre_dia_agregado_sql', 1, async () => {
+      const rows = await prisma.$queryRawUnsafe<unknown[]>(
+        `SELECT space_id,
+                count(*) FILTER (WHERE status IN ('confirmed','checked_in','completed','no_show'))::int AS bookings_count,
+                count(*) FILTER (WHERE status = 'no_show')::int AS no_show_count,
+                count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_count,
+                coalesce(sum(total_minor) FILTER (
+                  WHERE status IN ('confirmed','checked_in','completed','no_show')
+                ), 0)::text AS total_minor
+           FROM bookings
+          WHERE establishment_id = $1::uuid
+            AND starts_at >= $2::timestamptz
+            AND starts_at <  $3::timestamptz
+          GROUP BY space_id
+          ORDER BY space_id`,
+        sampleEstablishment.id,
+        day.start,
+        day.end,
+      );
+      return rows.length;
+    }),
+  );
+
+  // 9) Consolidado maestro: 2 viajes por sede (bucle ingenuo) -------------
+  const establishmentIds = await prisma.establishment.findMany({
+    select: { id: true },
+    orderBy: { slug: 'asc' },
+  });
+  results.push(
+    await measure(
+      'consolidado_maestro_bucle',
+      establishmentIds.length * 2,
+      async () => {
+        let rows = 0;
+        for (const establishment of establishmentIds) {
+          const counts = await prisma.booking.groupBy({
+            by: ['status'],
+            where: {
+              establishmentId: establishment.id,
+              startsAt: { gte: month.from, lt: month.to },
+            },
+            _count: { _all: true },
+          });
+          const revenue = await prisma.booking.aggregate({
+            where: {
+              establishmentId: establishment.id,
+              startsAt: { gte: month.from, lt: month.to },
+              status: { in: [...revenueStatuses] },
+            },
+            _sum: { totalMinor: true },
+          });
+          rows += counts.length + Number(revenue._sum.totalMinor ?? 0n);
+        }
+        return rows;
+      },
+    ),
+  );
+
+  // 10) Consolidado maestro: 1 viaje agregado (propuesta) ------------------
+  results.push(
+    await measure('consolidado_maestro_sql', 1, async () => {
+      const rows = await prisma.$queryRawUnsafe<unknown[]>(
+        `SELECT e.id, e.name, e.city,
+                count(*)::int AS bookings,
+                count(*) FILTER (WHERE b.status = 'completed')::int AS completed,
+                count(*) FILTER (WHERE b.status = 'no_show')::int AS no_show,
+                count(*) FILTER (WHERE b.status = 'cancelled')::int AS cancelled,
+                coalesce(sum(b.total_minor) FILTER (
+                  WHERE b.status IN ('confirmed','checked_in','completed','no_show')
+                ), 0)::text AS revenue_minor
+           FROM bookings b
+           JOIN establishments e ON e.id = b.establishment_id
+          WHERE b.starts_at >= $1::timestamptz
+            AND b.starts_at <  $2::timestamptz
+          GROUP BY e.id, e.name, e.city
+          ORDER BY bookings DESC, e.name ASC`,
+        month.from,
+        month.to,
+      );
+      return rows.length;
+    }),
+  );
+
+  // 11) Listado por ciudad: 1 viaje Prisma + agrupación en memoria ---------
+  results.push(
+    await measure('listado_ciudad_prisma', 1, async () => {
+      const rows = await prisma.establishment.findMany({
+        select: {
+          id: true,
+          city: true,
+          _count: { select: { spaces: true, bookings: true } },
+        },
+      });
+      const byCity = new Map<string, number>();
+      for (const row of rows) {
+        const key = row.city ?? '(sin ciudad)';
+        byCity.set(key, (byCity.get(key) ?? 0) + row._count.bookings);
+      }
+      return byCity.size;
+    }),
+  );
+
+  // 12) Listado por ciudad: 1 viaje agregado (propuesta) -------------------
+  results.push(
+    await measure('listado_ciudad_sql', 1, async () => {
+      const rows = await prisma.$queryRawUnsafe<unknown[]>(
+        `SELECT coalesce(e.city, '(sin ciudad)') AS city,
+                count(DISTINCT e.id)::int AS establishments,
+                count(DISTINCT s.id)::int AS spaces,
+                count(b.id)::int AS bookings
+           FROM establishments e
+           LEFT JOIN spaces s ON s.establishment_id = e.id
+           LEFT JOIN bookings b ON b.establishment_id = e.id
+          GROUP BY coalesce(e.city, '(sin ciudad)')
+          ORDER BY bookings DESC, city ASC`,
+      );
+      return rows.length;
+    }),
+  );
+
+  // Planes de las consultas propuestas (EXPLAIN ANALYZE, sin medir tiempo).
+  const explainTargets: Record<string, { text: string; params: unknown[] }> = {
+    resumen_mensual_sql: {
+      text: `SELECT status, count(*), coalesce(sum(total_minor),0)
+               FROM bookings
+              WHERE starts_at >= $1::timestamptz AND starts_at < $2::timestamptz
+              GROUP BY status`,
+      params: [month.from, month.to],
+    },
+    resumen_mensual_funcion: {
+      text: 'SELECT cu_bench_month_summary($1::timestamptz, $2::timestamptz)',
+      params: [month.from, month.to],
+    },
+    clientes_fieles_ranking_sql: {
+      text: `SELECT b.player_id, count(*)
+               FROM bookings b
+              WHERE b.establishment_id = $1::uuid
+              GROUP BY b.player_id
+              ORDER BY count(*) DESC
+              LIMIT 50`,
+      params: [sampleEstablishment.id],
+    },
+    listado_reservas_tenant: {
+      text: `SELECT id FROM bookings
+              WHERE establishment_id = $1::uuid
+              ORDER BY starts_at ASC, id ASC
+              LIMIT 51`,
+      params: [sampleEstablishment.id],
+    },
+    cierre_dia_agregado_sql: {
+      text: `SELECT space_id, count(*), sum(total_minor)
+               FROM bookings
+              WHERE establishment_id = $1::uuid
+                AND starts_at >= $2::timestamptz AND starts_at < $3::timestamptz
+              GROUP BY space_id`,
+      params: [sampleEstablishment.id, day.start, day.end],
+    },
+    consolidado_maestro_sql: {
+      text: `SELECT establishment_id, status, count(*), sum(total_minor)
+               FROM bookings
+              WHERE starts_at >= $1::timestamptz AND starts_at < $2::timestamptz
+              GROUP BY establishment_id, status`,
+      params: [month.from, month.to],
+    },
+    listado_ciudad_sql: {
+      text: `SELECT coalesce(e.city, '(sin ciudad)'), count(DISTINCT e.id),
+                    count(DISTINCT s.id), count(b.id)
+               FROM establishments e
+               LEFT JOIN spaces s ON s.establishment_id = e.id
+               LEFT JOIN bookings b ON b.establishment_id = e.id
+              GROUP BY coalesce(e.city, '(sin ciudad)')`,
+      params: [],
+    },
+  };
+
+  for (const [name, target] of Object.entries(explainTargets)) {
+    try {
+      const rows = await prisma.$queryRawUnsafe<{ 'QUERY PLAN'?: unknown }[]>(
+        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${target.text}`,
+        ...target.params,
+      );
+      const plan = rows[0]?.['QUERY PLAN'];
+      const parsed = Array.isArray(plan) ? plan[0] : plan;
+      const root = (parsed as { Plan?: Record<string, unknown>; 'Execution Time'?: number } | undefined)?.Plan;
+      plans[name] = {
+        executionTimeMs: round(
+          Number((parsed as { 'Execution Time'?: number } | undefined)?.['Execution Time'] ?? 0),
+        ),
+        planRows: Number(root?.['Plan Rows'] ?? 0),
+        sharedHitBlocks: Number(root?.['Shared Hit Blocks'] ?? 0),
+        sharedReadBlocks: Number(root?.['Shared Read Blocks'] ?? 0),
+      };
+    } catch (error) {
+      plans[name] = { error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  return { results, plans };
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------------
+
+function printTable(results: readonly ScenarioResult[]): void {
+  console.log('');
+  console.log(
+    'escenario'.padEnd(30) +
+      'viajes'.padStart(7) +
+      'p50 ms'.padStart(9) +
+      'p95 ms'.padStart(9) +
+      'filas'.padStart(8),
+  );
+  console.log('-'.repeat(63));
+  for (const result of results) {
+    console.log(
+      result.name.padEnd(30) +
+        String(result.roundTrips).padStart(7) +
+        result.p50Ms.toFixed(2).padStart(9) +
+        result.p95Ms.toFixed(2).padStart(9) +
+        String(result.rows).padStart(8),
+    );
+  }
+  console.log('');
+}
+
+async function main(): Promise<void> {
+  const command = process.argv[2] ?? 'all';
+  const { databaseUrl, schema } = assertSafeTarget();
+
+  const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
+  try {
+    if (command === 'clean') {
+      await prisma.$executeRawUnsafe('TRUNCATE TABLE establishments, users CASCADE');
+      console.log(`[clean] datos sintéticos eliminados de ${schema}`);
+      return;
+    }
+
+    if (command !== 'seed' && command !== 'run' && command !== 'all') {
+      throw new Error(`subcomando desconocido: ${command} (usa seed|run|all|clean)`);
+    }
+
+    let volumes: Record<string, number> | undefined;
+    if (command === 'seed' || command === 'all') {
+      volumes = await seed(prisma);
+    }
+
+    if (command === 'run' || command === 'all') {
+      const startedAt = Date.now();
+      const { results, plans } = await runScenarios(prisma, schema);
+
+      const payload = {
+        generatedAt: new Date().toISOString(),
+        database: inspectTestDatabaseUrl(databaseUrl).databaseName,
+        schema,
+        node: process.version,
+        volumes: volumes ?? {
+          establishments: ESTABLISHMENTS,
+          spaces: ESTABLISHMENTS * SPACES_PER_ESTABLISHMENT,
+          players: PLAYERS,
+          days: DAYS,
+          slotsPerDay: SLOTS_PER_DAY,
+        },
+        warmup: WARMUP,
+        reps: REPS,
+        scenarios: results,
+        plans,
+      };
+
+      mkdirSync(dirname(OUT_FILE), { recursive: true });
+      writeFileSync(OUT_FILE, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+
+      printTable(results);
+      console.log(
+        `resultados: ${OUT_FILE} (${((Date.now() - startedAt) / 1000).toFixed(1)}s)`,
+      );
+    }
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+void main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});
