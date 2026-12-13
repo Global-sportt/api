@@ -1,3 +1,4 @@
+import { AppError } from '@/common/errors/app-error';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
@@ -542,6 +543,80 @@ describe('Webhook — respaldo verificable', () => {
     expect(tx.subscriptionCharge.update).not.toHaveBeenCalled();
     expect(tx.subscription.update).not.toHaveBeenCalled();
     expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('Webhook — autenticación del resultado con la pasarela', () => {
+  it('un resultado no autenticado deja el cobro, el plan y la sede intactos', async () => {
+    const { confirmations, prisma, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        502,
+        'GATEWAY_VERIFICATION_UNAVAILABLE',
+        'No se pudo autenticar el resultado con la pasarela.',
+        { retryable: true },
+      ),
+    );
+
+    await expect(
+      confirmations.handleConfirmation({}, PRICED_AT),
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'GATEWAY_VERIFICATION_UNAVAILABLE',
+    });
+
+    // Reintentable: no se abrió la transacción ni se escribió nada, así el
+    // período sigue pendiente y el proveedor puede volver a entregar el webhook.
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.subscriptionCharge.update).not.toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionPeriod.update).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('una confirmación que la pasarela contradice se rechaza sin mutaciones', async () => {
+    const { confirmations, prisma, tx, gateway } = buildHarness();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        409,
+        'GATEWAY_VERIFICATION_MISMATCH',
+        'La pasarela no confirma la transacción recibida.',
+        { field: 'x_response' },
+      ),
+    );
+
+    await expect(
+      confirmations.handleConfirmation({}, PRICED_AT),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'GATEWAY_VERIFICATION_MISMATCH',
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+  });
+
+  it('verifica antes de abrir la transacción y aplica la confirmación auténtica', async () => {
+    const { confirmations, prisma, tx, gateway } = buildHarness();
+    const parsed = confirmation();
+    gateway.parseConfirmation.mockReturnValue(parsed);
+    tx.$queryRaw.mockResolvedValue([webhookRow()]);
+
+    const result = await confirmations.handleConfirmation({}, PRICED_AT);
+
+    expect(gateway.verifyConfirmation).toHaveBeenCalledWith(parsed);
+    expect(
+      gateway.verifyConfirmation.mock.invocationCallOrder[0],
+    ).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+    expect(result).toMatchObject({
+      chargeStatus: 'paid',
+      appliedPlanId: 'premium',
+    });
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID },
+      data: { planId: 'premium' },
+    });
   });
 });
 

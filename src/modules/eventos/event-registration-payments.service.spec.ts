@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { AppError } from '@/common/errors/app-error';
 import { PaymentMethod, Prisma, RegistrationStatus } from '@prisma/client';
 import type { AppConfigService, DavipayConfig } from '@/config/app-config.service';
 import type { AppLogger } from '@/common/logging/app-logger.service';
@@ -455,6 +456,45 @@ describe('EventRegistrationPaymentsService', () => {
         service.handleConfirmation(confirmationPayload(), NOW),
       ).rejects.toMatchObject({ code: 'CARD_PAYMENTS_DISABLED', status: 503 });
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('un resultado no autenticado no muta el cobro y se puede reintentar', async () => {
+      const { service, prisma, gateway } = buildService();
+      jest
+        .spyOn(gateway, 'verifyConfirmation')
+        .mockRejectedValueOnce(
+          new AppError(
+            502,
+            'GATEWAY_VERIFICATION_UNAVAILABLE',
+            'No se pudo autenticar el resultado con la pasarela.',
+            { retryable: true },
+          ),
+        );
+
+      await expect(
+        service.handleConfirmation(confirmationPayload(), NOW),
+      ).rejects.toMatchObject({
+        code: 'GATEWAY_VERIFICATION_UNAVAILABLE',
+        status: 502,
+      });
+      expect(prisma.$queryRaw).not.toHaveBeenCalled();
+      expect(prisma.registrationPayment.update).not.toHaveBeenCalled();
+      expect(prisma.registration.update).not.toHaveBeenCalled();
+    });
+
+    it('verifica con la pasarela antes de tocar la base', async () => {
+      const { service, prisma, gateway } = buildService();
+      const verify = jest.spyOn(gateway, 'verifyConfirmation');
+      prisma.$queryRaw.mockResolvedValue([]);
+
+      await expect(
+        service.handleConfirmation(confirmationPayload(), NOW),
+      ).rejects.toMatchObject({ code: 'REGISTRATION_PAYMENT_NOT_FOUND' });
+
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(verify.mock.invocationCallOrder[0]).toBeLessThan(
+        prisma.$queryRaw.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER,
+      );
     });
 
     it('no acepta una referencia de reserva: cada concepto cierra sus cobros', async () => {

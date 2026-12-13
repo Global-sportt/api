@@ -62,6 +62,25 @@ describe('envSchema', () => {
     ).toBe(true);
   });
 
+  it('exige un origen https puro para la validación de la pasarela', () => {
+    for (const DAVIPAY_VALIDATION_BASE_URL of [
+      'http://secure.epayco.co',
+      'https://secure.epayco.co/validation',
+      'https://secure.epayco.co?ref=1',
+      'https://secure.epayco.co#frag',
+      'secure.epayco.co',
+    ]) {
+      expect(parse({ DAVIPAY_VALIDATION_BASE_URL }).success).toBe(false);
+    }
+
+    // Vacía significa "no configurada": el modo real falla cerrado en runtime,
+    // no al arrancar, para no tumbar el despliegue de quien aún no la tiene.
+    expect(parse({ DAVIPAY_VALIDATION_BASE_URL: '' }).success).toBe(true);
+    expect(
+      parse({ DAVIPAY_VALIDATION_BASE_URL: 'https://secure.epayco.co' }).success,
+    ).toBe(true);
+  });
+
   it('exige SMTP en producción', () => {
     const result = parse({
       NODE_ENV: 'production',
