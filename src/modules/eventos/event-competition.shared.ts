@@ -142,12 +142,30 @@ export function toGroupDto(group: GroupRecord): CompetitionGroupDto {
 }
 
 /**
+ * `null` explícito en el costo de inscripción: ni `@IsOptional` ni el que
+ * inyecta `PartialType` en el `PATCH` lo rechazan, así que `BigInt(null)`
+ * reventaría con 500. Se corta antes con 400; el contrato del `PATCH` no
+ * cambia: omitido es «no tocar» y `0` sigue siendo un costo válido.
+ */
+export function assertRegistrationFee(value: number | null | undefined): void {
+  if (value !== null) return;
+
+  throw new AppError(
+    400,
+    'INVALID_REGISTRATION_FEE',
+    'El costo de inscripción no puede ser nulo; omítelo para no cambiarlo.',
+  );
+}
+
+/**
  * Campos escalares del `PATCH` de competencia. Las sedes se resuelven aparte
  * porque exigen permisos por sede.
  */
 export function competitionUpdateData(
   dto: UpdateCompetitionDto,
 ): Prisma.CompetitionUpdateInput {
+  assertRegistrationFee(dto.registrationFeeMinor);
+
   const data: Prisma.CompetitionUpdateInput = {};
   if (dto.name !== undefined) data.name = dto.name;
   if (dto.sportId !== undefined) data.sport = { connect: { id: dto.sportId } };
