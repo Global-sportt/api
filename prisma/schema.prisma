@@ -93,6 +93,51 @@ enum BookingNoticeRecipientRole {
   owner
 }
 
+/// Motivo del aviso de reserva. Crear y cancelar son hechos distintos: una
+/// reserva puede tener como máximo un aviso de cada tipo, y la clave única es
+/// `(booking_id, kind)`, no `booking_id`.
+enum BookingNoticeKind {
+  created
+  cancelled
+}
+
+/// Qué originó un push persistente. Todos comparten outbox para que un fallo o
+/// la ausencia de dispositivo no pierda el aviso.
+enum NotificationPushKind {
+  booking_notice
+  booking_reminder
+  day_closed
+}
+
+enum NotificationPushStatus {
+  pending
+  sent
+  /// El destinatario no tiene dispositivos activos; el aviso sigue en su
+  /// bandeja y la fila queda disponible para cuando registre uno.
+  skipped_no_device
+  failed
+}
+
+/// Los tres recordatorios de una reserva, relativos al inicio en la zona
+/// horaria de la sede.
+enum BookingReminderKind {
+  h3
+  h1
+  start
+}
+
+enum BookingReminderStatus {
+  pending
+  sent
+  skipped
+  failed
+}
+
+/// Avisos de sede que no pertenecen a una reserva. Hoy solo el cierre diario.
+enum EstablishmentNoticeKind {
+  day_closed
+}
+
 enum UserStatus {
   active
   suspended
@@ -151,6 +196,10 @@ model User {
   dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
   dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
   bookingNoticeDeliveries BookingNoticeDelivery[]
+  bookingReminders        BookingReminder[]
+  notificationPushes      NotificationPush[]
+  notificationDevices     NotificationDevice[]
+  establishmentNotices    EstablishmentNotice[]
   settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
   establishmentCreations EstablishmentCreationRequest[]
 
@@ -383,8 +432,11 @@ model Establishment {
   memberships    Membership[]
   spaces         Space[]
   bookings       Booking[]
-  bookingNotices BookingNotice[]
-  dayCloses      DayClose[]
+  bookingNotices       BookingNotice[]
+  establishmentNotices EstablishmentNotice[]
+  notificationPushes   NotificationPush[]
+  bookingReminders     BookingReminder[]
+  dayCloses            DayClose[]
   cardPayments   BookingPayment[]
   settlements    Settlement[]
 
@@ -556,7 +608,8 @@ model Booking {
   player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
   createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
 
-  notice BookingNotice?
+  notices BookingNotice[]
+  reminders BookingReminder[]
   cardPayments BookingPayment[]
 
   @@unique([createdByUserId, idempotencyKey])
@@ -702,7 +755,9 @@ model DayCloseSpaceTotal {
 model BookingNotice {
   id              String              @id @default(uuid()) @db.Uuid
   establishmentId String              @map("establishment_id") @db.Uuid
-  bookingId       String              @unique @map("booking_id") @db.Uuid
+  bookingId       String              @map("booking_id") @db.Uuid
+  /// Creación o cancelación: dos avisos distintos para la misma reserva.
+  kind            BookingNoticeKind   @default(created)
   spaceId         String              @map("space_id") @db.Uuid
   playerId        String              @map("player_id") @db.Uuid
   startsAt        DateTime            @map("starts_at") @db.Timestamptz(6)
@@ -724,7 +779,10 @@ model BookingNotice {
   // Composite key used by the delivery FK: a delivery can never reference a
   // notice from another establishment.
   @@unique([id, establishmentId])
-  @@index([establishmentId, createdAt])
+  // Un aviso por reserva y motivo: un reintento o una cancelación reenviada
+  // nunca duplica la fila.
+  @@unique([bookingId, kind])
+  @@index([establishmentId, kind, createdAt])
   @@index([status, nextAttemptAt])
   @@map("booking_notices")
 }
@@ -740,6 +798,8 @@ model BookingNoticeDelivery {
   status          BookingNoticeDeliveryStatus @default(delivered)
   attempts        Int                         @default(1)
   failureReason   String?                     @map("failure_reason")
+  /// Cuándo el destinatario marcó leído el aviso. `null` = no leído.
+  readAt          DateTime?                   @map("read_at") @db.Timestamptz(6)
   createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -750,5 +810,107 @@ model BookingNoticeDelivery {
   // identifier limit and would be truncated inconsistently.
   @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
   @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
+  @@index([recipientUserId, readAt], map: "booking_notice_deliveries_unread_idx")
   @@map("booking_notice_deliveries")
+}
+
+/// Outbox de push persistente. Se escribe en la misma transacción que el aviso
+/// que lo origina, antes de intentar la entrega: un fallo del transporte o la
+/// ausencia de dispositivo nunca pierde el contenido. `dedupeKey` identifica el
+/// hecho (aviso + destinatario o recordatorio) y hace el reenvío idempotente.
+model NotificationPush {
+  id              String                 @id @default(uuid()) @db.Uuid
+  establishmentId String                 @map("establishment_id") @db.Uuid
+  kind            NotificationPushKind
+  dedupeKey       String                 @unique @map("dedupe_key")
+  recipientUserId String                 @map("recipient_user_id") @db.Uuid
+  /// Cuerpo exacto que recibe el conector móvil (cancha, horario, cliente,
+  /// pago original y enlace). Se congela al emitir.
+  payload         Json
+  status          NotificationPushStatus @default(pending)
+  attempts        Int                    @default(0)
+  failureReason   String?                @map("failure_reason")
+  nextAttemptAt   DateTime?              @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt          DateTime?              @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient     User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt], map: "notification_pushes_dispatch_idx")
+  @@index([recipientUserId, createdAt], map: "notification_pushes_recipient_idx")
+  @@map("notification_pushes")
+}
+
+/// Token push de un usuario. Sin filas activas, el push del aviso se marca
+/// `skipped_no_device` y el aviso sigue en la bandeja.
+model NotificationDevice {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  token      String    @unique
+  platform   String
+  lastSeenAt DateTime  @map("last_seen_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt], map: "notification_devices_user_idx")
+  @@map("notification_devices")
+}
+
+/// Recordatorio de reserva programado. `(booking_id, kind)` es único: el
+/// reconciliador puede correr cuantas veces quiera sin duplicar envíos.
+model BookingReminder {
+  id              String                 @id @default(uuid()) @db.Uuid
+  establishmentId String                 @map("establishment_id") @db.Uuid
+  bookingId       String                 @map("booking_id") @db.Uuid
+  /// Siempre el cliente de la reserva; nunca Administrador ni Dueño.
+  playerId        String                 @map("player_id") @db.Uuid
+  kind            BookingReminderKind
+  scheduledAt     DateTime               @map("scheduled_at") @db.Timestamptz(6)
+  status          BookingReminderStatus  @default(pending)
+  attempts        Int                    @default(0)
+  failureReason   String?                @map("failure_reason")
+  nextAttemptAt   DateTime?              @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt          DateTime?              @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  player        User          @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, kind])
+  @@index([status, scheduledAt], map: "booking_reminders_due_idx")
+  @@map("booking_reminders")
+}
+
+/// Aviso de sede sin reserva asociada (hoy: `cierre.dia_cerrado`).
+/// `(dedupe_key, recipient_user_id)` es único: el evento se emite una sola vez
+/// por cierre y por destinatario.
+model EstablishmentNotice {
+  id              String                      @id @default(uuid()) @db.Uuid
+  establishmentId String                      @map("establishment_id") @db.Uuid
+  kind            EstablishmentNoticeKind     @default(day_closed)
+  dedupeKey       String                      @map("dedupe_key")
+  recipientUserId String                      @map("recipient_user_id") @db.Uuid
+  recipientRole   BookingNoticeRecipientRole  @map("recipient_role")
+  title           String
+  body            String
+  url             String
+  /// Snapshot inmutable del hecho (totales del cierre y espacios).
+  payload         Json
+  readAt          DateTime?                   @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient     User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@unique([dedupeKey, recipientUserId], map: "establishment_notices_dedupe_recipient_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "establishment_notices_recipient_idx")
+  @@index([recipientUserId, readAt], map: "establishment_notices_unread_idx")
+  @@map("establishment_notices")
 }
