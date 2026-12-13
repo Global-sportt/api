@@ -66,6 +66,14 @@ const ORIGINAL_R2_ENV = new Map(
 
 if (storage) applyE2eStorageEnv(storage, MAX_IMAGE_BYTES);
 
+/**
+ * La suite necesita un almacenamiento compatible S3 real en loopback: el
+ * docblock de arriba promete omitirse cuando no está configurado y antes
+ * fallaba, lo que rompía `npm run test:e2e` en cualquier entorno sin S3. Con
+ * `E2E_S3_ENDPOINT` presente se ejecuta entera (incluidas las firmas reales).
+ */
+const describeWithStorage = storage ? describe : describe.skip;
+
 const ORIGIN = 'http://localhost:5173';
 const BIRTH_DATE = '1995-04-23';
 
@@ -227,7 +235,7 @@ async function uploadAvatar(token: string): Promise<UploadTicket> {
   return ticket;
 }
 
-describe('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)', () => {
+describeWithStorage('Foto de perfil del cliente (HTTP + almacenamiento S3 e2e)', () => {
   beforeAll(async () => {
     const builder = Test.createTestingModule({ imports: [AppModule] });
 
