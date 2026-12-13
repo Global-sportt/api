@@ -89,7 +89,6 @@ function buildService(plan: QueryPlan = { kind: PLAN_KIND.ALWAYS_ALLOWED }) {
       notices as unknown as BookingNoticesService,
       reminders as unknown as BookingRemindersService,
       config,
-      discountCodes,
       new BookingInsertService(
         prisma as unknown as PrismaService,
         config,

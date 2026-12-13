@@ -167,7 +167,6 @@ function buildService(): ServiceMocks {
     notices as unknown as BookingNoticesService,
     reminders as unknown as BookingRemindersService,
     config,
-    discountCodes as unknown as DiscountCodesService,
     inserts,
   );
 
@@ -2678,6 +2677,86 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
       expect(built.prisma.$transaction).not.toHaveBeenCalled();
     });
+
+    it('responde su propia reserva cuando el código se reclama antes de la lectura previa', async () => {
+      const key = 'tenant-discount-preinsert';
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      const hash = computeBookingRequestHash({
+        establishmentId: ESTABLISHMENT_ID,
+        spaceId: SPACE_ID,
+        playerId: OTHER_USER_ID,
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        paymentMethod: PaymentMethod.cash,
+        discountCode: 'VERANO10',
+      });
+      // La petición idéntica del mismo actor (mismo staff, misma clave) termina
+      // justo después del `replayOf` inicial y deja el código reclamado.
+      built.discountCodes.resolveForBooking.mockRejectedValue(
+        new AppError(
+          422,
+          'DISCOUNT_CODE_NOT_APPLICABLE',
+          'El código no está disponible.',
+        ),
+      );
+      built.prisma.booking.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(
+          bookingRow({
+            id: BOOKING_ID,
+            idempotencyKey: key,
+            requestHash: hash,
+            playerId: OTHER_USER_ID,
+            createdByUserId: USER_ID,
+            totalMinor: 90_000n,
+            discountCode: 'VERANO10',
+            discountPercent: 10,
+            discountMinor: 10_000n,
+          }),
+        );
+
+      const result = await built.service.createForTenant(
+        USER_ID,
+        ESTABLISHMENT_ID,
+        { ...tenantDto(slot), discountCode: 'verano10' },
+        key,
+      );
+
+      expect(result.replay).toBe(true);
+      expect(result.booking.id).toBe(BOOKING_ID);
+      expect(built.prisma.$transaction).not.toHaveBeenCalled();
+      expect(built.discountCodes.claimForBooking).not.toHaveBeenCalled();
+      expect(built.notifications.notifyCreated).not.toHaveBeenCalled();
+    });
+
+    it('mantiene el conflicto del código cuando lo reclamó otra petición', async () => {
+      const key = 'tenant-discount-third-party';
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      const built = openTenantAgenda(slot);
+      built.discountCodes.resolveForBooking.mockRejectedValue(
+        new AppError(
+          422,
+          'DISCOUNT_CODE_NOT_APPLICABLE',
+          'El código no está disponible.',
+        ),
+      );
+      built.prisma.booking.findFirst.mockResolvedValue(null);
+
+      await expectAppError(
+        built.service.createForTenant(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          { ...tenantDto(slot), discountCode: 'verano10' },
+          key,
+        ),
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+      );
+
+      expect(built.prisma.$transaction).not.toHaveBeenCalled();
+      expect(built.notifications.notifyCreated).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -3557,5 +3636,146 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     expect(result.booking.id).toBe(BOOKING_ID);
     // Un replay no vuelve a avisar por correo.
     expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
+
+  it('responde su propia reserva cuando el código se reclama antes de la lectura previa', async () => {
+    const { service, prisma, slots, discountCodes, notifications, notices } =
+      buildService();
+    const requested = slot('100000');
+    const key = 'booking-discount-preinsert';
+    const hash = computeBookingRequestHash({
+      establishmentId: ESTABLISHMENT_ID,
+      spaceId: SPACE_ID,
+      playerId: USER_ID,
+      startsAt: requested.startsAt,
+      endsAt: requested.endsAt,
+      paymentMethod: PaymentMethod.cash,
+      discountCode: 'VERANO10',
+    });
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    // La petición idéntica del mismo actor termina justo después del `replayOf`
+    // inicial: cuando esta petición lee el código, ya está reclamado.
+    discountCodes.resolveForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.booking.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        bookingRow({
+          id: BOOKING_ID,
+          idempotencyKey: key,
+          requestHash: hash,
+          totalMinor: 90_000n,
+          discountCode: 'VERANO10',
+          discountPercent: 10,
+          discountMinor: 10_000n,
+        }),
+      );
+
+    const result = await service.createForPlayer(
+      USER_ID,
+      {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'verano10',
+      },
+      key,
+    );
+
+    expect(result.replay).toBe(true);
+    expect(result.booking.id).toBe(BOOKING_ID);
+    // La reserva ya existía: no se abre una segunda transacción ni se reclama
+    // otra vez el código.
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(discountCodes.claimForBooking).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+    expect(notices.createForBooking).not.toHaveBeenCalled();
+  });
+
+  it('mantiene el conflicto del código cuando lo reclamó otra petición', async () => {
+    const { service, prisma, slots, discountCodes, notifications } =
+      buildService();
+    const requested = slot('100000');
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    // Nadie con esta clave de idempotencia creó la reserva: el código lo
+    // consumió un tercero y el conflicto debe llegar al cliente.
+    prisma.booking.findFirst.mockResolvedValue(null);
+
+    await expectAppError(
+      service.createForPlayer(
+        USER_ID,
+        {
+          spaceId: SPACE_ID,
+          paymentMethod: PaymentMethod.cash,
+          startsAt: requested.startsAt,
+          endsAt: requested.endsAt,
+          discountCode: 'verano10',
+        },
+        'booking-discount-third-party',
+      ),
+      422,
+      'DISCOUNT_CODE_NOT_APPLICABLE',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
+
+  it('no oculta el conflicto de hash al recuperar un código reclamado', async () => {
+    const { service, prisma, slots, discountCodes } = buildService();
+    const requested = slot('100000');
+    const key = 'booking-discount-hash-conflict';
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    // La clave existe, pero con otra solicitud: recuperar su reserva sería
+    // responder por una petición distinta.
+    prisma.booking.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        bookingRow({
+          idempotencyKey: key,
+          requestHash: 'hash-de-otra-solicitud',
+        }),
+      );
+
+    await expectAppError(
+      service.createForPlayer(
+        USER_ID,
+        {
+          spaceId: SPACE_ID,
+          paymentMethod: PaymentMethod.cash,
+          startsAt: requested.startsAt,
+          endsAt: requested.endsAt,
+          discountCode: 'verano10',
+        },
+        key,
+      ),
+      409,
+      'IDEMPOTENCY_KEY_REUSED',
+    );
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

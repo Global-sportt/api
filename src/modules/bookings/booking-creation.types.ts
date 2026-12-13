@@ -30,6 +30,10 @@ export interface BookingDiscountClaim {
  * Todo lo que necesita el alta de una reserva después de resolver la franja.
  * La sede, la cancha, el rango y el importe viajan en `resolved`: repetirlos
  * aquí permitía que ambos valores divergieran.
+ *
+ * El código de descuento viaja sin resolver: el alta lo valida justo antes de
+ * insertar, para que una petición idéntica que gane la carrera pueda
+ * responderse con su propia reserva en vez de con el conflicto del código.
  */
 export interface InsertBookingInput {
   actorId: string;
@@ -38,5 +42,5 @@ export interface InsertBookingInput {
   idempotencyKey: string | null;
   requestHash: string | null;
   resolved: ResolvedSlot;
-  discount: BookingDiscountClaim | null;
+  discountCode: string | null;
 }

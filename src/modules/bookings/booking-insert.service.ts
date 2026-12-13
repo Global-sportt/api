@@ -31,6 +31,7 @@ import {
   type BookingRange,
 } from './booking-slot';
 import type {
+  BookingDiscountClaim,
   InsertBookingInput,
   ResolvedSlot,
 } from './booking-creation.types';
@@ -73,17 +74,24 @@ export class BookingInsertService {
    * concurrencia: violación de exclusión 23P01 -> SLOT_TAKEN, unique 23505
    * sobre la clave de idempotencia -> replay/reuso. Un choque de código
    * público se reintenta con un código nuevo.
+   *
+   * El código de descuento se resuelve aquí, justo antes de la transacción,
+   * porque también en esa lectura se puede perder la carrera contra la
+   * petición idéntica del mismo actor.
    */
   async insert(input: InsertBookingInput): Promise<BookingActionResult> {
+    const resolution = await this.resolveDiscount(input);
+    if (resolution.replay) return resolution.replay;
+
     for (
       let attempt = 0;
       attempt < MAX_IDEMPOTENCY_INSERT_ATTEMPTS;
       attempt += 1
     ) {
-      const draft = this.buildDraft(input);
+      const draft = this.buildDraft(input, resolution.discount);
 
       try {
-        const row = await this.writeRow(input, draft);
+        const row = await this.writeRow(input, draft, resolution.discount);
         logBookingAudit(this.logger, 'booking.created', {
           actorId: input.actorId,
           bookingId: row.id,
@@ -108,6 +116,51 @@ export class BookingInsertService {
   }
 
   /**
+   * Lectura previa del código de descuento con recuperación idempotente.
+   *
+   * Otra petición con la misma clave puede terminar justo después del `replayOf`
+   * inicial y reclamar el código antes de esta lectura. Si el código ya no
+   * aplica y la clave es de este mismo actor con el mismo hash, la respuesta
+   * correcta es su reserva. Un código consumido por un tercero, un conflicto de
+   * hash (`IDEMPOTENCY_KEY_REUSED`) o cualquier otro fallo se propagan intactos.
+   */
+  private async resolveDiscount(
+    input: InsertBookingInput,
+  ): Promise<{
+    discount: BookingDiscountClaim | null;
+    replay: BookingActionResult | null;
+  }> {
+    if (!input.discountCode) return { discount: null, replay: null };
+
+    try {
+      const discount = await this.discountCodes.resolveForBooking(
+        input.resolved.establishmentId,
+        input.discountCode,
+        input.resolved.totalMinor,
+      );
+      return {
+        discount: {
+          id: discount.id,
+          code: discount.code,
+          percentage: discount.percentage,
+        },
+        replay: null,
+      };
+    } catch (error) {
+      if (!isDiscountClaimConflict(error)) throw error;
+
+      const replay = await this.replayOf(
+        input.actorId,
+        input.idempotencyKey,
+        input.requestHash,
+      );
+      if (!replay) throw error;
+
+      return { discount: null, replay };
+    }
+  }
+
+  /**
    * Una reserva con tarjeta nace como hold: la franja queda bloqueada mientras
    * el cliente paga en la pasarela. Efectivo y transferencia se confirman al
    * crearse, igual que antes. El descuento se resta aquí y el total persistido
@@ -118,10 +171,13 @@ export class BookingInsertService {
    * la pasarela no puede cobrar lo dejaría consumido sin reserva que lo
    * justifique.
    */
-  private buildDraft(input: InsertBookingInput): BookingDraft {
+  private buildDraft(
+    input: InsertBookingInput,
+    discount: BookingDiscountClaim | null,
+  ): BookingDraft {
     const isCardHold = input.paymentMethod === PaymentMethod.card;
-    const amounts = input.discount
-      ? applyDiscount(input.resolved.totalMinor, input.discount.percentage)
+    const amounts = discount
+      ? applyDiscount(input.resolved.totalMinor, discount.percentage)
       : null;
     const totalMinor = amounts ? amounts.totalMinor : input.resolved.totalMinor;
 
@@ -150,6 +206,7 @@ export class BookingInsertService {
   private writeRow(
     input: InsertBookingInput,
     draft: BookingDraft,
+    discount: BookingDiscountClaim | null,
   ): Promise<BookingRow> {
     return this.prisma.$transaction(async (tx) => {
       // La instantánea y el insert comparten la transacción. `FOR SHARE` fija
@@ -160,17 +217,17 @@ export class BookingInsertService {
           ? await lockTransferKeyForBooking(tx, input.resolved.establishmentId)
           : null;
 
-      await insertBookingRow(tx, input, draft, transferKeySnapshot);
+      await insertBookingRow(tx, input, draft, transferKeySnapshot, discount);
 
-      if (input.discount) {
+      if (discount) {
         // Reclamo atómico del código dentro de la misma transacción: si otra
         // petición lo consumió primero, esto lanza y la reserva que acaba de
         // insertarse se revierte con el resto de la tx.
         await this.discountCodes.claimForBooking(tx, {
-          discountCodeId: input.discount.id,
+          discountCodeId: discount.id,
           establishmentId: input.resolved.establishmentId,
           bookingId: draft.id,
-          percentage: input.discount.percentage,
+          percentage: discount.percentage,
         });
       }
 
@@ -352,6 +409,7 @@ async function insertBookingRow(
   input: InsertBookingInput,
   draft: BookingDraft,
   transferKeySnapshot: string | null,
+  discount: BookingDiscountClaim | null,
 ): Promise<void> {
   await tx.$executeRaw`
     INSERT INTO "bookings" (
@@ -390,8 +448,8 @@ async function insertBookingRow(
       CAST(${input.paymentMethod} AS "PaymentMethod"),
       CAST(${transferKeySnapshot} AS text),
       ${draft.totalMinor},
-      CAST(${input.discount?.code ?? null} AS text),
-      CAST(${input.discount?.percentage ?? null} AS integer),
+      CAST(${discount?.code ?? null} AS text),
+      CAST(${discount?.percentage ?? null} AS integer),
       ${draft.discountMinor},
       ${input.resolved.currency},
       CAST(${input.idempotencyKey} AS text),

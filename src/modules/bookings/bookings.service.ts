@@ -71,7 +71,6 @@ import {
   revertBookingTimestampClaim,
 } from './payment-channel.helpers';
 import { assertDayOpenForInstant } from './day-close.service';
-import { DiscountCodesService } from '@/modules/discounts/discount-codes.service';
 import { normalizeDiscountCode } from '@/modules/discounts/discount-code';
 import { logBookingAudit } from './booking-audit';
 import { BookingInsertService } from './booking-insert.service';
@@ -241,7 +240,6 @@ export class BookingsService {
     private readonly bookingNotices: BookingNoticesService,
     private readonly bookingReminders: BookingRemindersService,
     private readonly config: AppConfigService,
-    private readonly discountCodes: DiscountCodesService,
     private readonly inserts: BookingInsertService,
   ) {}
 
@@ -304,11 +302,7 @@ export class BookingsService {
       idempotencyKey,
       requestHash,
       resolved,
-      discount: await this.resolveDiscount(
-        resolved.establishmentId,
-        dto.discountCode,
-        resolved.totalMinor,
-      ),
+      discountCode: dto.discountCode ?? null,
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
@@ -381,11 +375,7 @@ export class BookingsService {
       idempotencyKey,
       requestHash,
       resolved,
-      discount: await this.resolveDiscount(
-        establishmentId,
-        dto.discountCode,
-        resolved.totalMinor,
-      ),
+      discountCode: dto.discountCode ?? null,
     });
 
     // Only a real insert triggers the email; idempotent replays stay silent.
@@ -1216,30 +1206,6 @@ export class BookingsService {
       row.startsAt,
       establishment.timezone,
     );
-  }
-
-  /**
-   * Valida el código antes de abrir la transacción para dar un error claro y
-   * no bloquear la fila del código si la franja no es reservable. La autoridad
-   * final sigue siendo el UPDATE condicional dentro de `insertBooking`.
-   */
-  private async resolveDiscount(
-    establishmentId: string,
-    rawCode: string | undefined,
-    baseMinor: bigint,
-  ): Promise<{ id: string; code: string; percentage: number } | null> {
-    if (!rawCode) return null;
-
-    const discount = await this.discountCodes.resolveForBooking(
-      establishmentId,
-      rawCode,
-      baseMinor,
-    );
-    return {
-      id: discount.id,
-      code: discount.code,
-      percentage: discount.percentage,
-    };
   }
 
   /**
