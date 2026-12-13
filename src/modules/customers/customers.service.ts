@@ -94,29 +94,58 @@ export class CustomersService {
     });
     const userById = new Map(users.map((user) => [user.id, user]));
 
-    // Preserve the aggregate ranking instead of the users query order, which
-    // Prisma does not guarantee.
-    return groups.flatMap((group) => {
-      const user = userById.get(group.playerId);
-      const lastBookingAt = group._max.startsAt;
-      if (!user || !lastBookingAt) return [];
-
-      return [
-        {
-          id: user.id,
-          displayName: user.profile?.displayName ?? null,
-          email: user.email,
-          phone: maskPhoneForReport(user.profile?.phone),
-          avatarUrl: user.profile?.avatarUrl ?? null,
-          birthDate: user.profile?.birthDate
-            ? user.profile.birthDate.toISOString().slice(0, 10)
-            : null,
-          bookingsCount: group._count._all,
-          totalSpentMinor: (group._sum.totalMinor ?? 0n).toString(),
-          currency: establishment.currency,
-          lastBookingAt: lastBookingAt.toISOString(),
-        },
-      ];
-    });
+    return toCustomerDtos(groups, userById, establishment.currency);
   }
+}
+
+type CustomerAggregate = {
+  playerId: string;
+  _count: { _all: number };
+  _sum: { totalMinor: bigint | null };
+  _max: { startsAt: Date | null };
+};
+
+type CustomerUser = {
+  id: string;
+  email: string;
+  profile: {
+    displayName: string | null;
+    phone: string | null;
+    avatarUrl: string | null;
+    birthDate: Date | null;
+  } | null;
+};
+
+/**
+ * Preserva el ranking del agregado en lugar del orden de la consulta de
+ * usuarios, que Prisma no garantiza. Una fila sin usuario o sin fecha de
+ * reserva no puede representar a un cliente y se descarta.
+ */
+function toCustomerDtos(
+  groups: CustomerAggregate[],
+  userById: Map<string, CustomerUser>,
+  currency: string,
+): EstablishmentCustomerDto[] {
+  return groups.flatMap((group) => {
+    const user = userById.get(group.playerId);
+    const lastBookingAt = group._max.startsAt;
+    if (!user || !lastBookingAt) return [];
+
+    return [
+      {
+        id: user.id,
+        displayName: user.profile?.displayName ?? null,
+        email: user.email,
+        phone: maskPhoneForReport(user.profile?.phone),
+        avatarUrl: user.profile?.avatarUrl ?? null,
+        birthDate: user.profile?.birthDate
+          ? user.profile.birthDate.toISOString().slice(0, 10)
+          : null,
+        bookingsCount: group._count._all,
+        totalSpentMinor: (group._sum.totalMinor ?? 0n).toString(),
+        currency,
+        lastBookingAt: lastBookingAt.toISOString(),
+      },
+    ];
+  });
 }
