@@ -14,9 +14,9 @@ import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import {
   AUTHORIZATION_SERVICE,
-  PLAN_KIND,
   type AuthorizationService,
 } from '@/common/authz/authorization.types';
+import { buildE2eAuthzService } from './e2e-authz-double';
 import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import {
   dayOfWeekForDateOnly,
@@ -44,26 +44,7 @@ const PEAK_PRICE_MINOR = 30_000;
 const UPDATED_PEAK_PRICE_MINOR = 99_000;
 
 function scopedPdp(): AuthorizationService {
-  return {
-    async can(principal, resourceKind, action, resource): Promise<boolean> {
-      const scope = principal.permissions[`${resourceKind}:${action}`];
-      if (!scope) return false;
-      if (scope === 'platform') return true;
-      if (scope === 'establishment') {
-        return (
-          typeof principal.establishmentId === 'string' &&
-          resource?.establishmentId === principal.establishmentId
-        );
-      }
-      if (scope === 'own') {
-        return resource?.playerId === principal.userId;
-      }
-      return false;
-    },
-    async plan() {
-      return { kind: PLAN_KIND.ALWAYS_DENIED };
-    },
-  };
+  return buildE2eAuthzService();
 }
 
 interface FixtureUser {
