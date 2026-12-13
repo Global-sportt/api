@@ -62,6 +62,7 @@ import {
   EstablishmentsCatalogService,
 } from './establishments-catalog.service';
 import { EstablishmentLocationService } from './establishment-location.service';
+import { withLocation } from './establishment-location-response';
 import { EstablishmentsService } from './establishments.service';
 import {
   MembershipUserStatusResponseDto,
@@ -92,8 +93,10 @@ export class AdminEstablishmentsController {
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateEstablishmentDto,
   ) {
+    // The write is authoritative: its errors are the caller's. The location is
+    // enrichment and its failure only costs the coordinates.
     const created = await this.establishments.create(user.userId, dto);
-    return { ...created, ...(await this.location.sync(created.id)) };
+    return withLocation(created, await this.location.trySync(created.id));
   }
 
   @Get()
@@ -194,7 +197,7 @@ export class MyEstablishmentsController {
       { ...dto, ownerUserId: user.userId },
       idempotencyKey,
     );
-    return { ...created, ...(await this.location.sync(created.id)) };
+    return withLocation(created, await this.location.trySync(created.id));
   }
 }
 
@@ -239,7 +242,7 @@ export class EstablishmentsController {
     @Body() dto: UpdateEstablishmentDto,
   ) {
     const updated = await this.establishments.update(user.userId, id, dto);
-    return { ...updated, ...(await this.location.sync(updated.id)) };
+    return withLocation(updated, await this.location.trySync(updated.id));
   }
 
   @Put(':id/transfer-key')
