@@ -61,7 +61,7 @@ function requestWith(
 ): Partial<Request> & Record<string, unknown> {
   return {
     id: 'req-1',
-    principal: { userId: 'user-1', sessionId: 'session-1' },
+    principal: { userId: 'user-1', sessionId: 'session-1', client: 'web' },
     params: {},
     query: {},
     ...overrides,
@@ -222,7 +222,7 @@ describe('PlanCapabilityGuard', () => {
         buildContext(
           CapabilityController.prototype.create,
           requestWith({
-            principal: { userId: 'admin-1', sessionId: 'session-2' },
+            principal: { userId: 'admin-1', sessionId: 'session-2', client: 'web' },
             params: { establishmentId: ESTABLISHMENT_ID },
           }),
         ),

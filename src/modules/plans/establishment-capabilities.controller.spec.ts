@@ -64,6 +64,7 @@ describe('EstablishmentCapabilitiesController', () => {
       controller.context(ESTABLISHMENT_ID, {
         userId: 'user-1',
         sessionId: 'session-1',
+        client: 'web',
       }),
     ).resolves.toEqual(payload);
     expect(contextFor).toHaveBeenCalledWith(ESTABLISHMENT_ID, 'user-1');

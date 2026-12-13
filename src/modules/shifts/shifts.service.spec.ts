@@ -20,6 +20,7 @@ const CLOSE_ID = '66666666-6666-4666-8666-666666666666';
 const actor: AuthenticatedPrincipal = {
   userId: ACTOR_ID,
   sessionId: 'session-1',
+  client: 'web',
 };
 
 interface ShiftRow {

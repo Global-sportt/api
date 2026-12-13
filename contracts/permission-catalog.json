@@ -55,6 +55,59 @@
       "sensitive": false
     },
     {
+      "code": "call:create",
+      "resource": "call",
+      "action": "create",
+      "allowedScopes": [
+        "own",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "call:join",
+      "resource": "call",
+      "action": "join",
+      "allowedScopes": [
+        "own",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "call:read",
+      "resource": "call",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "chat:read",
+      "resource": "chat",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "chat:send",
+      "resource": "chat",
+      "action": "send",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "credit:manage",
       "resource": "credit",
       "action": "manage",
@@ -133,6 +186,48 @@
       "sensitive": false
     },
     {
+      "code": "eventos:create",
+      "resource": "eventos",
+      "action": "create",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "eventos:manage",
+      "resource": "eventos",
+      "action": "manage",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "eventos:read",
+      "resource": "eventos",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "eventos:register",
+      "resource": "eventos",
+      "action": "register",
+      "allowedScopes": [
+        "own",
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "membership:manage",
       "resource": "membership",
       "action": "manage",
@@ -145,6 +240,26 @@
     {
       "code": "membership:read",
       "resource": "membership",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "news:create",
+      "resource": "news",
+      "action": "create",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "news:read",
+      "resource": "news",
       "action": "read",
       "allowedScopes": [
         "establishment",
@@ -170,6 +285,15 @@
         "platform"
       ],
       "sensitive": true
+    },
+    {
+      "code": "plan:manage",
+      "resource": "plan",
+      "action": "manage",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": false
     },
     {
       "code": "price:manage",
@@ -220,6 +344,56 @@
         "platform"
       ],
       "sensitive": false
+    },
+    {
+      "code": "shift:close",
+      "resource": "shift",
+      "action": "close",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:open",
+      "resource": "shift",
+      "action": "open",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:read",
+      "resource": "shift",
+      "action": "read",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
+      "code": "shift:reassign",
+      "resource": "shift",
+      "action": "reassign",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
+      "code": "shift:reopen",
+      "resource": "shift",
+      "action": "reopen",
+      "allowedScopes": [
+        "establishment",
+        "platform"
+      ],
+      "sensitive": true
     },
     {
       "code": "space:create",
@@ -294,7 +468,14 @@
     "player": [
       "booking:cancel",
       "booking:create",
-      "booking:read"
+      "booking:read",
+      "call:create",
+      "call:join",
+      "call:read",
+      "chat:read",
+      "chat:send",
+      "eventos:read",
+      "eventos:register"
     ],
     "staff": [
       "booking:cancel",
@@ -302,14 +483,21 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "chat:read",
+      "chat:send",
       "credit:manage",
       "credit:read",
       "day:close",
       "establishment:read",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
+      "news:read",
       "payment:read",
       "price:read",
       "report:read",
       "schedule:read",
+      "shift:read",
       "space:read"
     ],
     "owner": [
@@ -318,20 +506,32 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "chat:read",
+      "chat:send",
       "credit:manage",
       "credit:read",
       "day:close",
       "establishment:read",
       "establishment:transfer-key",
       "establishment:update",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
       "membership:manage",
       "membership:read",
+      "news:create",
+      "news:read",
       "payment:read",
       "price:manage",
       "price:read",
       "report:read",
       "schedule:manage",
       "schedule:read",
+      "shift:close",
+      "shift:open",
+      "shift:read",
+      "shift:reassign",
+      "shift:reopen",
       "space:create",
       "space:delete",
       "space:read",
@@ -344,6 +544,11 @@
       "booking:create",
       "booking:manage",
       "booking:read",
+      "call:create",
+      "call:join",
+      "call:read",
+      "chat:read",
+      "chat:send",
       "credit:manage",
       "credit:read",
       "day:close",
@@ -352,15 +557,27 @@
       "establishment:suspend",
       "establishment:transfer-key",
       "establishment:update",
+      "eventos:create",
+      "eventos:manage",
+      "eventos:read",
+      "eventos:register",
       "membership:manage",
       "membership:read",
+      "news:create",
+      "news:read",
       "payment:read",
       "payment:settle",
+      "plan:manage",
       "price:manage",
       "price:read",
       "report:read",
       "schedule:manage",
       "schedule:read",
+      "shift:close",
+      "shift:open",
+      "shift:read",
+      "shift:reassign",
+      "shift:reopen",
       "space:create",
       "space:delete",
       "space:read",
