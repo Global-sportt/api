@@ -190,28 +190,44 @@ export function createChecks({ query, schema }: ChecksContext): DbCheck[] {
   });
 
   check('exclusiones de turnos (sede y responsable)', async () => {
-    const expected: Record<string, readonly string[]> = {
-      shifts_no_establishment_overlap: [
-        'EXCLUDE USING gist',
-        'establishment_id WITH =',
-        "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
-        "status = 'open'",
-      ],
-      shifts_no_responsible_overlap: [
-        'EXCLUDE USING gist',
-        'responsible_user_id WITH =',
-        "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
-        "status = 'open'",
-      ],
+    const expected: Record<
+      string,
+      { fragments: readonly string[]; forbidden?: readonly string[] }
+    > = {
+      // La exclusión de la sede cubre todos los estados: un intervalo ya
+      // cerrado no se puede volver a cubrir o el cierre diario contaría dos
+      // veces las mismas reservas.
+      shifts_no_establishment_overlap: {
+        fragments: [
+          'EXCLUDE USING gist',
+          'establishment_id WITH =',
+          "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
+        ],
+        forbidden: ["status = 'open'"],
+      },
+      shifts_no_responsible_overlap: {
+        fragments: [
+          'EXCLUDE USING gist',
+          'responsible_user_id WITH =',
+          "tstzrange(starts_at, ends_at, '[)'::text) WITH &&",
+          "status = 'open'",
+        ],
+      },
     };
 
-    for (const [name, fragments] of Object.entries(expected)) {
+    for (const [name, rule] of Object.entries(expected)) {
       const definition = await constraintDefinition('shifts', name);
       assert(definition, `Falta ${name}`);
       assert(
-        includesAll(definition, fragments),
+        includesAll(definition, rule.fragments),
         `Definición inesperada de ${name}: ${definition}`,
       );
+      for (const fragment of rule.forbidden ?? []) {
+        assert(
+          !definition.includes(fragment),
+          `${name} no debe restringirse a un estado: ${definition}`,
+        );
+      }
     }
   });
 

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { BookingStatus, Prisma, ShiftStatus } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
+import { lockEstablishmentDay } from '@/common/db/advisory-lock';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHORIZATION_SERVICE,
@@ -16,7 +17,10 @@ import {
 import { PrismaService } from '@/prisma/prisma.service';
 import { isUniqueViolation } from './booking-errors';
 import type { ListDayClosesQueryDto } from './dto/day-close.dto';
-import { EstablishmentNoticesService } from './establishment-notices.service';
+import {
+  EstablishmentNoticesService,
+  type DayClosedNoticeInput,
+} from './establishment-notices.service';
 
 /** Rango máximo que un listado de cierres puede abarcar, en días inclusivos. */
 export const DAY_CLOSE_MAX_RANGE_DAYS = 92;
@@ -105,10 +109,18 @@ interface PersistDayCloseInput {
   actorId: string;
   establishmentId: string;
   localDate: string;
-  establishment: { timezone: string; currency: string };
+  establishment: { name: string; timezone: string; currency: string };
+  bounds: { start: Date; end: Date };
+  closedAt: Date;
+  /** Dueño/plataforma: permite cerrar el día dejando turnos abiertos. */
+  overrideOpenShifts: boolean;
+}
+
+interface PersistedDayClose {
+  row: DayCloseWithTotals;
+  created: boolean;
   snapshot: DaySnapshot;
   shifts: DayShiftAggregate;
-  closedAt: Date;
 }
 
 type DayCloseWithTotals = Prisma.DayCloseGetPayload<{
@@ -279,6 +291,11 @@ export class DayCloseService {
    * Cierra el día local de la sede y congela los totales. Un día ya cerrado
    * responde 409; si fue reabierto, se recalcula la foto sobre el mismo
    * registro (no se crea uno nuevo).
+   *
+   * La foto, el aviso al Dueño y su push se escriben en una sola transacción,
+   * serializada con abrir/cerrar/reabrir turnos del día: el agregado de turnos
+   * se lee dentro de esa transacción, así no puede quedar desalineado con el
+   * estado que se confirma.
    */
   async closeDay(
     actorId: string,
@@ -288,36 +305,16 @@ export class DayCloseService {
   ): Promise<CloseDayResult> {
     const localDate = requireDateOnly(date, 'date');
     const establishment = await this.loadEstablishment(establishmentId);
-    const bounds = localDayBounds(localDate, establishment.timezone);
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        establishmentId,
-        startsAt: { gte: bounds.start, lt: bounds.end },
-      },
-      select: { spaceId: true, status: true, totalMinor: true },
-    });
+    const overrideOpenShifts = options.overrideOpenShifts === true;
 
-    const snapshot = summarizeDayBookings(rows);
-    const shifts = await summarizeDayShifts(
-      this.prisma,
-      establishmentId,
-      localDate,
-    );
-
-    if (shifts.openShiftsCount > 0) {
-      if (!options.overrideOpenShifts) {
-        throw new AppError(
-          409,
-          'DAY_HAS_OPEN_SHIFTS',
-          `Hay ${shifts.openShiftsCount} turno(s) abierto(s); ciérralos o usa el override del dueño.`,
-        );
-      }
-
+    // El override es del Dueño: se autoriza antes de abrir la transacción, y
+    // aplicar el flag sin ese permiso falla incluso si al final no hubiera
+    // turnos abiertos.
+    if (overrideOpenShifts) {
       await this.assertOverrideAllowed(actorId, establishmentId);
     }
 
-    const closedAt = new Date();
-    let result: { row: DayCloseWithTotals; created: boolean };
+    let result: PersistedDayClose;
 
     try {
       result = await this.persistDayClose({
@@ -325,9 +322,9 @@ export class DayCloseService {
         establishmentId,
         localDate,
         establishment,
-        snapshot,
-        shifts,
-        closedAt,
+        bounds: localDayBounds(localDate, establishment.timezone),
+        closedAt: new Date(),
+        overrideOpenShifts,
       });
     } catch (error) {
       // Dos cierres concurrentes compiten por (establishment_id, date): el
@@ -340,45 +337,16 @@ export class DayCloseService {
       actorId,
       establishmentId,
       date: localDate,
-      bookingsCount: snapshot.bookingsCount,
-      noShowCount: snapshot.noShowCount,
-      cancelledCount: snapshot.cancelledCount,
-      totalMinor: snapshot.totalMinor.toString(),
-      spaces: snapshot.spaces.length,
-      shiftsCount: shifts.shiftsCount,
-      shiftsTotalMinor: shifts.shiftsTotalMinor.toString(),
-      openShiftsCount: shifts.openShiftsCount,
+      bookingsCount: result.snapshot.bookingsCount,
+      noShowCount: result.snapshot.noShowCount,
+      cancelledCount: result.snapshot.cancelledCount,
+      totalMinor: result.snapshot.totalMinor.toString(),
+      spaces: result.snapshot.spaces.length,
+      shiftsCount: result.shifts.shiftsCount,
+      shiftsTotalMinor: result.shifts.shiftsTotalMinor.toString(),
+      openShiftsCount: result.shifts.openShiftsCount,
       reclose: !result.created,
     });
-
-    // Evento `cierre.dia_cerrado` para el Dueño: idempotente por cierre
-    // (`dayCloseId`), así que recalcular un día reabierto no lo reemite. Un
-    // fallo del aviso no revierte un cierre ya persistido.
-    try {
-      await this.notices.notifyDayClosed({
-        dayCloseId: result.row.id,
-        establishmentId,
-        establishmentName: establishment.name,
-        date: localDate,
-        bookingsCount: snapshot.bookingsCount,
-        noShowCount: snapshot.noShowCount,
-        cancelledCount: snapshot.cancelledCount,
-        totalMinor: snapshot.totalMinor,
-        currency: establishment.currency,
-        spaceTotals: snapshot.spaces,
-      });
-    } catch (error) {
-      this.logger.raw.error(
-        {
-          event: 'establishment_notice.failed',
-          noticeKind: 'day_closed',
-          establishmentId,
-          date: localDate,
-          errorName: error instanceof Error ? error.name : 'UnknownError',
-        },
-        'establishment_notice_failed',
-      );
-    }
 
     return {
       dayClose: toDayCloseResponse(result.row),
@@ -526,11 +494,14 @@ export class DayCloseService {
 
   private async persistDayClose(
     input: PersistDayCloseInput,
-  ): Promise<{ row: DayCloseWithTotals; created: boolean }> {
-    const { actorId, establishmentId, localDate, snapshot, shifts, closedAt } =
-      input;
+  ): Promise<PersistedDayClose> {
+    const { actorId, establishmentId, localDate, establishment } = input;
 
     return this.prisma.$transaction(async (tx) => {
+      // Mismo lock que abrir/cerrar/reabrir turnos: el agregado de turnos que
+      // se guarda corresponde al estado que esta transacción confirma.
+      await lockEstablishmentDay(tx, establishmentId, localDate);
+
       const existing = await tx.dayClose.findUnique({
         where: {
           establishmentId_date: {
@@ -545,63 +516,42 @@ export class DayCloseService {
         throw dayAlreadyClosed(localDate);
       }
 
-      const shiftTotals = {
-        shiftsCount: shifts.shiftsCount,
-        shiftsTotalMinor: shifts.shiftsTotalMinor,
-        shiftAdjustmentsMinor: shifts.shiftAdjustmentsMinor,
-        openShiftsCount: shifts.openShiftsCount,
-      };
-      const spaceTotals = snapshot.spaces.map((space) => ({
-        spaceId: space.spaceId,
-        bookingsCount: space.bookingsCount,
-        noShowCount: space.noShowCount,
-        totalMinor: space.totalMinor,
-      }));
+      const { snapshot, shifts } = await readDayAggregate(tx, input);
 
-      if (existing) {
-        await tx.dayCloseSpaceTotal.deleteMany({
-          where: { dayCloseId: existing.id },
-        });
-
-        const row = await tx.dayClose.update({
-          where: { id: existing.id },
-          data: {
-            closedAt,
-            closedByUserId: actorId,
-            reopenedAt: null,
-            reopenedByUserId: null,
-            bookingsCount: snapshot.bookingsCount,
-            noShowCount: snapshot.noShowCount,
-            cancelledCount: snapshot.cancelledCount,
-            totalMinor: snapshot.totalMinor,
-            ...shiftTotals,
-            currency: input.establishment.currency,
-            spaceTotals: { create: spaceTotals },
-          },
-          include: { spaceTotals: true },
-        });
-
-        return { row, created: false };
+      // La comprobación se hace con el agregado leído dentro del lock: un turno
+      // abierto mientras se cerraba el día no puede quedar fuera del control.
+      if (shifts.openShiftsCount > 0 && !input.overrideOpenShifts) {
+        throw dayHasOpenShifts(shifts.openShiftsCount);
       }
 
-      const row = await tx.dayClose.create({
-        data: {
-          establishmentId,
-          date: dateOnlyToUtc(localDate),
-          closedAt,
-          closedByUserId: actorId,
-          bookingsCount: snapshot.bookingsCount,
-          noShowCount: snapshot.noShowCount,
-          cancelledCount: snapshot.cancelledCount,
-          totalMinor: snapshot.totalMinor,
-          ...shiftTotals,
-          currency: input.establishment.currency,
-          spaceTotals: { create: spaceTotals },
-        },
-        include: { spaceTotals: true },
-      });
+      const measured = {
+        ...dayCloseTotals(snapshot, shifts),
+        closedAt: input.closedAt,
+        closedByUserId: actorId,
+        currency: establishment.currency,
+      };
+      const spaceTotals = listSpaceTotals(snapshot);
 
-      return { row, created: true };
+      const row = existing
+        ? await replaceDayClose(tx, existing.id, measured, spaceTotals)
+        : await tx.dayClose.create({
+            data: {
+              establishmentId,
+              date: dateOnlyToUtc(localDate),
+              ...measured,
+              spaceTotals: { create: spaceTotals },
+            },
+            include: { spaceTotals: true },
+          });
+
+      // El aviso al Dueño y su push se escriben en esta misma transacción: si
+      // fallan, el cierre no se confirma y la petición puede reintentarse.
+      await this.notices.notifyDayClosed(
+        dayClosedNoticeInput(input, row.id, snapshot),
+        tx,
+      );
+
+      return { row, created: existing === null, snapshot, shifts };
     });
   }
 
@@ -649,6 +599,89 @@ export class DayCloseService {
       event,
     );
   }
+}
+
+async function readDayAggregate(
+  tx: Prisma.TransactionClient,
+  input: PersistDayCloseInput,
+): Promise<{ snapshot: DaySnapshot; shifts: DayShiftAggregate }> {
+  const rows = await tx.booking.findMany({
+    where: {
+      establishmentId: input.establishmentId,
+      startsAt: { gte: input.bounds.start, lt: input.bounds.end },
+    },
+    select: { spaceId: true, status: true, totalMinor: true },
+  });
+  const shifts = await summarizeDayShifts(
+    tx,
+    input.establishmentId,
+    input.localDate,
+  );
+
+  return { snapshot: summarizeDayBookings(rows), shifts };
+}
+
+/** Totales medidos del día; los escriben el alta y el recálculo del cierre. */
+function dayCloseTotals(snapshot: DaySnapshot, shifts: DayShiftAggregate) {
+  return {
+    bookingsCount: snapshot.bookingsCount,
+    noShowCount: snapshot.noShowCount,
+    cancelledCount: snapshot.cancelledCount,
+    totalMinor: snapshot.totalMinor,
+    shiftsCount: shifts.shiftsCount,
+    shiftsTotalMinor: shifts.shiftsTotalMinor,
+    shiftAdjustmentsMinor: shifts.shiftAdjustmentsMinor,
+    openShiftsCount: shifts.openShiftsCount,
+  };
+}
+
+function listSpaceTotals(snapshot: DaySnapshot) {
+  return snapshot.spaces.map((space) => ({
+    spaceId: space.spaceId,
+    bookingsCount: space.bookingsCount,
+    noShowCount: space.noShowCount,
+    totalMinor: space.totalMinor,
+  }));
+}
+
+function dayClosedNoticeInput(
+  input: PersistDayCloseInput,
+  dayCloseId: string,
+  snapshot: DaySnapshot,
+): DayClosedNoticeInput {
+  return {
+    dayCloseId,
+    establishmentId: input.establishmentId,
+    establishmentName: input.establishment.name,
+    date: input.localDate,
+    bookingsCount: snapshot.bookingsCount,
+    noShowCount: snapshot.noShowCount,
+    cancelledCount: snapshot.cancelledCount,
+    totalMinor: snapshot.totalMinor,
+    currency: input.establishment.currency,
+    spaceTotals: snapshot.spaces,
+  };
+}
+
+/** Recalcula la foto de un día reabierto sobre el mismo registro. */
+async function replaceDayClose(
+  tx: Prisma.TransactionClient,
+  dayCloseId: string,
+  data: Prisma.DayCloseUncheckedUpdateInput,
+  spaceTotals: ReturnType<typeof listSpaceTotals>,
+): Promise<DayCloseWithTotals> {
+  await tx.dayCloseSpaceTotal.deleteMany({ where: { dayCloseId } });
+
+  return tx.dayClose.update({
+    where: { id: dayCloseId },
+    data: {
+      ...data,
+      reopenedAt: null,
+      reopenedByUserId: null,
+      spaceTotals: { create: spaceTotals },
+    },
+    include: { spaceTotals: true },
+  });
 }
 
 function localDayBounds(
@@ -709,6 +742,14 @@ function toDayCloseResponse(row: DayCloseWithTotals): DayCloseResponse {
         totalMinor: total.totalMinor.toString(),
       })),
   };
+}
+
+function dayHasOpenShifts(openShiftsCount: number): AppError {
+  return new AppError(
+    409,
+    'DAY_HAS_OPEN_SHIFTS',
+    `Hay ${openShiftsCount} turno(s) abierto(s); ciérralos o usa el override del dueño.`,
+  );
 }
 
 function dayAlreadyClosed(localDate: string): AppError {

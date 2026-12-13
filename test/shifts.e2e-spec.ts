@@ -20,6 +20,7 @@ import {
 } from '@/common/authz/authorization.types';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import { BookingRemindersService } from '@/modules/bookings/booking-reminders.service';
+import { NotificationOutboxService } from '@/modules/bookings/notification-outbox.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 import { buildE2eRegisterBody } from './e2e-register-body';
@@ -701,6 +702,32 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(body.closes[0].responsibleUserId).toBe(staff2.userId);
   });
 
+  it('rechaza cubrir de nuevo un intervalo que ya tiene turno cerrado', async () => {
+    // El turno 10:00-14:00 ya está cerrado. Abrir otro sobre la misma franja
+    // haría que el cierre diario sumara dos fotos de las mismas reservas.
+    const repeated = await openShift(owner1.token, e1.id, {
+      date: day,
+      startTime: '10:00',
+      endTime: '14:00',
+      responsibleUserId: staff2.userId,
+    }).expect(409);
+    expect(repeated.body.code).toBe('SHIFT_OVERLAP');
+
+    // La adyacencia sigue permitida: 08:00-10:00 termina donde el turno
+    // cerrado empieza.
+    const adjacent = await openShift(owner1.token, e1.id, {
+      date: day,
+      startTime: '08:00',
+      endTime: '10:00',
+      responsibleUserId: staff2.userId,
+    }).expect(201);
+    const adjacentId = (adjacent.body as ShiftBody).id;
+    expect((adjacent.body as ShiftBody).status).toBe('open');
+
+    // Se retira la prueba para no alterar el agregado que espera el cierre.
+    await prisma.shift.delete({ where: { id: adjacentId } });
+  });
+
   it('el cierre diario bloquea con turnos abiertos y el override del Dueño avisa solo al Dueño', async () => {
     const blocked = await closeDay(staff1.token, e1.id, day).expect(409);
     expect(blocked.body.code).toBe('DAY_HAS_OPEN_SHIFTS');
@@ -759,6 +786,36 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       where: { establishmentId: e1.id, dedupeKey: `day_close:${dayCloseId}` },
     });
     expect(after).toBe(1);
+  });
+
+  it('un push duplicado en la misma transacción no la aborta', async () => {
+    const outbox = app.get(NotificationOutboxService);
+    const dedupeKey = `e2e-dedupe-${Date.now()}`;
+    const input = {
+      establishmentId: e1.id,
+      kind: NotificationPushKind.day_closed,
+      dedupeKey,
+      recipientUserId: owner1.userId,
+      message: {
+        title: 'Cierre',
+        body: 'Cierre',
+        data: { event: 'cierre.dia_cerrado' },
+      },
+    };
+
+    await prisma.$transaction(async (tx) => {
+      await outbox.enqueue(tx, input);
+      // El duplicado se resuelve con ON CONFLICT DO NOTHING: si la sentencia
+      // fallara, PostgreSQL dejaría la transacción en aborto (25P02) y estas
+      // dos sentencias ya no podrían ejecutarse ni llegar al commit.
+      await outbox.enqueue(tx, input);
+      await tx.notificationPush.count({ where: { dedupeKey } });
+    });
+
+    const pushes = await prisma.notificationPush.findMany({
+      where: { dedupeKey },
+    });
+    expect(pushes).toHaveLength(1);
   });
 
   it('programa recordatorios solo al cliente, omite los pasados y los no vigentes', async () => {

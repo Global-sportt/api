@@ -5,14 +5,15 @@ import { isExclusionViolation } from '@/modules/bookings/booking-errors';
  * Traduce la violación de exclusión GiST (23P01) de PostgreSQL al contrato de
  * la API. La base de datos es la autoridad del solape: dos peticiones
  * concurrentes nunca pueden crear turnos solapados, y la perdedora ve el mismo
- * 409 que una petición secuencial.
+ * 409 que una petición secuencial. La exclusión de la sede cubre también los
+ * turnos ya cerrados, porque el cierre diario suma sus fotos.
  */
 export function rethrowShiftOverlap(error: unknown): never {
   if (isExclusionViolation(error)) {
     throw new AppError(
       409,
       'SHIFT_OVERLAP',
-      'El turno se solapa con otro turno abierto de la sede o del responsable.',
+      'El turno se solapa con otro turno de la sede o con un turno abierto del responsable.',
     );
   }
 
