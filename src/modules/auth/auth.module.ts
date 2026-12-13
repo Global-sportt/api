@@ -10,6 +10,7 @@ import { RegisterAccountService } from './services/register-account.service';
 import { AuthEventsService } from './services/auth-events.service';
 import { AuthCookiesService } from './services/auth-cookies.service';
 import { MailerService } from './services/mailer.service';
+import { MailTransport } from './services/mail-transport.service';
 import { OAuthService } from './services/oauth.service';
 import { PasswordService } from './services/password.service';
 import { AdminUsersService } from './services/admin-users.service';
@@ -47,6 +48,7 @@ import { VerificationTokenService } from './services/verification-token.service'
     AuthEventsService,
     AuthCookiesService,
     MailerService,
+    MailTransport,
     OAuthService,
     PasswordService,
     SessionService,
@@ -59,6 +61,7 @@ import { VerificationTokenService } from './services/verification-token.service'
     SessionService,
     AuthService,
     MailerService,
+    MailTransport,
     AdminUsersService,
   ],
 })
