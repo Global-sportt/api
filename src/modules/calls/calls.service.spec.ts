@@ -27,6 +27,7 @@ function callRow(overrides: Record<string, unknown> = {}) {
 
 type TxMock = {
   $queryRaw: jest.Mock;
+  call: { create: jest.Mock };
   callParticipant: {
     findUnique: jest.Mock;
     findMany: jest.Mock;
@@ -36,7 +37,6 @@ type TxMock = {
 };
 
 type PrismaMock = {
-  booking: { findFirst: jest.Mock };
   call: { findUnique: jest.Mock; findMany: jest.Mock; create: jest.Mock };
   callParticipant: {
     findUnique: jest.Mock;
@@ -55,8 +55,13 @@ function buildTx(overrides: Partial<TxMock> = {}): TxMock {
         created_by_user_id: USER_ID,
         slots: 2,
         status: CallStatus.open,
+        booking_status: BookingStatus.confirmed,
       },
     ]),
+    call: {
+      create: jest.fn().mockResolvedValue({ id: CALL_ID }),
+      ...overrides.call,
+    },
     callParticipant: {
       findUnique: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([]),
@@ -70,13 +75,6 @@ function buildTx(overrides: Partial<TxMock> = {}): TxMock {
 
 function buildPrisma(tx: TxMock = buildTx()): PrismaMock {
   return {
-    booking: {
-      findFirst: jest.fn().mockResolvedValue({
-        id: BOOKING_ID,
-        establishmentId: ESTABLISHMENT_ID,
-        status: BookingStatus.confirmed,
-      }),
-    },
     call: {
       findUnique: jest.fn().mockResolvedValue(callRow()),
       findMany: jest.fn().mockResolvedValue([]),
@@ -86,6 +84,16 @@ function buildPrisma(tx: TxMock = buildTx()): PrismaMock {
     $transaction: jest.fn(async (callback: (tx: TxMock) => unknown) =>
       callback(tx),
     ),
+  };
+}
+
+/** Fila de reserva que devuelve el bloqueo `FOR SHARE` al crear. */
+function lockedBooking(overrides: Record<string, unknown> = {}) {
+  return {
+    id: BOOKING_ID,
+    establishment_id: ESTABLISHMENT_ID,
+    status: BookingStatus.confirmed,
+    ...overrides,
   };
 }
 
@@ -113,9 +121,15 @@ const VALID_DTO = {
 };
 
 describe('CallsService.createForBooking', () => {
+  function buildCreateTx(rows: unknown[]) {
+    const tx = buildTx();
+    tx.$queryRaw.mockResolvedValue(rows);
+    return tx;
+  }
+
   it('exige una reserva propia y responde 404 si no lo es', async () => {
-    const prisma = buildPrisma();
-    prisma.booking.findFirst.mockResolvedValue(null);
+    const tx = buildCreateTx([]);
+    const prisma = buildPrisma(tx);
     const { service } = buildService(prisma);
 
     await expectAppError(
@@ -123,36 +137,48 @@ describe('CallsService.createForBooking', () => {
       'BOOKING_NOT_FOUND',
       404,
     );
-    expect(prisma.call.create).not.toHaveBeenCalled();
+    expect(tx.call.create).not.toHaveBeenCalled();
+  });
+
+  it('filtra por el jugador de la reserva, no por quién la creó', async () => {
+    const tx = buildCreateTx([lockedBooking()]);
+    const { service } = buildService(buildPrisma(tx));
+
+    await service.createForBooking(USER_ID, BOOKING_ID, VALID_DTO);
+
+    const [strings, ...values] = tx.$queryRaw.mock.calls[0] as [
+      TemplateStringsArray,
+      ...unknown[],
+    ];
+    expect(strings.join(' ')).toContain('player_id');
+    expect(strings.join(' ')).not.toContain('created_by_user_id');
+    expect(values).toEqual([BOOKING_ID, USER_ID]);
   });
 
   it('solo admite reservas confirmadas', async () => {
-    const prisma = buildPrisma();
-    prisma.booking.findFirst.mockResolvedValue({
-      id: BOOKING_ID,
-      establishmentId: ESTABLISHMENT_ID,
-      status: BookingStatus.pending_payment,
-    });
-    const { service } = buildService(prisma);
+    const tx = buildCreateTx([
+      lockedBooking({ status: BookingStatus.pending_payment }),
+    ]);
+    const { service } = buildService(buildPrisma(tx));
 
     await expectAppError(
       service.createForBooking(USER_ID, BOOKING_ID, VALID_DTO),
       'CALL_BOOKING_NOT_CONFIRMED',
       409,
     );
-    expect(prisma.call.create).not.toHaveBeenCalled();
+    expect(tx.call.create).not.toHaveBeenCalled();
   });
 
   it('traduce la reserva con convocatoria previa a 409', async () => {
-    const prisma = buildPrisma();
-    prisma.call.create.mockRejectedValue(
+    const tx = buildCreateTx([lockedBooking()]);
+    tx.call.create.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError('unique', {
         code: 'P2002',
         clientVersion: 'test',
         meta: { target: ['booking_id'] },
       }),
     );
-    const { service } = buildService(prisma);
+    const { service } = buildService(buildPrisma(tx));
 
     await expectAppError(
       service.createForBooking(USER_ID, BOOKING_ID, VALID_DTO),
@@ -162,11 +188,12 @@ describe('CallsService.createForBooking', () => {
   });
 
   it('crea con la descripción recortada y devuelve el detalle', async () => {
-    const { service, prisma } = buildService();
+    const tx = buildCreateTx([lockedBooking()]);
+    const { service, prisma } = buildService(buildPrisma(tx));
 
     const created = await service.createForBooking(USER_ID, BOOKING_ID, VALID_DTO);
 
-    expect(prisma.call.create).toHaveBeenCalledWith({
+    expect(tx.call.create).toHaveBeenCalledWith({
       data: {
         establishmentId: ESTABLISHMENT_ID,
         bookingId: BOOKING_ID,
@@ -176,12 +203,16 @@ describe('CallsService.createForBooking', () => {
       },
       select: { id: true },
     });
+    expect(prisma.call.findUnique).toHaveBeenCalledWith({
+      where: { id: CALL_ID },
+      select: expect.objectContaining({ id: true }),
+    });
     expect(created.id).toBe(CALL_ID);
     expect(created.joinedCount).toBe(0);
     expect(created.remainingSlots).toBe(2);
   });
 
-  it('rechaza cupos fuera de rango sin escribir', async () => {
+  it('rechaza cupos fuera de rango sin abrir transacción', async () => {
     const { service, prisma } = buildService();
 
     await expectAppError(
@@ -192,7 +223,7 @@ describe('CallsService.createForBooking', () => {
       'VALIDATION_ERROR',
       400,
     );
-    expect(prisma.call.create).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -254,11 +285,54 @@ describe('CallsService.join', () => {
         created_by_user_id: USER_ID,
         slots: 2,
         status: CallStatus.closed,
+        booking_status: BookingStatus.confirmed,
       },
     ]);
     const { service } = buildService(buildPrisma(tx));
 
     await expectAppError(service.join(CALL_ID, OTHER_ID), 'CALL_NOT_OPEN', 409);
+  });
+
+  it('no admite adhesiones si la reserva está cancelada', async () => {
+    const tx = buildTx();
+    tx.$queryRaw.mockResolvedValue([
+      {
+        id: CALL_ID,
+        created_by_user_id: USER_ID,
+        slots: 2,
+        status: CallStatus.open,
+        booking_status: BookingStatus.cancelled,
+      },
+    ]);
+    const { service } = buildService(buildPrisma(tx));
+
+    await expectAppError(
+      service.join(CALL_ID, OTHER_ID),
+      'CALL_BOOKING_CANCELLED',
+      409,
+    );
+    expect(tx.callParticipant.create).not.toHaveBeenCalled();
+  });
+
+  it('tampoco admite una reserva que dejó de estar confirmada', async () => {
+    const tx = buildTx();
+    tx.$queryRaw.mockResolvedValue([
+      {
+        id: CALL_ID,
+        created_by_user_id: USER_ID,
+        slots: 2,
+        status: CallStatus.open,
+        booking_status: BookingStatus.pending_payment,
+      },
+    ]);
+    const { service } = buildService(buildPrisma(tx));
+
+    await expectAppError(
+      service.join(CALL_ID, OTHER_ID),
+      'CALL_BOOKING_NOT_CONFIRMED',
+      409,
+    );
+    expect(tx.callParticipant.create).not.toHaveBeenCalled();
   });
 
   it('responde 404 si la convocatoria no existe', async () => {
@@ -296,7 +370,12 @@ describe('CallsService.listOpen', () => {
 
     expect(prisma.call.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { AND: [{ status: CallStatus.open }] },
+        where: {
+          AND: [
+            { status: CallStatus.open },
+            { booking: { is: { status: BookingStatus.confirmed } } },
+          ],
+        },
         take: 11,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
@@ -331,6 +410,7 @@ describe('CallsService.listOpen', () => {
     expect(prisma.call.findMany.mock.calls[0][0].where).toEqual({
       AND: [
         { status: CallStatus.open },
+        { booking: { is: { status: BookingStatus.confirmed } } },
         { establishmentId: ESTABLISHMENT_ID },
       ],
     });
