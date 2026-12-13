@@ -42,6 +42,11 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
       'Reservas de jugador y de sede, consulta de agenda, avisos internos y cambios de estado.',
   },
   {
+    name: 'credits',
+    description:
+      'Cuentas por cobrar de la sede: créditos por reserva, abonos, cierre y export XLSX.',
+  },
+  {
     name: 'customers',
     description: 'Jugadores y clientes del establecimiento.',
   },
