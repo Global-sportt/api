@@ -115,6 +115,17 @@ export function spaceNotFound(): AppError {
   );
 }
 
+/**
+ * El código de descuento ya se reclamó: otra petición lo consumió primero. Si
+ * ese reclamo fue un reintento del mismo actor con la misma clave de
+ * idempotencia, la respuesta correcta es su reserva, no este conflicto.
+ */
+export function isDiscountClaimConflict(error: unknown): boolean {
+  return (
+    error instanceof AppError && error.code === 'DISCOUNT_CODE_NOT_APPLICABLE'
+  );
+}
+
 export function establishmentNotFound(): AppError {
   return new AppError(
     404,

@@ -3361,4 +3361,106 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     expect(notifications.notifyCreated).not.toHaveBeenCalled();
     expect(notices.createForBooking).not.toHaveBeenCalled();
   });
+
+  it('rechaza una reserva con tarjeta de total cero antes de reclamar el código', async () => {
+    const { service, prisma, slots, discountCodes } = buildService();
+    const requested = slot('100000');
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'GRATIS',
+      percentage: 100,
+      amounts: {
+        baseMinor: 100_000n,
+        discountMinor: 100_000n,
+        totalMinor: 0n,
+      },
+    });
+    prisma.$transaction.mockImplementation(() => {
+      throw new Error('la transacción no debe abrirse con total cero');
+    });
+
+    await expectAppError(
+      service.createForPlayer(USER_ID, {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.card,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'GRATIS',
+      }),
+      422,
+      'CARD_PAYMENT_TOTAL_REQUIRED',
+    );
+
+    // El código sigue libre: no se abrió la transacción ni se reclamó.
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(discountCodes.claimForBooking).not.toHaveBeenCalled();
+  });
+
+  it('un reintento que pierde el reclamo responde la reserva ya creada por el mismo actor', async () => {
+    const { service, prisma, slots, discountCodes, notifications } = buildService();
+    const requested = slot('100000');
+    const key = 'booking-discount-retry';
+    const hash = computeBookingRequestHash({
+      establishmentId: ESTABLISHMENT_ID,
+      spaceId: SPACE_ID,
+      playerId: USER_ID,
+      startsAt: requested.startsAt,
+      endsAt: requested.endsAt,
+      paymentMethod: PaymentMethod.cash,
+      discountCode: 'VERANO10',
+    });
+    openAgenda(prisma);
+    slots.generate.mockReturnValue([requested]);
+    discountCodes.resolveForBooking.mockResolvedValue({
+      id: '77777777-7777-4777-8777-777777777777',
+      code: 'VERANO10',
+      percentage: 10,
+      amounts: {
+        baseMinor: 100_000n,
+        discountMinor: 10_000n,
+        totalMinor: 90_000n,
+      },
+    });
+    // La otra petición concurrente (mismo actor y misma clave) reclamó el
+    // código antes: este intento pierde el UPDATE atómico.
+    discountCodes.claimForBooking.mockRejectedValue(
+      new AppError(
+        422,
+        'DISCOUNT_CODE_NOT_APPLICABLE',
+        'El código no está disponible.',
+      ),
+    );
+    prisma.booking.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        bookingRow({
+          idempotencyKey: key,
+          requestHash: hash,
+          totalMinor: 90_000n,
+          discountCode: 'VERANO10',
+          discountPercent: 10,
+          discountMinor: 10_000n,
+        }),
+      );
+    installInsertTransaction(prisma, bookingRow({ id: BOOKING_ID }));
+
+    const result = await service.createForPlayer(
+      USER_ID,
+      {
+        spaceId: SPACE_ID,
+        paymentMethod: PaymentMethod.cash,
+        startsAt: requested.startsAt,
+        endsAt: requested.endsAt,
+        discountCode: 'verano10',
+      },
+      key,
+    );
+
+    expect(result.replay).toBe(true);
+    expect(result.booking.id).toBe(BOOKING_ID);
+    // Un replay no vuelve a avisar por correo.
+    expect(notifications.notifyCreated).not.toHaveBeenCalled();
+  });
 });

@@ -12,6 +12,7 @@ import { DiscountCodesService } from '@/modules/discounts/discount-codes.service
 import { logBookingAudit } from './booking-audit';
 import {
   establishmentNotFound,
+  isDiscountClaimConflict,
   isExclusionViolation,
   isForeignKeyViolation,
   isUniqueViolation,
@@ -111,12 +112,26 @@ export class BookingInsertService {
    * el cliente paga en la pasarela. Efectivo y transferencia se confirman al
    * crearse, igual que antes. El descuento se resta aquí y el total persistido
    * ya es el final.
+   *
+   * Un total cero no se puede cobrar con tarjeta: se rechaza aquí, antes de
+   * tocar la base, porque reclamar el código de descuento para una reserva que
+   * la pasarela no puede cobrar lo dejaría consumido sin reserva que lo
+   * justifique.
    */
   private buildDraft(input: InsertBookingInput): BookingDraft {
     const isCardHold = input.paymentMethod === PaymentMethod.card;
     const amounts = input.discount
       ? applyDiscount(input.resolved.totalMinor, input.discount.percentage)
       : null;
+    const totalMinor = amounts ? amounts.totalMinor : input.resolved.totalMinor;
+
+    if (isCardHold && totalMinor <= 0n) {
+      throw new AppError(
+        422,
+        'CARD_PAYMENT_TOTAL_REQUIRED',
+        'El total a cobrar con tarjeta debe ser mayor que cero.',
+      );
+    }
 
     return {
       id: randomUUID(),
@@ -127,7 +142,7 @@ export class BookingInsertService {
       expiresAt: isCardHold
         ? new Date(Date.now() + this.config.cardHoldTtlMs)
         : null,
-      totalMinor: amounts ? amounts.totalMinor : input.resolved.totalMinor,
+      totalMinor,
       discountMinor: amounts ? amounts.discountMinor : 0n,
     };
   }
@@ -207,6 +222,19 @@ export class BookingInsertService {
 
       // public_code collision: regenerate the code and retry.
       if (attempt < MAX_IDEMPOTENCY_INSERT_ATTEMPTS - 1) return null;
+    }
+
+    // Otra petición reclamó el código de descuento y ya creó su reserva. Si esa
+    // petición es un reintento del mismo actor con la misma clave, la respuesta
+    // idempotente es su reserva; el conflicto solo se propaga cuando el código
+    // lo consumió un tercero.
+    if (isDiscountClaimConflict(error)) {
+      const replayed = await this.replayOf(
+        input.actorId,
+        input.idempotencyKey,
+        input.requestHash,
+      );
+      if (replayed) return replayed;
     }
 
     throw error;
