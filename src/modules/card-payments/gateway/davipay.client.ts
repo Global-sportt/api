@@ -131,7 +131,14 @@ export class DavipayClient implements PaymentGateway {
     }
 
     const record = await this.fetchProviderRecord(confirmation.providerRef);
-    assertDavipayRecordMatches(confirmation, record);
+    const authenticated = assertDavipayRecordMatches(confirmation, record);
+
+    // El aviso puede omitir `x_amount` y `x_currency_code`: la firma los cubre,
+    // pero un payload sin ellos se aplicaba a cualquier cobro. El importe y la
+    // moneda que autentica el registro se escriben en la confirmación antes de
+    // abrir la transacción, y la conciliación compara contra esos valores.
+    confirmation.amountMinor = authenticated.amountMinor;
+    confirmation.currency = authenticated.currency;
   }
 
   /**

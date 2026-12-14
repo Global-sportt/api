@@ -319,6 +319,27 @@ describe('assertDavipayRecordMatches', () => {
     ).not.toThrow();
   });
 
+  it('devuelve el importe y la moneda que autentica el registro', () => {
+    // El consumidor concilia con estos valores: el aviso puede no traerlos y la
+    // pasarela los completa desde el registro. La firma se calcula sobre cadenas
+    // vacías, que es lo que ve el verificador cuando el campo falta.
+    expect(
+      assertDavipayRecordMatches(
+        confirmationOf({
+          x_amount: undefined,
+          x_currency_code: undefined,
+          x_signature: sign({
+            refPayco: 'ref-1',
+            transactionId: 'tx-1',
+            amount: '',
+            currency: '',
+          }),
+        }),
+        parseDavipayProviderRecord(providerRecord()),
+      ),
+    ).toEqual({ amountMinor: 106_827n, currency: 'COP' });
+  });
+
   it('rechaza un cobro de pruebas presentado como real', () => {
     const error = throwOf(() =>
       assertDavipayRecordMatches(

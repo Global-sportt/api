@@ -197,6 +197,30 @@ describe('EventRegistrationPaymentsService', () => {
       ).rejects.toMatchObject({ code: 'REGISTRATION_FREE', status: 409 });
     });
 
+    it('toma el candado con la UUID canónica, sin distinguir mayúsculas', async () => {
+      // El hallazgo: `hashtext` distingue mayúsculas, así que `A1B2…` y
+      // `a1b2…` tomaban candados distintos y dos cobros de la misma inscripción
+      // no se serializaban. La clave se calcula sobre la forma canónica.
+      const { service, prisma, registrations } = buildService();
+      registrations.assertPayer.mockResolvedValue(registration());
+      prisma.$queryRaw.mockResolvedValue([]);
+      prisma.registrationPayment.findFirst.mockResolvedValue(null);
+      prisma.registrationPayment.create.mockResolvedValue(
+        payment({ providerSessionId: null }),
+      );
+
+      await service.startCard(ACTOR_ID, REGISTRATION_ID.toUpperCase());
+
+      const [strings] = prisma.$queryRaw.mock.calls[0] as [
+        TemplateStringsArray,
+        ...unknown[],
+      ];
+      const sql = strings.join('?');
+      expect(sql).toContain('hashtext');
+      // El `::uuid` normaliza la caja antes de calcular la clave del candado.
+      expect(sql).toContain('::uuid::text');
+    });
+
     it('responde 503 si la pasarela no está configurada', async () => {
       const { service, registrations } = buildService({ withConfig: false });
       registrations.assertPayer.mockResolvedValue(registration());

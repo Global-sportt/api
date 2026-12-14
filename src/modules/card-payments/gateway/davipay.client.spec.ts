@@ -405,6 +405,32 @@ describe('DavipayClient — verificación del resultado', () => {
     );
   });
 
+  it('completa el importe y la moneda del aviso con los del registro', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
+    const client = new DavipayClient(LIVE);
+    // Aviso firmado sin `x_amount` ni `x_currency_code`: la firma se calcula
+    // sobre cadenas vacías, que es lo que lee el verificador.
+    const confirmation = client.parseConfirmation({
+      x_ref_payco: 'ref-1',
+      x_id_invoice: 'cp_1',
+      x_transaction_id: 'tx-1',
+      x_response: 'Aceptada',
+      x_test_request: 'false',
+      x_signature: createHash('sha256')
+        .update(
+          [CONFIG.customerId, CONFIG.pKey, 'ref-1', 'tx-1', '', ''].join('^'),
+        )
+        .digest('hex'),
+    });
+
+    await client.verifyConfirmation(confirmation);
+
+    // Sin esto, el cobro se asentaba contra cualquier importe: el aviso sin
+    // monto se comparaba como «cualquier monto».
+    expect(confirmation.amountMinor).toBe(106_827n);
+    expect(confirmation.currency).toBe('COP');
+  });
+
   it('trata como no autenticable un registro sin estado', async () => {
     fetchMock.mockResolvedValueOnce(raw(providerRecordBody({ x_response: '' })));
     const client = new DavipayClient(LIVE);

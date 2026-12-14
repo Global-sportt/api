@@ -50,6 +50,10 @@ export interface PaymentGateway {
    * the result cannot be authenticated (no configuration, unreachable, or an
    * unusable record). Callers invoke it before applying anything: a throw must
    * leave every row untouched so the webhook can be retried.
+   *
+   * El importe y la moneda autenticados se devuelven en la misma
+   * `confirmation` (la pasarela los escribe en ella): el aviso puede omitirlos
+   * y el consumidor concilia con los del registro del proveedor.
    */
   verifyConfirmation(confirmation: GatewayConfirmation): Promise<void>;
 }

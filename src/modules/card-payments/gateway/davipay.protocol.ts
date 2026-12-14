@@ -190,6 +190,15 @@ export function parseDavipayProviderRecord(
 }
 
 /**
+ * Importe y moneda que el registro del proveedor autentica. Son los campos
+ * firmados y los únicos con los que se concilia el cobro.
+ */
+export interface DavipayAuthenticatedAmount {
+  amountMinor: bigint;
+  currency: string;
+}
+
+/**
  * Compares the provider's record with the confirmation being applied.
  *
  * - A record that cannot authenticate anything (absent, unparsable or missing
@@ -197,11 +206,15 @@ export function parseDavipayProviderRecord(
  *   is and the provider can deliver the webhook again.
  * - A record that contradicts the confirmation is a forged or crossed webhook
  *   and throws 409; it must not move a payment, a period or a plan.
+ *
+ * Devuelve el importe y la moneda del registro —no solo comprueba— porque el
+ * aviso puede no traerlos y el consumidor necesita los autenticados para
+ * conciliar el cobro.
  */
 export function assertDavipayRecordMatches(
   confirmation: GatewayConfirmation,
   record: DavipayProviderRecord | null,
-): void {
+): DavipayAuthenticatedAmount {
   if (!record) {
     throw verificationUnavailable('sin registro del proveedor');
   }
@@ -220,6 +233,14 @@ export function assertDavipayRecordMatches(
       { field: mismatched, retryable: false },
     );
   }
+
+  // El bucle de arriba ya exige ambos campos; el chequeo explícito lo deja
+  // escrito para el tipo.
+  if (record.amountMinor === null || record.currency === null) {
+    throw verificationUnavailable('el registro no autentica el importe ni la moneda');
+  }
+
+  return { amountMinor: record.amountMinor, currency: record.currency };
 }
 
 /** The field that contradicts the confirmation, or null when everything agrees. */
