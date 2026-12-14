@@ -49,9 +49,28 @@ de la release y la imagen nueva, sin tocar la base:
 
 ```bash
 # Preflight del arranque: mismo validador que usa el ConfigModule.
-docker run --rm --env-file <entorno-de-la-release> <imagen-nueva> \
-  node -e "require('./dist/config/env').validateEnv(process.env)"
+# `--entrypoint node` es obligatorio: el entrypoint de la imagen
+# (`docker-entrypoint.sh`) IGNORA los argumentos, aplica siempre
+# `prisma migrate deploy` y termina en `exec node dist/main.js`. Sin este flag,
+# `node -e …` no se ejecuta: la imagen migra la base VIVA y arranca Nest —justo
+# lo que el preflight existe para evitar— y el contenedor queda sirviendo.
+docker run --rm \
+  --entrypoint node \
+  --env-file <entorno-de-la-release> \
+  <imagen-nueva> \
+  -e "require('./dist/config/env').validateEnv(process.env)"
 # exit 1 → falta DAVIPAY_VALIDATION_BASE_URL o no es un origen https limpio.
+```
+
+Antes de dar el preflight por bueno se comprueba que la ruta del validador
+existe **en la imagen** (no solo en el árbol local: `dist/` puede venir de otro
+build) y que exporta la función que se invoca:
+
+```bash
+docker run --rm --entrypoint sh <imagen-nueva> -c \
+  'test -f dist/config/env.js && node -e "process.exit(typeof require(\"./dist/config/env\").validateEnv === \"function\" ? 0 : 1)"'
+# exit 0 → la ruta y el símbolo existen en esta imagen; si no, el preflight de
+# arriba fallaría con MODULE_NOT_FOUND y no habría validado nada.
 ```
 
 Si el preflight falla, se corrige el secreto y se repite **antes** del
@@ -123,9 +142,12 @@ psql -Atc "select count(*) from pg_stat_activity
 pg_dump --format=custom --no-password --file=rollback-pre.dump
 
 # 3. Restaurar en una base VACÍA, sin --clean y sin tocar la base viva.
-#    El destino va SIEMPRE en `--dbname` explícito: más arriba quedó exportado
-#    PGDATABASE=<base>, que es la base VIVA, y un `pg_restore` sin destino
-#    escribe justo ahí. La contraseña va por PGPASSFILE, nunca en la URI.
+#    El destino va SIEMPRE en `--dbname` explícito, y se nombra la base nueva.
+#    Ojo: `pg_restore` sin `--dbname` NO se conecta a ninguna base —escribe el
+#    script SQL por stdout y no restaura nada—; el riesgo real aparece si ese
+#    stdout se canaliza a un `psql` sin `-d`, porque `psql` sí cae en
+#    `PGDATABASE`, que es la base VIVA. Destino inequívoco o nada.
+#    La contraseña va por PGPASSFILE, nunca en la URI.
 createdb reservas_rb_<AAAAMMDD>
 PGPASSFILE=<ruta fuera del repo>/pgpass \
   pg_restore \
@@ -138,10 +160,16 @@ PGPASSFILE=<ruta fuera del repo>/pgpass \
 #    compara contra el catálogo del código que lo ejecuta y la base restaurada
 #    debe satisfacer al que va a servir. Lanzarlo desde la imagen nueva daría
 #    por bueno un catálogo que la imagen anterior rechaza al arrancar.
-docker run --rm --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
-  <imagen-anterior> npm run authz:check
-docker run --rm --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
-  <imagen-anterior> npm run db:verify-constraints
+#    `--entrypoint npm` en las DOS: el entrypoint de la imagen ignora los
+#    argumentos, migraría la base restaurada y arrancaría Nest en vez de correr
+#    el guion. Sin `--entrypoint`, estas dos verificaciones no verifican y dejan
+#    un servidor sirviendo contra la base recién restaurada.
+docker run --rm --entrypoint npm \
+  --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
+  <imagen-anterior> run authz:check
+docker run --rm --entrypoint npm \
+  --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
+  <imagen-anterior> run db:verify-constraints
 
 #    Equivalente sin imagen local: un worktree del tag anterior
 #      git worktree add ../prev <tag-anterior> && (cd ../prev && npm ci)
@@ -157,8 +185,10 @@ docker run --rm --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
 #    post-reversión contra lo que ya sirve.
 ```
 
-`--dbname` es, además, la única forma segura de apuntar a la base nueva: heredar
-`PGDATABASE` (o no pasar destino) restaura sobre producción. Las herramientas de
+`--dbname` es, además, la única forma segura de apuntar a la base nueva: sin él
+`pg_restore` no restaura (emite el SQL por stdout) y, si ese texto se aplica con
+un `psql` sin `-d`, cae en `PGDATABASE` —la base viva— por el valor por defecto
+de `psql`, no porque `pg_restore` se conecte solo. Las herramientas de
 Prisma sí usan su `DATABASE_URL` con `?schema=`, y esa URI —con el secreto—
 viaja por `--env-file` o por el gestor de secretos, no por `ps` ni por el
 historial.
@@ -208,32 +238,95 @@ Antes de cambiar el tráfico:
    `DELETE`, así que no prueba que la base esté igual que el snapshot. El delta
    se mide comparando **conjuntos de filas** —no timestamps— entre el snapshot
    ya restaurado en `reservas_rb_<AAAAMMDD>` y la base viva, tabla por tabla y
-   en las dos direcciones:
+   en las dos direcciones. El guion recorre **todo** el esquema (no una lista
+   fija), de modo que también ve tablas que solo existen en una de las dos
+   versiones: una tabla nueva con filas es parada inmediata, y una tabla que
+   solo tiene el snapshot se informa para clasificarla.
 
    ```bash
-   for t in bookings booking_payments registration_payments credit_payments \
-            subscriptions subscription_periods subscription_charges \
-            subscription_events notification_pushes auth_events establishments; do
+   #!/usr/bin/env bash
+   # Delta snapshot <-> base viva. No imprime filas: solo conteos y el diff.
+   set -euo pipefail
+
+   SNAP_DB="reservas_rb_<AAAAMMDD>"    # base restaurada, vacía antes del pg_restore
+   LIVE_DB="<base>"                    # base viva
+   export PGHOST=<host> PGPORT=5432 PGUSER=<rol>
+   export PGPASSFILE=<ruta fuera del repo>/pgpass    # 0600
+
+   # -X: sin psqlrc; ON_ERROR_STOP: una consulta que falla aborta el guion.
+   psqlq() { psql -X -v ON_ERROR_STOP=1 -q -At -d "$1" -c "$2"; }
+
+   # Ficheros efímeros y privados; nada de datos en pantalla ni en el repo.
+   umask 077
+   TMP="$(mktemp -d)"; chmod 700 "$TMP"
+   trap 'rm -rf "$TMP"' EXIT INT TERM
+
+   list_tables() {
+     psqlq "$1" "select table_name from information_schema.tables
+                 where table_schema='public' and table_type='BASE TABLE'
+                 order by 1"
+   }
+   list_tables "$SNAP_DB" > "$TMP/tables-snap"
+   list_tables "$LIVE_DB" > "$TMP/tables-live"
+
+   # Tablas presentes solo en una versión: parte del delta, no ruido.
+   # LC_ALL=C: `comm` exige orden de bytes y el ORDER BY de la base usa la
+   # colación del clúster; sin esto el resultado puede ser un error o basura.
+   only_live=$(comm -13 <(LC_ALL=C sort "$TMP/tables-snap") <(LC_ALL=C sort "$TMP/tables-live"))
+   only_snap=$(comm -23 <(LC_ALL=C sort "$TMP/tables-snap") <(LC_ALL=C sort "$TMP/tables-live"))
+   for t in $only_live; do
+     n=$(psqlq "$LIVE_DB" "select count(*) from public.\"$t\"")
+     echo "TABLA SOLO EN VIVO: $t filas=$n"
+     # Tabla nueva CON datos: restaurar la borraría. Se detiene la reversión.
+     [ "$n" -eq 0 ] || { echo "PARADA: '$t' solo existe en la base viva y tiene filas"; exit 3; }
+   done
+   for t in $only_snap; do
+     echo "TABLA SOLO EN EL SNAPSHOT: $t (la restauración la recrea; clasifíquese)"
+   done
+
+   delta=0
+   while read -r t; do
+     [ -n "$t" ] || continue
      # Columnas del SNAPSHOT: la base viva ya tiene las de la release nueva, que
      # la imagen anterior no conoce y que no se pueden comparar una a una.
-     cols=$(psql -d reservas_rb_<AAAAMMDD> -Atc "select string_agg(quote_ident(column_name), ',' order by ordinal_position)
-              from information_schema.columns
-              where table_schema='public' and table_name='$t'")
-     psql -d reservas_rb_<AAAAMMDD> -Atc "copy (select $cols from public.$t order by 1) to stdout" > snap-$t.tsv
-     psql -d <base>            -Atc "copy (select $cols from public.$t order by 1) to stdout" > live-$t.tsv
-     diff -q snap-$t.tsv live-$t.tsv >/dev/null || echo "DELTA en $t"
-   done
+     cols=$(psqlq "$SNAP_DB" "select string_agg(quote_ident(column_name), ',' order by ordinal_position)
+                              from information_schema.columns
+                              where table_schema='public' and table_name='$t'")
+     [ -n "$cols" ] || { echo "PARADA: '$t' sin columnas legibles en el snapshot"; exit 4; }
+
+     # Mismo orden en ambas salidas: el diff compara conjuntos, no el orden físico.
+     psqlq "$SNAP_DB" "copy (select $cols from public.\"$t\" order by $cols) to stdout" \
+       > "$TMP/snap-$t.tsv"
+     psqlq "$LIVE_DB" "copy (select $cols from public.\"$t\" order by $cols) to stdout" \
+       > "$TMP/live-$t.tsv"
+
+     if ! diff -q "$TMP/snap-$t.tsv" "$TMP/live-$t.tsv" > /dev/null; then
+       solo_live=$(comm -13 <(sort "$TMP/snap-$t.tsv") <(sort "$TMP/live-$t.tsv") | wc -l)
+       solo_snap=$(comm -23 <(sort "$TMP/snap-$t.tsv") <(sort "$TMP/live-$t.tsv") | wc -l)
+       echo "DELTA $t: snap=$(wc -l < "$TMP/snap-$t.tsv") vivo=$(wc -l < "$TMP/live-$t.tsv") solo_vivo=$solo_live solo_snap=$solo_snap"
+       delta=1
+     fi
+   done < "$TMP/tables-snap"
+
+   if [ "$delta" -eq 0 ]; then
+     echo "DELTA VACIO (todas las tablas comparadas)"
+   else
+     echo "DELTA PRESENTE: clasifíquese antes de cambiar el tráfico"
+   fi
+   exit 0
    ```
 
-   La comparación cubre las tres formas de escribir:
+   El guion cubre las tres formas de escribir y las tablas críticas del bloque:
 
    - **altas**: fila que solo está en la base viva (se perdería al restaurar);
    - **modificaciones**: mismo id con fila distinta. Aquí caen los cambios de
      `subscriptions` (plan, estado, periodicidad, precio, fechas del ciclo,
-     `next_charge_at`, `auto_renew`, `cancel_at_period_end`, consentimiento de
-     cobro) y de `subscription_periods` / `subscription_charges` (estado,
-     sesión, referencia, importe), y cualquier `UPDATE` sobre reservas, pagos y
-     sedes;
+     `next_charge_at`, `auto_renew`, `cancel_at_period_end`), de
+     `subscription_periods` / `subscription_charges` (estado, sesión,
+     referencia, importe), de `subscription_quotes` (cuotas de ascenso
+     cotizadas o consumidas) y de `subscription_consents` (consentimiento de
+     cobro automático: revocarlo o restaurarlo cambia lo que se puede cobrar),
+     además de cualquier `UPDATE` sobre reservas, pagos y sedes;
    - **borrados**: fila que solo está en el snapshot y que la restauración
      resucitaría.
 
@@ -241,10 +334,12 @@ Antes de cambiar el tráfico:
    solo crezcan: son la traza de lo que pasó y que la restauración los haga
    desaparecer es un hallazgo, no ruido.
 
-   Si alguna tabla de la lista no se pudo comparar —el dump no restauró, falta
-   una columna, `psql` falló— el delta **está incompleto**: no se lee como cero
-   ni se sigue con la reversión. Un delta vacío solo vale cuando todas las
-   tablas se compararon y coincidieron.
+   Sin salida silenciosa: cualquier consulta que falle aborta el guion
+   (`ON_ERROR_STOP=1` con `set -e`), y un `diff` distinto de cero marca delta.
+   No hay rama que convierta un error en "cero". Las salidas por tabla viven en
+   el directorio efímero 0700 con ficheros 0600 y se borran con el `trap`; en
+   pantalla solo hay conteos, nunca contenido de filas. Un delta vacío solo vale
+   cuando todas las tablas se compararon y coincidieron.
 
 2. **Clasificar el delta.** Escrituras de negocio (reservas, cobros, cargos ya
    cobrados) no se pueden descartar: se pierden ingresos y se rompe la
