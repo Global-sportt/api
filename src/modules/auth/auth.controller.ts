@@ -38,7 +38,6 @@ import {
   resolveRefreshClient,
 } from './client-identity';
 import { LoginDto } from './dto/login.dto';
-import { ResidenceCityDto, residenceCities } from './residence-catalog';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { LogoutDto } from './dto/logout.dto';
@@ -65,14 +64,6 @@ export class AuthController {
     private readonly logger: AppLogger,
     private readonly config: AppConfigService,
   ) {}
-
-  @Public()
-  @Get('residence-cities')
-  @ApiOperation({ summary: 'Consultar el catálogo DIVIPOLA de Colombia para el registro' })
-  @ApiOkResponse({ type: ResidenceCityDto, isArray: true })
-  residenceCities(): readonly ResidenceCityDto[] {
-    return residenceCities;
-  }
 
   @Public()
   @Post('register')
