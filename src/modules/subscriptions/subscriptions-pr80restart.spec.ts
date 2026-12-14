@@ -84,7 +84,7 @@ interface Harness {
     $transaction: jest.Mock;
   };
   tx: {
-    subscription: { create: jest.Mock };
+    subscription: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionPeriod: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionCharge: { create: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
@@ -94,7 +94,10 @@ interface Harness {
 
 function buildHarness(row: Row = expiredRow()): Harness {
   const tx: Harness['tx'] = {
-    subscription: { create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }) },
+    subscription: {
+      create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     subscriptionPeriod: {
       create: jest.fn().mockResolvedValue({ id: 'period-new' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
