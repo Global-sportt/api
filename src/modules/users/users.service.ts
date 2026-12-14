@@ -22,6 +22,8 @@ export interface RegisterProfileInput {
   nationalId: string;
   residenceAddress: string;
   residenceCity: string;
+  residenceCountry: string;
+  residenceCityCode: string;
   birthDate: Date;
   sex: ProfileSex;
 }
@@ -37,6 +39,8 @@ export interface PublicUser {
   nationalId: string | null;
   residenceAddress: string | null;
   residenceCity: string | null;
+  residenceCountry: string | null;
+  residenceCityCode: string | null;
   birthDate: string | null;
   sex: ProfileSex | null;
   avatarUrl: string | null;
@@ -96,6 +100,8 @@ export class UsersService {
           nationalId: input.profile.nationalId,
           residenceAddress: input.profile.residenceAddress,
           residenceCity: input.profile.residenceCity,
+          residenceCountry: input.profile.residenceCountry,
+          residenceCityCode: input.profile.residenceCityCode,
           birthDate: input.profile.birthDate,
           sex: input.profile.sex,
         },
@@ -264,6 +270,8 @@ export class UsersService {
       nationalId: user.profile?.nationalId ?? null,
       residenceAddress: user.profile?.residenceAddress ?? null,
       residenceCity: user.profile?.residenceCity ?? null,
+      residenceCountry: user.profile?.residenceCountry ?? null,
+      residenceCityCode: user.profile?.residenceCityCode ?? null,
       birthDate: formatBirthDate(user.profile?.birthDate ?? null),
       sex: user.profile?.sex ?? null,
       avatarUrl: user.profile?.avatarUrl ?? null,

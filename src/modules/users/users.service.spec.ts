@@ -25,6 +25,8 @@ describe('UsersService.toPublicUser', () => {
         nationalId: '1234567890',
         residenceAddress: 'Calle 1',
         residenceCity: 'Bogotá',
+        residenceCountry: 'CO',
+        residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
         sex: ProfileSex.femenino,
         avatarUrl: null,
@@ -40,6 +42,8 @@ describe('UsersService.toPublicUser', () => {
       firstName: 'Ana',
       nationalId: '1234567890',
       residenceCity: 'Bogotá',
+      residenceCountry: 'CO',
+      residenceCityCode: '11001',
       birthDate: '1990-05-20',
       sex: ProfileSex.femenino,
     });
@@ -67,6 +71,8 @@ describe('UsersService.createLocalUser', () => {
         nationalId: '1234567890',
         residenceAddress: 'Calle 1',
         residenceCity: 'Bogotá',
+        residenceCountry: 'CO',
+        residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
         sex: ProfileSex.femenino,
         avatarUrl: null,
@@ -99,12 +105,19 @@ describe('UsersService.createLocalUser', () => {
         nationalId: '1234567890',
         residenceAddress: 'Calle 1',
         residenceCity: 'Bogotá',
+        residenceCountry: 'CO',
+        residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
         sex: ProfileSex.femenino,
       },
     });
 
     expect(user.id).toBe('u-1');
+    expect(tx.user.create.mock.calls[0][0].data.profile.create).toMatchObject({
+      residenceCountry: 'CO',
+      residenceCity: 'Bogotá',
+      residenceCityCode: '11001',
+    });
     expect(tx.securityGroup.findFirst).toHaveBeenCalledWith({
       where: {
         establishmentId: null,

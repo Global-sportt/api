@@ -34,6 +34,12 @@ export class UserResponseDto {
   @ApiPropertyOptional({ nullable: true })
   residenceCity!: string | null;
 
+  @ApiPropertyOptional({ nullable: true })
+  residenceCountry!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  residenceCityCode!: string | null;
+
   @ApiPropertyOptional({ nullable: true, format: 'date' })
   birthDate!: string | null;
 
@@ -61,6 +67,8 @@ export class UserResponseDto {
       nationalId: user.nationalId,
       residenceAddress: user.residenceAddress,
       residenceCity: user.residenceCity,
+      residenceCountry: user.residenceCountry,
+      residenceCityCode: user.residenceCityCode,
       birthDate: user.birthDate,
       sex: user.sex,
       avatarUrl: user.avatarUrl,

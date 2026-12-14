@@ -74,6 +74,8 @@ export class RegisterAccountService {
           nationalId: profile.nationalId,
           residenceAddress: profile.residenceAddress,
           residenceCity: profile.residenceCity,
+          residenceCountry: profile.residenceCountry,
+          residenceCityCode: profile.residenceCityCode,
           birthDate: profile.birthDate,
           sex: profile.sex,
         },

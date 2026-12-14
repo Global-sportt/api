@@ -17,6 +17,8 @@ const registerDto: RegisterDto = {
   nationalId: '1234567890',
   residenceAddress: 'Calle 1',
   residenceCity: 'Bogotá',
+  residenceCountry: 'CO',
+  residenceCityCode: '11001',
   birthDate: '1990-05-20',
   sex: ProfileSex.femenino,
 };

@@ -14,6 +14,8 @@ export interface RegisterProfileFields {
   nationalId: string;
   residenceAddress: string;
   residenceCity: string;
+  residenceCountry: string;
+  residenceCityCode: string;
   birthDate: Date;
   sex: ProfileSex;
 }
@@ -45,6 +47,8 @@ export function buildRegisterProfileFields(dto: RegisterDto): RegisterProfileFie
       'residenceCity',
       PROFILE_FIELD_LIMITS.residenceCity,
     ),
+    residenceCountry: dto.residenceCountry,
+    residenceCityCode: dto.residenceCityCode,
     birthDate: parseBirthDate(dto.birthDate),
     sex: dto.sex,
   };
