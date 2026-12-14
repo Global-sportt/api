@@ -53,6 +53,14 @@ enum PaymentMethod {
   card
 }
 
+/// Estado operativo del turno. `open` admite reservas dentro del intervalo y
+/// participa de las exclusiones de solape; `closed` tiene al menos una foto
+/// (`ShiftClose`).
+enum ShiftStatus {
+  open
+  closed
+}
+
 /// State of one card payment attempt. `pending` covers both "session created"
 /// and "the gateway says Pendiente"; `paid_unmatched` means the gateway
 /// approved money for a booking that was already expired or cancelled, so the
@@ -93,10 +101,98 @@ enum BookingNoticeRecipientRole {
   owner
 }
 
+/// Estado de una cuenta por cobrar ligada a una reserva. `open` admite
+/// abonos; `paid` solo se alcanza cuando `paid_minor == total_minor` y el
+/// cierre quedó registrado. No existe `cancelled`: la reserva cancelada no
+/// genera crédito y un crédito abierto no se borra.
+enum CreditStatus {
+  open
+  paid
+}
+
+/// Motivo del aviso de reserva. Crear y cancelar son hechos distintos: una
+/// reserva puede tener como máximo un aviso de cada tipo, y la clave única es
+/// `(booking_id, kind)`, no `booking_id`.
+enum BookingNoticeKind {
+  created
+  cancelled
+}
+
+/// Qué originó un push persistente. Todos comparten outbox para que un fallo o
+/// la ausencia de dispositivo no pierda el aviso.
+enum NotificationPushKind {
+  booking_notice
+  booking_reminder
+  day_closed
+}
+
+enum NotificationPushStatus {
+  pending
+  sent
+  /// El destinatario no tiene dispositivos activos; el aviso sigue en su
+  /// bandeja y la fila queda disponible para cuando registre uno.
+  skipped_no_device
+  /// El hecho ya no aplica al entregar (reserva cancelada, destinatario
+  /// cambiado o recordatorio vencido): no se entrega ni se reintenta.
+  skipped_stale
+  failed
+}
+
+/// Los tres recordatorios de una reserva, relativos al inicio en la zona
+/// horaria de la sede.
+enum BookingReminderKind {
+  h3
+  h1
+  start
+}
+
+enum BookingReminderStatus {
+  pending
+  sent
+  skipped
+  failed
+}
+
+/// Avisos de sede que no pertenecen a una reserva. Hoy solo el cierre diario.
+enum EstablishmentNoticeKind {
+  day_closed
+}
+
+/// Two kinds of chat thread: one general conversation per (establishment,
+/// client) and exactly one thread per booking. The partial unique index in the
+/// migration (`chat_threads_general_key`) is what makes the general thread
+/// unique; Prisma cannot express it, so it is not declared here.
+enum ChatThreadKind {
+  general
+  booking
+}
+
+/// Transport of a chat notice. `in_app` is the inbox row the portal reads;
+/// `push` is the handoff to the (mock) mobile connector.
+enum ChatNoticeChannel {
+  in_app
+  push
+}
+
+enum ChatNoticeStatus {
+  delivered
+  failed
+}
+
 enum UserStatus {
   active
   suspended
   deleted
+}
+
+/// State of the establishment coordinates. `pending` means the address is
+/// stored but has not been geocoded yet (no provider, new address); `ok` means
+/// the stored coordinates match the current address; `failed` means the
+/// provider errored or returned no usable match.
+enum GeocodingStatus {
+  pending
+  ok
+  failed
 }
 
 enum VerificationTokenType {
@@ -139,41 +235,75 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  profile                 Profile?
-  sessions                Session[]
-  oauthAccounts           OAuthAccount[]
-  verificationTokens      VerificationToken[]
-  authEvents              AuthEvent[]
-  memberships             Membership[]
-  globalGroups            UserGlobalGroup[]
-  bookingsAsPlayer        Booking[]               @relation("BookingPlayer")
-  bookingsCreated         Booking[]               @relation("BookingCreatedBy")
-  dayClosesClosed         DayClose[]              @relation("DayCloseClosedBy")
-  dayClosesReopened       DayClose[]              @relation("DayCloseReopenedBy")
-  bookingNoticeDeliveries BookingNoticeDelivery[]
-  settlementsCreated      Settlement[]            @relation("SettlementCreatedBy")
-  establishmentCreations EstablishmentCreationRequest[]
+  profile                     Profile?
+  sessions                    Session[]
+  oauthAccounts               OAuthAccount[]
+  verificationTokens          VerificationToken[]
+  authEvents                  AuthEvent[]
+  memberships                 Membership[]
+  globalGroups                UserGlobalGroup[]
+  bookingsAsPlayer            Booking[]                      @relation("BookingPlayer")
+  bookingsCreated             Booking[]                      @relation("BookingCreatedBy")
+  bookingsAsResponsible       Booking[]                      @relation("BookingResponsibleAdmin")
+  dayClosesClosed             DayClose[]                     @relation("DayCloseClosedBy")
+  dayClosesReopened           DayClose[]                     @relation("DayCloseReopenedBy")
+  shiftsResponsible           Shift[]                        @relation("ShiftResponsible")
+  shiftsOpened                Shift[]                        @relation("ShiftOpenedBy")
+  shiftsClosed                Shift[]                        @relation("ShiftClosedBy")
+  shiftClosesClosed           ShiftClose[]                   @relation("ShiftCloseClosedBy")
+  shiftClosesReopened         ShiftClose[]                   @relation("ShiftCloseReopenedBy")
+  shiftClosesResponsible      ShiftClose[]                   @relation("ShiftCloseResponsible")
+  shiftResponsibleChanges     ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeActor")
+  shiftResponsibleAssigned    ShiftResponsibleChange[]       @relation("ShiftResponsibleChangePrevious")
+  shiftResponsibleReceived    ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeNew")
+  bookingNoticeDeliveries     BookingNoticeDelivery[]
+  bookingReminders            BookingReminder[]
+  notificationPushes          NotificationPush[]
+  notificationDevices         NotificationDevice[]
+  establishmentNotices        EstablishmentNotice[]
+  settlementsCreated          Settlement[]                   @relation("SettlementCreatedBy")
+  establishmentCreations      EstablishmentCreationRequest[]
+  chatThreadsAsClient         ChatThread[]                   @relation("ChatThreadClient")
+  chatMessagesAuthored        ChatMessage[]                  @relation("ChatMessageAuthor")
+  chatMessagesRead            ChatMessageRead[]              @relation("ChatMessageReadUser")
+  chatNoticesReceived         ChatMessageNotice[]            @relation("ChatNoticeRecipient")
+  discountCodesCreated        DiscountCode[]                 @relation("DiscountCodeCreatedBy")
+  creditsAsDebtor             BookingCredit[]                @relation("CreditDebtor")
+  creditsClosed               BookingCredit[]                @relation("CreditClosedBy")
+  creditPaymentsCreated       CreditPayment[]
+  news                        News[]
+  callsCreated                Call[]                         @relation("CallCreatedBy")
+  callParticipations          CallParticipant[]              @relation("CallParticipantUser")
+  subscriptionConsentsGranted SubscriptionConsent[]          @relation("SubscriptionConsentGrantedBy")
+  subscriptionConsentsRevoked SubscriptionConsent[]          @relation("SubscriptionConsentRevokedBy")
+  subscriptionEvents          SubscriptionEvent[]            @relation("SubscriptionEventActor")
+  teamsLed                    Team[]                         @relation("TeamLeader")
+  teamMemberships             TeamMember[]
+  teamJoinRequests            TeamJoinRequest[]
+  eventRegistrations          Registration[]
+  matchResultsRegistered      MatchResult[]                  @relation("MatchResultRegisteredBy")
+  eventNotifications          EventNotification[]
 
   @@index([status])
   @@map("users")
 }
 
 model Profile {
-  id               String     @id @default(uuid()) @db.Uuid
-  userId           String     @unique @map("user_id") @db.Uuid
-  displayName      String?    @map("display_name")
-  firstName        String?    @map("first_name")
-  lastName         String?    @map("last_name")
-  nationalId       String?    @unique @map("national_id")
-  residenceAddress String?    @map("residence_address")
-  residenceCity    String?    @map("residence_city")
-  birthDate        DateTime?  @map("birth_date") @db.Date
+  id               String      @id @default(uuid()) @db.Uuid
+  userId           String      @unique @map("user_id") @db.Uuid
+  displayName      String?     @map("display_name")
+  firstName        String?     @map("first_name")
+  lastName         String?     @map("last_name")
+  nationalId       String?     @unique @map("national_id")
+  residenceAddress String?     @map("residence_address")
+  residenceCity    String?     @map("residence_city")
+  birthDate        DateTime?   @map("birth_date") @db.Date
   sex              ProfileSex?
-  avatarUrl        String?    @map("avatar_url")
+  avatarUrl        String?     @map("avatar_url")
   phone            String?
-  locale           String     @default("es-CO")
-  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+  locale           String      @default("es-CO")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -356,38 +486,80 @@ model EstablishmentCreationRequest {
 }
 
 model Establishment {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String
-  slug               String              @unique
-  timezone           String              @default("America/Bogota")
-  currency           String              @default("COP")
-  address            String?
-  city               String?
-  contactPhone       String?             @map("contact_phone")
-  contactEmail       String?             @map("contact_email")
-  cancellationPolicy String?             @map("cancellation_policy")
-  usagePolicy        String?             @map("usage_policy")
-  rules              String?
-  transferKey        String?             @map("transfer_key")
+  id                             String              @id @default(uuid()) @db.Uuid
+  name                           String
+  slug                           String              @unique
+  timezone                       String              @default("America/Bogota")
+  currency                       String              @default("COP")
+  address                        String?
+  city                           String?
+  /// Public branding. All optional: the portal falls back to Global Sport
+  /// colors and the venue photo when a value is missing.
+  description                    String?
+  logoUrl                        String?             @map("logo_url")
+  primaryColor                   String?             @map("primary_color")
+  secondaryColor                 String?             @map("secondary_color")
+  bannerUrl                      String?             @map("banner_url")
+  /// Coordinates of the venue. They are an enrichment of the authoritative
+  /// address; null means "no location" and stale values are never exposed.
+  latitude                       Decimal?            @db.Decimal(9, 6)
+  longitude                      Decimal?            @db.Decimal(9, 6)
+  geocodingStatus                GeocodingStatus     @default(pending) @map("geocoding_status")
+  /// SHA-256 of the normalized address + city used for the coordinates.
+  geocodingQueryHash             String?             @map("geocoding_query_hash") @db.Char(64)
+  geocodedAt                     DateTime?           @map("geocoded_at") @db.Timestamptz(6)
+  contactPhone                   String?             @map("contact_phone")
+  contactEmail                   String?             @map("contact_email")
+  cancellationPolicy             String?             @map("cancellation_policy")
+  usagePolicy                    String?             @map("usage_policy")
+  rules                          String?
+  transferKey                    String?             @map("transfer_key")
+  /// Foto principal de la sede. URL publicada por el almacenamiento configurado.
+  imageUrl                       String?             @map("image_url")
   /// Plantilla del push de recordatorio de cobro (variables: codigo, cancha, sede, fecha, monto).
-  paymentReminderMessageTemplate String? @map("payment_reminder_message_template")
-  status             EstablishmentStatus @default(pending)
-  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  paymentReminderMessageTemplate String?             @map("payment_reminder_message_template")
+  status                         EstablishmentStatus @default(pending)
+  createdAt                      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   /// When true, a new booking also notifies the establishment owner. Staff
   /// (the establishment administrator) is always notified.
   notifyOwnerOnBooking Boolean @default(false) @map("notify_owner_on_booking")
 
-  securityGroups SecurityGroup[]
-  memberships    Membership[]
-  spaces         Space[]
-  bookings       Booking[]
-  bookingNotices BookingNotice[]
-  dayCloses      DayClose[]
-  cardPayments   BookingPayment[]
-  settlements    Settlement[]
+  /// Plan contratado. `free` es la capa gratuita: la migración la crea y la
+  /// usa como default para los establecimientos existentes.
+  planId String @default("free") @map("plan_id")
+  plan   Plan   @relation(fields: [planId], references: [id], onDelete: Restrict)
 
+  securityGroups       SecurityGroup[]
+  memberships          Membership[]
+  spaces               Space[]
+  bookings             Booking[]
+  credits              BookingCredit[]
+  discountCodes        DiscountCode[]
+  promotions           Promotion[]
+  bookingNotices       BookingNotice[]
+  dayCloses            DayClose[]
+  establishmentNotices EstablishmentNotice[]
+  notificationPushes   NotificationPush[]
+  bookingReminders     BookingReminder[]
+  shifts               Shift[]
+  cardPayments         BookingPayment[]
+  settlements          Settlement[]
+  chatThreads          ChatThread[]
+  chatMessages         ChatMessage[]
+  chatNotices          ChatMessageNotice[]
+  news                 News[]
+  calls                Call[]
+  subscription         Subscription?
+  competitions         Competition[]
+  competitionVenues    CompetitionVenue[]
+  matchSchedules       MatchSchedule[]
+  eventNotifications   EventNotification[]
+
+  @@index([status, city])
+  @@index([geocodingStatus])
+  @@index([planId])
   @@map("establishments")
 }
 
@@ -441,19 +613,100 @@ model AuthorizationVersion {
   @@map("authorization_versions")
 }
 
+/// Capacidad de la aplicación que un plan puede incluir. La clave (por ejemplo
+/// `eventos.gestionar`) es estable y es la que declaran las rutas; el nombre y
+/// la descripción son texto de catálogo para clientes y para el Maestro.
+model Capability {
+  code        String        @id
+  name        String
+  description String?
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  benefits    PlanBenefit[]
+
+  @@map("capabilities")
+}
+
+/// Plan comercial de un establecimiento. `id` es el slug estable que se guarda
+/// en `establishments.plan_id` (`free`, `basic`, `premium`); `name` es el texto
+/// visible y no participa en ninguna comparación de código.
+model Plan {
+  id        String   @id
+  name      String   @unique
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  benefits       PlanBenefit[]
+  establishments Establishment[]
+
+  @@map("plans")
+}
+
+/// Beneficio de un plan: el texto que se muestra y la capacidad que enciende.
+/// La única `(plan_id, capability_code)` evita dos beneficios para la misma
+/// capacidad dentro del mismo plan.
+model PlanBenefit {
+  id             String   @id @default(uuid()) @db.Uuid
+  planId         String   @map("plan_id")
+  capabilityCode String   @map("capability_code")
+  label          String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plan       Plan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  capability Capability @relation(fields: [capabilityCode], references: [code], onDelete: Restrict)
+
+  @@unique([planId, capabilityCode])
+  @@index([capabilityCode])
+  @@map("plan_benefits")
+}
+
+/// Noticia de la plataforma (sin sede) o de una sede.
+///
+/// Con `establishment_id` nulo es general y solo la publica el Maestro; con
+/// valor pertenece a esa sede y exige la capacidad `noticias.crear` del plan.
+/// `status` y `ends_at` existen para que el feed público pueda servir solo
+/// contenido activo y vigente: una noticia inactiva (moderación) o caducada no
+/// sale nunca por `/public/news`. `ends_at` nulo significa sin caducidad.
+model News {
+  id              String     @id @default(uuid()) @db.Uuid
+  establishmentId String?    @map("establishment_id") @db.Uuid
+  authorId        String     @map("author_id") @db.Uuid
+  title           String     @db.VarChar(160)
+  body            String     @db.VarChar(5000)
+  status          NewsStatus @default(active)
+  publishedAt     DateTime   @default(now()) @map("published_at") @db.Timestamptz(6)
+  endsAt          DateTime?  @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment? @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  author        User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([establishmentId, publishedAt])
+  @@index([publishedAt])
+  @@index([status, publishedAt])
+  @@map("news")
+}
+
+/// Visibilidad de una noticia. `inactive` la saca del feed público sin borrar
+/// el contenido; la caducidad se expresa aparte con `ends_at`.
+enum NewsStatus {
+  active
+  inactive
+}
+
 model Space {
-  id              String      @id @default(uuid()) @db.Uuid
-  establishmentId String      @map("establishment_id") @db.Uuid
-  name            String
-  slug            String
-  sport                 String?
-  presentationImageUrl  String?     @map("presentation_image_url")
-  slotMinutes           Int         @default(60) @map("slot_minutes")
-  bufferMinutes   Int         @default(0) @map("buffer_minutes")
-  basePriceMinor  BigInt?     @map("base_price_minor")
-  status          SpaceStatus @default(active)
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                   String      @id @default(uuid()) @db.Uuid
+  establishmentId      String      @map("establishment_id") @db.Uuid
+  name                 String
+  slug                 String
+  sport                String?
+  presentationImageUrl String?     @map("presentation_image_url")
+  slotMinutes          Int         @default(60) @map("slot_minutes")
+  bufferMinutes        Int         @default(0) @map("buffer_minutes")
+  basePriceMinor       BigInt?     @map("base_price_minor")
+  status               SpaceStatus @default(active)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   establishment  Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   operatingHours OperatingHour[]
@@ -461,6 +714,8 @@ model Space {
   priceRules     PriceRule[]
   bookings       Booking[]           @relation("BookingSpace")
   bookingsTenant Booking[]           @relation("BookingSpaceTenant")
+  promotions     Promotion[]
+  matchSchedules MatchSchedule[]     @relation("ScheduleSpaceTenant")
 
   @@unique([establishmentId, slug])
   // Composite key used by bookings FK (space_id, establishment_id): a space
@@ -518,53 +773,120 @@ model PriceRule {
 }
 
 model Booking {
-  id                  String        @id @default(uuid()) @db.Uuid
-  publicCode          String        @unique @map("public_code")
-  establishmentId     String        @map("establishment_id") @db.Uuid
-  spaceId             String        @map("space_id") @db.Uuid
-  playerId            String        @map("player_id") @db.Uuid
-  createdByUserId     String        @map("created_by_user_id") @db.Uuid
-  startsAt            DateTime      @map("starts_at") @db.Timestamptz(6)
-  endsAt              DateTime      @map("ends_at") @db.Timestamptz(6)
-  status              BookingStatus @default(confirmed)
+  id                     String        @id @default(uuid()) @db.Uuid
+  publicCode             String        @unique @map("public_code")
+  establishmentId        String        @map("establishment_id") @db.Uuid
+  spaceId                String        @map("space_id") @db.Uuid
+  playerId               String        @map("player_id") @db.Uuid
+  createdByUserId        String        @map("created_by_user_id") @db.Uuid
+  startsAt               DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt                 DateTime      @map("ends_at") @db.Timestamptz(6)
+  status                 BookingStatus @default(confirmed)
   // Obligatorio en la API: no hay default para que una reserva sin método de
   // pago falle en la validación y nunca se guarde en silencio.
-  paymentMethod       PaymentMethod @map("payment_method")
+  paymentMethod          PaymentMethod @map("payment_method")
   // Frozen snapshot of the transfer key that was current when the booking was
   // created. It is only written for `paymentMethod = transfer`, is never
   // rewritten and is never exposed in listings. Nullable because historical
   // bookings predate the snapshot.
-  transferKeySnapshot String?       @map("transfer_key_snapshot")
-  totalMinor          BigInt        @map("total_minor")
-  currency            String
-  idempotencyKey      String?       @map("idempotency_key")
-  requestHash         String?       @map("request_hash")
-  expiresAt           DateTime?     @map("expires_at") @db.Timestamptz(6)
+  transferKeySnapshot    String?       @map("transfer_key_snapshot")
+  totalMinor             BigInt        @map("total_minor")
+  /// Código de descuento aplicado (texto congelado) y su efecto. `totalMinor`
+  /// ya es el importe final; `discountMinor` es lo que se restó de la tarifa
+  /// calculada por el servidor.
+  discountCode           String?       @map("discount_code")
+  discountPercent        Int?          @map("discount_percent")
+  discountMinor          BigInt        @default(0) @map("discount_minor")
+  currency               String
+  idempotencyKey         String?       @map("idempotency_key")
+  requestHash            String?       @map("request_hash")
+  expiresAt              DateTime?     @map("expires_at") @db.Timestamptz(6)
   /// Último recordatorio push de cobro enviado por el tenant (máx. uno cada 4 h).
-  lastPaymentReminderAt DateTime?   @map("last_payment_reminder_at") @db.Timestamptz(6)
+  lastPaymentReminderAt  DateTime?     @map("last_payment_reminder_at") @db.Timestamptz(6)
   /// Último correo con enlace de pago enviado por el tenant (máx. uno cada 4 h).
-  lastPaymentLinkEmailAt DateTime?  @map("last_payment_link_email_at") @db.Timestamptz(6)
-  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastPaymentLinkEmailAt DateTime?     @map("last_payment_link_email_at") @db.Timestamptz(6)
+  /// Responsable autorizado del turno que cubría la franja al crear la
+  /// reserva. Nulo si no había un turno abierto que la contuviera.
+  responsibleAdminId     String?       @map("responsible_admin_id") @db.Uuid
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  establishment    Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   // FK simple histórica (Prisma) y FK compuesta de aislamiento multi-sede
   // modelada aparte para que `prisma migrate diff` no la elimine. Ambas
   // existen en la migración 20261127020000_bookings.
-  space         Space         @relation("BookingSpace", fields: [spaceId], references: [id], onDelete: Cascade)
-  spaceTenant   Space         @relation("BookingSpaceTenant", fields: [spaceId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
-  player        User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
-  createdBy     User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  space            Space         @relation("BookingSpace", fields: [spaceId], references: [id], onDelete: Cascade)
+  spaceTenant      Space         @relation("BookingSpaceTenant", fields: [spaceId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  player           User          @relation("BookingPlayer", fields: [playerId], references: [id], onDelete: Cascade)
+  createdBy        User          @relation("BookingCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  responsibleAdmin User?         @relation("BookingResponsibleAdmin", fields: [responsibleAdminId], references: [id], onDelete: SetNull)
 
-  notice BookingNotice?
-  cardPayments BookingPayment[]
+  notices             BookingNotice[]
+  reminders           BookingReminder[]
+  cardPayments        BookingPayment[]
+  credit              BookingCredit?
+  /// Reclamo del código de descuento que consume esta reserva (si hubo).
+  appliedDiscountCode DiscountCode?     @relation("BookingDiscount")
+  chatThread          ChatThread?
+  call                Call?
+  matchSchedule       MatchSchedule?
 
   @@unique([createdByUserId, idempotencyKey])
+  // Clave compuesta usada por la FK de `booking_credits`: un crédito no puede
+  // referenciar una reserva de otra sede.
+  @@unique([id, establishmentId])
   @@index([spaceId, startsAt])
   @@index([playerId, startsAt])
   @@index([establishmentId, startsAt])
+  @@index([establishmentId, responsibleAdminId])
   @@index([status, expiresAt])
   @@map("bookings")
+}
+
+enum CallStatus {
+  open
+  closed
+  cancelled
+}
+
+/// Convocatoria lanzada sobre una reserva propia: el jugador que reservó abre
+/// cupos para que otros jugadores se adhieran. Una reserva tiene a lo sumo una
+/// convocatoria. `slots` son los cupos para acompañantes (no cuenta al
+/// organizador) y lo exige el DTO y un check de la base.
+model Call {
+  id              String     @id @default(uuid()) @db.Uuid
+  establishmentId String     @map("establishment_id") @db.Uuid
+  bookingId       String     @unique @map("booking_id") @db.Uuid
+  createdByUserId String     @map("created_by_user_id") @db.Uuid
+  description     String     @db.VarChar(1000)
+  slots           Int
+  status          CallStatus @default(open)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking           @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  createdBy     User              @relation("CallCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  participants  CallParticipant[]
+
+  @@index([establishmentId, status, createdAt])
+  @@map("calls")
+}
+
+/// Adhesión de un jugador a una convocatoria. La llave primaria compuesta
+/// impide el duplicado a nivel de base; el sobrecupo se evita bloqueando la
+/// fila de `calls` antes de contar las adhesiones.
+model CallParticipant {
+  callId   String   @map("call_id") @db.Uuid
+  userId   String   @map("user_id") @db.Uuid
+  joinedAt DateTime @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+  user User @relation("CallParticipantUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([callId, userId])
+  @@index([userId])
+  @@map("call_participants")
 }
 
 /// One card payment attempt against a booking. The platform charges the
@@ -636,8 +958,8 @@ model Settlement {
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  establishment Establishment     @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
-  createdBy     User              @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  establishment Establishment    @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User             @relation("SettlementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
   payments      BookingPayment[]
 
   @@index([establishmentId, status])
@@ -648,18 +970,24 @@ model Settlement {
 /// (establishment_id, date) impide dos cierres del mismo día local; un cierre
 /// reabierto conserva el registro y se actualiza al volver a cerrar.
 model DayClose {
-  id               String    @id @default(uuid()) @db.Uuid
-  establishmentId  String    @map("establishment_id") @db.Uuid
-  date             DateTime  @db.Date
-  closedAt         DateTime  @map("closed_at") @db.Timestamptz(6)
-  closedByUserId   String    @map("closed_by_user_id") @db.Uuid
-  reopenedAt       DateTime? @map("reopened_at") @db.Timestamptz(6)
-  reopenedByUserId String?   @map("reopened_by_user_id") @db.Uuid
-  bookingsCount    Int       @map("bookings_count")
-  noShowCount      Int       @map("no_show_count")
-  cancelledCount   Int       @map("cancelled_count")
-  totalMinor       BigInt    @map("total_minor")
-  currency         String
+  id                    String    @id @default(uuid()) @db.Uuid
+  establishmentId       String    @map("establishment_id") @db.Uuid
+  date                  DateTime  @db.Date
+  closedAt              DateTime  @map("closed_at") @db.Timestamptz(6)
+  closedByUserId        String    @map("closed_by_user_id") @db.Uuid
+  reopenedAt            DateTime? @map("reopened_at") @db.Timestamptz(6)
+  reopenedByUserId      String?   @map("reopened_by_user_id") @db.Uuid
+  bookingsCount         Int       @map("bookings_count")
+  noShowCount           Int       @map("no_show_count")
+  cancelledCount        Int       @map("cancelled_count")
+  totalMinor            BigInt    @map("total_minor")
+  /// Agregado de turnos del día al cerrar: fotos vigentes, sus ingresos, los
+  /// ajustes manuales y cuántos turnos quedaron abiertos (override del dueño).
+  shiftsCount           Int       @default(0) @map("shifts_count")
+  shiftsTotalMinor      BigInt    @default(0) @map("shifts_total_minor")
+  shiftAdjustmentsMinor BigInt    @default(0) @map("shift_adjustments_minor")
+  openShiftsCount       Int       @default(0) @map("open_shifts_count")
+  currency              String
 
   establishment Establishment        @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   // El actor del cierre y de la reapertura son evidencia de auditoría: no se
@@ -693,6 +1021,178 @@ model DayCloseSpaceTotal {
   @@map("day_close_space_totals")
 }
 
+/// Código de descuento de una sede. Es de un solo uso: `booking_id` guarda la
+/// reserva que lo reclamó y la creación de la reserva hace el UPDATE
+/// condicional dentro de su propia transacción, así que dos peticiones
+/// concurrentes no pueden consumirlo dos veces.
+model DiscountCode {
+  id              String    @id @default(uuid()) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  /// Normalizado a mayúsculas; único por sede, no global.
+  code            String
+  /// Porcentaje entero: 0 < percentage <= 100.
+  percentage      Int
+  validFrom       DateTime  @map("valid_from") @db.Timestamptz(6)
+  validUntil      DateTime  @map("valid_until") @db.Timestamptz(6)
+  /// El dueño puede cortar la vigencia sin borrar el código ni su historial.
+  active          Boolean   @default(true)
+  bookingId       String?   @unique @map("booking_id") @db.Uuid
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(6)
+  createdByUserId String    @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  createdBy     User          @relation("DiscountCodeCreatedBy", fields: [createdByUserId], references: [id], onDelete: Cascade)
+  booking       Booking?      @relation("BookingDiscount", fields: [bookingId], references: [id], onDelete: SetNull)
+  promotions    Promotion[]
+
+  @@unique([establishmentId, code])
+  @@index([establishmentId, validUntil])
+  @@map("discount_codes")
+}
+
+/// Promoción comercial de una sede. Puede apuntar a una cancha y a un código
+/// de descuento de la MISMA sede; el servicio valida esa pertenencia al crear
+/// y al editar porque las FKs simples no expresan el aislamiento multi-sede.
+model Promotion {
+  id              String    @id @default(uuid()) @db.Uuid
+  establishmentId String    @map("establishment_id") @db.Uuid
+  spaceId         String?   @map("space_id") @db.Uuid
+  discountCodeId  String?   @map("discount_code_id") @db.Uuid
+  name            String
+  description     String?
+  active          Boolean   @default(true)
+  startsAt        DateTime? @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime? @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  space         Space?        @relation(fields: [spaceId], references: [id], onDelete: SetNull)
+  discountCode  DiscountCode? @relation(fields: [discountCodeId], references: [id], onDelete: SetNull)
+
+  @@unique([establishmentId, name])
+  @@index([establishmentId, active])
+  @@map("promotions")
+}
+
+/// Turno operativo de una sede: franja del día local con un responsable
+/// autorizado. Las exclusiones GiST de la migración impiden solapes entre
+/// turnos abiertos de la misma sede y entre turnos abiertos del mismo
+/// responsable, incluso concurrentes. `date` es la fecha local (calendario).
+model Shift {
+  id                String      @id @default(uuid()) @db.Uuid
+  establishmentId   String      @map("establishment_id") @db.Uuid
+  date              DateTime    @db.Date
+  startsAt          DateTime    @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime    @map("ends_at") @db.Timestamptz(6)
+  status            ShiftStatus @default(open)
+  responsibleUserId String      @map("responsible_user_id") @db.Uuid
+  openedAt          DateTime    @map("opened_at") @db.Timestamptz(6)
+  openedByUserId    String      @map("opened_by_user_id") @db.Uuid
+  closedAt          DateTime?   @map("closed_at") @db.Timestamptz(6)
+  closedByUserId    String?     @map("closed_by_user_id") @db.Uuid
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment      Establishment            @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  responsible        User                     @relation("ShiftResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
+  openedBy           User                     @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  closedBy           User?                    @relation("ShiftClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  closes             ShiftClose[]
+  responsibleChanges ShiftResponsibleChange[]
+
+  // Clave compuesta usada por la FK de aislamiento de `shift_closes`: una foto
+  // nunca puede referenciar un turno de otra sede.
+  @@unique([id, establishmentId])
+  @@index([establishmentId, date])
+  @@index([establishmentId, status])
+  @@index([responsibleUserId, startsAt])
+  @@map("shifts")
+}
+
+/// Foto inmutable de un turno al cerrarlo. Reabrir no borra ni reescribe la
+/// foto: la marca con `reopenedAt` y el siguiente cierre inserta una fila nueva.
+model ShiftClose {
+  id                    String    @id @default(uuid()) @db.Uuid
+  shiftId               String    @map("shift_id") @db.Uuid
+  establishmentId       String    @map("establishment_id") @db.Uuid
+  closedAt              DateTime  @map("closed_at") @db.Timestamptz(6)
+  closedByUserId        String    @map("closed_by_user_id") @db.Uuid
+  responsibleUserId     String    @map("responsible_user_id") @db.Uuid
+  reopenedAt            DateTime? @map("reopened_at") @db.Timestamptz(6)
+  reopenedByUserId      String?   @map("reopened_by_user_id") @db.Uuid
+  bookingsCount         Int       @map("bookings_count")
+  noShowCount           Int       @map("no_show_count")
+  cancelledCount        Int       @map("cancelled_count")
+  totalMinor            BigInt    @map("total_minor")
+  adjustmentsTotalMinor BigInt    @map("adjustments_total_minor")
+  currency              String
+
+  shift       Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  closedBy    User  @relation("ShiftCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
+  responsible User  @relation("ShiftCloseResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict)
+  reopenedBy  User? @relation("ShiftCloseReopenedBy", fields: [reopenedByUserId], references: [id], onDelete: SetNull)
+
+  paymentTotals ShiftClosePaymentTotal[]
+  adjustments   ShiftCloseAdjustment[]
+
+  @@index([shiftId, closedAt])
+  @@index([establishmentId, closedAt])
+  @@map("shift_closes")
+}
+
+/// Ingresos congelados por método de pago dentro de una foto de turno.
+model ShiftClosePaymentTotal {
+  id            String        @id @default(uuid()) @db.Uuid
+  shiftCloseId  String        @map("shift_close_id") @db.Uuid
+  paymentMethod PaymentMethod @map("payment_method")
+  bookingsCount Int           @map("bookings_count")
+  totalMinor    BigInt        @map("total_minor")
+
+  shiftClose ShiftClose @relation(fields: [shiftCloseId], references: [id], onDelete: Cascade)
+
+  @@unique([shiftCloseId, paymentMethod])
+  @@map("shift_close_payment_totals")
+}
+
+/// Ajuste manual declarado al cerrar el turno (faltante o sobrante de caja).
+/// `amountMinor` puede ser negativo; el signo lo elige quien cierra.
+model ShiftCloseAdjustment {
+  id            String        @id @default(uuid()) @db.Uuid
+  shiftCloseId  String        @map("shift_close_id") @db.Uuid
+  paymentMethod PaymentMethod @map("payment_method")
+  amountMinor   BigInt        @map("amount_minor")
+  reason        String
+
+  shiftClose ShiftClose @relation(fields: [shiftCloseId], references: [id], onDelete: Cascade)
+
+  @@index([shiftCloseId])
+  @@map("shift_close_adjustments")
+}
+
+/// Rastro persistente de cada reasignación de responsable. La fila es
+/// evidencia de auditoría: no se actualiza ni se borra con el turno.
+model ShiftResponsibleChange {
+  id              String   @id @default(uuid()) @db.Uuid
+  shiftId         String   @map("shift_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  previousUserId  String   @map("previous_user_id") @db.Uuid
+  newUserId       String   @map("new_user_id") @db.Uuid
+  changedByUserId String   @map("changed_by_user_id") @db.Uuid
+  changedAt       DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  shift          Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  changedBy      User  @relation("ShiftResponsibleChangeActor", fields: [changedByUserId], references: [id], onDelete: Restrict)
+  previous       User  @relation("ShiftResponsibleChangePrevious", fields: [previousUserId], references: [id], onDelete: Restrict)
+  newResponsible User  @relation("ShiftResponsibleChangeNew", fields: [newUserId], references: [id], onDelete: Restrict)
+
+  @@index([shiftId, changedAt])
+  @@index([establishmentId, changedAt])
+  @@map("shift_responsible_changes")
+}
+
 /// One internal notice per booking. It snapshots the court, schedule, client,
 /// amount and payment method so the inbox keeps working even if the booking is
 /// later edited by an unrelated change. `deliveries` holds one row per
@@ -702,7 +1202,9 @@ model DayCloseSpaceTotal {
 model BookingNotice {
   id              String              @id @default(uuid()) @db.Uuid
   establishmentId String              @map("establishment_id") @db.Uuid
-  bookingId       String              @unique @map("booking_id") @db.Uuid
+  bookingId       String              @map("booking_id") @db.Uuid
+  /// Creación o cancelación: dos avisos distintos para la misma reserva.
+  kind            BookingNoticeKind   @default(created)
   spaceId         String              @map("space_id") @db.Uuid
   playerId        String              @map("player_id") @db.Uuid
   startsAt        DateTime            @map("starts_at") @db.Timestamptz(6)
@@ -724,7 +1226,10 @@ model BookingNotice {
   // Composite key used by the delivery FK: a delivery can never reference a
   // notice from another establishment.
   @@unique([id, establishmentId])
-  @@index([establishmentId, createdAt])
+  // Un aviso por reserva y motivo: un reintento o una cancelación reenviada
+  // nunca duplica la fila.
+  @@unique([bookingId, kind])
+  @@index([establishmentId, kind, createdAt])
   @@index([status, nextAttemptAt])
   @@map("booking_notices")
 }
@@ -740,6 +1245,8 @@ model BookingNoticeDelivery {
   status          BookingNoticeDeliveryStatus @default(delivered)
   attempts        Int                         @default(1)
   failureReason   String?                     @map("failure_reason")
+  /// Cuándo el destinatario marcó leído el aviso. `null` = no leído.
+  readAt          DateTime?                   @map("read_at") @db.Timestamptz(6)
   createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -750,5 +1257,903 @@ model BookingNoticeDelivery {
   // identifier limit and would be truncated inconsistently.
   @@unique([noticeId, recipientUserId], map: "booking_notice_deliveries_notice_recipient_key")
   @@index([recipientUserId, establishmentId, createdAt], map: "booking_notice_deliveries_recipient_scope_idx")
+  @@index([recipientUserId, readAt], map: "booking_notice_deliveries_unread_idx")
   @@map("booking_notice_deliveries")
+}
+
+/// Cuenta por cobrar de una reserva. Es la fuente de verdad del saldo: el
+/// servidor calcula `paidMinor` a partir de los abonos registrados y lo
+/// actualiza en la misma transacción que serializa los abonos con
+/// `SELECT ... FOR UPDATE`. La base impone `0 <= paid_minor <= total_minor` y
+/// que `paid` solo exista con saldo cero y fecha de cierre.
+///
+/// El deudor, la cédula, la cancha y el horario se congelan al abrir el
+/// crédito para que el listado y el export sigan siendo auditables aunque la
+/// reserva o el perfil cambien después.
+model BookingCredit {
+  id                String       @id @default(uuid()) @db.Uuid
+  establishmentId   String       @map("establishment_id") @db.Uuid
+  bookingId         String       @unique @map("booking_id") @db.Uuid
+  debtorUserId      String       @map("debtor_user_id") @db.Uuid
+  debtorName        String?      @map("debtor_name")
+  debtorNationalId  String?      @map("debtor_national_id")
+  spaceId           String       @map("space_id") @db.Uuid
+  spaceName         String       @map("space_name")
+  bookingPublicCode String       @map("booking_public_code")
+  startsAt          DateTime     @map("starts_at") @db.Timestamptz(6)
+  endsAt            DateTime     @map("ends_at") @db.Timestamptz(6)
+  totalMinor        BigInt       @map("total_minor")
+  paidMinor         BigInt       @default(0) @map("paid_minor")
+  currency          String
+  status            CreditStatus @default(open)
+  closedAt          DateTime?    @map("closed_at") @db.Timestamptz(6)
+  closedByUserId    String?      @map("closed_by_user_id") @db.Uuid
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment   @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  // FK compuesta: la reserva debe pertenecer a la misma sede del crédito.
+  booking       Booking         @relation(fields: [bookingId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  debtor        User            @relation("CreditDebtor", fields: [debtorUserId], references: [id], onDelete: Cascade)
+  closedBy      User?           @relation("CreditClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  payments      CreditPayment[]
+
+  // Clave compuesta usada por la FK de `credit_payments`: un abono no puede
+  // pertenecer a un crédito de otra sede.
+  @@unique([id, establishmentId])
+  @@unique([bookingId, establishmentId])
+  @@index([establishmentId, createdAt])
+  @@index([establishmentId, status, createdAt])
+  @@index([establishmentId, debtorNationalId])
+  @@map("booking_credits")
+}
+
+/// Abono parcial o total registrado contra un crédito. No mueve fondos por sí
+/// solo: es el asiento contable que el establecimiento concilia después.
+/// `amount_minor` es siempre positivo; el saldo y el estado del crédito se
+/// actualizan en la misma transacción que inserta la fila.
+model CreditPayment {
+  id              String        @id @default(uuid()) @db.Uuid
+  creditId        String        @map("credit_id") @db.Uuid
+  establishmentId String        @map("establishment_id") @db.Uuid
+  amountMinor     BigInt        @map("amount_minor")
+  paymentMethod   PaymentMethod @map("payment_method")
+  paidAt          DateTime      @default(now()) @map("paid_at") @db.Timestamptz(6)
+  note            String?
+  /// Autor del abono. Nulo si la cuenta se eliminó: el asiento no se borra con
+  /// el autor, porque perdería el historial de pagos del crédito.
+  createdByUserId String?       @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  credit    BookingCredit @relation(fields: [creditId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  createdBy User?         @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([creditId, paidAt])
+  @@index([establishmentId, paidAt])
+  @@map("credit_payments")
+}
+
+/// Outbox de push persistente. Se escribe en la misma transacción que el aviso
+/// que lo origina, antes de intentar la entrega: un fallo del transporte o la
+/// ausencia de dispositivo nunca pierde el contenido. `dedupeKey` identifica el
+/// hecho (aviso + destinatario o recordatorio) y hace el reenvío idempotente.
+model NotificationPush {
+  id              String                 @id @default(uuid()) @db.Uuid
+  establishmentId String                 @map("establishment_id") @db.Uuid
+  kind            NotificationPushKind
+  dedupeKey       String                 @unique @map("dedupe_key")
+  recipientUserId String                 @map("recipient_user_id") @db.Uuid
+  /// Cuerpo exacto que recibe el conector móvil (cancha, horario, cliente,
+  /// pago original y enlace). Se congela al emitir.
+  payload         Json
+  status          NotificationPushStatus @default(pending)
+  attempts        Int                    @default(0)
+  failureReason   String?                @map("failure_reason")
+  nextAttemptAt   DateTime?              @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt          DateTime?              @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient     User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt], map: "notification_pushes_dispatch_idx")
+  @@index([recipientUserId, createdAt], map: "notification_pushes_recipient_idx")
+  @@map("notification_pushes")
+}
+
+/// Token push de un usuario. Sin filas activas, el push del aviso se marca
+/// `skipped_no_device` y el aviso sigue en la bandeja.
+model NotificationDevice {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  token      String    @unique
+  platform   String
+  lastSeenAt DateTime  @map("last_seen_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt], map: "notification_devices_user_idx")
+  @@map("notification_devices")
+}
+
+/// Recordatorio de reserva programado. `(booking_id, kind)` es único: el
+/// reconciliador puede correr cuantas veces quiera sin duplicar envíos.
+model BookingReminder {
+  id              String                @id @default(uuid()) @db.Uuid
+  establishmentId String                @map("establishment_id") @db.Uuid
+  bookingId       String                @map("booking_id") @db.Uuid
+  /// Siempre el cliente de la reserva; nunca Administrador ni Dueño.
+  playerId        String                @map("player_id") @db.Uuid
+  kind            BookingReminderKind
+  scheduledAt     DateTime              @map("scheduled_at") @db.Timestamptz(6)
+  status          BookingReminderStatus @default(pending)
+  attempts        Int                   @default(0)
+  failureReason   String?               @map("failure_reason")
+  nextAttemptAt   DateTime?             @map("next_attempt_at") @db.Timestamptz(6)
+  sentAt          DateTime?             @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  player        User          @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, kind])
+  @@index([status, scheduledAt], map: "booking_reminders_due_idx")
+  @@map("booking_reminders")
+}
+
+/// Aviso de sede sin reserva asociada (hoy: `cierre.dia_cerrado`).
+/// `(dedupe_key, recipient_user_id)` es único: el evento se emite una sola vez
+/// por cierre y por destinatario.
+model EstablishmentNotice {
+  id              String                     @id @default(uuid()) @db.Uuid
+  establishmentId String                     @map("establishment_id") @db.Uuid
+  kind            EstablishmentNoticeKind    @default(day_closed)
+  dedupeKey       String                     @map("dedupe_key")
+  recipientUserId String                     @map("recipient_user_id") @db.Uuid
+  recipientRole   BookingNoticeRecipientRole @map("recipient_role")
+  title           String
+  body            String
+  url             String
+  /// Snapshot inmutable del hecho (totales del cierre y espacios).
+  payload         Json
+  readAt          DateTime?                  @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient     User          @relation(fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  @@unique([dedupeKey, recipientUserId], map: "establishment_notices_dedupe_recipient_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "establishment_notices_recipient_idx")
+  @@index([recipientUserId, readAt], map: "establishment_notices_unread_idx")
+  @@map("establishment_notices")
+}
+
+/// One conversation between a client and an establishment.
+///
+/// Two kinds share the table because they share every read/write rule:
+///
+/// - `general`: the standing conversation of the establishment with one client,
+///   unique per (establishment, player). Prisma cannot express the partial
+///   unique index, so the migration creates `chat_threads_general_key` by hand.
+/// - `booking`: exactly one thread per booking (`bookingId` is unique).
+///
+/// `establishmentId` is duplicated on every row that belongs to the thread so a
+/// query can always filter by tenant without joining; the composite unique
+/// (`id`, `establishmentId`) lets children carry a tenant-safe foreign key.
+model ChatThread {
+  id              String         @id @default(uuid()) @db.Uuid
+  establishmentId String         @map("establishment_id") @db.Uuid
+  /// Client of the conversation. Booking threads always reuse the booking player.
+  playerId        String         @map("player_id") @db.Uuid
+  kind            ChatThreadKind
+  /// Null for `general`. Unique, so a booking never gets a second thread.
+  bookingId       String?        @unique @map("booking_id") @db.Uuid
+  /// Denormalised ordering key: the timestamp of the newest message.
+  lastMessageAt   DateTime?      @map("last_message_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  player        User          @relation("ChatThreadClient", fields: [playerId], references: [id], onDelete: Cascade)
+  booking       Booking?      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  messages      ChatMessage[]
+
+  @@unique([id, establishmentId])
+  @@index([establishmentId, lastMessageAt])
+  @@index([playerId, lastMessageAt])
+  @@map("chat_threads")
+}
+
+/// One message of a thread. The body is plain text: the API stores what the
+/// user typed, capped at 2000 characters, and never interprets markup.
+model ChatMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  threadId        String   @map("thread_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  authorUserId    String   @map("author_user_id") @db.Uuid
+  body            String   @db.VarChar(1000)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  thread        ChatThread          @relation(fields: [threadId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  establishment Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  author        User                @relation("ChatMessageAuthor", fields: [authorUserId], references: [id], onDelete: Cascade)
+  reads         ChatMessageRead[]
+  notices       ChatMessageNotice[]
+
+  @@unique([id, establishmentId])
+  @@index([threadId, createdAt])
+  @@map("chat_messages")
+}
+
+/// Read receipt: one row per (message, reader). `read` in the API means "the
+/// other side read it", which is why the read is stored per user instead of a
+/// single mutable flag that several staff members would overwrite.
+model ChatMessageRead {
+  messageId String   @map("message_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  readAt    DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User        @relation("ChatMessageReadUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId, readAt])
+  @@map("chat_message_reads")
+}
+
+/// In-app and push delivery of a chat message. The in-app row is what the
+/// portal inbox reads; the push row is the handoff recorded by the connector
+/// adapter, which is a no-op in this delivery (no FCM/APNs). `link` is the
+/// stable deep link the client uses to open the thread.
+model ChatMessageNotice {
+  id              String            @id @default(uuid()) @db.Uuid
+  messageId       String            @map("message_id") @db.Uuid
+  establishmentId String            @map("establishment_id") @db.Uuid
+  recipientUserId String            @map("recipient_user_id") @db.Uuid
+  link            String            @db.VarChar(200)
+  channel         ChatNoticeChannel @default(in_app)
+  status          ChatNoticeStatus  @default(delivered)
+  failureReason   String?           @map("failure_reason")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message       ChatMessage   @relation(fields: [messageId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recipient     User          @relation("ChatNoticeRecipient", fields: [recipientUserId], references: [id], onDelete: Cascade)
+
+  // One notice per recipient and transport; a retry updates the row instead of
+  // duplicating the inbox. Short names keep within PostgreSQL's 63 bytes.
+  @@unique([messageId, recipientUserId, channel], map: "chat_message_notices_message_recipient_channel_key")
+  @@index([recipientUserId, establishmentId, createdAt], map: "chat_message_notices_recipient_scope_idx")
+  @@map("chat_message_notices")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Eventos deportivos
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Catálogo global de deportes. `code` es el identificador estable que usa la
+/// lógica de tablas de posiciones (`futbol`, `padel`, `tenis`).
+enum CompetitionModality {
+  teams
+  individual
+}
+
+/// Ciclo de vida de una competencia. `draft` no acepta inscripciones todavía;
+/// `published` es la etapa de inscripción; `in_progress` es juego; `finished`
+/// cierra la tabla y `cancelled` la anula sin borrar el historial.
+enum CompetitionStatus {
+  draft
+  published
+  in_progress
+  finished
+  cancelled
+}
+
+/// Visibilidad de la competencia. Solo las `public` se exponen en el catálogo
+/// del portal; una `private` sigue siendo gestionable por sus sedes y visible
+/// para las inscripciones que ya existen, pero nunca aparece en las rutas
+/// públicas ni en la tabla publicada.
+enum CompetitionVisibility {
+  public
+  private
+}
+
+/// Un equipo público acepta integrantes sin aprobación; uno privado exige una
+/// solicitud que el líder resuelve.
+enum TeamVisibility {
+  public
+  private
+}
+
+enum TeamMemberRole {
+  leader
+  member
+}
+
+enum JoinRequestStatus {
+  pending
+  approved
+  rejected
+}
+
+/// Estado de una inscripción. Con costo mayor que cero nace en
+/// `pending_payment` y solo pasa a `confirmed` cuando el pago se registra; una
+/// competencia gratuita nace `confirmed`. `rejected` y `cancelled` conservan la
+/// fila para auditoría.
+enum RegistrationStatus {
+  pending_payment
+  confirmed
+  rejected
+  cancelled
+}
+
+enum MatchStatus {
+  scheduled
+  played
+  cancelled
+}
+
+/// Estado del cobro de una inscripción. `paid_unmatched` marca el dinero que
+/// llegó por tarjeta cuando la inscripción ya estaba pagada por otro medio o
+/// cancelada: no concilia, pero queda para revisión humana (reembolso o
+/// conciliación) en lugar de perderse.
+enum RegistrationPaymentStatus {
+  pending
+  paid
+  paid_unmatched
+  declined
+  failed
+}
+
+/// Periodicidad comercial de una suscripción. `monthly`, `quarterly` y
+/// `yearly` son las únicas frecuencias que el catálogo vende; cada una fija la
+/// duración del período y, por tanto, la fecha del próximo cobro.
+enum BillingPeriodicity {
+  monthly
+  quarterly
+  yearly
+}
+
+/// Ciclo de vida de la suscripción de una sede.
+///
+/// `pending_payment` es el alta sin primer pago confirmado: la sede sigue en
+/// Free. `paused` es el resultado de un rechazo definitivo del proveedor y
+/// aplica los límites Free hasta que un pago confirmado la restaure. `expired`
+/// cierra el descenso a Free al terminar el período pagado.
+enum SubscriptionStatus {
+  pending_payment
+  active
+  paused
+  expired
+}
+
+/// Estado de un período facturable. `failed` conserva el período tras un
+/// rechazo definitivo para permitir un reintento manual; `skipped` queda
+/// reservado para períodos que no se cobran (por ejemplo, un descenso a Free
+/// aplicado al cierre).
+enum SubscriptionPeriodStatus {
+  pending
+  paid
+  failed
+  skipped
+}
+
+/// Estado de un intento de cobro. `paid_unmatched` es dinero aprobado por el
+/// proveedor cuyo importe o moneda no concilia con el cargo: se conserva para
+/// conciliación manual y nunca activa el plan.
+enum SubscriptionChargeStatus {
+  pending
+  paid
+  paid_unmatched
+  declined
+  failed
+}
+
+/// Tipo de aviso in-app del módulo de eventos. El alcance es deliberadamente
+/// mínimo: hoy solo existe la solicitud de ingreso a un equipo privado.
+enum EventNotificationType {
+  team_join_request
+}
+
+model Sport {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competitions Competition[]
+
+  @@map("sports")
+}
+
+model Competition {
+  id                   String                @id @default(uuid()) @db.Uuid
+  establishmentId      String                @map("establishment_id") @db.Uuid
+  sportId              String                @map("sport_id") @db.Uuid
+  name                 String
+  modality             CompetitionModality
+  status               CompetitionStatus     @default(draft)
+  /// `private` queda fuera del catálogo público aunque esté publicada.
+  visibility           CompetitionVisibility @default(public)
+  /// Costo de inscripción en la unidad mínima cobrable de `currency`. COP se
+  /// guarda en pesos enteros, igual que `bookings.total_minor`.
+  registrationFeeMinor BigInt                @default(0) @map("registration_fee_minor")
+  currency             String                @default("COP")
+  /// Criterios de desempate en el orden en que deben aplicarse.
+  tiebreakCriteria     String[]              @default([]) @map("tiebreak_criteria")
+  matchDurationMinutes Int?                  @map("match_duration_minutes")
+  /// Fases declaradas del torneo (`grupos`, `semifinal`, `final`, …).
+  phases               String[]              @default([])
+  prize                String?
+  rules                String?
+  registrationClosesAt DateTime?             @map("registration_closes_at") @db.Timestamptz(6)
+  startsAt             DateTime?             @map("starts_at") @db.Timestamptz(6)
+  endsAt               DateTime?             @map("ends_at") @db.Timestamptz(6)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment       @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  sport         Sport               @relation(fields: [sportId], references: [id])
+  groups        CompetitionGroup[]
+  teams         Team[]
+  registrations Registration[]
+  matches       Match[]
+  notifications EventNotification[]
+  venues        CompetitionVenue[]
+
+  @@unique([establishmentId, name])
+  @@index([establishmentId, status])
+  @@index([sportId])
+  @@map("competitions")
+}
+
+/// Grupo de una fase. El deporte se hereda de la competencia; `phase` permite
+/// separar grupos de la fase regular de los de una liguilla final.
+model CompetitionGroup {
+  id            String   @id @default(uuid()) @db.Uuid
+  competitionId String   @map("competition_id") @db.Uuid
+  name          String
+  phase         String   @default("grupos")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition   Competition    @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  teams         Team[]
+  registrations Registration[]
+  matches       Match[]
+
+  @@unique([competitionId, phase, name])
+  @@index([competitionId])
+  @@map("competition_groups")
+}
+
+model Team {
+  id            String         @id @default(uuid()) @db.Uuid
+  competitionId String         @map("competition_id") @db.Uuid
+  name          String
+  leaderId      String         @map("leader_id") @db.Uuid
+  visibility    TeamVisibility @default(public)
+  groupId       String?        @map("group_id") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition   Competition         @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  leader        User                @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: Cascade)
+  group         CompetitionGroup?   @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  members       TeamMember[]
+  joinRequests  TeamJoinRequest[]
+  registrations Registration[]
+  notifications EventNotification[]
+
+  @@unique([competitionId, name])
+  @@index([competitionId])
+  @@index([leaderId])
+  @@index([groupId])
+  @@map("teams")
+}
+
+model TeamMember {
+  teamId   String         @map("team_id") @db.Uuid
+  userId   String         @map("user_id") @db.Uuid
+  role     TeamMemberRole @default(member)
+  joinedAt DateTime       @default(now()) @map("joined_at") @db.Timestamptz(6)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+model TeamJoinRequest {
+  id               String            @id @default(uuid()) @db.Uuid
+  teamId           String            @map("team_id") @db.Uuid
+  userId           String            @map("user_id") @db.Uuid
+  status           JoinRequestStatus @default(pending)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  resolvedAt       DateTime?         @map("resolved_at") @db.Timestamptz(6)
+  resolvedByUserId String?           @map("resolved_by_user_id") @db.Uuid
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([userId, status])
+  @@map("team_join_requests")
+}
+
+/// Inscripción de un equipo o de un jugador individual. Un equipo se inscribe
+/// una vez; en deportes individuales (pádel/tenis) cada jugador tiene la suya.
+/// El pago es obligatorio: si `registrationFeeMinor` > 0 la fila nace en
+/// `pending_payment` y no puede pasar a `confirmed` sin `paidAt`.
+model Registration {
+  id            String             @id @default(uuid()) @db.Uuid
+  competitionId String             @map("competition_id") @db.Uuid
+  teamId        String?            @map("team_id") @db.Uuid
+  userId        String?            @map("user_id") @db.Uuid
+  status        RegistrationStatus @default(pending_payment)
+  paymentMethod PaymentMethod?     @map("payment_method")
+  amountMinor   BigInt             @default(0) @map("amount_minor")
+  currency      String             @default("COP")
+  paidAt        DateTime?          @map("paid_at") @db.Timestamptz(6)
+  groupId       String?            @map("group_id") @db.Uuid
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition Competition           @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  team        Team?                 @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user        User?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group       CompetitionGroup?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  payments    RegistrationPayment[]
+  homeMatches Match[]               @relation("HomeRegistration")
+  awayMatches Match[]               @relation("AwayRegistration")
+
+  @@unique([competitionId, teamId])
+  @@unique([competitionId, userId])
+  @@index([competitionId, status])
+  @@index([teamId])
+  @@index([userId])
+  @@index([groupId])
+  @@map("registrations")
+}
+
+model Match {
+  id                 String      @id @default(uuid()) @db.Uuid
+  competitionId      String      @map("competition_id") @db.Uuid
+  groupId            String?     @map("group_id") @db.Uuid
+  homeRegistrationId String      @map("home_registration_id") @db.Uuid
+  awayRegistrationId String      @map("away_registration_id") @db.Uuid
+  status             MatchStatus @default(scheduled)
+  scheduledAt        DateTime?   @map("scheduled_at") @db.Timestamptz(6)
+  createdAt          DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  competition      Competition       @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  group            CompetitionGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  homeRegistration Registration      @relation("HomeRegistration", fields: [homeRegistrationId], references: [id], onDelete: Restrict)
+  awayRegistration Registration      @relation("AwayRegistration", fields: [awayRegistrationId], references: [id], onDelete: Restrict)
+  result           MatchResult?
+  matchSchedule    MatchSchedule?
+
+  @@index([competitionId, scheduledAt])
+  @@index([groupId])
+  @@map("matches")
+}
+
+/// Bloque de calendario de un partido. Un partido tiene a lo sumo un bloque.
+///
+/// La ocupación real de la cancha vive en `bookings`: el bloque se crea en la
+/// misma transacción que una reserva `confirmed` con total 0, y el no-cruce lo
+/// garantiza la restricción GiST `bookings_no_overlap`. `MatchSchedule` aporta
+/// el vínculo con el partido y la sede participante, no una segunda verdad de
+/// ocupación.
+model MatchSchedule {
+  id              String   @id @default(uuid()) @db.Uuid
+  matchId         String   @unique @map("match_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  spaceId         String   @map("space_id") @db.Uuid
+  bookingId       String   @unique @map("booking_id") @db.Uuid
+  startsAt        DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime @map("ends_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  match         Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  /// FK compuesta: la cancha y la sede del bloque tienen que ser la misma sede.
+  space         Space         @relation("ScheduleSpaceTenant", fields: [spaceId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+
+  @@index([establishmentId, startsAt])
+  @@index([spaceId, startsAt])
+  @@map("match_schedules")
+}
+
+/// Sede participante de una competencia. La sede dueña
+/// (`competitions.establishment_id`) siempre tiene su fila con `isPrimary`.
+model CompetitionVenue {
+  id              String   @id @default(uuid()) @db.Uuid
+  competitionId   String   @map("competition_id") @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  isPrimary       Boolean  @default(false) @map("is_primary")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, establishmentId])
+  @@index([establishmentId])
+  @@map("competition_venues")
+}
+
+/// Marcador de un partido. Fútbol usa `homeScore`/`awayScore` (goles) y las
+/// tarjetas; pádel/tenis usan `sets` y `games` para la tabla. Un partido tiene
+/// a lo sumo un resultado y volver a registrarlo lo actualiza.
+model MatchResult {
+  id                 String   @id @default(uuid()) @db.Uuid
+  matchId            String   @unique @map("match_id") @db.Uuid
+  homeScore          Int      @map("home_score")
+  awayScore          Int      @map("away_score")
+  homeSets           Int?     @map("home_sets")
+  awaySets           Int?     @map("away_sets")
+  homeGames          Int?     @map("home_games")
+  awayGames          Int?     @map("away_games")
+  homeYellowCards    Int      @default(0) @map("home_yellow_cards")
+  homeRedCards       Int      @default(0) @map("home_red_cards")
+  awayYellowCards    Int      @default(0) @map("away_yellow_cards")
+  awayRedCards       Int      @default(0) @map("away_red_cards")
+  registeredByUserId String   @map("registered_by_user_id") @db.Uuid
+  registeredAt       DateTime @default(now()) @map("registered_at") @db.Timestamptz(6)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  match        Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  registeredBy User  @relation("MatchResultRegisteredBy", fields: [registeredByUserId], references: [id], onDelete: Cascade)
+
+  @@map("match_results")
+}
+
+/// Intento de pago con tarjeta de una inscripción. Replica el contrato de
+/// `booking_payments` sin tocar el módulo de card-payments: la referencia es la
+/// factura idempotente y los ids del proveedor llegan con la confirmación.
+model RegistrationPayment {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  registrationId        String                    @map("registration_id") @db.Uuid
+  reference             String                    @unique
+  providerSessionId     String?                   @map("provider_session_id")
+  providerRef           String?                   @unique @map("provider_ref")
+  providerTransactionId String?                   @unique @map("provider_transaction_id")
+  status                RegistrationPaymentStatus @default(pending)
+  amountMinor           BigInt                    @map("amount_minor")
+  currency              String
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+
+  @@index([registrationId])
+  @@map("registration_payments")
+}
+
+/// Aviso in-app para un usuario del módulo de eventos. No hay correo ni cola
+/// externa: el líder lo consulta desde `GET /me/eventos/notificaciones` y lo
+/// marca leído con `PATCH .../:id/leida`. El alcance mínimo está en ADR-007.
+model EventNotification {
+  id              String                @id @default(uuid()) @db.Uuid
+  userId          String                @map("user_id") @db.Uuid
+  establishmentId String                @map("establishment_id") @db.Uuid
+  competitionId   String                @map("competition_id") @db.Uuid
+  teamId          String?               @map("team_id") @db.Uuid
+  type            EventNotificationType
+  title           String
+  body            String
+  readAt          DateTime?             @map("read_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  team          Team?         @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([userId, readAt, createdAt])
+  @@index([competitionId])
+  @@map("event_notifications")
+}
+
+/// Consentimientos que este CU exige por separado y que el cliente puede
+/// revocar sin tocar el cobro automático.
+enum SubscriptionConsentType {
+  stored_reference
+  masked_card_data
+}
+
+enum SubscriptionQuoteStatus {
+  pending
+  confirmed
+  expired
+}
+
+/// Suscripción comercial de una sede.
+///
+/// `establishmentId` y los identificadores de actor son escalares con FK
+/// manual (ver migración): así este CU no reescribe los modelos `Establishment`
+/// y `User`, que otro CU está tocando en paralelo.
+///
+/// No hay datos de tarjeta. `provider_token_ref` y `maskedCard` solo se
+/// escriben con consentimiento explícito y con un proveedor que emita
+/// referencias tokenizadas; hoy DaviPay no expone ese contrato.
+model Subscription {
+  id                     String             @id @default(uuid()) @db.Uuid
+  establishmentId        String             @unique @map("establishment_id") @db.Uuid
+  /// Plan contratado (mismo identificador que el catálogo de planes).
+  planId                 String             @map("plan_id")
+  status                 SubscriptionStatus @default(pending_payment)
+  periodicity            BillingPeriodicity
+  priceMinor             BigInt             @map("price_minor")
+  currency               String             @default("COP")
+  currentPeriodStart     DateTime?          @map("current_period_start") @db.Timestamptz(6)
+  /// Fin exclusivo del período pagado; también es la fecha del próximo cobro.
+  currentPeriodEnd       DateTime?          @map("current_period_end") @db.Timestamptz(6)
+  nextChargeAt           DateTime?          @map("next_charge_at") @db.Timestamptz(6)
+  autoRenew              Boolean            @default(true) @map("auto_renew")
+  /// Consentimiento de cobro automático, separado del de almacenar datos.
+  autoChargeConsentAt    DateTime?          @map("auto_charge_consent_at") @db.Timestamptz(6)
+  autoChargeRevokedAt    DateTime?          @map("auto_charge_revoked_at") @db.Timestamptz(6)
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  pendingPlanId          String?            @map("pending_plan_id")
+  pendingPlanEffectiveAt DateTime?          @map("pending_plan_effective_at") @db.Timestamptz(6)
+  /// Referencia tokenizada emitida por el proveedor (nunca el PAN).
+  providerTokenRef       String?            @map("provider_token_ref")
+  /// Últimos cuatro dígitos enmascarados, solo con consentimiento.
+  maskedCard             String?            @map("masked_card")
+  pausedAt               DateTime?          @map("paused_at") @db.Timestamptz(6)
+  lastFailureAt          DateTime?          @map("last_failure_at") @db.Timestamptz(6)
+  /// Instante en que la fila se reclamó para abrir un contrato nuevo, antes de
+  /// que exista su período. NULL fuera de una recontratación; una reclamación
+  /// vieja sin período es la de un proceso interrumpido y se puede retomar.
+  recontractClaimedAt    DateTime?          @map("recontract_claimed_at") @db.Timestamptz(6)
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+
+  periods  SubscriptionPeriod[]
+  charges  SubscriptionCharge[]
+  quotes   SubscriptionQuote[]
+  consents SubscriptionConsent[]
+  events   SubscriptionEvent[]
+
+  @@index([status, nextChargeAt])
+  @@map("subscriptions")
+}
+
+/// Período facturable. La unicidad `(subscription_id, starts_at)` es el
+/// candado de idempotencia del proceso diario: dos ejecuciones simultáneas no
+/// pueden abrir dos períodos para la misma fecha.
+model SubscriptionPeriod {
+  id             String                   @id @default(uuid()) @db.Uuid
+  subscriptionId String                   @map("subscription_id") @db.Uuid
+  startsAt       DateTime                 @map("starts_at") @db.Timestamptz(6)
+  endsAt         DateTime                 @map("ends_at") @db.Timestamptz(6)
+  /// Momento en que el período debía cobrarse (inicio del período).
+  dueAt          DateTime                 @map("due_at") @db.Timestamptz(6)
+  amountMinor    BigInt                   @map("amount_minor")
+  currency       String
+  /// Plan con el que se cotizó el período. La renovación aplica lo comprado
+  /// aquí, no el plan que la suscripción tenga el día en que llega el webhook.
+  planId         String?                  @map("plan_id")
+  status         SubscriptionPeriodStatus @default(pending)
+  paidAt         DateTime?                @map("paid_at") @db.Timestamptz(6)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription         @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  charges      SubscriptionCharge[]
+
+  @@unique([subscriptionId, startsAt])
+  @@index([status, dueAt])
+  @@map("subscription_periods")
+}
+
+/// Intento de cobro de un período o de una cotización de ascenso.
+///
+/// `reference` es el asa de idempotencia que viaja al proveedor como factura y
+/// `provider_transaction_id` es único para que una confirmación repetida se
+/// reconozca sin procesarse dos veces. `(period_id, attempt)` impide que el
+/// proceso diario cree más de un cobro automático por período.
+model SubscriptionCharge {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  subscriptionId        String                   @map("subscription_id") @db.Uuid
+  periodId              String?                  @map("period_id") @db.Uuid
+  quoteId               String?                  @unique @map("quote_id") @db.Uuid
+  attempt               Int                      @default(1)
+  reference             String                   @unique
+  providerRef           String?                  @unique @map("provider_ref")
+  providerTransactionId String?                  @unique @map("provider_transaction_id")
+  status                SubscriptionChargeStatus @default(pending)
+  /// `x_response` crudo del proveedor, para soporte.
+  providerStatus        String?                  @map("provider_status")
+  amountMinor           BigInt                   @map("amount_minor")
+  currency              String
+  checkoutSessionId     String?                  @map("checkout_session_id")
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  confirmedAt           DateTime?                @map("confirmed_at") @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription        @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  period       SubscriptionPeriod? @relation(fields: [periodId], references: [id], onDelete: SetNull)
+  quote        SubscriptionQuote?  @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+
+  @@unique([periodId, attempt])
+  @@index([subscriptionId, status])
+  @@map("subscription_charges")
+}
+
+/// Cotización de ascenso por el importe restante del ciclo. Nace `pending` y
+/// solo se convierte en cargo cuando el cliente envía `confirmed: true`.
+model SubscriptionQuote {
+  id             String                  @id @default(uuid()) @db.Uuid
+  subscriptionId String                  @map("subscription_id") @db.Uuid
+  fromPlanId     String                  @map("from_plan_id")
+  toPlanId       String                  @map("to_plan_id")
+  amountMinor    BigInt                  @map("amount_minor")
+  currency       String
+  periodStart    DateTime                @map("period_start") @db.Timestamptz(6)
+  periodEnd      DateTime                @map("period_end") @db.Timestamptz(6)
+  /// Días (redondeados hacia arriba) que quedan del ciclo al cotizar.
+  remainingDays  Int                     @map("remaining_days")
+  status         SubscriptionQuoteStatus @default(pending)
+  expiresAt      DateTime                @map("expires_at") @db.Timestamptz(6)
+  confirmedAt    DateTime?               @map("confirmed_at") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription        @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  charge       SubscriptionCharge?
+
+  @@index([subscriptionId, status])
+  @@map("subscription_quotes")
+}
+
+/// Consentimiento explícito y revocable para almacenar referencia tokenizada o
+/// datos enmascarados. Se guarda como historial: el vigente es la última fila
+/// sin `revoked_at` de su tipo.
+model SubscriptionConsent {
+  id              String                  @id @default(uuid()) @db.Uuid
+  subscriptionId  String                  @map("subscription_id") @db.Uuid
+  type            SubscriptionConsentType
+  grantedByUserId String                  @map("granted_by_user_id") @db.Uuid
+  grantedAt       DateTime                @default(now()) @map("granted_at") @db.Timestamptz(6)
+  revokedAt       DateTime?               @map("revoked_at") @db.Timestamptz(6)
+  revokedByUserId String?                 @map("revoked_by_user_id") @db.Uuid
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  grantedBy    User         @relation("SubscriptionConsentGrantedBy", fields: [grantedByUserId], references: [id], onDelete: Restrict)
+  revokedBy    User?        @relation("SubscriptionConsentRevokedBy", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([subscriptionId, type, revokedAt])
+  @@map("subscription_consents")
+}
+
+/// Bitácora de la suscripción. `type` es texto libre para no bloquear la
+/// migración con un enum que cambia con cada flujo nuevo.
+model SubscriptionEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  subscriptionId String   @map("subscription_id") @db.Uuid
+  type           String
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  actor        User?        @relation("SubscriptionEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_events")
 }

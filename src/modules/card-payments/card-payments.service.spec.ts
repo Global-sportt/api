@@ -44,7 +44,11 @@ interface Mocks {
     settlement: { create: jest.Mock; update: jest.Mock; findFirst: jest.Mock };
   };
   logger: { raw: { info: jest.Mock; warn: jest.Mock } };
-  gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
+  gateway: {
+    createCheckoutSession: jest.Mock;
+    parseConfirmation: jest.Mock;
+    verifyConfirmation: jest.Mock;
+  };
 }
 
 function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
@@ -88,6 +92,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
   const gateway = {
     createCheckoutSession: jest.fn(),
     parseConfirmation: jest.fn(),
+    verifyConfirmation: jest.fn().mockResolvedValue(undefined),
   };
 
   const config = {
@@ -345,6 +350,70 @@ describe('CardPaymentsService — confirmación del gateway', () => {
     );
   });
 
+  it('no aplica un resultado que la pasarela no autentica', async () => {
+    const { service, gateway, prisma, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        502,
+        'GATEWAY_VERIFICATION_UNAVAILABLE',
+        'No se pudo autenticar el resultado con la pasarela.',
+        { retryable: true },
+      ),
+    );
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.bookingPayment.update).not.toHaveBeenCalled();
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('rechaza con 409 la confirmación que la pasarela contradice', async () => {
+    const { service, gateway, prisma } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    gateway.verifyConfirmation.mockRejectedValueOnce(
+      new AppError(
+        409,
+        'GATEWAY_VERIFICATION_MISMATCH',
+        'La pasarela no confirma la transacción recibida.',
+        { field: 'x_id_invoice' },
+      ),
+    );
+
+    await expectAppError(
+      service.handleConfirmation({}, NOW),
+      409,
+      'GATEWAY_VERIFICATION_MISMATCH',
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('verifica con la pasarela antes de abrir la transacción', async () => {
+    const { service, gateway, prisma, tx } = buildMocks();
+    const parsed = confirmation();
+    gateway.parseConfirmation.mockReturnValue(parsed);
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: new Date(NOW.getTime() + 5 * 60_000),
+        },
+      ]);
+
+    await service.handleConfirmation({}, NOW);
+
+    expect(gateway.verifyConfirmation).toHaveBeenCalledWith(parsed);
+    expect(
+      gateway.verifyConfirmation.mock.invocationCallOrder[0],
+    ).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+  });
+
   it('no procesa una referencia desconocida', async () => {
     const { service, gateway, tx } = buildMocks();
     gateway.parseConfirmation.mockReturnValue(confirmation());
@@ -483,6 +552,91 @@ describe('CardPaymentsService — confirmación del gateway', () => {
     const result = await service.handleConfirmation({}, NOW);
 
     expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+  });
+
+  it('mide el hold con el reloj posterior a la validación del proveedor', async () => {
+    // El hallazgo: el `now` se capturaba al entrar, pero `verifyConfirmation`
+    // puede tardar hasta su timeout. Un hold que vencía durante esa espera se
+    // confirmaba igual; ahora el vencimiento se mira con el reloj de después.
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: NOW,
+        },
+      ]);
+
+    const afterValidation = new Date(NOW.getTime() + 30_000);
+    const result = await service.handleConfirmation({}, () => afterValidation);
+
+    expect(tx.booking.update).not.toHaveBeenCalled();
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.bookingPayment.update).toHaveBeenCalledWith({
+      where: { id: PAYMENT_ID },
+      data: expect.objectContaining({ approvedAt: afterValidation }),
+    });
+  });
+
+  it('lee el reloj después de bloquear la reserva, no al entrar', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: null,
+        },
+      ]);
+    const clock = jest.fn(() => NOW);
+
+    await service.handleConfirmation({}, clock);
+
+    expect(clock.mock.invocationCallOrder[0]).toBeGreaterThan(
+      tx.$queryRaw.mock.invocationCallOrder[1],
+    );
+  });
+
+  it('no concilia un aviso sin importe ni moneda aunque la reserva esté viva', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: null, currency: null }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('no concilia el importe correcto en otra moneda', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation({ currency: 'USD' }));
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('marca paid_unmatched un cobro de 50 000 COP contra un pago de 49 000 COP', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 50_000n, currency: 'COP' }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow({ total_minor: 49_000n })]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
   });
 
   it('deja el pago en declined sin tocar la reserva', async () => {

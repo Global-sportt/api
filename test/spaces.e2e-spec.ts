@@ -15,9 +15,9 @@ import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import {
   AUTHORIZATION_SERVICE,
-  PLAN_KIND,
   type AuthorizationService,
 } from '@/common/authz/authorization.types';
+import { buildE2eAuthzService } from './e2e-authz-double';
 import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import { dayOfWeekForDateOnly, wallClockToUtc } from '@/common/time/zoned-time';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -38,23 +38,7 @@ const ORIGIN = 'http://localhost:5173';
 const TIMEZONE = 'America/Bogota';
 const MISSING_ESTABLISHMENT = '00000000-0000-4000-8000-000000000000';
 
-const scopePdp: AuthorizationService = {
-  async can(principal, resourceKind, action, resource): Promise<boolean> {
-    const scope = principal.permissions[`${resourceKind}:${action}`];
-    if (!scope) return false;
-    if (scope === 'platform') return true;
-    if (scope === 'establishment') {
-      return (
-        typeof principal.establishmentId === 'string' &&
-        resource?.establishmentId === principal.establishmentId
-      );
-    }
-    return false;
-  },
-  async plan() {
-    return { kind: PLAN_KIND.ALWAYS_DENIED };
-  },
-};
+const scopePdp: AuthorizationService = buildE2eAuthzService();
 
 interface FixtureUser {
   id: string;

@@ -1,5 +1,9 @@
+import { portalFaqUrl } from './email-links';
+
 export interface EmailBrandOptions {
   webAppUrl: string;
+  /** Base del portal público; si falta se usa `webAppUrl`. */
+  portalUrl?: string;
   logoUrl?: string;
   heroImageUrl?: string;
   year?: number;
@@ -107,6 +111,7 @@ function renderEmail(
   spec: EmailSpec,
 ): RenderedEmail {
   const url = buildUrl(options.webAppUrl, spec.path, token);
+  const faqUrl = portalFaqUrl(options.portalUrl ?? options.webAppUrl);
   const year = resolveYear(options);
 
   const logoSrc = options.logoUrl ?? cid(EMAIL_IMAGE_CIDS.logo);
@@ -142,6 +147,8 @@ function renderEmail(
       '',
       spec.note,
       '',
+      `¿Tienes dudas? Consulta las preguntas frecuentes: ${faqUrl}`,
+      '',
       `© ${year} Global Sport. Todos los derechos reservados.`,
     ].join('\n'),
     html: renderLayout({
@@ -153,6 +160,7 @@ function renderEmail(
       logoSrc,
       heroSrc,
       url,
+      faqUrl,
       expiry: spec.expiry,
       note: spec.note,
       noteIconSrc,
@@ -171,6 +179,7 @@ interface LayoutInput {
   logoSrc: string;
   heroSrc: string;
   url: string;
+  faqUrl: string;
   expiry: string;
   note: string;
   noteIconSrc: string;
@@ -179,6 +188,7 @@ interface LayoutInput {
 
 function renderLayout(input: LayoutInput): string {
   const safeUrl = escapeHtml(input.url);
+  const safeFaqUrl = escapeHtml(input.faqUrl);
   const paragraphs = input.intro
     .map(
       (paragraph) =>
@@ -264,6 +274,7 @@ function renderLayout(input: LayoutInput): string {
                     </td>
                   </tr>
                 </table>
+                <p style="margin:14px 0 0;text-align:center;font-family:'Inter','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:${BRAND.muted};">¿Tienes dudas? Consulta las <a href="${safeFaqUrl}" target="_blank" rel="noopener" style="color:${BRAND.link};text-decoration:underline;">preguntas frecuentes</a>.</p>
               </td>
             </tr>
             <tr>

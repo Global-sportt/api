@@ -7,4 +7,4 @@ export const REFRESH_TOKEN_PREFIX = 'v1';
 export const OAUTH_STATE_COOKIE = 'reservas_oauth_state';
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
-export type ClientType = 'web' | 'mobile';
+export type { ClientType } from '@/common/types/client';

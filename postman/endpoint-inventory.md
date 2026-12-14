@@ -87,13 +87,14 @@ La disponibilidad excluye reservas activas y holds `pending_payment` con `expire
 | POST | `/establishments/:establishmentId/bookings/:bookingId/approve` | Bearer + Tenant; `booking:confirm` | — | 200; 403 T/P; 404; 409 `INVALID_STATE`/`BOOKING_EXPIRED` |
 | POST | `/establishments/:establishmentId/bookings/:bookingId/deny` | Bearer + Tenant; `booking:cancel` | — | 200; 403 T/P; 404; 409 `INVALID_STATE` |
 | PATCH | `/establishments/:establishmentId/bookings/:bookingId/status` | Bearer + Tenant; `booking:manage` | `status` | 200; 403 T/P; 404; 409 |
-| GET | `/establishments/:establishmentId/booking-notices` | Bearer + Tenant; `booking:read` establishment | `status?`, `limit?` (1–100, default 50) | 200; 403 T/P |
+| GET | `/establishments/:establishmentId/booking-notices` | Bearer + Tenant; `booking:read` establishment | `status?`, `unread?`, `limit?` (1–100, default 50) | 200; 403 T/P |
+| POST | `/establishments/:establishmentId/booking-notices/:noticeId/read` | Bearer + Tenant; `booking:read` establishment | — | 200 `{ noticeId, readAt }`; 403 T/P; 404 `NOTICE_NOT_FOUND` |
 
 Estados: `pending_payment`, `confirmed`, `checked_in`, `completed`, `cancelled`, `expired`, `no_show`.
 Precio: calculado por el servidor desde la franja T5; el cliente no envía precio.
 Idempotencia: misma clave + mismo hash (incluye `paymentMethod`) → 200 replay; misma clave + hash distinto → 409; reserva terminal → 409.
 Transferencia: al crear con `paymentMethod=transfer` la reserva congela la llave vigente de la sede en `transfer_key_snapshot`; si la sede no tiene llave, ambos altas responden 422 `TRANSFER_KEY_REQUIRED`. El snapshot nunca se reescribe ni aparece en listados o en `GET /me/bookings/:id`. `GET /me/bookings/:id/transfer-instructions` devuelve la llave congelada solo al jugador dueño y solo si la reserva sigue pendiente de pago; la rotación posterior de la llave de la sede no altera reservas existentes.
-Avisos internos: al guardar una reserva se crea un aviso por sede para el Administrador (`staff`) siempre y para el Dueño (`owner`) solo si `notifyOwnerOnBooking` está activo; el cliente que reservó nunca es destinatario. Cada aviso devuelve `bookingId`, `bookingPublicCode`, cancha, horario, cliente, valor y `paymentMethod` para abrir la reserva. Sin destinatarios, la fila queda en `failed` con `failureReason: NO_RECIPIENTS`, `attempts` y `nextAttemptAt` para reintento. `PATCH /establishments/:id` acepta el perfil y `notifyOwnerOnBooking` (booleano, default `false`); la llave se rota por `PUT /establishments/:id/transfer-key`.
+Avisos internos: al guardar una reserva se crea un aviso por sede para el Administrador (`staff`) siempre y para el Dueño (`owner`) solo si `notifyOwnerOnBooking` está activo; el cliente que reservó nunca es destinatario. Crear y cancelar generan avisos distintos (`kind: created` / `cancelled`, único por reserva y motivo) con el mismo contenido de push: cancha, horario en la zona de la sede, cliente, pago original y enlace `/reservas/{id}`. El push se escribe en `notification_pushes` en la misma transacción; sin dispositivo queda `skipped_no_device` y el aviso sigue en la bandeja. El destinatario consulta con `?unread=true`, recibe `recipient.readAt` y marca leído con `POST .../{noticeId}/read` (idempotente, 404 si el aviso es ajeno). Sin destinatarios, la fila queda en `failed` con `failureReason: NO_RECIPIENTS`, `attempts` y `nextAttemptAt` para reintento. Los recordatorios al cliente se programan a -3 h, -1 h y al inicio (nunca a Administrador ni Dueño) y omiten horarios pasados y reservas canceladas o denegadas. El cierre diario emite `cierre.dia_cerrado` solo al Dueño, con snapshot del cierre y enlace, idempotente por cierre. `PATCH /establishments/:id` acepta el perfil y `notifyOwnerOnBooking` (booleano, default `false`); la llave se rota por `PUT /establishments/:id/transfer-key`.
 
 ## Dashboard
 
@@ -146,6 +147,80 @@ Con una reserva de 100.000 el total es 106.827: 2.650 de plataforma, ≈4.177 de
 Inicio: devuelve `paymentId`, `reference`, el desglose completo (`bookingAmountMinor`, `platformFeeMinor`, `gatewayFeeEstimatedMinor`, `totalMinor`, todos string), `internationalCardsAllowed` y `checkout {sessionId, checkoutScriptUrl, testMode}`. Repetir la llamada sobre la misma reserva devuelve la sesión viva, no crea otro cobro. Confirmación: es servidor a servidor, valida `sha256(customerId ^ pKey ^ x_ref_payco ^ x_transaction_id ^ x_amount ^ x_currency_code)` antes de tocar la base, es idempotente por `x_transaction_id` y responde 200 también al reintento. Un pago aprobado para una reserva ya vencida o cancelada **no la revive**: queda como `paid_unmatched` para devolución.
 
 Libro: `entries` trae el desglose de cada intento (más `gatewayFeeReportedMinor` cuando se importe la comisión real del gateway) y `totals` separa `pendingMinor` (aprobado sin liquidar), `unmatchedMinor` (cobrado sin reserva viva), `settledMinor` (en un lote pendiente) y `paidOutMinor` (pagado a la sede). Las liquidaciones (`settlements`) agrupan pagos aprobados por la suma del valor de las reservas y guardan estado (`pending`/`paid`), fecha (`paidAt`) y referencia bancaria; así la transferencia fuera de banda queda en la base y no en un Excel paralelo. El pago con tarjeta está deshabilitado por defecto (`DAVIPAY_ENABLED=false`): las rutas de inicio responden 503.
+
+## Captación
+
+| Método | Ruta | Auth | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| POST | `/public/join-leads` | Pública | `businessName`, `city`, `sports[]`, `contactName`, `contactEmail`, `contactPhone`, `consent` (true), `consentVersion`, `source` | 202 `{message}`; 400; 429; 503 |
+
+Throttle propio de 5 envíos por minuto por IP. No usa base de datos: la solicitud se notifica por correo al buzón `LEADS_NOTIFY_TO` con el transporte de `AuthModule`. Sin destinatario o sin SMTP responde `503 LEAD_NOTIFICATIONS_NOT_CONFIGURED`; si el proveedor rechaza el envío, `503 LEAD_NOTIFICATION_FAILED`. Una `consentVersion` distinta de `LEADS_CONSENT_VERSION` es `400 CONSENT_VERSION_UNSUPPORTED`. Detalle, variables y ejemplos: `docs/captacion-sedes.md`.
+## Eventos deportivos
+
+| Método | Ruta | Auth | Cuerpo / query | Respuestas |
+|---|---|---|---|---|
+| GET | `/establishments/:establishmentId/eventos/deportes` | Bearer + Tenant; `eventos:read` | — | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:create` | `name`, `sportId`, `modality` + configuración | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias` | Bearer + Tenant; `eventos:read` | `status?`, `sportCode?` | 200; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:read` | — | 200 con conteos; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId` | Bearer + Tenant; `eventos:manage` | campos de configuración | 200; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:read` | `phase?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos` | Bearer + Tenant; `eventos:manage` | `name`, `phase?` | 201; 400; 403 T/P; 404; 409 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | `name?`, `phase?` | 200; 400; 403 T/P; 404; 409 |
+| DELETE | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId` | Bearer + Tenant; `eventos:manage` | — | 204; 403 T/P; 404; 409 `GROUP_NOT_EMPTY` |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones` | Bearer + Tenant; `eventos:manage` | `teamIds?` / `registrationIds?` | 200; 400; 403 T/P; 404 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones` | Bearer + Tenant; `eventos:read` | `status?`, `limit?` | 200; 403 T/P; 404 |
+| PATCH | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado` | Bearer + Tenant; `eventos:manage` | `status` | 200; 403 T/P; 404; 409 `PAYMENT_REQUIRED`/`REGISTRATION_CLOSED` |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/pago` | Bearer + Tenant; `eventos:manage` | `method` (`cash`/`transfer`) | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:read` | `groupId?`, `status?` | 200; 403 T/P; 404 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos` | Bearer + Tenant; `eventos:manage` | `homeRegistrationId`, `awayRegistrationId`, `groupId?`, `scheduledAt?` | 201; 400; 403 T/P; 404; 409 |
+| POST | `/establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado` | Bearer + Tenant; `eventos:manage` | `homeScore`, `awayScore`, `homeGames?`, `awayGames?`, tarjetas | 201; 400; 403 T/P; 404; 409 |
+| GET | `/establishments/:establishmentId/eventos/competencias/:competitionId/tabla` | Bearer + Tenant; `eventos:read` | `groupId?` o `phase?` | 200; 400; 403 T/P; 404 |
+| GET | `/eventos/competencias` | Bearer; `eventos:read` own | `establishmentId`, `sportCode?` | 200; 400; 403 |
+| GET | `/eventos/competencias/:competitionId` | Bearer; `eventos:read` own | — | 200 con `myRegistrationStatus`; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/tabla` | Bearer; `eventos:read` own | `groupId?` o `phase?` | 200; 400; 403; 404 |
+| GET | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+| POST | `/eventos/competencias/:competitionId/equipos` | Bearer; `eventos:register` own | `name`, `visibility?` | 201; 400; 403; 404; 409 |
+| POST | `/eventos/competencias/:competitionId/inscripciones` | Bearer; `eventos:register` own | — (jugador del token) | 201; 403; 404; 409 |
+| POST | `/eventos/equipos/:teamId/ingreso` | Bearer; `eventos:register` own | — | 201 `joined`/`requested`; 403; 404; 409 |
+| GET | `/eventos/equipos/:teamId/solicitudes` | Bearer; `eventos:register` own | `status?` | 200; 403; 404 |
+| PATCH | `/eventos/equipos/:teamId/solicitudes/:requestId` | Bearer; `eventos:register` own | `status` (`approved`/`rejected`) | 200; 400; 403; 404; 409 |
+| POST | `/eventos/inscripciones/:registrationId/pago-davipay` | Bearer; `eventos:register` own | — | 201 con `checkout`; 403; 404; 409; 503 |
+| GET/POST | `/webhooks/davipay/eventos` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 409; 503 |
+| GET | `/me/eventos/inscripciones` | Bearer; `eventos:read` own | `status?`, `limit?` | 200; 403 |
+| GET | `/me/eventos/notificaciones` | Bearer; `eventos:read` own | `unreadOnly?`, `limit?` | 200; 400; 403 |
+| PATCH | `/me/eventos/notificaciones/:notificationId/leida` | Bearer; `eventos:read` own | — | 200; 403; 404 |
+
+Estados de inscripción: `pending_payment` → `confirmed` (exige pago si hay costo), `rejected` o `cancelled`. Una competencia gratuita nace `confirmed`. El pago es **por equipo**: el líder paga y solo entonces el equipo puede sumar integrantes. La tabla se calcula en vivo con el orden puntos → GF → menor GC → total de tarjetas, también en pádel/tenis.
+
+Toda ruta de administración de torneos —acciones **y consultas**: grupos, inscripciones, pago manual, partidos, resultados, tabla y calendario— repite en el servicio la comprobación de gestión de la sede antes de ejecutar: permiso de grupo `eventos:manage` (o plataforma) y capacidad `eventos.gestionar` del plan de la sede. Un actor sin gestión recibe 403 `VENUE_FORBIDDEN`; una sede sin la capacidad, 403 `CAPABILITY_DENIED`, y no se escribe nada. La comprobación es por sede: una competencia multisede exige el permiso y el plan de cada sede implicada.
+
+El inicio de DaviPay para inscripciones reutiliza el gateway de card-payments y la confirmación llega a `/webhooks/davipay/eventos`: valida la misma firma, referencia, comercio, moneda y monto, es idempotente por `x_transaction_id` y serializa reintentos concurrentes con `SELECT … FOR UPDATE` sobre el cobro y la inscripción. Cada concepto cierra solo sus cobros: una referencia `cp_` en el webhook de inscripciones (o una `evt_` en el de reservas) responde 404. Un monto que no concilia o una inscripción cancelada **no** se confirman: el cobro queda `pending` con la transacción del proveedor registrada, para soporte y devolución.
+
+## Subscriptions
+
+| Método | Ruta | Auth / permiso | Cuerpo | Respuestas |
+|---|---|---|---|---|
+| GET | `/public/plans` | Pública | — | 200 catálogo del portal (`checkout.supported: false`) |
+| GET | `/subscriptions/plans` | Bearer | — | 200 catálogo (precio por periodicidad y límites); 401 |
+| GET | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:read` | — | 200 estado/plan vigente; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`), `periodicity` (`monthly`/`quarterly`/`yearly`) | 201 con `checkout`; 400; 403; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/payment-session` | Bearer + Tenant; `establishment:update` | — | 201 con `checkout`; 403; 404; 409; 503 |
+| POST | `/establishments/:establishmentId/subscription/upgrade-quote` | Bearer + Tenant; `establishment:update` | `planId` (`basic`/`premium`) | 201 cotización; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/upgrade` | Bearer + Tenant; `establishment:update` | `quoteId`, `confirmed: true` | 201 con `checkout`; 400; 403; 404; 409 |
+| POST | `/establishments/:establishmentId/subscription/downgrade` | Bearer + Tenant; `establishment:update` | `planId` (`free`/`basic`/`premium`) | 201 estado; 403; 404; 409 |
+| GET | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:read` | — | 200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/consents` | Bearer + Tenant; `establishment:update` | `type` (`stored_reference`/`masked_card_data`) | 201; 400; 403; 404 |
+| DELETE | `/establishments/:establishmentId/subscription/consents/:type` | Bearer + Tenant; `establishment:update` | — | 200; 403; 404 |
+| POST/DELETE | `/establishments/:establishmentId/subscription/auto-charge-consent` | Bearer + Tenant; `establishment:update` | — | 201/200; 403; 404 |
+| POST | `/establishments/:establishmentId/subscription/payment-method` | Bearer + Tenant; `establishment:update` | `tokenReference?`, `maskedCard?` | 403 sin consentimiento; 501 sin tokenización del proveedor |
+| GET/POST | `/webhooks/davipay/subscriptions` | Pública; firma `x_signature` | payload del gateway | 200; 400; 404; 409 |
+
+El plan solo se aplica con un pago confirmado: el alta y el ascenso devuelven
+la sesión de checkout y mantienen los límites Free hasta el webhook. `pending`
+no pausa; un rechazo definitivo pausa y aplica Free; un pago confirmado
+restaura. El proceso diario (`npm run subscriptions:daily`) es idempotente y
+crea como máximo un cobro automático por período.
 
 ## Health
 

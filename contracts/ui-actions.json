@@ -44,6 +44,24 @@
       "permission": "booking:manage"
     },
     {
+      "id": "credit.close",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
+      "id": "credit.create",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
+      "id": "credit.payment",
+      "resource": "credit",
+      "action": "manage",
+      "permission": "credit:manage"
+    },
+    {
       "id": "day.close",
       "resource": "day",
       "action": "close",
@@ -84,6 +102,36 @@
       "resource": "payment",
       "action": "settle",
       "permission": "payment:settle"
+    },
+    {
+      "id": "shift.close",
+      "resource": "shift",
+      "action": "close",
+      "permission": "shift:close"
+    },
+    {
+      "id": "shift.open",
+      "resource": "shift",
+      "action": "open",
+      "permission": "shift:open"
+    },
+    {
+      "id": "shift.read",
+      "resource": "shift",
+      "action": "read",
+      "permission": "shift:read"
+    },
+    {
+      "id": "shift.reassign",
+      "resource": "shift",
+      "action": "reassign",
+      "permission": "shift:reassign"
+    },
+    {
+      "id": "shift.reopen",
+      "resource": "shift",
+      "action": "reopen",
+      "permission": "shift:reopen"
     },
     {
       "id": "space.create",

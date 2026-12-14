@@ -235,11 +235,7 @@ describe('PermissionResolver', () => {
 
     expect(result).toEqual({
       userId: 'player-1',
-      permissions: {
-        'booking:read': PermissionScope.own,
-        'booking:create': PermissionScope.own,
-        'booking:cancel': PermissionScope.own,
-      },
+      permissions: playerOwn,
       role: 'player',
       isPlatformAdmin: false,
     });

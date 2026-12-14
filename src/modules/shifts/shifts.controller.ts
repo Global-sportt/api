@@ -1,0 +1,133 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { Authorize } from '@/common/authz/authorize.decorator';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
+import {
+  CloseShiftDto,
+  CreateShiftDto,
+  ListShiftsQueryDto,
+  ReassignShiftDto,
+} from './dto/shift.dto';
+import { ShiftsService } from './shifts.service';
+
+@ApiTags('shifts', 'Portal web')
+@ApiBearerAuth()
+@Controller('establishments/:establishmentId/shifts')
+@UseGuards(TenantGuard, AuthorizationGuard)
+export class ShiftsController {
+  constructor(private readonly shifts: ShiftsService) {}
+
+  @Post()
+  @Authorize('shift', 'open')
+  @ApiOperation({
+    summary: 'Abrir un turno de la sede',
+    description:
+      'startTime/endTime son hora local de la sede; el intervalo es semiabierto. Un solape con otro turno abierto responde 409 SHIFT_OVERLAP.',
+  })
+  @ApiCreatedResponse({ description: 'Turno abierto' })
+  open(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Body() dto: CreateShiftDto,
+  ) {
+    return this.shifts.open(user, establishmentId, dto);
+  }
+
+  @Get()
+  @Authorize('shift', 'read')
+  @ApiOperation({
+    summary: 'Listar turnos por rango de fechas locales',
+    description: 'Rango máximo de 92 días inclusivos.',
+  })
+  @ApiOkResponse({ description: 'Turnos del rango' })
+  list(
+    @Param('establishmentId') establishmentId: string,
+    @Query() query: ListShiftsQueryDto,
+  ) {
+    return this.shifts.list(establishmentId, query);
+  }
+
+  @Get(':shiftId')
+  @Authorize('shift', 'read')
+  @ApiOperation({
+    summary: 'Consultar un turno y su histórico de cierres',
+  })
+  @ApiOkResponse({ description: 'Turno con fotos de cierre' })
+  get(
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+  ) {
+    return this.shifts.get(establishmentId, shiftId);
+  }
+
+  @Post(':shiftId/close')
+  @Authorize('shift', 'close')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Cerrar el turno y congelar la foto',
+    description:
+      'Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+  })
+  @ApiOkResponse({ description: 'Turno cerrado con su foto' })
+  close(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+    @Body() dto: CloseShiftDto,
+  ) {
+    return this.shifts.close(user, establishmentId, shiftId, dto);
+  }
+
+  @Post(':shiftId/reopen')
+  @Authorize('shift', 'reopen')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reabrir un turno cerrado',
+    description:
+      'Solo dueño o plataforma. La foto anterior se conserva y se marca como reabierta.',
+  })
+  @ApiOkResponse({ description: 'Turno reabierto' })
+  reopen(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+  ) {
+    return this.shifts.reopen(user, establishmentId, shiftId);
+  }
+
+  @Patch(':shiftId/responsible')
+  @Authorize('shift', 'reassign')
+  @ApiOperation({
+    summary: 'Reasignar el responsable autorizado de un turno abierto',
+    description:
+      'Solo dueño o plataforma. Cada reasignación deja un registro persistente con actor, anterior y nuevo.',
+  })
+  @ApiOkResponse({ description: 'Turno con el nuevo responsable' })
+  reassign(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+    @Body() dto: ReassignShiftDto,
+  ) {
+    return this.shifts.reassign(user, establishmentId, shiftId, dto);
+  }
+}

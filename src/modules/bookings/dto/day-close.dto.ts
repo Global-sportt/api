@@ -1,4 +1,4 @@
-import { IsDateString, Matches } from 'class-validator';
+import { IsBoolean, IsDateString, IsOptional, Matches } from 'class-validator';
 
 /**
  * Fecha de calendario local de la sede. No se acepta un instante ISO completo:
@@ -13,6 +13,14 @@ export class CloseDayDto {
   })
   @IsDateString({ strict: true, strictSeparator: true })
   date!: string;
+
+  /**
+   * Dueño/plataforma: cierra el día aunque queden turnos abiertos. La API
+   * vuelve a comprobar `establishment:update` antes de aceptarlo.
+   */
+  @IsOptional()
+  @IsBoolean()
+  overrideOpenShifts?: boolean;
 }
 
 export class ListDayClosesQueryDto {

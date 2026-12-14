@@ -38,6 +38,9 @@ jest.setTimeout(90_000);
 
 const ORIGIN = 'http://localhost:5173';
 const TIMEZONE = 'America/Bogota';
+/** Foto y fecha que el cliente edita en `me/profile`; la ficha las publica. */
+const PLAYER_AVATAR_URL = 'https://cdn.example.test/users/player/avatar/a1.jpg';
+const PLAYER_BIRTH_DATE = '1995-04-23';
 const MISSING_ESTABLISHMENT = '00000000-0000-4000-8000-000000000000';
 
 const scopePdp: AuthorizationService = {
@@ -71,7 +74,11 @@ interface CustomerBody {
   displayName: string | null;
   email: string;
   phone: string | null;
+  avatarUrl: string | null;
+  birthDate: string | null;
   bookingsCount: number;
+  totalSpentMinor: string;
+  currency: string;
   lastBookingAt: string;
 }
 
@@ -134,14 +141,24 @@ function at(date: string, hour: number, minute = 0): Date {
 async function createUser(
   label: string,
   playerGroupId: string,
-  options: { displayName?: string; phone?: string } = {},
+  options: {
+    displayName?: string;
+    phone?: string;
+    avatarUrl?: string;
+    birthDate?: Date;
+  } = {},
 ): Promise<FixtureUser> {
   const profile =
-    options.displayName || options.phone
+    options.displayName ||
+    options.phone ||
+    options.avatarUrl ||
+    options.birthDate
       ? {
           create: {
             ...(options.displayName ? { displayName: options.displayName } : {}),
             ...(options.phone ? { phone: options.phone } : {}),
+            ...(options.avatarUrl ? { avatarUrl: options.avatarUrl } : {}),
+            ...(options.birthDate ? { birthDate: options.birthDate } : {}),
           },
         }
       : undefined;
@@ -286,6 +303,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     users.player = await createUser('player', playerGroup.id, {
       displayName: 'Jugador Fiel',
       phone: '+57 300 123 4567',
+      avatarUrl: PLAYER_AVATAR_URL,
+      birthDate: new Date('1995-04-23T00:00:00.000Z'),
     });
 
     await addMembership(users.ownerE1.id, e1, 'owner');
@@ -310,9 +329,9 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       startsAt: Date;
       status: BookingStatus;
     }> = [
-      // Player A: three bookings in E1 (one cancelled, the count still includes
-      // it until the "exclude cancelled" task lands) and a later one in E2 that
-      // must never leak into the E1 response.
+      // Player A: three bookings in E1 (one cancelled, excluded from the
+      // ranking and the accumulated) and a later one in E2 that must never
+      // leak into the E1 response.
       {
         establishmentId: e1,
         spaceId: spaceE1,
@@ -422,10 +441,14 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
     });
   });
 
-  it('devuelve los clientes de la sede con cantidad y última reserva', async () => {
+  it('devuelve los clientes de la sede rankeados, con acumulado y última reserva', async () => {
     const response = await getCustomers('ownerE1', e1).expect(200);
     const body = response.body as CustomerBody[];
 
+    // Ranking: player A has two non-cancelled bookings (the cancelled one in
+    // E1 must not count) and player B one; the accumulated value excludes the
+    // cancelled booking too. `byId` sorts the expectation by the randomized
+    // UUID so the assertion does not assume playerIds.a < playerIds.b.
     expect(byId(body)).toEqual(
       [
         {
@@ -433,7 +456,11 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           displayName: 'Jugador Fiel',
           email: users.player!.email,
           phone: '****4567',
-          bookingsCount: 3,
+          avatarUrl: PLAYER_AVATAR_URL,
+          birthDate: PLAYER_BIRTH_DATE,
+          bookingsCount: 2,
+          totalSpentMinor: '100000',
+          currency: 'COP',
           lastBookingAt: at('2026-10-12', 9).toISOString(),
         },
         {
@@ -441,43 +468,54 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
           displayName: 'Cliente Dos',
           email: expect.any(String),
           phone: null,
+          avatarUrl: null,
+          birthDate: null,
           bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
           lastBookingAt: at('2026-09-15', 18).toISOString(),
         },
-        // Los ids son UUIDs aleatorios: la expectativa se ordena igual que
-        // `byId` para no asumir que playerIds.a < playerIds.b.
       ].sort((left, right) => left.id.localeCompare(right.id)),
     );
 
-    // Stable order by player id, independent of the lookup order.
-    expect(body.map((customer) => customer.id)).toEqual(
-      [...body.map((customer) => customer.id)].sort(),
-    );
+    expect(body.map((customer) => customer.id)).toEqual([
+      playerIds.a,
+      playerIds.b,
+    ]);
     expect(body.map((customer) => customer.id)).not.toContain(playerIds.c);
   });
 
   it('aísla el agregado: E2 cuenta solo sus reservas y no filtra clientes de E1', async () => {
     const response = await getCustomers('ownerE2', e2).expect(200);
-    const body = byId(response.body as CustomerBody[]);
+    const body = response.body as CustomerBody[];
 
-    expect(body.map((customer) => customer.id)).toEqual(
-      [playerIds.a, playerIds.b, playerIds.c].sort(),
-    );
+    // Ranked by count (desc), accumulated (desc) and last booking (desc).
+    expect(body.map((customer) => customer.id)).toEqual([
+      playerIds.b,
+      playerIds.a,
+      playerIds.c,
+    ]);
     expect(body).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           id: playerIds.a,
           bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
           lastBookingAt: at('2026-11-20', 8).toISOString(),
         }),
         expect.objectContaining({
           id: playerIds.b,
           bookingsCount: 2,
+          totalSpentMinor: '100000',
+          currency: 'COP',
           lastBookingAt: at('2026-11-02', 20).toISOString(),
         }),
         expect.objectContaining({
           id: playerIds.c,
           bookingsCount: 1,
+          totalSpentMinor: '50000',
+          currency: 'COP',
           lastBookingAt: at('2026-10-30', 16).toISOString(),
         }),
       ]),
@@ -510,7 +548,8 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
   it('aplica el tope de paginación y valida limit', async () => {
     const limited = await getCustomers('ownerE1', e1, '?limit=1').expect(200);
     expect(limited.body).toHaveLength(1);
-    expect(limited.body[0].id).toBe([playerIds.a, playerIds.b].sort()[0]);
+    // The bounded page keeps the ranking, not the first UUID.
+    expect(limited.body[0].id).toBe(playerIds.a);
 
     expectProblem(
       await getCustomers('ownerE1', e1, '?limit=0'),
@@ -522,5 +561,22 @@ describe('Clientes fieles por establecimiento (HTTP e2e)', () => {
       400,
       'VALIDATION_ERROR',
     );
+  });
+
+  it('rechaza birthDate null en /me/profile con 400 y conserva la fecha', async () => {
+    const response = await auth(
+      request(server()).patch('/api/v1/me/profile'),
+      'player',
+    )
+      .send({ birthDate: null })
+      .expect(400);
+
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+
+    const stored = await prisma.profile.findUnique({
+      where: { userId: users.player!.id },
+      select: { birthDate: true },
+    });
+    expect(stored?.birthDate?.toISOString().slice(0, 10)).toBe('1995-04-23');
   });
 });

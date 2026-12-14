@@ -101,7 +101,7 @@ export function inspectTestDatabaseUrl(
  * Returns the database name when the URL is accepted.
  */
 export function assertTestDatabaseUrl(
-  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  databaseUrl: string | undefined,
   env: Record<string, string | undefined> = process.env,
 ): string {
   const inspection = inspectTestDatabaseUrl(databaseUrl, env);

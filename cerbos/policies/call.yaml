@@ -1,0 +1,56 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "call"
+  rules:
+    # El jugador lanza la convocatoria sobre una reserva propia. El alcance
+    # `own` basta: la propiedad de la reserva y la capacidad
+    # `convocatorias.lanzar` de su sede se validan en el servicio, antes de
+    # escribir. `platform` existe para soporte, no para el jugador.
+    - actions: ["create"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "call:create" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["call:create"] == "platform" ||
+              request.principal.attr.permissions["call:create"] == "own"
+            )
+    # La convocatoria es visible para cualquier jugador autenticado, para que
+    # pueda adherirse. El dueño y el staff de la sede también la leen.
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "call:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["call:read"] == "platform" ||
+              request.principal.attr.permissions["call:read"] == "own" ||
+              (
+                request.principal.attr.permissions["call:read"] == "establishment" &&
+                has(request.resource.attr.establishmentId) &&
+                has(request.principal.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    # Adherirse no exige plan: lo paga quien convoca. El servicio impide
+    # duplicados y sobrecupo bajo bloqueo de fila.
+    - actions: ["join"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "call:join" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["call:join"] == "platform" ||
+              request.principal.attr.permissions["call:join"] == "own"
+            )

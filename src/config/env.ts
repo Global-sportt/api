@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseOriginList } from '@/common/http/request-origin';
 
 const booleanFromEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -42,6 +43,40 @@ const optionalHttpsUrl = z.preprocess(
     .optional(),
 );
 
+/**
+ * Origen https puro: sin ruta, query ni fragmento. El consumidor construye la
+ * ruta sobre él (claves del almacenamiento, validación de la pasarela), así que
+ * cualquier sufijo configurado apuntaría a otro sitio. Se rechaza al arrancar.
+ */
+const optionalHttpsOrigin = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z
+    .string()
+    .url()
+    .refine(isBareHttpsOrigin, {
+      message:
+        'debe ser una URL https sin query, fragmento ni ruta (solo el origen)',
+    })
+    .optional(),
+);
+
+function isBareHttpsOrigin(value: string): boolean {
+  // `?` o `#` vacíos al final (`https://host?`, `https://host/#`) dejan
+  // `url.search`/`url.hash` en cadena vacía, así que el parseo no los ve, pero
+  // el valor crudo sí los lleva: se concatena al path de la petición de
+  // validación y el proveedor responde 404. Se rechaza el delimitador mismo,
+  // no solo su contenido.
+  if (/[?#]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return false;
+    if (url.search || url.hash) return false;
+    return url.pathname === '' || url.pathname === '/';
+  } catch {
+    return false;
+  }
+}
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -49,6 +84,10 @@ export const envSchema = z
     API_PREFIX: z.string().min(1).default('api/v1'),
     API_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
     WEB_APP_URL: z.string().url().default('http://localhost:5173'),
+    // Base del portal público (FAQ y pago de reserva) para los enlaces de los
+    // correos. Vacía en el despliegue actual: el portal se sirve desde
+    // WEB_APP_URL, así que la var solo hace falta si el sitio sale a otro host.
+    PORTAL_PUBLIC_URL: optionalUrl,
     CORS_ORIGINS: z.string().default('http://localhost:5173'),
     TRUST_PROXY: booleanFromEnv.default(false),
     ENABLE_DOCS: booleanFromEnv.default(false),
@@ -62,7 +101,14 @@ export const envSchema = z
       .string()
       .min(32, 'JWT_ACCESS_SECRET debe tener al menos 32 caracteres'),
     JWT_ISSUER: z.string().min(1).default('reservas-api'),
+    /** Audiencia de los tokens del portal web. */
     JWT_AUDIENCE: z.string().min(1).default('reservas-web'),
+    /**
+     * Audiencia propia de la app móvil. Separada a propósito: un token del
+     * portal no es un token de la app ni al revés, y la identidad del cliente
+     * se verifica con la firma, nunca con una cabecera que el llamante declare.
+     */
+    JWT_AUDIENCE_MOBILE: z.string().min(1).default('reservas-mobile'),
     ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(3600).default(900),
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
     SESSION_ABSOLUTE_TTL_DAYS: z.coerce.number().int().min(1).max(365).default(90),
@@ -87,6 +133,21 @@ export const envSchema = z
     MAIL_FROM: optionalString,
     MAIL_LOGO_URL: optionalHttpsUrl,
     MAIL_HERO_URL: optionalHttpsUrl,
+
+    // Captación de sedes: buzón de negocio que recibe el formulario público
+    // `/unete`. Vive solo en el servidor; el cliente nunca elige destinatario.
+    // Si falta, el endpoint responde 503 en vez de confirmar un envío que no
+    // ocurrió.
+    LEADS_NOTIFY_TO: optionalString,
+    // Versión del aviso de tratamiento vigente. El cliente envía la suya en
+    // `consentVersion`; una distinta se rechaza (400).
+    LEADS_CONSENT_VERSION: z
+      .string()
+      .regex(
+        /^\d+\.\d+(\.\d+)?$/,
+        'debe tener formato de versión, por ejemplo 0.1',
+      )
+      .default('0.1'),
 
     // Card payments. The hold is generous on purpose: the customer has to go
     // through the gateway checkout before the slot is released.
@@ -132,6 +193,46 @@ export const envSchema = z
     DAVIPAY_PRIVATE_KEY: optionalString,
     DAVIPAY_CUSTOMER_ID: optionalString,
     DAVIPAY_P_KEY: optionalString,
+    // Base https del endpoint de validación (`GET /validation/v1/reference/{ref}`).
+    // La firma del webhook NO cubre `x_response` ni `x_id_invoice`: solo este
+    // registro, que devuelve el proveedor, autentica el resultado. Sin ella, en
+    // modo real no se autentica nada y el webhook responde 502 reintentable
+    // dejando el cobro como estaba (nunca se cae al host del webhook).
+    DAVIPAY_VALIDATION_BASE_URL: optionalHttpsOrigin,
+
+    // Object storage (Cloudflare R2, API compatible con S3). La API sólo firma
+    // URLs de carga: no crea buckets ni habla con el proveedor.
+    R2_ACCOUNT_ID: optionalString,
+    R2_BUCKET: optionalString,
+    R2_ACCESS_KEY_ID: optionalString,
+    R2_SECRET_ACCESS_KEY: optionalString,
+    R2_PUBLIC_BASE_URL: optionalHttpsUrl,
+    R2_ENDPOINT: optionalHttpsOrigin,
+    R2_UPLOAD_URL_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(900)
+      .default(300),
+    R2_MAX_IMAGE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(20 * 1024 * 1024)
+      .default(5 * 1024 * 1024),
+    R2_ALLOWED_CONTENT_TYPES: z
+      .string()
+      .default('image/jpeg,image/png,image/webp'),
+
+    // Geocoding (ADR-001). `mapbox` is the only implemented provider; `none`
+    // disables the feature without a key. The secret never leaves the server.
+    GEOCODING_PROVIDER: z.enum(['mapbox', 'none']).default('mapbox'),
+    GEOCODING_API_KEY: optionalString,
+    GEOCODING_TIMEOUT_MS: z.coerce.number().int().min(500).max(10_000).default(3000),
+    GEOCODING_COUNTRY: z
+      .string()
+      .regex(/^[a-z]{2}$/, 'debe ser un código ISO 3166-1 alpha-2 en minúsculas')
+      .default('co'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production' && env.AUTH_DEV_EXPOSE_TOKENS) {
@@ -158,6 +259,47 @@ export const envSchema = z
       });
     }
 
+    const leadRecipients = (env.LEADS_NOTIFY_TO ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0);
+
+    if (
+      leadRecipients.some(
+        (value) => !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(value),
+      )
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['LEADS_NOTIFY_TO'],
+        message: 'debe contener correos separados por coma',
+      });
+    }
+
+    // Las credenciales de la pasarela viajan en cada petición (Basic en
+    // `/login`, Bearer en las demás) y el script de checkout lo carga el
+    // navegador del cliente: con claves configuradas, ninguna de las dos URLs
+    // puede ir en claro.
+    const hasGatewayCredentials = Boolean(
+      env.DAVIPAY_PUBLIC_KEY && env.DAVIPAY_PRIVATE_KEY,
+    );
+    if (hasGatewayCredentials) {
+      const gatewayUrls = [
+        'DAVIPAY_BASE_URL',
+        'DAVIPAY_CHECKOUT_SCRIPT_URL',
+      ] as const;
+      for (const key of gatewayUrls) {
+        if (!/^https:\/\//i.test(env[key])) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message:
+              'debe servirse por https cuando hay credenciales de la pasarela',
+          });
+        }
+      }
+    }
+
     const hasGoogleCredentials = Boolean(
       env.GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_SECRET,
     );
@@ -180,6 +322,33 @@ export const envSchema = z
         code: 'custom',
         path: ['REFRESH_TOKEN_TTL_DAYS'],
         message: 'no puede superar SESSION_ABSOLUTE_TTL_DAYS',
+      });
+    }
+
+    // CORS: solo orígenes exactos del front. Un comodín, un patrón de
+    // subdominio, una ruta o un `Origin: null` dejan de ser configuración
+    // válida aquí, no en tiempo de petición.
+    const cors = parseOriginList(env.CORS_ORIGINS);
+    if (cors.invalid.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ORIGINS'],
+        message: `solo admite orígenes exactos (https://host[:puerto]); no válidos: ${cors.invalid.join(', ')}`,
+      });
+    }
+    if (cors.origins.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['CORS_ORIGINS'],
+        message: 'debe declarar al menos un origen exacto del front',
+      });
+    }
+
+    if (env.JWT_AUDIENCE_MOBILE === env.JWT_AUDIENCE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_AUDIENCE_MOBILE'],
+        message: 'debe ser distinta de JWT_AUDIENCE (portal y móvil separados)',
       });
     }
 
@@ -229,6 +398,47 @@ export const envSchema = z
           path: ['DAVIPAY_TEST_MODE'],
           message: 'no puede estar activo en producción',
         });
+      }
+
+      // Un cobro real sin base de validación abre un checkout que el webhook no
+      // puede autenticar: el cliente paga y la reserva, la inscripción o el
+      // plan no se confirman. El arranque lo rechaza. El modo de pruebas y el
+      // doble determinista (`DAVIPAY_USE_MOCK`) quedan permitidos para
+      // desarrollo y e2e locales, donde no hay dinero real.
+      if (
+        !env.DAVIPAY_VALIDATION_BASE_URL &&
+        !env.DAVIPAY_TEST_MODE &&
+        !env.DAVIPAY_USE_MOCK
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DAVIPAY_VALIDATION_BASE_URL'],
+          message:
+            'es obligatoria cuando DAVIPAY_ENABLED=true en modo real (sin ella el webhook no puede autenticar el cobro)',
+        });
+      }
+    }
+
+    // Storage: una configuración a medias firmaría URLs inválidas o guardaría
+    // URLs de un dominio que no se publica. O están las cinco piezas o ninguna.
+    const r2Keys = [
+      'R2_ACCOUNT_ID',
+      'R2_BUCKET',
+      'R2_ACCESS_KEY_ID',
+      'R2_SECRET_ACCESS_KEY',
+      'R2_PUBLIC_BASE_URL',
+    ] as const;
+    const hasStorage = r2Keys.some((key) => Boolean(env[key]));
+    if (hasStorage) {
+      for (const key of r2Keys) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message:
+              'es obligatoria cuando el almacenamiento de imágenes está configurado',
+          });
+        }
       }
     }
   });

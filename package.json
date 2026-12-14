@@ -20,6 +20,7 @@
     "db:seed": "prisma db seed",
     "db:studio": "prisma studio",
     "db:verify-constraints": "ts-node scripts/verify-db-constraints.ts",
+    "subscriptions:daily": "ts-node -r tsconfig-paths/register scripts/subscriptions-daily.ts",
     "authz:reconcile": "ts-node scripts/authz-reconcile.ts",
     "authz:check": "ts-node scripts/authz-reconcile.ts --check",
     "authz:contracts": "ts-node scripts/generate-authz-contracts.ts",

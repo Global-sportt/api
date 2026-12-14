@@ -1,0 +1,124 @@
+---
+name: "NewsSuite"
+description: "Noticias de sede: news:read/news:create con alcance de sede; el Maestro lee y publica"
+principals:
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        news:create: "platform"
+        news:read: "platform"
+      isPlatformAdmin: true
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        news:create: "establishment"
+        news:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  staff_e1:
+    id: "user_staff_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        news:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  owner_e2:
+    id: "user_owner_e2"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        news:create: "establishment"
+        news:read: "establishment"
+      establishmentId: "E2"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        booking:read: "own"
+      isPlatformAdmin: false
+resources:
+  news_e1:
+    id: "NEWS_E1"
+    kind: "news"
+    attr:
+      establishmentId: "E1"
+  general_news:
+    id: "NEWS_GENERAL"
+    kind: "news"
+    attr: {}
+tests:
+  - name: "el dueño publica en su sede"
+    input:
+      principals: ["owner_e1"]
+      resources: ["news_e1"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "owner_e1"
+        resource: "news_e1"
+        actions:
+          create: EFFECT_ALLOW
+          read: EFFECT_ALLOW
+  - name: "el dueño de otra sede no publica ni lee la noticia ajena"
+    input:
+      principals: ["owner_e2"]
+      resources: ["news_e1"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "owner_e2"
+        resource: "news_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_DENY
+  - name: "el staff lee pero no publica"
+    input:
+      principals: ["staff_e1"]
+      resources: ["news_e1"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "staff_e1"
+        resource: "news_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_ALLOW
+  - name: "el jugador no publica noticias de sede"
+    input:
+      principals: ["player_a"]
+      resources: ["news_e1"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "player_a"
+        resource: "news_e1"
+        actions:
+          create: EFFECT_DENY
+          read: EFFECT_DENY
+  - name: "el Maestro publica la noticia general sin sede"
+    input:
+      principals: ["platform_admin"]
+      resources: ["general_news"]
+      actions: ["create", "read"]
+    expected:
+      - principal: "platform_admin"
+        resource: "general_news"
+        actions:
+          create: EFFECT_ALLOW
+          read: EFFECT_ALLOW
+  - name: "un dueño no publica la noticia general"
+    input:
+      principals: ["owner_e1"]
+      resources: ["general_news"]
+      actions: ["create"]
+    expected:
+      - principal: "owner_e1"
+        resource: "general_news"
+        actions:
+          create: EFFECT_DENY

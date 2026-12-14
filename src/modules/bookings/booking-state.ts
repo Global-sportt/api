@@ -38,9 +38,28 @@ export function isTerminalBookingStatus(status: BookingStatus): boolean {
   return ALLOWED_BOOKING_TRANSITIONS[status].length === 0;
 }
 
+/**
+ * Una reserva que ocupa la cancha de un partido no se libera por las rutas
+ * ordinarias: la cancha quedaría libre para otra reserva mientras el
+ * calendario sigue mostrando el partido. El bloque y su reserva se eliminan
+ * juntos desde el calendario de la competencia.
+ */
+export function assertBookingNotMatchBlock(
+  matchSchedule: { id: string } | null | undefined,
+): void {
+  if (matchSchedule) {
+    throw new AppError(
+      409,
+      'BOOKING_LINKED_TO_MATCH',
+      'La reserva ocupa la cancha de un partido; libera el bloque desde el calendario de la competencia.',
+    );
+  }
+}
+
 export function assertBookingTransition(
   from: BookingStatus,
   to: BookingStatus,
+  matchSchedule?: { id: string } | null,
 ): void {
   if (!canTransitionBooking(from, to)) {
     throw new AppError(
@@ -48,6 +67,10 @@ export function assertBookingTransition(
       'INVALID_STATE',
       `La reserva no puede pasar de "${from}" a "${to}".`,
     );
+  }
+
+  if (to === BookingStatus.cancelled) {
+    assertBookingNotMatchBlock(matchSchedule);
   }
 }
 

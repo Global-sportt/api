@@ -29,6 +29,9 @@ describe('email templates', () => {
         'https://app.globalsport.com/verify-email?token=token-123',
       );
       expect(email.text).toContain('24 horas');
+      expect(email.text).toContain(
+        '¿Tienes dudas? Consulta las preguntas frecuentes: https://app.globalsport.com/faq',
+      );
 
       expect(plain).toContain('Verifica tu correo electrónico');
       expect(email.html).toContain(
@@ -71,6 +74,9 @@ describe('email templates', () => {
         'https://app.globalsport.com/reset-password?token=reset-456',
       );
       expect(email.text).toContain('1 hora');
+      expect(email.text).toContain(
+        '¿Tienes dudas? Consulta las preguntas frecuentes: https://app.globalsport.com/faq',
+      );
 
       expect(plain).toContain('Recupera tu contraseña');
       expect(email.html).toContain(
@@ -101,6 +107,34 @@ describe('email templates', () => {
       );
       expect(plain).toContain(
         '© 2026 Global Sport. Todos los derechos reservados.',
+      );
+    });
+  });
+
+  describe('enlace a preguntas frecuentes', () => {
+    it('publica la FAQ del portal una sola vez en el texto y en el HTML', () => {
+      const email = renderVerificationEmail('token-7', baseOptions);
+      const faqHref = 'href="https://app.globalsport.com/faq"';
+
+      expect(email.text.match(/preguntas frecuentes/gi)).toHaveLength(1);
+      expect(email.html.match(/href="https:\/\/app\.globalsport\.com\/faq"/g)).toHaveLength(1);
+      expect(email.html).toContain(faqHref);
+      expect(email.html).toContain('¿Tienes dudas? Consulta las');
+    });
+
+    it('usa la base del portal para la FAQ y la de la web app para el token', () => {
+      const email = renderPasswordResetEmail('reset-8', {
+        webAppUrl: 'https://app.globalsport.com',
+        portalUrl: 'https://globalsport.com',
+        year: 2026,
+      });
+
+      expect(email.text).toContain(
+        '¿Tienes dudas? Consulta las preguntas frecuentes: https://globalsport.com/faq',
+      );
+      expect(email.html).toContain('href="https://globalsport.com/faq"');
+      expect(email.text).toContain(
+        'https://app.globalsport.com/reset-password?token=reset-8',
       );
     });
   });

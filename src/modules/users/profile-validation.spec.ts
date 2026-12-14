@@ -17,6 +17,20 @@ describe('profile-validation', () => {
     expect(() => parseBirthDate('2030-01-01')).toThrow(AppError);
   });
 
+  it('rechaza null y tipos que no son texto sin romper el proceso', () => {
+    for (const raw of [null, undefined, 0, {}, []]) {
+      let error: unknown;
+      try {
+        parseBirthDate(raw);
+      } catch (caught) {
+        error = caught;
+      }
+
+      expect(error).toBeInstanceOf(AppError);
+      expect((error as AppError).getStatus()).toBe(400);
+    }
+  });
+
   it('exige texto no vacío en campos de perfil', () => {
     expect(requireTrimmedText(' Ana ', 'firstName', 80)).toBe('Ana');
     expect(() => requireTrimmedText('   ', 'firstName', 80)).toThrow(AppError);

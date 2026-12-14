@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { EstablishmentStatus } from '@prisma/client';
+import { EstablishmentStatus, GeocodingStatus } from '@prisma/client';
 
 /** Documented response of the tenant establishment endpoints. */
 export class EstablishmentResponseDto {
@@ -26,6 +26,15 @@ export class EstablishmentResponseDto {
 
   @ApiPropertyOptional({ nullable: true, maxLength: 120 })
   city!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Latitud del local.' })
+  latitude!: number | null;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Longitud del local.' })
+  longitude!: number | null;
+
+  @ApiProperty({ enum: GeocodingStatus })
+  geocodingStatus!: GeocodingStatus;
 
   @ApiPropertyOptional({ nullable: true, maxLength: 40 })
   contactPhone!: string | null;
@@ -65,29 +74,162 @@ export class EstablishmentResponseDto {
   })
   notifyOwnerOnBooking!: boolean;
 
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Foto principal de la sede.',
+  })
+  imageUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 2000 })
+  description!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Logo del branding público.',
+  })
+  logoUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Banner del branding público.',
+  })
+  bannerUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#082b55' })
+  primaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#087cc1' })
+  secondaryColor!: string | null;
+
   @ApiProperty({ format: 'date-time' })
   createdAt!: string;
 }
 
-/** Documented response of `GET /public/establishments/:slug`. */
-export class PublicEstablishmentResponseDto {
-  @ApiProperty({ example: 'Cancha Norte' })
+/** Horario de atención de una cancha (minutos desde medianoche). */
+export class PublicOperatingHourDto {
+  @ApiProperty({ minimum: 0, maximum: 6, example: 1 })
+  dayOfWeek!: number;
+
+  @ApiProperty({ example: 360 })
+  opensAtMinutes!: number;
+
+  @ApiProperty({ example: 1320 })
+  closesAtMinutes!: number;
+}
+
+/** Cancha activa dentro de la ficha pública. */
+export class PublicVenueSpaceDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'Cancha principal' })
   name!: string;
+
+  @ApiPropertyOptional({ nullable: true, example: 'futbol' })
+  sport!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 500 })
+  photoUrl!: string | null;
+
+  @ApiProperty({ type: [PublicOperatingHourDto] })
+  operatingHours!: PublicOperatingHourDto[];
+}
+
+/** Item de `GET /public/establishments`. */
+export class PublicVenueSummaryDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
 
   @ApiProperty({ example: 'cancha-norte' })
   slug!: string;
 
-  @ApiProperty({ example: 'America/Bogota' })
-  timezone!: string;
+  @ApiProperty({ example: 'Cancha Norte' })
+  name!: string;
 
-  @ApiProperty({ example: 'COP' })
-  currency!: string;
+  @ApiPropertyOptional({ nullable: true, maxLength: 120 })
+  city!: string | null;
 
   @ApiPropertyOptional({ nullable: true, maxLength: 300 })
   address!: string | null;
 
+  @ApiProperty({ type: [String], example: ['futbol'] })
+  sports!: string[];
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Distancia en kilómetros desde el punto del cliente. Null si no se enviaron coordenadas o la sede no tiene una ubicación vigente.',
+  })
+  distanceKm!: number | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 500 })
+  logoUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#082b55' })
+  primaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#087cc1' })
+  secondaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 500 })
+  bannerUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description: 'Foto principal de la sede, editable en el perfil del tenant.',
+  })
+  imageUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Portada del listado: primera foto de cancha, o la foto de la sede, o el logo.',
+  })
+  photoUrl!: string | null;
+}
+
+/** Página del catálogo público. */
+export class PublicVenuePageDto {
+  @ApiProperty({ type: [PublicVenueSummaryDto] })
+  items!: PublicVenueSummaryDto[];
+
+  @ApiProperty({ example: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 12 })
+  pageSize!: number;
+
+  @ApiProperty({ example: 42 })
+  total!: number;
+
+  @ApiProperty({ example: 4 })
+  totalPages!: number;
+}
+
+/** Ficha pública de una sede activa. */
+export class PublicVenueDetailDto {
+  @ApiProperty({ format: 'uuid' })
+  id!: string;
+
+  @ApiProperty({ example: 'cancha-norte' })
+  slug!: string;
+
+  @ApiProperty({ example: 'Cancha Norte' })
+  name!: string;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 2000 })
+  description!: string | null;
+
   @ApiPropertyOptional({ nullable: true, maxLength: 120 })
   city!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 300 })
+  address!: string | null;
 
   @ApiPropertyOptional({ nullable: true, maxLength: 40 })
   contactPhone!: string | null;
@@ -103,4 +245,76 @@ export class PublicEstablishmentResponseDto {
 
   @ApiPropertyOptional({ nullable: true, maxLength: 4000 })
   rules!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Foto principal de la sede (misma URL que `imageUrl` del perfil del tenant).',
+  })
+  imageUrl!: string | null;
+
+  @ApiProperty({ example: 'America/Bogota' })
+  timezone!: string;
+
+  @ApiProperty({ example: 'COP' })
+  currency!: string;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Solo si la geocodificación está vigente para la dirección actual.',
+  })
+  latitude!: number | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  longitude!: number | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Distancia en kilómetros desde el punto del cliente; null sin coordenadas.',
+  })
+  distanceKm!: number | null;
+
+  @ApiProperty({ type: [String], example: ['futbol'] })
+  sports!: string[];
+
+  @ApiProperty({ type: [String], description: 'Fotos de las canchas activas.' })
+  photos!: string[];
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 500 })
+  logoUrl!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#082b55' })
+  primaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, example: '#087cc1' })
+  secondaryColor!: string | null;
+
+  @ApiPropertyOptional({ nullable: true, maxLength: 500 })
+  bannerUrl!: string | null;
+
+  @ApiProperty({ type: [PublicVenueSpaceDto] })
+  spaces!: PublicVenueSpaceDto[];
+}
+
+/** Opción de filtro del catálogo público. */
+export class PublicCatalogFilterOptionDto {
+  @ApiProperty({ example: 'bogota' })
+  slug!: string;
+
+  @ApiProperty({ example: 'Bogotá' })
+  name!: string;
+
+  @ApiProperty({ example: 12 })
+  count!: number;
+}
+
+/** Respuesta de `GET /public/establishments/filters`. */
+export class PublicCatalogFiltersResponseDto {
+  @ApiProperty({ type: [PublicCatalogFilterOptionDto] })
+  cities!: PublicCatalogFilterOptionDto[];
+
+  @ApiProperty({ type: [PublicCatalogFilterOptionDto] })
+  sports!: PublicCatalogFilterOptionDto[];
 }

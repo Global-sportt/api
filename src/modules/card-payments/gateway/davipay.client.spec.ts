@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { AppError } from '@/common/errors/app-error';
 import type { DavipayConfig } from '@/config/app-config.service';
 import { DavipayClient } from './davipay.client';
 
 const CONFIG: DavipayConfig = {
   baseUrl: 'https://gateway.test',
+  validationBaseUrl: null,
   checkoutScriptUrl: 'https://gateway.test/checkout.js',
   publicKey: 'public-key',
   privateKey: 'private-key',
@@ -176,5 +178,267 @@ describe('DavipayClient', () => {
         x_signature: 'invalida',
       }),
     ).toThrow(AppError);
+  });
+});
+
+/** Payload firmado con las llaves de `CONFIG`. */
+function signedPayload(overrides: Record<string, unknown> = {}) {
+  const base = {
+    x_ref_payco: 'ref-1',
+    x_id_invoice: 'cp_1',
+    x_transaction_id: 'tx-1',
+    x_amount: '106827.00',
+    x_currency_code: 'COP',
+    x_response: 'Aceptada',
+    x_test_request: 'false',
+    ...overrides,
+  };
+  const signature = createHash('sha256')
+    .update(
+      [
+        CONFIG.customerId,
+        CONFIG.pKey,
+        base.x_ref_payco,
+        base.x_transaction_id,
+        base.x_amount,
+        base.x_currency_code,
+      ].join('^'),
+    )
+    .digest('hex');
+  return { ...base, x_signature: signature };
+}
+
+/** Respuesta con `text()`, como la lee el verificador. */
+function raw(
+  body: string,
+  init: { ok?: boolean; status?: number; headers?: Record<string, string> } = {},
+): Response {
+  const headers = init.headers ?? {};
+  return {
+    ok: init.ok ?? true,
+    status: init.status ?? 200,
+    headers: { get: (key: string) => headers[key.toLowerCase()] ?? null },
+    text: async () => body,
+    json: async () => JSON.parse(body),
+  } as unknown as Response;
+}
+
+function providerRecordBody(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    success: true,
+    data: {
+      x_ref_payco: 'ref-1',
+      x_id_invoice: 'cp_1',
+      x_transaction_id: 'tx-1',
+      x_amount: '106827.00',
+      x_currency_code: 'COP',
+      x_response: 'Aceptada',
+      x_test_request: 'false',
+      ...overrides,
+    },
+  });
+}
+
+describe('DavipayClient — verificación del resultado', () => {
+  const LIVE: DavipayConfig = {
+    ...CONFIG,
+    testMode: false,
+    validationBaseUrl: 'https://validation.test',
+  };
+  let fetchMock: jest.Mock;
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('acepta la confirmación cuando el registro del proveedor coincide', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
+    const client = new DavipayClient(LIVE);
+    const confirmation = client.parseConfirmation(signedPayload());
+
+    await expect(client.verifyConfirmation(confirmation)).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    // El host sale de la configuración: el payload no puede redirigir la consulta.
+    expect(url).toBe('https://validation.test/validation/v1/reference/ref-1');
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
+    expect(init.headers.Accept).toBe('application/json');
+  });
+
+  it('ignora cualquier URL que venga en el webhook', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
+    const client = new DavipayClient(LIVE);
+    const confirmation = client.parseConfirmation(
+      signedPayload({ x_validation_url: 'https://evil.test/validation' }),
+    );
+
+    await client.verifyConfirmation(confirmation);
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://validation.test/validation/v1/reference/ref-1',
+    );
+  });
+
+  it('rechaza con 409 una confirmación sobre otra factura', async () => {
+    fetchMock.mockResolvedValueOnce(
+      raw(providerRecordBody({ x_id_invoice: 'cp_otro_cobro' })),
+    );
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      409,
+      'GATEWAY_VERIFICATION_MISMATCH',
+    );
+  });
+
+  it('rechaza con 409 un rechazo presentado sobre una transacción aprobada', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
+    const client = new DavipayClient(LIVE);
+    const asRejection = client.parseConfirmation(
+      signedPayload({ x_response: 'Rechazada' }),
+    );
+
+    await expectAppError(
+      client.verifyConfirmation(asRejection),
+      409,
+      'GATEWAY_VERIFICATION_MISMATCH',
+    );
+  });
+
+  it('falla cerrado sin URL de validación en modo real', async () => {
+    const client = new DavipayClient({ ...LIVE, validationBaseUrl: null });
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('en sandbox sin URL configurada no consulta al proveedor', async () => {
+    const client = new DavipayClient({ ...CONFIG, validationBaseUrl: null });
+
+    await expect(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+    ).resolves.toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('no consulta nada si la confirmación no trae x_ref_payco', async () => {
+    const client = new DavipayClient(LIVE);
+    const confirmation = client.parseConfirmation(
+      signedPayload({ x_ref_payco: undefined }),
+    );
+
+    await expectAppError(
+      client.verifyConfirmation(confirmation),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('trata como no autenticable una pasarela caída', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+  });
+
+  it('trata como no autenticable una respuesta de error', async () => {
+    fetchMock.mockResolvedValueOnce(raw('{}', { ok: false, status: 500 }));
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+  });
+
+  it('trata como no autenticable una redirección', async () => {
+    // `redirect: 'error'` hace que undici rechace la petición; el cliente no
+    // sigue el redirect ni reintenta contra otro host.
+    fetchMock.mockRejectedValueOnce(new TypeError('redirect mode is set to error'));
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+  });
+
+  it('trata como no autenticable un cuerpo que no es JSON', async () => {
+    fetchMock.mockResolvedValueOnce(raw('<html>login</html>'));
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+  });
+
+  it('trata como no autenticable una respuesta fuera de tamaño', async () => {
+    fetchMock.mockResolvedValueOnce(
+      raw('x', { headers: { 'content-length': String(1024 * 1024) } }),
+    );
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
+  });
+
+  it('completa el importe y la moneda del aviso con los del registro', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
+    const client = new DavipayClient(LIVE);
+    // Aviso firmado sin `x_amount` ni `x_currency_code`: la firma se calcula
+    // sobre cadenas vacías, que es lo que lee el verificador.
+    const confirmation = client.parseConfirmation({
+      x_ref_payco: 'ref-1',
+      x_id_invoice: 'cp_1',
+      x_transaction_id: 'tx-1',
+      x_response: 'Aceptada',
+      x_test_request: 'false',
+      x_signature: createHash('sha256')
+        .update(
+          [CONFIG.customerId, CONFIG.pKey, 'ref-1', 'tx-1', '', ''].join('^'),
+        )
+        .digest('hex'),
+    });
+
+    await client.verifyConfirmation(confirmation);
+
+    // Sin esto, el cobro se asentaba contra cualquier importe: el aviso sin
+    // monto se comparaba como «cualquier monto».
+    expect(confirmation.amountMinor).toBe(106_827n);
+    expect(confirmation.currency).toBe('COP');
+  });
+
+  it('trata como no autenticable un registro sin estado', async () => {
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody({ x_response: '' })));
+    const client = new DavipayClient(LIVE);
+
+    await expectAppError(
+      client.verifyConfirmation(client.parseConfirmation(signedPayload())),
+      502,
+      'GATEWAY_VERIFICATION_UNAVAILABLE',
+    );
   });
 });

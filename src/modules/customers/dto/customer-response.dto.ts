@@ -1,10 +1,10 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
- * A player with at least one booking at the establishment.
+ * A player with at least one non-cancelled booking at the establishment.
  *
- * `bookingsCount` counts every booking of that player at the establishment,
- * regardless of status; `lastBookingAt` is the latest booking start.
+ * `bookingsCount` and `totalSpentMinor` exclude cancelled bookings;
+ * `lastBookingAt` is the latest booking start among them.
  */
 export class EstablishmentCustomerDto {
   @ApiProperty({
@@ -30,11 +30,41 @@ export class EstablishmentCustomerDto {
   })
   phone!: string | null;
 
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: 500,
+    description:
+      'Foto de perfil que el cliente cargó en el portal (`me/profile`). Null si no la definió; la ficha la usa como avatar.',
+  })
+  avatarUrl!: string | null;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Fecha de nacimiento del cliente en formato YYYY-MM-DD (la misma que el cliente edita en `me/profile`). Null si no la definió.',
+  })
+  birthDate!: string | null;
+
   @ApiProperty({
     example: 4,
-    description: 'Cantidad de reservas del cliente en el establecimiento.',
+    description:
+      'Cantidad de reservas no canceladas del cliente en el establecimiento.',
   })
   bookingsCount!: number;
+  @ApiProperty({
+    example: '200000',
+    description:
+      'Acumulado (valor final guardado, en minor units) de las reservas no canceladas del cliente en la sede.',
+  })
+  totalSpentMinor!: string;
+
+  @ApiProperty({
+    example: 'COP',
+    description: 'Moneda del establecimiento para `totalSpentMinor`.',
+  })
+  currency!: string;
 
   @ApiProperty({
     format: 'date-time',

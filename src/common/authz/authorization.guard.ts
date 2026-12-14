@@ -316,6 +316,30 @@ function buildResource(
     attrs.playerId = userId;
   }
 
+  // Chat has two audiences on the same resource kind: the client (scope `own`)
+  // and the venue staff (scope `establishment`). The `own` rule needs the
+  // thread owner in the resource, and the authenticated user is the only
+  // candidate for it; staff decisions use their establishment scope and never
+  // read `playerId`. The service still verifies the thread belongs to the
+  // player before answering.
+  if (
+    resourceKind === 'chat' &&
+    !Object.prototype.hasOwnProperty.call(explicit ?? {}, 'playerId')
+  ) {
+    attrs.playerId = userId;
+  }
+
+  // Eventos self-service (`/me/eventos/...`, `/eventos/...`) carry no tenant.
+  // The `own` scope of `eventos:*` resolves against the actor's user id, and
+  // the service still checks the object's ownership/visibility.
+  if (
+    resourceKind === 'eventos' &&
+    establishmentId === undefined &&
+    !Object.prototype.hasOwnProperty.call(explicit ?? {}, 'userId')
+  ) {
+    attrs.userId = userId;
+  }
+
   if (explicit) {
     // Explicit attributes win over path/tenant defaults and the self-booking
     // playerId fallback above.

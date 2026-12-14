@@ -1,0 +1,49 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { TENANT_UPLOAD_KINDS, type TenantUploadKind } from '../uploads.constants';
+
+const MAX_DECLARED_BYTES = 20 * 1024 * 1024;
+
+/** Petición de URL firmada para una imagen de la sede o de una cancha. */
+export class PresignImageUploadDto {
+  @ApiProperty({
+    enum: TENANT_UPLOAD_KINDS,
+    description:
+      'establishment = foto de la sede; space = foto de una cancha de la sede.',
+  })
+  @IsIn(TENANT_UPLOAD_KINDS)
+  kind!: TenantUploadKind;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Obligatorio cuando kind = space.',
+  })
+  @IsOptional()
+  @IsUUID()
+  spaceId?: string;
+
+  @ApiProperty({ example: 'image/jpeg', maxLength: 100 })
+  @IsString()
+  @MaxLength(100)
+  contentType!: string;
+
+  @ApiProperty({ example: 1048576, maximum: MAX_DECLARED_BYTES })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_DECLARED_BYTES)
+  sizeBytes!: number;
+}
+
+/** Petición de URL firmada para la foto de perfil del cliente autenticado. */
+export class PresignAvatarUploadDto {
+  @ApiProperty({ example: 'image/png', maxLength: 100 })
+  @IsString()
+  @MaxLength(100)
+  contentType!: string;
+
+  @ApiProperty({ example: 524288, maximum: MAX_DECLARED_BYTES })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_DECLARED_BYTES)
+  sizeBytes!: number;
+}

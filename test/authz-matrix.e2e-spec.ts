@@ -52,13 +52,32 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'own',
   'booking:confirm': null,
   'booking:manage': null,
+  'chat:read': 'own',
+  'chat:send': 'own',
   'report:read': null,
   'payment:read': null,
   'payment:settle': null,
   'day:close': null,
+  'credit:read': null,
+  'credit:manage': null,
+  'shift:read': null,
+  'shift:open': null,
+  'shift:close': null,
+  'shift:reopen': null,
+  'shift:reassign': null,
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:manage': null,
+  'news:create': null,
+  'news:read': null,
+  'call:create': 'own',
+  'call:read': 'own',
+  'call:join': 'own',
+  'eventos:read': 'own',
+  'eventos:register': 'own',
+  'eventos:create': null,
+  'eventos:manage': null,
 };
 
 const PLATFORM_ADMIN_MATRIX: Record<string, ExpectedScope> = Object.fromEntries(
@@ -86,13 +105,34 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'establishment',
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
+  'chat:read': 'establishment',
+  'chat:send': 'establishment',
   'report:read': 'establishment',
   'payment:read': 'establishment',
   'payment:settle': null,
   'day:close': 'establishment',
+  'credit:read': 'establishment',
+  'credit:manage': 'establishment',
+  'shift:read': 'establishment',
+  'shift:open': 'establishment',
+  'shift:close': 'establishment',
+  'shift:reopen': 'establishment',
+  'shift:reassign': 'establishment',
   'user:read': null,
   'user:reset-password': null,
   'user:block': 'establishment',
+  'plan:manage': null,
+  'news:create': 'establishment',
+  'news:read': 'establishment',
+  // El grupo global `player` se suma al de la sede: el dueño conserva sus
+  // permisos `own` de jugador. El alcance máximo gana.
+  'call:create': 'own',
+  'call:read': 'own',
+  'call:join': 'own',
+  'eventos:read': 'establishment',
+  'eventos:register': 'own',
+  'eventos:create': 'establishment',
+  'eventos:manage': 'establishment',
 };
 
 const STAFF_MATRIX: Record<string, ExpectedScope> = {
@@ -116,13 +156,33 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'booking:cancel': 'establishment',
   'booking:confirm': 'establishment',
   'booking:manage': 'establishment',
+  'chat:read': 'establishment',
+  'chat:send': 'establishment',
   'report:read': 'establishment',
   'payment:read': 'establishment',
   'payment:settle': null,
   'day:close': 'establishment',
+  'credit:read': 'establishment',
+  'credit:manage': 'establishment',
+  'shift:read': 'establishment',
+  'shift:open': null,
+  'shift:close': null,
+  'shift:reopen': null,
+  'shift:reassign': null,
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:manage': null,
+  'news:create': null,
+  'news:read': 'establishment',
+  // El staff también arrastra el grupo global `player` (§ usuario dual).
+  'call:create': 'own',
+  'call:read': 'own',
+  'call:join': 'own',
+  'eventos:read': 'establishment',
+  'eventos:register': 'own',
+  'eventos:create': 'establishment',
+  'eventos:manage': 'establishment',
 };
 
 const MATRICES: Record<GroupName, Record<string, ExpectedScope>> = {
@@ -156,6 +216,26 @@ function buildCells(): MatrixCell[] {
 }
 
 const CELLS = buildCells();
+/**
+ * Atributo del recurso que la política usa para el alcance `own`.
+ *
+ * `booking` y `eventos` llevan la propiedad en la política de Cerbos; `call`
+ * solo publica el scope y deja la propiedad al servicio (la valida contra la
+ * reserva), así que no hay atributo de propiedad que probar aquí.
+ */
+const OWN_RESOURCE_ATTRIBUTE: Record<string, string> = {
+  booking: 'playerId',
+  chat: 'playerId',
+  call: 'playerId',
+  eventos: 'userId',
+};
+
+/** Recursos cuya política decide `own`, no solo el scope. */
+const OWNERSHIP_ENFORCED_BY_POLICY: ReadonlySet<string> = new Set([
+  'booking',
+  'eventos',
+]);
+
 const PERMISSION_BY_CODE = new Map<
   string,
   (typeof PERMISSION_CATALOG)[number]
@@ -174,7 +254,10 @@ const scopePdp: AuthorizationService = {
       );
     }
     if (scope === 'own') {
-      return resource?.playerId === principal.userId;
+      return (
+        resource?.playerId === principal.userId ||
+        resource?.userId === principal.userId
+      );
     }
     return false;
   },
@@ -194,8 +277,12 @@ function resourceAttrs(
   if (input.establishmentId !== undefined) {
     attrs.establishmentId = input.establishmentId;
   }
-  if (permission.resource === 'booking' && input.playerId !== undefined) {
-    attrs.playerId = input.playerId;
+  // El alcance `own` se decide comparando `request.principal.id` con el
+  // atributo de propiedad que declara cada recurso (chat/booking/call usan
+  // `playerId`; eventos usa `userId`).
+  const ownAttr = OWN_RESOURCE_ATTRIBUTE[permission.resource];
+  if (ownAttr !== undefined && input.playerId !== undefined) {
+    attrs[ownAttr] = input.playerId;
   }
   if (permissionCode === 'user:block') {
     // The object-level policy requires an explicit target: staff and not owner.
@@ -205,7 +292,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (184 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -376,15 +463,15 @@ describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 108 IDs M-* únicos (27 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(108);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(108);
+  it('genera exactamente 184 IDs M-* únicos (46 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(184);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(184);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(44); // 44 celdas DENY del contrato
+    ).toHaveLength(63); // 63 celdas DENY del contrato
   });
 
   it.each(CELLS)(
@@ -412,21 +499,29 @@ describe('Matriz de autorización M-* (108 celdas, Prisma + Cerbos)', () => {
       expect(principal.permissions[cell.permission]).toBe(cell.expected);
 
       if (cell.expected === 'own') {
+        // `own` se evalúa contra el propio actor: dueño y staff conservan el
+        // grupo global `player`, así que su recurso propio es el suyo, no el
+        // del jugador de fixture.
         const allowed = await authorization.can(
           principal,
           permission!.resource,
           permission!.action,
-          resourceAttrs(cell.permission, { playerId }),
+          resourceAttrs(cell.permission, { playerId: principal.userId }),
         );
         expect(allowed).toBe(true);
 
-        const otherPlayer = await authorization.can(
-          principal,
-          permission!.resource,
-          permission!.action,
-          resourceAttrs(cell.permission, { playerId: ownerId }),
-        );
-        expect(otherPlayer).toBe(false);
+        if (OWNERSHIP_ENFORCED_BY_POLICY.has(permission!.resource)) {
+          const otherPlayer = await authorization.can(
+            principal,
+            permission!.resource,
+            permission!.action,
+            resourceAttrs(cell.permission, {
+              playerId:
+                principal.userId === playerId ? ownerId : playerId,
+            }),
+          );
+          expect(otherPlayer).toBe(false);
+        }
         return;
       }
 

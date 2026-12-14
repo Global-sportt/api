@@ -5,25 +5,47 @@ import { TokenService } from './token.service';
 
 describe('TokenService', () => {
   const secret = 'unit-test-secret-0123456789-abcdefghijklmnopqrstuvwxyz';
+  const WEB_AUDIENCE = 'reservas-web-test';
+  const MOBILE_AUDIENCE = 'reservas-mobile-test';
+
   const jwt = new JwtService({
     secret,
     signOptions: {
       algorithm: 'HS256',
       issuer: 'reservas-api-test',
-      audience: 'reservas-web-test',
+      audience: WEB_AUDIENCE,
     },
     verifyOptions: {
       algorithms: ['HS256'],
       issuer: 'reservas-api-test',
-      audience: 'reservas-web-test',
     },
   });
   const config = {
     accessTokenTtlSeconds: 900,
+    jwtAudience: WEB_AUDIENCE,
+    jwtMobileAudience: MOBILE_AUDIENCE,
+    jwtAudiences: [WEB_AUDIENCE, MOBILE_AUDIENCE],
+    jwtAudienceFor: (client: 'web' | 'mobile') =>
+      client === 'mobile' ? MOBILE_AUDIENCE : WEB_AUDIENCE,
   } as unknown as AppConfigService;
   const service = new TokenService(jwt, config);
 
-  it('firma y verifica un access token', async () => {
+  function signLegacyToken(
+    audience: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<string> {
+    return jwt.signAsync(
+      {
+        sub: '11111111-1111-4111-8111-111111111111',
+        sid: '22222222-2222-4222-8222-222222222222',
+        typ: 'access',
+        ...extra,
+      },
+      { audience },
+    );
+  }
+
+  it('firma y verifica un access token del portal', async () => {
     const signed = await service.signAccessToken({
       userId: '11111111-1111-4111-8111-111111111111',
       sessionId: '22222222-2222-4222-8222-222222222222',
@@ -34,7 +56,23 @@ describe('TokenService', () => {
     expect(principal).toEqual({
       userId: '11111111-1111-4111-8111-111111111111',
       sessionId: '22222222-2222-4222-8222-222222222222',
+      client: 'web',
     });
+  });
+
+  it('emite la audiencia móvil cuando la sesión es de la app', async () => {
+    const signed = await service.signAccessToken({
+      userId: '11111111-1111-4111-8111-111111111111',
+      sessionId: '22222222-2222-4222-8222-222222222222',
+      client: 'mobile',
+    });
+
+    const payload = jwt.decode(signed.token) as { aud?: string; cli?: string };
+    expect(payload.aud).toBe(MOBILE_AUDIENCE);
+    expect(payload.cli).toBe('mobile');
+
+    const principal = await service.verifyAccessToken(signed.token);
+    expect(principal.client).toBe('mobile');
   });
 
   it('rechaza tokens manipulados', async () => {
@@ -65,6 +103,55 @@ describe('TokenService', () => {
     });
 
     await expect(service.verifyAccessToken(token)).rejects.toBeInstanceOf(
+      AppError,
+    );
+  });
+
+  it('rechaza un cliente declarado que no coincide con la audiencia firmada', async () => {
+    const token = await signLegacyToken(WEB_AUDIENCE, { cli: 'mobile' });
+
+    await expect(service.verifyAccessToken(token)).rejects.toMatchObject({
+      code: 'INVALID_TOKEN',
+    });
+  });
+
+  it('rechaza un cliente desconocido aunque la audiencia sea válida', async () => {
+    const token = await signLegacyToken(WEB_AUDIENCE, { cli: 'tablet' });
+
+    await expect(service.verifyAccessToken(token)).rejects.toMatchObject({
+      code: 'INVALID_TOKEN',
+    });
+  });
+
+  it('compatibilidad: un token previo sin `cli` sigue siendo del portal', async () => {
+    const token = await signLegacyToken(WEB_AUDIENCE);
+
+    await expect(service.verifyAccessToken(token)).resolves.toMatchObject({
+      client: 'web',
+    });
+  });
+
+  it('compatibilidad: un token previo sin `cli` y audiencia móvil no identifica cliente', async () => {
+    const token = await signLegacyToken(MOBILE_AUDIENCE);
+
+    await expect(service.verifyAccessToken(token)).rejects.toMatchObject({
+      code: 'INVALID_TOKEN',
+    });
+  });
+
+  it('rechaza un token sin audiencia', async () => {
+    const bare = new JwtService({
+      secret,
+      signOptions: { algorithm: 'HS256', issuer: 'reservas-api-test' },
+    });
+    const unsigned = await bare.signAsync({
+      sub: '11111111-1111-4111-8111-111111111111',
+      sid: '22222222-2222-4222-8222-222222222222',
+      typ: 'access',
+      cli: 'web',
+    });
+
+    await expect(service.verifyAccessToken(unsigned)).rejects.toBeInstanceOf(
       AppError,
     );
   });

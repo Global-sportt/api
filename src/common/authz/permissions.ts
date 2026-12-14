@@ -192,6 +192,37 @@ export const PERMISSION_CATALOG = [
     isSensitive: true,
   },
   {
+    /**
+     * Leer el chat cliente ↔ sede. El cliente solo su propio hilo (`own`); el
+     * personal y el dueño, la bandeja de su sede (`establishment`).
+     */
+    code: 'chat:read',
+    resource: 'chat',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Enviar mensajes de chat. El alcance `establishment` autoriza a responder
+     * en la sede; la regla de objeto del servicio limita los hilos de reserva
+     * al responsable de la reserva o al dueño.
+     */
+    code: 'chat:send',
+    resource: 'chat',
+    action: 'send',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
     code: 'report:read',
     resource: 'report',
     action: 'read',
@@ -229,12 +260,188 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  {
+    /**
+     * Consultar las cuentas por cobrar de la sede y su historial de abonos.
+     * Reutiliza la audiencia de recaudo: quien ya ve el ledger de pagos puede
+     * ver los saldos pendientes.
+     */
+    code: 'credit:read',
+    resource: 'credit',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  /**
+   * Turnos operativos por sede. Leer el cuadrante lo puede hacer también
+   * `staff`; abrir, cerrar, reabrir y reasignar responsable quedan para dueño
+   * y plataforma (la política Cerbos distingue reabrir/reasignar).
+   */
+  {
+    code: 'shift:read',
+    resource: 'shift',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Abrir un crédito, registrar abonos y cerrarlo. Es sensible porque crea
+     * asientos de dinero: no se concede a `own`.
+     */
+    code: 'credit:manage',
+    resource: 'credit',
+    action: 'manage',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:open',
+    resource: 'shift',
+    action: 'open',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:close',
+    resource: 'shift',
+    action: 'close',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reopen',
+    resource: 'shift',
+    action: 'reopen',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  {
+    code: 'shift:reassign',
+    resource: 'shift',
+    action: 'reassign',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
   platformUserPermission('read', 'user:read', false),
   platformUserPermission('reset-password', 'user:reset-password', true),
   {
     code: 'user:block',
     resource: 'user',
     action: 'block',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: true,
+  },
+  /**
+   * Administrar el catálogo de planes y sus beneficios. Es de plataforma
+   * (Maestro): un plan no pertenece a una sede, se le asigna a muchas.
+   */
+  {
+    code: 'plan:manage',
+    resource: 'plan',
+    action: 'manage',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: false,
+  },
+  /**
+   * Noticias generales (sin sede) y noticias de la sede. Publicar una noticia
+   * de sede exige además la capacidad `noticias.crear` del plan; el Maestro
+   * publica las generales con alcance de plataforma.
+   */
+  {
+    code: 'news:create',
+    resource: 'news',
+    action: 'create',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'news:read',
+    resource: 'news',
+    action: 'read',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  /**
+   * Convocatorias: el jugador las lanza sobre una reserva propia y otros
+   * jugadores se adhieren. La capacidad `convocatorias.lanzar` se valida
+   * aparte, en el plan de la sede de la reserva.
+   */
+  {
+    code: 'call:create',
+    resource: 'call',
+    action: 'create',
+    allowedScopes: [PermissionScope.own, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    code: 'call:read',
+    resource: 'call',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    code: 'call:join',
+    resource: 'call',
+    action: 'join',
+    allowedScopes: [PermissionScope.own, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Lectura de eventos deportivos. `own` cubre las rutas del jugador
+     * (`/me/eventos/...` y el alta de su equipo); `establishment` cubre la
+     * administración de la sede y `platform` la supervisión.
+     */
+    code: 'eventos:read',
+    resource: 'eventos',
+    action: 'read',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Inscripción self-service: crear equipo, unirse a uno público, solicitar
+     * ingreso a uno privado e inscribirse en una competencia individual. El
+     * alcance `own` se valida contra el `userId` del actor y el servicio
+     * comprueba además la visibilidad del equipo.
+     */
+    code: 'eventos:register',
+    resource: 'eventos',
+    action: 'register',
+    allowedScopes: [
+      PermissionScope.own,
+      PermissionScope.establishment,
+      PermissionScope.platform,
+    ],
+    isSensitive: false,
+  },
+  {
+    /** Crear y configurar competencias de la sede. */
+    code: 'eventos:create',
+    resource: 'eventos',
+    action: 'create',
+    allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
+    isSensitive: false,
+  },
+  {
+    /**
+     * Operar el torneo: grupos, asignaciones, partidos, resultados, estados de
+     * inscripción y registro manual de pagos. Es sensible porque altera la
+     * competencia y el dinero.
+     */
+    code: 'eventos:manage',
+    resource: 'eventos',
+    action: 'manage',
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
@@ -266,6 +473,13 @@ export const PLAYER_GRANT_CODES: PermissionCode[] = [
   'booking:read',
   'booking:create',
   'booking:cancel',
+  'chat:read',
+  'chat:send',
+  'call:create',
+  'call:read',
+  'call:join',
+  'eventos:read',
+  'eventos:register',
 ];
 
 export const PLATFORM_ADMIN_GRANT_CODES: PermissionCode[] = [...PERMISSION_CODES];
@@ -292,7 +506,21 @@ export const OWNER_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'credit:read',
+  'credit:manage',
+  'shift:read',
+  'shift:open',
+  'shift:close',
+  'shift:reopen',
+  'shift:reassign',
   'user:block',
+  'chat:read',
+  'chat:send',
+  'news:read',
+  'news:create',
+  'eventos:read',
+  'eventos:create',
+  'eventos:manage',
 ];
 
 export const STAFF_GRANT_CODES: PermissionCode[] = [
@@ -308,4 +536,13 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'report:read',
   'payment:read',
   'day:close',
+  'credit:read',
+  'credit:manage',
+  'shift:read',
+  'chat:read',
+  'chat:send',
+  'news:read',
+  'eventos:read',
+  'eventos:create',
+  'eventos:manage',
 ];

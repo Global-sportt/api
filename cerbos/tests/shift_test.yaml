@@ -1,0 +1,178 @@
+---
+name: "ShiftSuite"
+description: "shift:* — permisos de turno por alcance y sede"
+principals:
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        shift:read: "establishment"
+        shift:open: "establishment"
+        shift:close: "establishment"
+        shift:reopen: "establishment"
+        shift:reassign: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  owner_e2:
+    id: "user_owner_e2"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        shift:read: "establishment"
+        shift:open: "establishment"
+        shift:close: "establishment"
+        shift:reopen: "establishment"
+        shift:reassign: "establishment"
+      establishmentId: "E2"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  staff_e1:
+    id: "user_staff_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        shift:read: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        shift:read: "platform"
+        shift:open: "platform"
+        shift:close: "platform"
+        shift:reopen: "platform"
+        shift:reassign: "platform"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: true
+  no_permissions:
+    id: "user_no_permissions"
+    roles: ["authenticated"]
+    attr:
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  anonymous:
+    id: "anonymous"
+    roles: ["anonymous"]
+    attr: {}
+resources:
+  shift_e1_open:
+    id: "S_E1_OPEN"
+    kind: "shift"
+    attr:
+      establishmentId: "E1"
+      status: "open"
+      responsibleUserId: "user_staff_e1"
+  shift_e2_open:
+    id: "S_E2_OPEN"
+    kind: "shift"
+    attr:
+      establishmentId: "E2"
+      status: "open"
+      responsibleUserId: "user_owner_e2"
+  shift_e1_closed:
+    id: "S_E1_CLOSED"
+    kind: "shift"
+    attr:
+      establishmentId: "E1"
+      status: "closed"
+      responsibleUserId: "user_owner_e1"
+tests:
+  - name: "owner E1 can read, open, close, reopen and reassign shifts of E1"
+    input:
+      principals: ["owner_e1"]
+      resources: ["shift_e1_open", "shift_e1_closed"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "owner_e1"
+        resource: "shift_e1_open"
+        actions:
+          read: EFFECT_ALLOW
+          open: EFFECT_ALLOW
+          close: EFFECT_ALLOW
+          reopen: EFFECT_ALLOW
+          reassign: EFFECT_ALLOW
+      - principal: "owner_e1"
+        resource: "shift_e1_closed"
+        actions:
+          read: EFFECT_ALLOW
+          open: EFFECT_ALLOW
+          close: EFFECT_ALLOW
+          reopen: EFFECT_ALLOW
+          reassign: EFFECT_ALLOW
+  - name: "staff E1 can only read shifts of E1"
+    input:
+      principals: ["staff_e1"]
+      resources: ["shift_e1_open"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "staff_e1"
+        resource: "shift_e1_open"
+        actions:
+          read: EFFECT_ALLOW
+          open: EFFECT_DENY
+          close: EFFECT_DENY
+          reopen: EFFECT_DENY
+          reassign: EFFECT_DENY
+  - name: "owner E1 cannot touch shifts of E2"
+    input:
+      principals: ["owner_e1"]
+      resources: ["shift_e2_open"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "owner_e1"
+        resource: "shift_e2_open"
+        actions:
+          read: EFFECT_DENY
+          open: EFFECT_DENY
+          close: EFFECT_DENY
+          reopen: EFFECT_DENY
+          reassign: EFFECT_DENY
+  - name: "platform admin can operate any shift"
+    input:
+      principals: ["platform_admin"]
+      resources: ["shift_e2_open"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "platform_admin"
+        resource: "shift_e2_open"
+        actions:
+          read: EFFECT_ALLOW
+          open: EFFECT_ALLOW
+          close: EFFECT_ALLOW
+          reopen: EFFECT_ALLOW
+          reassign: EFFECT_ALLOW
+  - name: "authenticated principal without shift permissions is denied"
+    input:
+      principals: ["no_permissions"]
+      resources: ["shift_e1_open"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "no_permissions"
+        resource: "shift_e1_open"
+        actions:
+          read: EFFECT_DENY
+          open: EFFECT_DENY
+          close: EFFECT_DENY
+          reopen: EFFECT_DENY
+          reassign: EFFECT_DENY
+  - name: "anonymous is denied"
+    input:
+      principals: ["anonymous"]
+      resources: ["shift_e1_open"]
+      actions: ["read", "open", "close", "reopen", "reassign"]
+    expected:
+      - principal: "anonymous"
+        resource: "shift_e1_open"
+        actions:
+          read: EFFECT_DENY
+          open: EFFECT_DENY
+          close: EFFECT_DENY
+          reopen: EFFECT_DENY
+          reassign: EFFECT_DENY

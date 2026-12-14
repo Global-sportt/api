@@ -20,7 +20,10 @@ export interface PaymentLedgerEntry {
   endsAt: string;
   status: BookingStatus;
   paymentMethod: PaymentMethod;
+  /** Importe final cobrado, ya con el descuento restado. */
   totalMinor: string;
+  /** Descuento guardado en la reserva; original = totalMinor + discountMinor. */
+  discountMinor: string;
   currency: string;
   cancelledAt: string | null;
 }
