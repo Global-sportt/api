@@ -61,6 +61,12 @@ const optionalHttpsOrigin = z.preprocess(
 );
 
 function isBareHttpsOrigin(value: string): boolean {
+  // `?` o `#` vacíos al final (`https://host?`, `https://host/#`) dejan
+  // `url.search`/`url.hash` en cadena vacía, así que el parseo no los ve, pero
+  // el valor crudo sí los lleva: se concatena al path de la petición de
+  // validación y el proveedor responde 404. Se rechaza el delimitador mismo,
+  // no solo su contenido.
+  if (/[?#]/.test(value)) return false;
   try {
     const url = new URL(value);
     if (url.protocol !== 'https:') return false;

@@ -69,6 +69,12 @@ describe('envSchema', () => {
       'https://secure.epayco.co?ref=1',
       'https://secure.epayco.co#frag',
       'secure.epayco.co',
+      // Delimitadores vacíos: `new URL` los deja en `search`/`hash` vacíos y
+      // el valor crudo los arrastra al path de la petición de validación.
+      'https://secure.epayco.co?',
+      'https://secure.epayco.co/#',
+      'https://secure.epayco.co#',
+      'https://secure.epayco.co?#',
     ]) {
       expect(parse({ DAVIPAY_VALIDATION_BASE_URL }).success).toBe(false);
     }

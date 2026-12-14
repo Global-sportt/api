@@ -34,6 +34,30 @@ Reglas que hacen la reversión delicada:
 
 ## Antes de desplegar (obligatorio)
 
+### Preflight de configuración, antes de congelar
+
+Con la pasarela en modo real (`DAVIPAY_ENABLED=true`, `DAVIPAY_TEST_MODE=false`
+y sin `DAVIPAY_USE_MOCK`) el arranque exige `DAVIPAY_VALIDATION_BASE_URL` y solo
+acepta un **origen https puro**: sin ruta, sin query, sin fragmento y sin un `?`
+o `#` vacíos al final (`https://host?` se rechaza igual que
+`https://host?ref=1`). Sin esa base el webhook no puede autenticar el cobro y el
+cliente paga sin que se confirme la reserva, la inscripción o el plan.
+
+Ese error se descubre al arrancar, es decir, ya con los escritores congelados y
+la migración aplicada. Por eso se valida **antes** de congelar, con el entorno
+de la release y la imagen nueva, sin tocar la base:
+
+```bash
+# Preflight del arranque: mismo validador que usa el ConfigModule.
+docker run --rm --env-file <entorno-de-la-release> <imagen-nueva> \
+  node -e "require('./dist/config/env').validateEnv(process.env)"
+# exit 1 → falta DAVIPAY_VALIDATION_BASE_URL o no es un origen https limpio.
+```
+
+Si el preflight falla, se corrige el secreto y se repite **antes** del
+congelamiento. No se empieza a congelar escritores ni a migrar con la
+configuración a medias.
+
 ```bash
 # 1. Congelar escritores antes de la foto: drenar la versión en producción,
 #    detener API, workers y cron (`subscriptions:daily` incluido) y comprobar
@@ -98,17 +122,31 @@ psql -Atc "select count(*) from pg_stat_activity
               and state <> 'idle' and pid <> pg_backend_pid()"   # debe salir 0
 pg_dump --format=custom --no-password --file=rollback-pre.dump
 
-# 3. Restaurar en una base VACÍA, sin --clean y sin tocar la base viva
+# 3. Restaurar en una base VACÍA, sin --clean y sin tocar la base viva.
+#    El destino va SIEMPRE en `--dbname` explícito: más arriba quedó exportado
+#    PGDATABASE=<base>, que es la base VIVA, y un `pg_restore` sin destino
+#    escribe justo ahí. La contraseña va por PGPASSFILE, nunca en la URI.
 createdb reservas_rb_<AAAAMMDD>
-PGDATABASE=reservas_rb_<AAAAMMDD> \
-  pg_restore --no-owner --no-privileges --exit-on-error pre-release.dump
+PGPASSFILE=<ruta fuera del repo>/pgpass \
+  pg_restore \
+    --dbname="host=<host> port=5432 user=<rol> dbname=reservas_rb_<AAAAMMDD>" \
+    --no-owner --no-privileges --exit-on-error \
+    pre-release.dump
 
 # 4. Verificar la base restaurada (checklist siguiente) ANTES de cambiar nada.
-#    Las comprobaciones de Prisma sí usan su DATABASE_URL, con ?schema=.
-DATABASE_URL="postgresql://<rol>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=public" \
-  npm run authz:check
-DATABASE_URL="postgresql://<rol>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=public" \
-  npm run db:verify-constraints
+#    Con el código de la IMAGEN ANTERIOR, no con el árbol actual: `authz:check`
+#    compara contra el catálogo del código que lo ejecuta y la base restaurada
+#    debe satisfacer al que va a servir. Lanzarlo desde la imagen nueva daría
+#    por bueno un catálogo que la imagen anterior rechaza al arrancar.
+docker run --rm --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
+  <imagen-anterior> npm run authz:check
+docker run --rm --env-file <entorno-anterior-con-DATABASE_URL-restaurada> \
+  <imagen-anterior> npm run db:verify-constraints
+
+#    Equivalente sin imagen local: un worktree del tag anterior
+#      git worktree add ../prev <tag-anterior> && (cd ../prev && npm ci)
+#    con DATABASE_URL="postgresql://<rol>:<secreto>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=public"
+#    en el entorno (no en la línea de comandos).
 
 # 5. Cambiar el tráfico: repuntar el secreto DATABASE_URL de la app a la base
 #    restaurada (preferido) o renombrar ambas bases en la misma sesión, sin
@@ -118,6 +156,12 @@ DATABASE_URL="postgresql://<rol>@<host>:5432/reservas_rb_<AAAAMMDD>?schema=publi
 # 6. Arrancar la imagen anterior con su propio entorno y correr el checklist
 #    post-reversión contra lo que ya sirve.
 ```
+
+`--dbname` es, además, la única forma segura de apuntar a la base nueva: heredar
+`PGDATABASE` (o no pasar destino) restaura sobre producción. Las herramientas de
+Prisma sí usan su `DATABASE_URL` con `?schema=`, y esa URI —con el secreto—
+viaja por `--env-file` o por el gestor de secretos, no por `ps` ni por el
+historial.
 
 `pg_restore` sin `--clean` sobre una base vacía falla si el dump trae
 extensiones o roles que exigen privilegios: se resuelve con `--no-owner
@@ -158,16 +202,56 @@ dejar rastro.
 
 Antes de cambiar el tráfico:
 
-1. **Medir el delta.** Con `rollback-pre.dump` ya a salvo, contar lo escrito
-   después del snapshot en la base viva:
-   `select count(*) from bookings where created_at > :instante_snapshot` y lo
-   mismo para `card_payments`, `subscription_charges`, `subscription_periods`,
-   `notification_pushes` y `auth_events`. Si el congelamiento funcionó, los
-   números son cero y se puede seguir.
+1. **Medir el delta completo, no un conteo de altas.** Un
+   `count(*) … where created_at > :instante` solo ve filas nuevas: no ve un
+   `UPDATE` sobre una reserva, una suscripción o un cargo ya existentes, ni un
+   `DELETE`, así que no prueba que la base esté igual que el snapshot. El delta
+   se mide comparando **conjuntos de filas** —no timestamps— entre el snapshot
+   ya restaurado en `reservas_rb_<AAAAMMDD>` y la base viva, tabla por tabla y
+   en las dos direcciones:
+
+   ```bash
+   for t in bookings booking_payments registration_payments credit_payments \
+            subscriptions subscription_periods subscription_charges \
+            subscription_events notification_pushes auth_events establishments; do
+     # Columnas del SNAPSHOT: la base viva ya tiene las de la release nueva, que
+     # la imagen anterior no conoce y que no se pueden comparar una a una.
+     cols=$(psql -d reservas_rb_<AAAAMMDD> -Atc "select string_agg(quote_ident(column_name), ',' order by ordinal_position)
+              from information_schema.columns
+              where table_schema='public' and table_name='$t'")
+     psql -d reservas_rb_<AAAAMMDD> -Atc "copy (select $cols from public.$t order by 1) to stdout" > snap-$t.tsv
+     psql -d <base>            -Atc "copy (select $cols from public.$t order by 1) to stdout" > live-$t.tsv
+     diff -q snap-$t.tsv live-$t.tsv >/dev/null || echo "DELTA en $t"
+   done
+   ```
+
+   La comparación cubre las tres formas de escribir:
+
+   - **altas**: fila que solo está en la base viva (se perdería al restaurar);
+   - **modificaciones**: mismo id con fila distinta. Aquí caen los cambios de
+     `subscriptions` (plan, estado, periodicidad, precio, fechas del ciclo,
+     `next_charge_at`, `auto_renew`, `cancel_at_period_end`, consentimiento de
+     cobro) y de `subscription_periods` / `subscription_charges` (estado,
+     sesión, referencia, importe), y cualquier `UPDATE` sobre reservas, pagos y
+     sedes;
+   - **borrados**: fila que solo está en el snapshot y que la restauración
+     resucitaría.
+
+   Los eventos (`subscription_events`, `auth_events`) se comparan igual aunque
+   solo crezcan: son la traza de lo que pasó y que la restauración los haga
+   desaparecer es un hallazgo, no ruido.
+
+   Si alguna tabla de la lista no se pudo comparar —el dump no restauró, falta
+   una columna, `psql` falló— el delta **está incompleto**: no se lee como cero
+   ni se sigue con la reversión. Un delta vacío solo vale cuando todas las
+   tablas se compararon y coincidieron.
+
 2. **Clasificar el delta.** Escrituras de negocio (reservas, cobros, cargos ya
    cobrados) no se pueden descartar: se pierden ingresos y se rompe la
    conciliación con DaviPay. Escrituras derivadas (un `auth_events` de una
-   sesión, un `notification_pushes` en `pending`) se pueden rehacer.
+   sesión, un `notification_pushes` en `pending`) se pueden rehacer. Un
+   `UPDATE` cuenta como escritura de negocio igual que un alta: revertir el
+   estado de una suscripción o de un cargo es tan destructivo como perderlo.
 3. **Decidir con el dueño de la release**, con los números delante:
    - delta vacío → restaurar y seguir;
    - delta solo de datos rehacibles → restaurar y regenerarlos por la vía
