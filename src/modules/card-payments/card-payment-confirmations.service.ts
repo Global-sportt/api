@@ -39,10 +39,14 @@ export class CardPaymentConfirmationsService {
    * Procesa la confirmación y, si la reserva quedó `confirmed`, programa sus
    * recordatorios. Devuelve la misma forma que `handleConfirmation` para que el
    * webhook no cambie de contrato.
+   *
+   * El reloj viaja sin resolver (`() => Date`): el pago lo lee dentro de su
+   * transacción, con la reserva ya bloqueada, para no medir el hold con la hora
+   * de la petición. Un `Date` se conserva por compatibilidad y se envuelve.
    */
   async confirm(
     payload: Record<string, unknown>,
-    now: Date = new Date(),
+    now: Date | (() => Date) = () => new Date(),
   ): Promise<ConfirmationResult> {
     const result = await this.payments.handleConfirmation(payload, now);
 
@@ -68,7 +72,10 @@ export class CardPaymentConfirmationsService {
     }
 
     try {
-      await this.reminders.scheduleForBooking(payment.bookingId, now);
+      await this.reminders.scheduleForBooking(
+        payment.bookingId,
+        typeof now === 'function' ? now() : now,
+      );
     } catch (error) {
       this.logger.raw.error(
         {

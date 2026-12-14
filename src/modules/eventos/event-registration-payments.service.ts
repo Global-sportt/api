@@ -39,6 +39,9 @@ export const PAYMENT_CLAIM_TTL_MS = 60_000;
 /** Namespace del bloqueo por inscripción (advisory lock de Postgres). */
 const PAYMENT_LOCK_NAMESPACE = 'registration-payment';
 
+/** Prefijo del candado, separado del id para normalizar la UUID en SQL. */
+const PAYMENT_LOCK_PREFIX = `${PAYMENT_LOCK_NAMESPACE}:`;
+
 const STATUS_BY_GATEWAY: Record<GatewayPaymentStatus, RegistrationPaymentStatus> = {
   approved: RegistrationPaymentStatus.paid,
   declined: RegistrationPaymentStatus.declined,
@@ -488,9 +491,15 @@ async function claimPaymentAttempt(
   return prisma.$transaction(async (tx) => {
     // `pg_advisory_xact_lock` devuelve `void`: sin el cast, Prisma no puede
     // deserializar la columna y toda petición de cobro falla en Postgres real.
+    //
+    // El id llega con la caja que mande el cliente y PostgreSQL acepta la misma
+    // UUID en mayúsculas o minúsculas, pero `hashtext` distingue mayúsculas:
+    // `A1B2…` y `a1b2…` tomaban candados distintos y dos cobros concurrentes de
+    // la misma inscripción no se serializaban. El paso por `uuid` normaliza a la
+    // forma canónica antes de calcular la clave.
     await tx.$queryRaw`
       SELECT pg_advisory_xact_lock(
-        hashtext(${`${PAYMENT_LOCK_NAMESPACE}:${input.registrationId}`})
+        hashtext(${PAYMENT_LOCK_PREFIX}::text || ${input.registrationId}::uuid::text)
       )::text
     `;
 

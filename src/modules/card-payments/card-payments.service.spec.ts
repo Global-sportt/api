@@ -581,6 +581,64 @@ describe('CardPaymentsService — confirmación del gateway', () => {
     });
   });
 
+  it('lee el reloj después de bloquear la reserva, no al entrar', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation());
+    tx.$queryRaw
+      .mockResolvedValueOnce([paymentRow()])
+      .mockResolvedValueOnce([
+        {
+          id: BOOKING_ID,
+          status: BookingStatus.pending_payment,
+          expires_at: null,
+        },
+      ]);
+    const clock = jest.fn(() => NOW);
+
+    await service.handleConfirmation({}, clock);
+
+    expect(clock.mock.invocationCallOrder[0]).toBeGreaterThan(
+      tx.$queryRaw.mock.invocationCallOrder[1],
+    );
+  });
+
+  it('no concilia un aviso sin importe ni moneda aunque la reserva esté viva', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: null, currency: null }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('no concilia el importe correcto en otra moneda', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(confirmation({ currency: 'USD' }));
+    tx.$queryRaw.mockResolvedValue([paymentRow()]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
+  it('marca paid_unmatched un cobro de 50 000 COP contra un pago de 49 000 COP', async () => {
+    const { service, gateway, tx } = buildMocks();
+    gateway.parseConfirmation.mockReturnValue(
+      confirmation({ amountMinor: 50_000n, currency: 'COP' }),
+    );
+    tx.$queryRaw.mockResolvedValue([paymentRow({ total_minor: 49_000n })]);
+
+    const result = await service.handleConfirmation({}, NOW);
+
+    expect(result.paymentStatus).toBe(CardPaymentStatus.paid_unmatched);
+    expect(tx.booking.update).not.toHaveBeenCalled();
+  });
+
   it('deja el pago en declined sin tocar la reserva', async () => {
     const { service, gateway, tx } = buildMocks();
     gateway.parseConfirmation.mockReturnValue(

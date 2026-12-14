@@ -221,9 +221,11 @@ export class CardPaymentsService {
    * and it is verified before anything else touches the database.
    *
    * `now` acepta también un reloj (`() => Date`) para que el vencimiento del
-   * hold se mida con el reloj de *después* de la validación con el proveedor:
-   * esa llamada puede tardar hasta el timeout y una reserva que vencía durante
-   * la espera no se confirma.
+   * hold se mida con el reloj de *después* de la validación con el proveedor y
+   * con la reserva ya bloqueada: esa llamada puede tardar hasta el timeout y
+   * una reserva que vencía durante la espera no se confirma. Un `Date` se
+   * conserva por compatibilidad, pero se envuelve: el instante se lee dentro de
+   * la transacción, nunca al entrar.
    */
   async handleConfirmation(
     payload: Record<string, unknown>,
@@ -240,10 +242,10 @@ export class CardPaymentsService {
       gatewayConfig.testMode,
     );
 
-    const appliedAt = typeof now === 'function' ? now() : now;
+    const clock = typeof now === 'function' ? now : () => now;
 
     return this.prisma.$transaction((tx) =>
-      applyConfirmation(tx, confirmation, appliedAt, this.logger),
+      applyConfirmation(tx, confirmation, clock, this.logger),
     );
   }
 
@@ -700,7 +702,7 @@ export class CardPaymentsService {
 async function applyConfirmation(
   tx: Prisma.TransactionClient,
   confirmation: GatewayConfirmation,
-  appliedAt: Date,
+  clock: () => Date,
   logger: AppLogger,
 ): Promise<ConfirmationResult> {
   const rows = await tx.$queryRaw<
@@ -749,14 +751,16 @@ async function applyConfirmation(
     );
   }
 
-  const amountMatches =
-    confirmation.amountMinor === null ||
-    (confirmation.amountMinor === payment.total_minor &&
-      (confirmation.currency === null ||
-        confirmation.currency === payment.currency));
+  // El importe y la moneda autenticados tienen que estar y coincidir: el aviso
+  // puede omitirlos y la pasarela los completa desde el registro del proveedor
+  // antes de abrir esta transacción. Ausente no concilia.
+  const amountMatches = reconciles(confirmation, payment);
 
   let nextStatus = STATUS_BY_GATEWAY[confirmation.status];
   let bookingStatus: BookingStatus | null = null;
+  // Instante del asentamiento: se lee con la reserva ya bloqueada (`FOR UPDATE`)
+  // cuando hay reserva que confirmar, y nunca antes de la validación.
+  let appliedAt: Date | null = null;
 
   if (nextStatus === CardPaymentStatus.paid) {
     if (!amountMatches) {
@@ -768,12 +772,16 @@ async function applyConfirmation(
           event: 'card_payment_amount_mismatch',
           reference: confirmation.reference,
           expectedMinor: payment.total_minor.toString(),
+          expectedCurrency: payment.currency,
           receivedMinor: confirmation.amountMinor?.toString() ?? null,
+          receivedCurrency: confirmation.currency,
         },
         'card_payment_amount_mismatch',
       );
     } else {
-      bookingStatus = await confirmBooking(tx, payment.booking_id, appliedAt);
+      const outcome = await confirmBooking(tx, payment.booking_id, clock);
+      bookingStatus = outcome.status;
+      appliedAt = outcome.at;
       if (bookingStatus !== BookingStatus.confirmed) {
         nextStatus = CardPaymentStatus.paid_unmatched;
         logger.raw.warn(
@@ -799,7 +807,7 @@ async function applyConfirmation(
       approvedAt:
         nextStatus === CardPaymentStatus.paid ||
         nextStatus === CardPaymentStatus.paid_unmatched
-          ? appliedAt
+          ? (appliedAt ?? clock())
           : null,
     },
   });
@@ -827,12 +835,17 @@ async function applyConfirmation(
  * Confirms the booking only when the hold is still alive. Returns the status
  * the booking ended with; anything other than `confirmed` means the payment
  * must be flagged as `paid_unmatched`.
+ *
+ * El reloj se lee con la fila ya bloqueada (`FOR UPDATE`) y no al entrar: la
+ * validación con el proveedor pudo tardar su timeout y el hold que vencía
+ * durante la espera no se confirma. Devuelve el instante usado para que el
+ * asentamiento del pago comparta el mismo reloj.
  */
 async function confirmBooking(
   tx: Prisma.TransactionClient,
   bookingId: string,
-  now: Date,
-): Promise<BookingStatus> {
+  clock: () => Date,
+): Promise<{ status: BookingStatus; at: Date }> {
   const rows = await tx.$queryRaw<
     { id: string; status: BookingStatus; expires_at: Date | null }[]
   >`
@@ -842,21 +855,39 @@ async function confirmBooking(
     FOR UPDATE
   `;
 
+  const at = clock();
   const booking = rows[0];
-  if (!booking) return BookingStatus.expired;
+  if (!booking) return { status: BookingStatus.expired, at };
 
   const alive =
     booking.status === BookingStatus.pending_payment &&
-    (booking.expires_at === null || booking.expires_at.getTime() > now.getTime());
+    (booking.expires_at === null || booking.expires_at.getTime() > at.getTime());
 
-  if (!alive) return booking.status;
+  if (!alive) return { status: booking.status, at };
 
   await tx.booking.update({
     where: { id: bookingId },
     data: { status: BookingStatus.confirmed },
   });
 
-  return BookingStatus.confirmed;
+  return { status: BookingStatus.confirmed, at };
+}
+
+/**
+ * El cobro concilia solo si el monto y la moneda autenticados están presentes y
+ * son los del pago. Un importe ausente no es «cualquier importe»: un aviso sin
+ * `x_amount` aplicaría un cobro de 50 000 COP a una reserva de 49 000 COP.
+ */
+function reconciles(
+  confirmation: GatewayConfirmation,
+  payment: { total_minor: bigint; currency: string },
+): boolean {
+  return (
+    confirmation.amountMinor !== null &&
+    confirmation.currency !== null &&
+    confirmation.amountMinor === payment.total_minor &&
+    confirmation.currency.toUpperCase() === payment.currency.toUpperCase()
+  );
 }
 
 async function bookingStatusOf(
