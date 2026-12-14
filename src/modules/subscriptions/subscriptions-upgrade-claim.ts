@@ -443,10 +443,12 @@ function replayDecidedCharge(
   }
 
   // El replay devuelve una sesión ya abierta, pero el contrato pudo cambiar
-  // mientras tanto (la sede bajó de plan, la suscripción venció): se revalida
-  // contra la fila ya bloqueada antes de repetir la sesión. Un cobro `paid`
-  // sale arriba y no llega aquí.
-  assertUpgradeContract(subscription, quote, now);
+  // mientras tanto (la sede bajó de plan, el ciclo terminó, la suscripción
+  // venció): se revalida contra la fila ya bloqueada antes de repetir la sesión.
+  // El TTL de la cotización no interviene: la sesión que el proveedor ya abrió
+  // se repite mientras el contrato siga siendo el mismo. Un cobro `paid` sale
+  // arriba y no llega aquí.
+  assertUpgradeContract(subscription, quote, now, { allowExpiredQuote: true });
 
   return {
     kind: 'replay',
@@ -515,13 +517,21 @@ async function expireQuoteIfUnpayable(
  * origen, suscripción activa y el importe del instante cotizado. El importe se
  * recalcula con `createdAt`, no con el reloj de la confirmación, así que una
  * cotización válida no se encarece ni se abarata por esperar.
+ *
+ * `allowExpiredQuote` es solo para repetir una sesión ya abierta: el cobro
+ * pendiente sigue siendo el mismo contrato aunque el TTL de la cotización haya
+ * vencido, y el intento ya no se puede reemplazar por otro. Un ciclo terminado o
+ * un plan distinto siguen invalidando el replay. Una sesión nueva (reclamo) exige
+ * la cotización vigente.
  */
 function assertUpgradeContract(
   subscription: SubscriptionRecord,
   quote: SubscriptionQuote,
   now: Date,
+  options: { allowExpiredQuote?: boolean } = {},
 ): void {
-  assertQuoteNotExpired(quote, now);
+  if (options.allowExpiredQuote === true) assertCycleNotEnded(quote, now);
+  else assertQuoteNotExpired(quote, now);
 
   if (subscription.status !== SubscriptionStatus.active) {
     throw new AppError(
@@ -561,7 +571,7 @@ function assertUpgradeContract(
 }
 
 /** Un ciclo que ya terminó no se prorratea: el plan nuevo se contrata al renovar. */
-function assertQuoteNotExpired(quote: SubscriptionQuote, now: Date): void {
+function assertCycleNotEnded(quote: SubscriptionQuote, now: Date): void {
   if (quote.periodEnd.getTime() <= now.getTime()) {
     throw new AppError(
       409,
@@ -569,6 +579,11 @@ function assertQuoteNotExpired(quote: SubscriptionQuote, now: Date): void {
       'El ciclo cotizado ya terminó: el plan nuevo se contrata al renovar.',
     );
   }
+}
+
+/** El ciclo sigue abierto y su cotización también dentro del TTL. */
+function assertQuoteNotExpired(quote: SubscriptionQuote, now: Date): void {
+  assertCycleNotEnded(quote, now);
 
   if (isExpired(quote, now)) throw quoteExpired();
 }
@@ -587,6 +602,12 @@ function isExpired(quote: SubscriptionQuote, now: Date): boolean {
  * bloquear el ciclo: si no, la cotización nueva del mismo ciclo nace muerta
  * detrás de un intento que nunca abrirá checkout. Un intento que aún puede
  * cobrar (sesión abierta, ventana viva o cotización vigente) sí bloquea.
+ *
+ * El cierre es condicional a la versión leída (`updatedAt` por fila): una
+ * respuesta tardía del intento anterior puede guardar su sesión entre la
+ * lectura y esta escritura. En ese caso el `updateMany` cierra menos filas que
+ * las leídas y la petición rechaza —rollback incluido— en vez de reclamar un
+ * ciclo que quedó con dos intentos vivos.
  */
 async function supersedeStaleUpgrades(
   tx: Prisma.TransactionClient,
@@ -616,14 +637,19 @@ async function supersedeStaleUpgrades(
     throw upgradeAlreadyInProgress();
   }
 
-  await tx.subscriptionCharge.updateMany({
+  const closed = await tx.subscriptionCharge.updateMany({
     where: {
       id: { in: others.map((charge) => charge.id) },
       checkoutSessionId: null,
       status: SubscriptionChargeStatus.pending,
+      OR: others.map(({ id, updatedAt }) => ({ id, updatedAt })),
     },
     data: { status: SubscriptionChargeStatus.failed },
   });
+
+  // Una sola fila fuera del estado leído significa que otra petición la movió
+  // —le guardó una sesión o la retomó— y el ciclo ya no está libre.
+  if (closed.count !== others.length) throw upgradeAlreadyInProgress();
 }
 
 /** Un intento anterior sigue pudiendo cobrarse: sesión abierta, ventana viva o cotización vigente. */

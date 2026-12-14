@@ -29,6 +29,8 @@ const CYCLE_END = new Date('2027-02-01T00:00:00.000Z');
 const PRICED_AT = new Date('2027-01-20T00:00:00.000Z');
 /** 49.900 → 99.900 por los 12 días que quedaban de 31. */
 const QUOTED_MINOR = 19_354n;
+/** Reclamo de un intento anterior, fuera de la ventana de `UPGRADE_CLAIM_TTL_MS`. */
+const STALE_CLAIMED_AT = new Date(PRICED_AT.getTime() - 10 * 60 * 1000);
 
 type Row = Record<string, unknown>;
 
@@ -1440,7 +1442,7 @@ describe('Ascenso — la salida de dominio persiste antes del 409', () => {
       {
         id: 'charge-viejo',
         checkoutSessionId: null,
-        updatedAt: new Date(PRICED_AT.getTime() - 10 * 60 * 1000),
+        updatedAt: STALE_CLAIMED_AT,
         quote: {
           status: 'confirmed',
           expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
@@ -1456,6 +1458,7 @@ describe('Ascenso — la salida de dominio persiste antes del 409', () => {
         id: { in: ['charge-viejo'] },
         checkoutSessionId: null,
         status: 'pending',
+        OR: [{ id: 'charge-viejo', updatedAt: STALE_CLAIMED_AT }],
       },
       data: { status: 'failed' },
     });
@@ -1552,5 +1555,166 @@ describe('Ascenso — respuestas tardías tras retomar el mismo intento', () => 
         'sess-tardia',
       ),
     ).rejects.toMatchObject({ status: 409, code: 'QUOTE_NOT_PAYABLE' });
+  });
+});
+
+describe('Ascenso — replay de una sesión ya abierta', () => {
+  it('repite la sesión abierta aunque el TTL de la cotización haya vencido', async () => {
+    const { lifecycle, prisma, gateway, tx } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({
+        status: 'confirmed',
+        confirmedAt: PRICED_AT,
+        // El TTL venció después de abrir el checkout: la sesión sigue siendo la
+        // del mismo contrato.
+        expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+      }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_ref',
+      checkoutSessionId: 'sess-live',
+      status: 'pending',
+      updatedAt: STALE_CLAIMED_AT,
+    });
+
+    const checkout = await lifecycle.confirmUpgrade(
+      ESTABLISHMENT_ID,
+      ACTOR_ID,
+      QUOTE_ID,
+      true,
+      PRICED_AT,
+    );
+
+    expect(checkout.checkout.sessionId).toBe('sess-live');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    expect(tx.subscriptionCharge.create).not.toHaveBeenCalled();
+    expect(tx.subscriptionCharge.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('no repite la sesión si el ciclo ya terminó', async () => {
+    const { lifecycle, prisma, gateway } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({
+        status: 'confirmed',
+        confirmedAt: PRICED_AT,
+        expiresAt: new Date(CYCLE_END.getTime() + 60 * 60 * 1000),
+      }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_ref',
+      checkoutSessionId: 'sess-live',
+      status: 'pending',
+      updatedAt: PRICED_AT,
+    });
+
+    await expect(
+      lifecycle.confirmUpgrade(
+        ESTABLISHMENT_ID,
+        ACTOR_ID,
+        QUOTE_ID,
+        true,
+        new Date('2027-02-01T00:05:00.000Z'),
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'CYCLE_ALREADY_ENDED' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('no repite la sesión si el plan contratado cambió', async () => {
+    const { lifecycle, prisma, gateway } = buildHarness(
+      subscriptionRow({ planId: 'premium', priceMinor: 99_900n }),
+    );
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({
+        status: 'confirmed',
+        confirmedAt: PRICED_AT,
+        expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+      }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_ref',
+      checkoutSessionId: 'sess-live',
+      status: 'pending',
+      updatedAt: STALE_CLAIMED_AT,
+    });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ status: 409, code: 'QUOTE_OUTDATED' });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('una sesión nueva sigue exigiendo el TTL de la cotización', async () => {
+    const { lifecycle, prisma, tx, gateway, commits } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(
+      quoteRow({
+        status: 'confirmed',
+        confirmedAt: PRICED_AT,
+        expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+      }),
+    );
+    prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: 'charge-q',
+      reference: 'sub_ref',
+      checkoutSessionId: null,
+      status: 'pending',
+      // Reclamo abandonado: habría que abrir un checkout nuevo.
+      updatedAt: STALE_CLAIMED_AT,
+    });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ status: 409, code: 'QUOTE_EXPIRED' });
+
+    // El intento se cierra y el 409 persiste tras el commit: nada de reabrir el
+    // checkout de una cotización que ya no se puede cobrar.
+    expect(tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: { id: 'charge-q', checkoutSessionId: null, status: 'pending' },
+      data: { status: 'failed' },
+    });
+    expect(commits.count).toBe(1);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ascenso — cierre condicional de intentos vencidos', () => {
+  it('rechaza si una respuesta tardía guardó su sesión entre la lectura y el cierre', async () => {
+    const { lifecycle, prisma, tx, gateway, commits } = buildHarness();
+    prisma.subscriptionQuote.findFirst.mockResolvedValue(quoteRow());
+    prisma.subscriptionCharge.findMany.mockResolvedValue([
+      {
+        id: 'charge-viejo',
+        checkoutSessionId: null,
+        updatedAt: STALE_CLAIMED_AT,
+        quote: {
+          status: 'expired',
+          expiresAt: new Date(PRICED_AT.getTime() - 60 * 1000),
+        },
+      },
+    ]);
+    // La petición anterior guardó su sesión después de la lectura: su versión ya
+    // no coincide con la leída, así que el cierre no encuentra ninguna fila.
+    tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      lifecycle.confirmUpgrade(ESTABLISHMENT_ID, ACTOR_ID, QUOTE_ID, true, PRICED_AT),
+    ).rejects.toMatchObject({ status: 409, code: 'UPGRADE_ALREADY_IN_PROGRESS' });
+
+    // El cierre lleva la versión leída por fila: sin coincidencia no se cierra
+    // nada y la transacción no commitea.
+    expect(tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ['charge-viejo'] },
+        checkoutSessionId: null,
+        status: 'pending',
+        OR: [{ id: 'charge-viejo', updatedAt: STALE_CLAIMED_AT }],
+      },
+      data: { status: 'failed' },
+    });
+    expect(commits.count).toBe(0);
+    expect(tx.subscriptionCharge.create).not.toHaveBeenCalled();
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 });
