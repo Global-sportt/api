@@ -19,11 +19,19 @@
  *     curso y aborta (dejando constancia) cualquier escritura sobre otra fila.
  *     Así los resúmenes no dependen de lo que haya en la base de test.
  *
- * Uso (base efímera, nunca la de producción):
+ * Uso (base efímera, nunca la de producción). El guion crea un esquema propio
+ * por ejecución (`verify_daily_<aleatorio>`, vía `?schema=`), aplica ahí las
+ * migraciones (`prisma migrate deploy`) y lo borra al terminar: la base puede
+ * tener datos de otras suites y este guion no los ve ni los toca. El rol de la
+ * URI necesita permiso `CREATE` sobre la base.
  *
  *   DATABASE_URL='postgresql://…/reservas_test?schema=public' \
  *     npx ts-node scripts/verify-subscription-daily-charge.ts
+ *
+ * `CU_KEEP_VERIFY_SCHEMA=1` conserva el esquema al terminar (si falla se
+ * conserva igualmente y se imprime su nombre).
  */
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   BillingPeriodicity,
@@ -48,7 +56,76 @@ import {
   openDailyChargeAttempt,
 } from '../src/modules/subscriptions/subscriptions-daily-attempt';
 
-const basePrisma = new PrismaClient();
+/**
+ * Esquema efímero **exclusivo de esta ejecución**.
+ *
+ * La base (`reservas_test`) puede traer datos de otras suites o de pasadas
+ * anteriores, y `runDailyBilling` recorre todas las suscripciones vencidas.
+ * Para que este guion no pueda actuar sobre nada ajeno, cada ejecución crea su
+ * propio esquema, migra ahí dentro y conecta Prisma con `?schema=<efímero>`: el
+ * cron solo ve el esquema vacío que sembró este proceso. Al terminar se borra
+ * con `DROP SCHEMA … CASCADE`; si falla, se conserva para inspección y se
+ * imprime su nombre. `CU_KEEP_VERIFY_SCHEMA=1` lo conserva a propósito.
+ */
+const EPHEMERAL_SCHEMA_PREFIX = 'verify_daily_';
+const KEEP_SCHEMA_ENV = 'CU_KEEP_VERIFY_SCHEMA';
+
+/** URL de la base con el esquema forzado (reemplaza cualquier `?schema=`). */
+function withSchema(databaseUrl: string, schema: string): string {
+  const parsed = new URL(databaseUrl);
+  parsed.searchParams.set('schema', schema);
+  return parsed.toString();
+}
+
+function ephemeralSchemaName(): string {
+  return `${EPHEMERAL_SCHEMA_PREFIX}${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+}
+
+/**
+ * Crea el esquema efímero y aplica ahí las migraciones. Nada de esto toca el
+ * esquema `public` ni los esquemas de otras suites de la misma base.
+ */
+async function prepareEphemeralSchema(
+  databaseUrl: string,
+  schema: string,
+): Promise<void> {
+  const admin = new PrismaClient({
+    datasourceUrl: withSchema(databaseUrl, 'public'),
+  });
+  try {
+    await admin.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);
+  } finally {
+    await admin.$disconnect();
+  }
+
+  execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
+    cwd: process.cwd(),
+    env: { ...process.env, DATABASE_URL: withSchema(databaseUrl, schema) },
+    stdio: 'inherit',
+  });
+
+  console.log(`[verify-daily] esquema efímero de esta ejecución: ${schema}`);
+}
+
+async function dropEphemeralSchema(
+  databaseUrl: string,
+  schema: string,
+  keep: boolean,
+): Promise<void> {
+  if (keep) {
+    console.log(`[verify-daily] se conserva el esquema ${schema} (${KEEP_SCHEMA_ENV}=1)`);
+    return;
+  }
+  const admin = new PrismaClient({
+    datasourceUrl: withSchema(databaseUrl, 'public'),
+  });
+  try {
+    await admin.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    console.log(`[verify-daily] esquema efímero ${schema} eliminado`);
+  } finally {
+    await admin.$disconnect();
+  }
+}
 
 /**
  * Alcance de fixtures.
@@ -125,7 +202,8 @@ function assertWriteTarget(
   }
 }
 
-const prisma = basePrisma.$extends({
+function openScopedPrisma(datasourceUrl: string): PrismaClient {
+  return new PrismaClient({ datasourceUrl }).$extends({
   query: {
     subscription: {
       // El único punto por el que el cron puede sacar suscripciones ajenas.
@@ -171,7 +249,15 @@ const prisma = basePrisma.$extends({
       },
     },
   },
-}) as unknown as PrismaClient;
+  }) as unknown as PrismaClient;
+}
+
+/**
+ * Cliente del esquema efímero. Se abre en `main()` después de migrarlo: el
+ * aislamiento por esquema es la primera barrera y el alcance de fixtures de
+ * arriba la segunda (avisa si un escenario intentara salirse).
+ */
+let prisma!: PrismaClient;
 
 /** Fija el escenario en curso; las violaciones se acumulan hasta comprobarlas. */
 function scopeToFixture(fixture: Fixture): void {
@@ -199,13 +285,14 @@ function check(name: string, condition: boolean, detail?: unknown): void {
   console.log(`[FAIL] ${name}`, detail === undefined ? '' : detail);
 }
 
-function assertTestDatabase(url: string | undefined): void {
+function assertTestDatabase(url: string | undefined): string {
   if (!url) throw new Error('DATABASE_URL es obligatoria');
   // Mismo guard que los e2e: nombre de base parseado, sin override ni regex.
   const { databaseName } = inspectTestDatabaseUrl(url, {});
   if (databaseName !== TEST_DATABASE_NAME) {
-    throw new Error('DATABASE_URL debe apuntar a reservas_test');
+    throw new Error(`DATABASE_URL debe apuntar a ${TEST_DATABASE_NAME}`);
   }
+  return url;
 }
 
 const logger = {
@@ -325,7 +412,12 @@ function billingService(gateway: PaymentGateway): SubscriptionBillingService {
 }
 
 async function main(): Promise<void> {
-  assertTestDatabase(process.env.DATABASE_URL);
+  const databaseUrl = assertTestDatabase(process.env.DATABASE_URL);
+  // Esquema propio de esta ejecución: aunque `reservas_test` ya tenga datos de
+  // otras suites, este guion solo ve lo que siembra aquí.
+  const schema = ephemeralSchemaName();
+  await prepareEphemeralSchema(databaseUrl, schema);
+  prisma = openScopedPrisma(withSchema(databaseUrl, schema));
 
   await prisma.plan.upsert({
     where: { id: 'free' },
@@ -928,6 +1020,15 @@ async function main(): Promise<void> {
   await prisma.establishment.deleteMany({
     where: { id: { in: establishments.map((row) => row.id) } },
   });
+
+  // Cierre del esquema efímero: se borra si todo pasó. Si algo falló se
+  // conserva (con su nombre impreso) para poder inspeccionarlo.
+  await prisma.$disconnect();
+  await dropEphemeralSchema(
+    databaseUrl,
+    schema,
+    failures > 0 || process.env[KEEP_SCHEMA_ENV] === '1',
+  );
 
   if (failures > 0) {
     console.log(`\n${failures} comprobaciones fallaron.`);
