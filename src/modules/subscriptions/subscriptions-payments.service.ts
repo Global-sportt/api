@@ -837,18 +837,29 @@ interface AbandonedAttemptInput {
 /**
  * Recuperación manual de un intento abandonado sin sesión.
  *
- * La sesión se abre fuera de la transacción (la red nunca se sostiene dentro)
- * y con la *misma* referencia de la fila: una referencia nueva dejaría el
- * intento anterior apuntando a nada y el gateway vería dos cobros del período.
- * Guardarla es un CAS sobre la versión leída, así que solo una petición gana;
- * la que pierde devuelve la sesión que ganó o el 409 recuperable. No consulta
- * el consentimiento automático: el intento lo retoma el propio socio.
+ * El intento se *adquiere* antes de tocar la red: una actualización condicional
+ * sobre la versión leída renueva el lease a `now`, así que de dos peticiones
+ * manuales —o de una manual y la pasada diaria— solo una llega a DaviPay y la
+ * otra se queda en 409 (o con la sesión que ya quedó guardada). Sin esa
+ * adquisición previa, dos checkouts del mismo período llegaban al gateway y
+ * solo uno quedaba registrado.
+ *
+ * La sesión se abre después, fuera de toda transacción (la red nunca se
+ * sostiene dentro) y con la *misma* referencia de la fila: una referencia nueva
+ * dejaría el intento anterior apuntando a nada y el gateway vería dos cobros.
+ * Guardarla es un CAS sobre la versión *adquirida*, no la leída, para no pisar
+ * un webhook que haya conciliado el cobro mientras el checkout estaba en vuelo.
+ * No se consulta el consentimiento automático: el intento lo retoma el socio.
  */
 async function recoverAbandonedAttempt(
   deps: PaymentSessionDeps,
   input: AbandonedAttemptInput,
 ): Promise<SubscriptionCheckoutView> {
   const { subscription, period, latest, now } = input;
+
+  const acquiredAt = await acquireAbandonedAttempt(deps.prisma, latest, now);
+  if (acquiredAt === null) return settledAttempt(deps, input);
+
   const session = await openCheckout(
     deps.gateway,
     deps.config,
@@ -864,7 +875,7 @@ async function recoverAbandonedAttempt(
         id: latest.id,
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
-        updatedAt: latest.updatedAt,
+        updatedAt: acquiredAt,
       },
       data: {
         status: SubscriptionChargeStatus.pending,
@@ -899,22 +910,60 @@ async function recoverAbandonedAttempt(
       period.currency,
     );
   }
+  return settledAttempt(deps, input);
+}
 
-  const raced = await deps.prisma.subscriptionCharge.findUnique({
-    where: { id: latest.id },
-    select: { id: true, reference: true, checkoutSessionId: true },
+/**
+ * Toma el intento abandonado antes de la red. `updatedAt` es el lease: la fila
+ * vuelve a estar "fresca" para quien la mire, así que el cron no la reclama y
+ * otra petición manual no la vuelve a adquirir hasta que expire el margen.
+ * Devuelve la versión adquirida, que es la que el CAS de la sesión compara.
+ */
+async function acquireAbandonedAttempt(
+  prisma: PrismaService,
+  latest: LatestCharge,
+  now: Date,
+): Promise<Date | null> {
+  const { count } = await prisma.subscriptionCharge.updateMany({
+    where: {
+      id: latest.id,
+      checkoutSessionId: null,
+      status: SubscriptionChargeStatus.pending,
+      updatedAt: latest.updatedAt,
+    },
+    data: { updatedAt: now },
   });
-  if (raced?.checkoutSessionId) {
+  return count > 0 ? now : null;
+}
+
+/**
+ * Respuesta de la petición que no llegó al gateway: la sesión guardada solo se
+ * devuelve si el intento sigue pendiente, y un cobro ya conciliado se informa
+ * como tal. Nunca se escribe nada aquí.
+ */
+async function settledAttempt(
+  deps: PaymentSessionDeps,
+  input: AbandonedAttemptInput,
+): Promise<SubscriptionCheckoutView> {
+  const current = await deps.prisma.subscriptionCharge.findUnique({
+    where: { id: input.latest.id },
+    select: { id: true, reference: true, status: true, checkoutSessionId: true },
+  });
+  if (current?.status === SubscriptionChargeStatus.paid) throw periodAlreadyPaid();
+  if (
+    current?.status === SubscriptionChargeStatus.pending &&
+    current.checkoutSessionId
+  ) {
     return checkoutView(
-      subscription.id,
-      { id: raced.id, reference: raced.reference },
+      input.subscription.id,
+      { id: current.id, reference: current.reference },
       {
-        sessionId: raced.checkoutSessionId,
+        sessionId: current.checkoutSessionId,
         checkoutScriptUrl: input.gatewayConfig.checkoutScriptUrl,
         testMode: input.gatewayConfig.testMode,
       },
-      period.amountMinor,
-      period.currency,
+      input.period.amountMinor,
+      input.period.currency,
     );
   }
   throw paymentInProgress();
@@ -926,6 +975,10 @@ function paymentInProgress(): AppError {
     'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
     'Hay un intento de pago en curso para este período. Reintenta en unos minutos.',
   );
+}
+
+function periodAlreadyPaid(): AppError {
+  return new AppError(409, 'PERIOD_ALREADY_PAID', 'El período ya está pagado.');
 }
 
 /** `POST .../payment-session` never charges a period of a superseded contract. */
