@@ -182,21 +182,25 @@ export class SubscriptionConfirmationsService {
     }
 
     if (charge.quote_id && charge.to_plan_id) {
-      // La cotización vale para el ciclo que la sede está pagando: si ya renovó
-      // a otro — o si falta el ciclo con el que compararla — el ascenso
-      // prorrateado dejó de existir aunque su TTL siga vivo.
-      if (quoteCycleUnproven(charge)) {
+      // La cotización vale para el ciclo que la sede está pagando: el contrato
+      // se relee bajo el bloqueo porque, mientras el webhook esperaba, la sede
+      // pudo renovar a otro ciclo, vencer o dejar de estar activa. Aplicar el
+      // importe prorrateado a cualquiera de esos estados le daría un contrato
+      // que ya no tiene.
+      const locked = await lockSubscription(tx, charge.subscription_id);
+      const reason = upgradeCycleRejection(charge, locked, now);
+      if (reason !== null) {
         return reconcilePayment(
           tx,
           charge,
           confirmation,
           now,
           touch,
-          'quote_cycle_moved',
+          reason,
           this.logger,
         );
       }
-      await applyPaidQuote(tx, charge, now, touch);
+      await applyPaidQuote(tx, charge, now, touch, locked);
       return paidResult(confirmation.reference, charge.to_plan_id);
     }
 
@@ -264,10 +268,13 @@ export class SubscriptionConfirmationsService {
       return this.rejectUpgrade(tx, charge, confirmation, rejected);
     }
 
-    // A period the venue no longer owes (superseded by a new contract) cannot
-    // pause the contract that replaced it: the rejection only closes the old
-    // attempt, it does not touch the subscription nor the establishment plan.
-    if (charge.period_status === SubscriptionPeriodStatus.skipped) {
+    // A rejection must be decided on the rows that exist *now*: the recontract
+    // may have closed this period (`skipped`) or another attempt may have
+    // settled it (`paid`) while the webhook waited. Those are re-read with the
+    // subscription and its period locked, in that order, so nothing here
+    // overwrites the contract that replaced this one.
+    const locked = await lockRejectionTarget(tx, charge);
+    if (rejectionIsSuperseded(charge, locked)) {
       return this.rejectSupersededPeriod(tx, charge, confirmation, rejected);
     }
 
@@ -284,29 +291,7 @@ export class SubscriptionConfirmationsService {
         : SubscriptionStatus.paused;
 
     if (pausedStatus === SubscriptionStatus.paused) {
-      await tx.subscription.update({
-        where: { id: charge.subscription_id },
-        data: {
-          status: SubscriptionStatus.paused,
-          pausedAt: charge.paused_at ?? now,
-          lastFailureAt: now,
-          // Un intento rechazado cierra también la reclamación de un contrato
-          // nuevo que nunca se pagó: no queda un sello de recontratación vivo
-          // sobre una suscripción en pausa.
-          recontractClaimedAt: null,
-        },
-      });
-      await tx.subscriptionEvent.create({
-        data: {
-          subscriptionId: charge.subscription_id,
-          type: 'subscription_paused',
-          actorUserId: null,
-          metadata: {
-            reference: confirmation.reference,
-            providerStatus: confirmation.rawStatus,
-          },
-        },
-      });
+      await pauseContract(tx, charge, locked, confirmation, now);
     }
 
     await syncEstablishmentPlan(tx, charge.establishment_id, FREE_PLAN_ID);
@@ -418,60 +403,175 @@ function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
 }
 
 /**
- * The upgrade quote cannot be tied to the cycle being paid: the venue already
- * renewed into another cycle, or the subscription has no current cycle at all
- * (an expired/never-paid row). Either way the pro-rated amount was priced for a
- * contract that is no longer the live one, and applying it would reopen a cycle
- * the venue is not paying for.
+ * Estado del contrato releído con su fila bloqueada. Es la única fuente para
+ * decidir un ascenso: la lectura del cobro (`lockCharge`) es anterior al
+ * bloqueo y una renovación, un vencimiento o un alta pueden haberla dejado
+ * vieja mientras el webhook esperaba.
  */
-function quoteCycleUnproven(charge: WebhookRow): boolean {
-  if (charge.current_period_start === null || charge.current_period_end === null) {
-    return true;
-  }
-  if (charge.quote_period_start === null || charge.quote_period_end === null) {
-    return false;
-  }
-  return (
-    charge.current_period_start.getTime() !== charge.quote_period_start.getTime() ||
-    charge.current_period_end.getTime() !== charge.quote_period_end.getTime()
-  );
-}
-
-/** Estado del período y del contrato, releídos con la fila bloqueada. */
-interface LockedPeriod {
-  period_status: SubscriptionPeriodStatus;
+interface LockedSubscription {
   subscription_status: SubscriptionStatus;
+  current_period_start: Date | null;
+  current_period_end: Date | null;
+  pending_plan_id: string | null;
+  pending_plan_effective_at: Date | null;
   /// Sello de la recontratación en vuelo (`subscriptions.recontract_claimed_at`).
   recontract_claimed_at: Date | null;
 }
 
+/** Estado del período y del contrato, releídos con la fila bloqueada. */
+interface LockedPeriod extends LockedSubscription {
+  period_status: SubscriptionPeriodStatus;
+}
+
+/** Cambio de plan agendado que la confirmación puede consumir. */
+interface PendingChange {
+  pending_plan_id: string | null;
+  pending_plan_effective_at: Date | null;
+}
+
 /**
- * Locks the period and its subscription before deciding anything about them.
+ * Locks the subscription row. Every confirmation takes the contract first and
+ * its period afterwards, the same order as the recontract
+ * (`createReopenedContract` claims the subscription and only then closes its
+ * periods): the reverse order would deadlock a webhook against a contract start.
+ */
+async function lockSubscription(
+  tx: Prisma.TransactionClient,
+  subscriptionId: string,
+): Promise<LockedSubscription | null> {
+  const rows = await tx.$queryRaw<LockedSubscription[]>`
+    SELECT
+      s.status AS subscription_status,
+      s.current_period_start,
+      s.current_period_end,
+      s.pending_plan_id,
+      s.pending_plan_effective_at,
+      s.recontract_claimed_at
+    FROM "subscriptions" s
+    WHERE s.id = ${subscriptionId}::uuid
+    FOR UPDATE
+  `;
+
+  return rows[0] ?? null;
+}
+
+/**
+ * Locks the period and its subscription — subscription first, then period —
+ * before deciding anything about them, and returns both states as they are
+ * when the payment is written.
  *
  * The recontract marks the periods of the superseded contract `skipped` inside
  * its own transaction, and the confirmation is the other writer of those rows:
  * without a shared lock both read the same `pending` period, one writes `paid`
  * and the other `skipped`, and whichever commits last wins. With `FOR UPDATE`
- * the two serialize — the confirmation re-reads the status once it holds the
- * row, so a period the recontract already closed is reconciled instead of
- * overwritten (and its skip never rewrites a paid one).
+ * the two serialize, and the re-read state is what the decision uses.
  */
 async function lockPayablePeriod(
   tx: Prisma.TransactionClient,
+  subscriptionId: string,
   periodId: string,
 ): Promise<LockedPeriod | null> {
-  const rows = await tx.$queryRaw<LockedPeriod[]>`
-    SELECT
-      p.status AS period_status,
-      s.status AS subscription_status,
-      s.recontract_claimed_at
+  const subscription = await lockSubscription(tx, subscriptionId);
+  const rows = await tx.$queryRaw<{ period_status: SubscriptionPeriodStatus }[]>`
+    SELECT p.status AS period_status
     FROM "subscription_periods" p
-    JOIN "subscriptions" s ON s.id = p."subscription_id"
     WHERE p.id = ${periodId}::uuid
-    FOR UPDATE OF p, s
+      AND p."subscription_id" = ${subscriptionId}::uuid
+    FOR UPDATE
   `;
 
-  return rows[0] ?? null;
+  const period = rows[0];
+  if (subscription === null || period === undefined) return null;
+  return { ...subscription, period_status: period.period_status };
+}
+
+/** Bloqueo del período que va a cerrar un rechazo (`null` si el cobro no tiene). */
+async function lockRejectionTarget(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+): Promise<LockedPeriod | null> {
+  if (charge.period_id === null) return null;
+  return lockPayablePeriod(tx, charge.subscription_id, charge.period_id);
+}
+
+/** Los campos del cambio agendado: la fila bloqueada manda sobre la lectura previa. */
+function pendingChange(
+  charge: WebhookRow,
+  locked: LockedSubscription | null,
+): PendingChange {
+  if (locked === null) {
+    return {
+      pending_plan_id: charge.pending_plan_id,
+      pending_plan_effective_at: charge.pending_plan_effective_at,
+    };
+  }
+  return {
+    pending_plan_id: locked.pending_plan_id,
+    pending_plan_effective_at: locked.pending_plan_effective_at,
+  };
+}
+
+/** Cambio agendado que ya estaba vencido al empezar el ciclo: se consume. */
+function consumesPendingChange(
+  pending: PendingChange,
+  cycleStart: Date,
+): boolean {
+  return (
+    pending.pending_plan_id !== null &&
+    pending.pending_plan_effective_at !== null &&
+    pending.pending_plan_effective_at.getTime() <= cycleStart.getTime()
+  );
+}
+
+/**
+ * Un período pagado consume el cambio agendado solo si es suyo: el plan que
+ * quedó pendiente es el que el período compró y su fecha ya venció al empezar.
+ */
+function consumesPendingPlan(
+  pending: PendingChange,
+  startsAt: Date,
+  planId: string,
+): boolean {
+  return (
+    consumesPendingChange(pending, startsAt) && planId === pending.pending_plan_id
+  );
+}
+
+/**
+ * Why a pro-rated upgrade must not be applied, or `null` when it can.
+ *
+ * The contract is the one re-read under the lock: while the webhook waited the
+ * venue may have renewed into another cycle, expired or been paused. An expired
+ * row keeps the dates of its last cycle, so matching the quote proves nothing
+ * about a contract the venue is still paying for — reviving it would hand out a
+ * cycle nobody paid. A cycle that has already ended is discarded even when its
+ * dates still coincide with the quote's.
+ */
+function upgradeCycleRejection(
+  charge: WebhookRow,
+  locked: LockedSubscription | null,
+  now: Date,
+): string | null {
+  const status =
+    locked === null ? charge.subscription_status : locked.subscription_status;
+  const cycleStart =
+    locked === null ? charge.current_period_start : locked.current_period_start;
+  const cycleEnd =
+    locked === null ? charge.current_period_end : locked.current_period_end;
+
+  if (status !== SubscriptionStatus.active) return 'subscription_not_active';
+  if (cycleStart === null || cycleEnd === null) return 'quote_cycle_moved';
+  if (cycleEnd.getTime() <= now.getTime()) return 'cycle_already_ended';
+  if (charge.quote_period_start === null || charge.quote_period_end === null) {
+    return null;
+  }
+  if (cycleStart.getTime() !== charge.quote_period_start.getTime()) {
+    return 'quote_cycle_moved';
+  }
+  if (cycleEnd.getTime() !== charge.quote_period_end.getTime()) {
+    return 'quote_cycle_moved';
+  }
+  return null;
 }
 
 /**
@@ -479,12 +579,80 @@ async function lockPayablePeriod(
  * it (`skipped`) or another attempt already settled it (`paid`). Both are
  * terminal and neither is overwritten.
  */
-function periodNotApplicable(charge: WebhookRow, locked: LockedPeriod | null): boolean {
-  const status = locked?.period_status ?? charge.period_status;
+function periodNotApplicable(locked: LockedPeriod): boolean {
   return (
-    status === SubscriptionPeriodStatus.skipped ||
-    status === SubscriptionPeriodStatus.paid
+    locked.period_status === SubscriptionPeriodStatus.skipped ||
+    locked.period_status === SubscriptionPeriodStatus.paid
   );
+}
+
+/**
+ * The rejection closes an attempt over a period the venue no longer owes: the
+ * recontract skipped it, another payment settled it, or the period belongs to
+ * the contract the venue replaced. Pausing would take down the contract that
+ * replaced it, and writing `failed` would put the superseded cycle back in the
+ * payable queue.
+ */
+function rejectionIsSuperseded(
+  charge: WebhookRow,
+  locked: LockedPeriod | null,
+): boolean {
+  const status = locked === null ? charge.period_status : locked.period_status;
+  if (status === SubscriptionPeriodStatus.skipped) return true;
+  if (status === SubscriptionPeriodStatus.paid) return true;
+  return locked !== null && belongsToSupersededContract(charge, locked);
+}
+
+/**
+ * Pausa el contrato y la audita en la misma transacción. El sello de
+ * recontratación solo se borra cuando es el de este intento: una reclamación
+ * posterior al período rechazado pertenece a un alta en vuelo y borrarla
+ * dejaría a la sede sin sello con el contrato a medias.
+ */
+async function pauseContract(
+  tx: Prisma.TransactionClient,
+  charge: WebhookRow,
+  locked: LockedPeriod | null,
+  confirmation: GatewayConfirmation,
+  now: Date,
+): Promise<void> {
+  await tx.subscription.update({
+    where: { id: charge.subscription_id },
+    data: {
+      status: SubscriptionStatus.paused,
+      pausedAt: charge.paused_at ?? now,
+      lastFailureAt: now,
+      ...claimRelease(charge, locked),
+    },
+  });
+  await tx.subscriptionEvent.create({
+    data: {
+      subscriptionId: charge.subscription_id,
+      type: 'subscription_paused',
+      actorUserId: null,
+      metadata: {
+        reference: confirmation.reference,
+        providerStatus: confirmation.rawStatus,
+      },
+    },
+  });
+}
+
+/**
+ * The recontract mark that a rejected attempt does close: its own. A mark
+ * stamped after the rejected period started belongs to a contract start that is
+ * still in flight, and pausing must not leave that start without its claim —
+ * two starts would then reopen the same row.
+ */
+function claimRelease(
+  charge: WebhookRow,
+  locked: LockedPeriod | null,
+): { recontractClaimedAt?: null } {
+  const claimedAt = locked === null ? null : locked.recontract_claimed_at;
+  if (!(claimedAt instanceof Date)) return { recontractClaimedAt: null };
+  if (charge.period_starts_at === null) return { recontractClaimedAt: null };
+  if (claimedAt.getTime() > charge.period_starts_at.getTime()) return {};
+  return { recontractClaimedAt: null };
 }
 
 /**
@@ -524,12 +692,16 @@ async function approvePaidPeriod(
   now: Date,
   touch: ChargeTouch,
 ): Promise<PeriodApproval> {
-  const locked = await lockPayablePeriod(tx, charge.period_id!);
+  const locked = await lockPayablePeriod(
+    tx,
+    charge.subscription_id,
+    charge.period_id!,
+  );
 
-  if (periodNotApplicable(charge, locked)) {
+  if (locked === null || periodNotApplicable(locked)) {
     return { reason: 'period_superseded', planId: null };
   }
-  if (locked !== null && belongsToSupersededContract(charge, locked)) {
+  if (belongsToSupersededContract(charge, locked)) {
     return { reason: 'contract_superseded', planId: null };
   }
 
@@ -558,11 +730,14 @@ async function approvePaidPeriod(
   const startsAt = charge.period_starts_at!;
   const endsAt = charge.period_ends_at!;
   const appliedFree = resolvedPlanId === FREE_PLAN_ID;
-  const pendingConsumed =
-    charge.pending_plan_id !== null &&
-    charge.pending_plan_effective_at !== null &&
-    charge.pending_plan_effective_at.getTime() <= startsAt.getTime() &&
-    resolvedPlanId === charge.pending_plan_id;
+  // El cambio agendado se compara con la fila bloqueada: un descenso que la
+  // sede programó mientras el webhook esperaba no se borra con la lectura
+  // anterior al bloqueo.
+  const pendingConsumed = consumesPendingPlan(
+    pendingChange(charge, locked),
+    startsAt,
+    resolvedPlanId,
+  );
 
   await tx.subscription.update({
     where: { id: charge.subscription_id },
@@ -697,18 +872,26 @@ async function applyPaidQuote(
   charge: WebhookRow,
   now: Date,
   touch: ChargeTouch,
+  locked: LockedSubscription | null,
 ): Promise<void> {
   const toPlanId = charge.to_plan_id!;
-  const cycleStart = charge.current_period_start!;
+  const cycleStart = locked?.current_period_start ?? charge.current_period_start!;
+  // La cotización se pagó para el ciclo vigente: el siguiente cobro sigue
+  // siendo el fin de ese ciclo, no el instante de la confirmación.
+  const cycleEnd =
+    (locked === null ? charge.current_period_end : locked.current_period_end) ??
+    now;
   // Un descenso programado *después* de cotizar sigue siendo la decisión de la
   // sede para el fin de su ciclo: el ascenso se paga para lo que queda de éste
   // y no puede borrar la baja ni la no renovación que se agendó para el
   // siguiente. Solo se consume el cambio que ya estaba vencido al empezar el
-  // ciclo (una fila heredada, no un descenso futuro).
-  const pendingConsumed =
-    charge.pending_plan_id !== null &&
-    charge.pending_plan_effective_at !== null &&
-    charge.pending_plan_effective_at.getTime() <= cycleStart.getTime();
+  // ciclo (una fila heredada, no un descenso futuro), y se compara con la
+  // lectura bloqueada para no borrar el que se agendó mientras el webhook
+  // esperaba.
+  const pendingConsumed = consumesPendingChange(
+    pendingChange(charge, locked),
+    cycleStart,
+  );
 
   await tx.subscriptionCharge.update({
     where: { id: charge.charge_id },
@@ -729,9 +912,7 @@ async function applyPaidQuote(
       priceMinor: priceFor(toPlanId, charge.periodicity as Periodicity),
       status: SubscriptionStatus.active,
       pausedAt: null,
-      // La cotización se pagó para el ciclo vigente: el siguiente cobro sigue
-      // siendo el fin de ese ciclo, no el instante de la confirmación.
-      nextChargeAt: charge.current_period_end ?? now,
+      nextChargeAt: cycleEnd,
       ...(pendingConsumed
         ? {
             pendingPlanId: null,
