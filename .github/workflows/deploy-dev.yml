@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE'
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE' | tee "$RUNNER_TEMP/deploy-api.log"
           set -euo pipefail
           destino="$1"
           sha="$2"
@@ -148,9 +148,10 @@ jobs:
           # Aplica las migraciones pendientes con la imagen nueva antes de
           # tocar el contenedor en servicio. Si falla, la version anterior
           # sigue atendiendo y no se reemplaza nada.
-          docker compose run --rm --no-deps --entrypoint "" node npm run db:deploy
-
-          docker compose run --rm --no-deps --entrypoint "" node npm run authz:reconcile
+          # bash -s lee el guion por stdin. Si Compose lo hereda, su primer
+          # run puede consumir las órdenes de reconciliación y reinicio.
+          docker compose run -T --rm --no-deps --entrypoint "" node npm run db:deploy </dev/null
+          docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
 
           # A partir de aqui se reemplaza el contenedor. Si el reemplazo o el
           # health check fallan, la reversion ya tiene su imagen registrada.
@@ -168,7 +169,10 @@ jobs:
             echo "::error::El contenedor node no quedo con la imagen recien construida"
             exit 1
           fi
+          echo "API verificada $sha"
           REMOTE
+          # Un SSH que sale con código cero antes de reiniciar no acredita el despliegue.
+          grep -Fxq "API verificada $GITHUB_SHA" "$RUNNER_TEMP/deploy-api.log"
 
       - name: Comprobar salud
         id: health
