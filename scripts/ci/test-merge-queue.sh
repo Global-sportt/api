@@ -32,7 +32,8 @@ gh() {
     return
   fi
   [[ "$args" == *'baseRefName:"develop"'* && "$args" == *'--paginate'* ]] || return 85
-  local approval=APPROVED draft=false state=CLEAN
+  [[ "$args" == *'mergeQueueEntry{ id '* ]] || return 88
+  local approval=APPROVED draft=false state=CLEAN extra=""
   case "$case_name" in
     unapproved) approval=REVIEW_REQUIRED ;;
     draft) draft=true ;;
@@ -41,16 +42,33 @@ gh() {
     list_error) return 86 ;;
   esac
   if [[ -f "$tmp/queued" ]]; then
-    entry='{"position":1,"state":"AWAITING_CHECKS","headCommit":{"oid":"def456"}}'
+    entry='{"id":"ENTRY_A","position":1,"state":"AWAITING_CHECKS","headCommit":{"oid":"def456"}}'
   fi
   case "$case_name" in
-    no_group) entry='{"position":1,"state":"QUEUED","headCommit":null}' ;;
-    waiting) entry='{"position":2,"state":"QUEUED","headCommit":null}' ;;
+    no_group) entry='{"id":"ENTRY_A","position":1,"state":"QUEUED","headCommit":null}' ;;
+    waiting) entry='{"id":"ENTRY_A","position":2,"state":"QUEUED","headCommit":null}' ;;
+    requeued|group_lost|entry_changed)
+      # Otra PR mantiene vivo el barrido seis minutos. La primera espera
+      # acaba al aparecer el commit o al sustituirse la entrada en la cola.
+      local entry_id=ENTRY_A commit=null
+      if (( intento <= 7 )); then
+        extra=',{"id":"PR_2","number":81,"headRefOid":"abc124","reviewDecision":"APPROVED","mergeStateStatus":"BLOCKED","isDraft":false}'
+      fi
+      if [[ "$case_name" == entry_changed ]]; then
+        if (( intento >= 5 )); then entry_id=ENTRY_B; fi
+      else
+        if (( intento >= 2 && intento <= 6 )); then commit='{"oid":"def456"}'; fi
+        if [[ "$case_name" == requeued ]] && (( intento >= 7 )); then entry_id=ENTRY_B; fi
+      fi
+      if (( intento >= 8 )); then commit='{"oid":"def456"}'; fi
+      entry=$(jq -cn --arg id "$entry_id" --argjson commit "$commit" \
+        '{id:$id,position:1,state:"QUEUED",headCommit:$commit}')
+      ;;
   esac
   jq -r "$filter" <<JSON
 {"data":{"repository":{"pullRequests":{"nodes":[
   {"id":"PR_TEST","number":80,"headRefOid":"abc123","reviewDecision":"$approval",
-   "mergeStateStatus":"$state","isDraft":$draft,"mergeQueueEntry":$entry}
+   "mergeStateStatus":"$state","isDraft":$draft,"mergeQueueEntry":$entry}$extra
 ]}}}}
 JSON
 }
@@ -88,3 +106,6 @@ check_case list_error writer 1 0 'No se pudo listar'
 check_case check_error writer 1 1 'No se pudieron consultar'
 check_case no_group writer 1 0 'sin commit de cola'
 check_case waiting writer 0 0 'posición 2'
+check_case requeued writer 0 0 'Barrido 8'
+check_case group_lost writer 0 0 'Barrido 8'
+check_case entry_changed writer 0 0 'Barrido 8'

@@ -90,25 +90,32 @@ jobs:
                     pageInfo{hasNextPage endCursor}
                     nodes{
                       id number isDraft headRefOid mergeStateStatus reviewDecision
-                      mergeQueueEntry{ state position headCommit{oid} }
+                      mergeQueueEntry{ id state position headCommit{oid} }
                     }
                   }
                 }
               }' -f owner="$owner" -f name="$repo" \
               --jq '.data.repository.pullRequests.nodes[]
                     | [.id,.number,(.isDraft|tostring),.headRefOid,(.mergeStateStatus//"UNKNOWN"),(.reviewDecision//"NONE"),(.mergeQueueEntry.state//"none"),
-                       (.mergeQueueEntry.position//0),(.mergeQueueEntry.headCommit.oid//"none")]
+                       (.mergeQueueEntry.position//0),(.mergeQueueEntry.headCommit.oid//"none"),
+                       (.mergeQueueEntry.id//"none")]
                     | @tsv'
           }
 
           # Los controles de la rama de la PR no validan el commit de la cola.
           # Dar cinco minutos al primer grupo para publicar ambos checks.
-          declare -A inicio=()
+          # Solo se cronometra la primera posición. Cada entrada tiene una
+          # espera para crear el commit y otra para los controles de cada SHA.
+          espera=""
+          inicio=0
           comprobar_grupo() {
-            local num="$1" sha="$2" nombres faltan="" control
+            local num="$1" sha="$2" clave="$3:$2" nombres faltan="" control
+            if [[ "$espera" != "$clave" ]]; then
+              espera="$clave"
+              inicio=$SECONDS
+            fi
             if [ "$sha" = "none" ]; then
-              inicio[$num]=${inicio[$num]:-$SECONDS}
-              if (( SECONDS - inicio[$num] >= 300 )); then
+              if (( SECONDS - inicio >= 300 )); then
                 echo "::error::#$num lleva cinco minutos sin commit de cola. Revisa la cola de develop."
                 return 1
               fi
@@ -125,11 +132,11 @@ jobs:
               if ! grep -Fxq "$control" <<< "$nombres"; then faltan+=" $control"; fi
             done
             if [ -z "$faltan" ]; then
+              espera=""
               echo "#$num tiene los dos controles de cola en $sha"
               return 0
             fi
-            inicio[$sha]=${inicio[$sha]:-$SECONDS}
-            if (( SECONDS - inicio[$sha] >= 300 )); then
+            if (( SECONDS - inicio >= 300 )); then
               echo "::error::#$num en $sha sin controles:$faltan. Revisa el evento merge_group y la identidad que encoló. Consulta docs/cola-de-fusion.md."
               return 1
             fi
@@ -138,7 +145,8 @@ jobs:
           }
 
           barrido() {
-            local filas id num draft head estado revision cola posicion grupo salida
+            local filas id num draft head estado revision cola posicion grupo entrada salida
+            local primera=false
             # Si la consulta falla no hay que confundirlo con "no hay PRs":
             # sin esto, `pendientes` quedaría en cero y el job terminaría en
             # verde sin haber mirado nada.
@@ -148,14 +156,15 @@ jobs:
             fi
 
             pendientes=0
-            while IFS=$'\t' read -r id num draft head estado revision cola posicion grupo; do
+            while IFS=$'\t' read -r id num draft head estado revision cola posicion grupo entrada; do
               [ -z "${num:-}" ] && continue
               [ "$draft" = "true" ] && continue
 
               if [ "$cola" != "none" ]; then
                 echo "#$num ya está en la cola ($cola), posición $posicion"
                 if [ "$posicion" = 1 ]; then
-                  comprobar_grupo "$num" "$grupo" || return 1
+                  primera=true
+                  comprobar_grupo "$num" "$grupo" "$entrada" || return 1
                 fi
                 continue
               fi
@@ -189,6 +198,7 @@ jobs:
               echo "#$num aprobado espera los controles de la PR ($estado)"
               pendientes=$((pendientes + 1))
             done <<< "$filas"
+            if [[ "$primera" == false ]]; then espera=""; fi
           }
 
           for intento in $(seq 1 40); do
