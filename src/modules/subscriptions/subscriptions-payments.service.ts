@@ -11,6 +11,7 @@ import { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { addPeriod } from './billing-cycle';
+import { isReclaimableReservation } from './subscriptions-daily-attempt';
 import { DEFAULT_CURRENCY, requirePaidPlan, type Periodicity } from './plan-catalog';
 import {
   checkoutView,
@@ -68,6 +69,8 @@ type ContractSnapshot = {
 type ExpiredClaim = {
   subscriptionId: string;
   snapshot: ContractSnapshot;
+  /** Instante con el que la reclamación marcó la fila (`recontractClaimedAt`). */
+  claimedAt: Date;
   claimedUpdatedAt: Date;
 };
 /** Data of the contract a start is opening (first one or a re-contract). */
@@ -89,6 +92,8 @@ type LatestCharge = {
   status: SubscriptionChargeStatus;
   attempt: number;
   checkoutSessionId: string | null;
+  /** Versión de la fila: es la que un reclamo manual compara e intercambia. */
+  updatedAt: Date;
 };
 
 /**
@@ -159,7 +164,7 @@ export class SubscriptionPaymentsService {
               reference,
               checkoutSessionId: session.sessionId,
             })
-          : await this.createReopenedContract(claim.subscriptionId, {
+          : await this.createReopenedContract(claim, {
               ...opening,
               actorId,
               now,
@@ -268,18 +273,28 @@ export class SubscriptionPaymentsService {
       );
     }
 
-    // Intento pendiente sin sesión: o lo tiene la pasada diaria (reserva en
-    // vuelo) o es un reclamo abandonado. Abrir otro checkout aquí competiría
-    // con esa reserva y podría duplicar el cobro del período; se responde un
-    // 409 recuperable para que el socio reintente en unos minutos.
+    // Intento pendiente sin sesión: lo tiene la pasada diaria (reserva en
+    // vuelo) o es el intento que dejó una pasada que murió entre la reserva y
+    // el gateway. Mientras esté dentro del margen, abrir otro checkout aquí
+    // competiría con esa reserva y podría duplicar el cobro del período: se
+    // responde un 409 recuperable. Pasado el margen el intento está
+    // abandonado y el socio puede retomarlo a mano con la misma referencia
+    // (la petición es suya: el consentimiento automático no interviene).
     if (
       latest?.status === SubscriptionChargeStatus.pending &&
       !latest.checkoutSessionId
     ) {
-      throw new AppError(
-        409,
-        'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
-        'Hay un intento de pago en curso para este período. Reintenta en unos minutos.',
+      if (!isReclaimableReservation(latest, now)) throw paymentInProgress();
+      return recoverAbandonedAttempt(
+        { prisma: this.prisma, config: this.config, gateway: this.gateway },
+        {
+          subscription,
+          period,
+          latest,
+          actorId,
+          now,
+          gatewayConfig,
+        },
       );
     }
 
@@ -319,16 +334,24 @@ export class SubscriptionPaymentsService {
   }
 
   /**
-   * Re-contract: the expired row was already reopened by the claim, so this
-   * only closes the periods the old contract left open and opens the new one —
-   * in a single transaction with its event, so the venue never owes both
-   * contracts and never starts one without an audit entry.
+   * Re-contract: the expired row was already claimed, so this only closes the
+   * periods the old contract left open and opens the new one — in a single
+   * transaction with its event, so the venue never owes both contracts and
+   * never starts one without an audit entry.
+   *
+   * The claim is verified again here, inside that same transaction and before
+   * the period exists: this write is what serializes a publication with the
+   * takeover of an abandoned claim, so the expired owner cannot publish a
+   * second period after another request has claimed the contract.
    */
   private async createReopenedContract(
-    subscriptionId: string,
+    claim: ExpiredClaim,
     input: ContractOpeningInput,
   ): Promise<{ subscriptionId: string; charge: { id: string; reference: string } }> {
+    const { subscriptionId } = claim;
     return this.prisma.$transaction(async (tx) => {
+      await verifyClaimStillOwned(tx, claim, input.now);
+
       await tx.subscriptionPeriod.updateMany({
         where: {
           subscriptionId,
@@ -385,6 +408,7 @@ export class SubscriptionPaymentsService {
         status: true,
         attempt: true,
         checkoutSessionId: true,
+        updatedAt: true,
       },
     });
   }
@@ -661,6 +685,7 @@ async function claimExpiredContract(
 
   return {
     subscriptionId: existing.id,
+    claimedAt: now,
     claimedUpdatedAt: claimed.updatedAt,
     snapshot: contractSnapshot(existing),
   };
@@ -675,6 +700,11 @@ async function claimExpiredContract(
  * exists (the period is the contract — with one, the venue must pay it, not
  * open a second one), and the conditional update still finds the same version
  * (a concurrent confirmation moves it). The loser of that update is refused.
+ *
+ * Reads and takeover share one transaction with the subscription row locked:
+ * that is what serializes the recovery with the publication of a period, so
+ * the expired owner either publishes first (and this sees its period) or loses
+ * its version in the conditional update and publishes nothing.
  */
 async function claimAbandonedStart(
   prisma: PrismaService,
@@ -690,29 +720,36 @@ async function claimAbandonedStart(
     throw alreadyContracted();
   }
 
-  const live = await prisma.subscriptionPeriod.findFirst({
-    where: {
-      subscriptionId: existing.id,
-      startsAt: { gte: claimedAt },
-      status: { in: [SubscriptionPeriodStatus.pending, SubscriptionPeriodStatus.failed] },
-    },
-    select: { id: true },
-  });
-  if (live) throw alreadyContracted();
+  const claimed = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "subscriptions" WHERE id = ${existing.id}::uuid FOR UPDATE`;
 
-  const [claimed] = await prisma.subscription.updateManyAndReturn({
-    where: {
-      id: existing.id,
-      status: SubscriptionStatus.pending_payment,
-      updatedAt: existing.updatedAt,
-    },
-    data: contractClaimData(opening, now),
-    select: { updatedAt: true },
+    const live = await tx.subscriptionPeriod.findFirst({
+      where: {
+        subscriptionId: existing.id,
+        startsAt: { gte: claimedAt },
+        status: { in: [SubscriptionPeriodStatus.pending, SubscriptionPeriodStatus.failed] },
+      },
+      select: { id: true },
+    });
+    if (live) return null;
+
+    const [row] = await tx.subscription.updateManyAndReturn({
+      where: {
+        id: existing.id,
+        status: SubscriptionStatus.pending_payment,
+        recontractClaimedAt: claimedAt,
+        updatedAt: existing.updatedAt,
+      },
+      data: contractClaimData(opening, now),
+      select: { updatedAt: true },
+    });
+    return row ?? null;
   });
-  if (claimed === undefined) throw alreadyContracted();
+  if (claimed === null) throw alreadyContracted();
 
   return {
     subscriptionId: existing.id,
+    claimedAt: now,
     claimedUpdatedAt: claimed.updatedAt,
     snapshot: contractSnapshot(existing),
   };
@@ -755,6 +792,140 @@ async function releaseExpiredClaim(
   } catch {
     // Nothing else to do: support can reopen a row that stayed claimed.
   }
+}
+
+/**
+ * Verifies, inside the transaction that publishes the period, that the row is
+ * still the claim this start holds. The conditional update is the CAS: it
+ * compares the claim's own mark and the version the claim returned, and writes
+ * the version forward so a concurrent takeover cannot match afterwards. Losing
+ * it means another request owns the contract now, so this start publishes
+ * nothing.
+ */
+async function verifyClaimStillOwned(
+  tx: Prisma.TransactionClient,
+  claim: ExpiredClaim,
+  now: Date,
+): Promise<void> {
+  const { count } = await tx.subscription.updateMany({
+    where: {
+      id: claim.subscriptionId,
+      status: SubscriptionStatus.pending_payment,
+      recontractClaimedAt: claim.claimedAt,
+      updatedAt: claim.claimedUpdatedAt,
+    },
+    data: { updatedAt: now },
+  });
+  if (count === 0) throw alreadyContracted();
+}
+
+interface PaymentSessionDeps {
+  prisma: PrismaService;
+  config: AppConfigService;
+  gateway: PaymentGateway;
+}
+
+interface AbandonedAttemptInput {
+  subscription: SubscriptionRecord;
+  period: PayablePeriod;
+  latest: LatestCharge;
+  actorId: string;
+  now: Date;
+  gatewayConfig: DavipayConfig;
+}
+
+/**
+ * Recuperación manual de un intento abandonado sin sesión.
+ *
+ * La sesión se abre fuera de la transacción (la red nunca se sostiene dentro)
+ * y con la *misma* referencia de la fila: una referencia nueva dejaría el
+ * intento anterior apuntando a nada y el gateway vería dos cobros del período.
+ * Guardarla es un CAS sobre la versión leída, así que solo una petición gana;
+ * la que pierde devuelve la sesión que ganó o el 409 recuperable. No consulta
+ * el consentimiento automático: el intento lo retoma el propio socio.
+ */
+async function recoverAbandonedAttempt(
+  deps: PaymentSessionDeps,
+  input: AbandonedAttemptInput,
+): Promise<SubscriptionCheckoutView> {
+  const { subscription, period, latest, now } = input;
+  const session = await openCheckout(
+    deps.gateway,
+    deps.config,
+    latest.reference,
+    period.amountMinor,
+    period.currency,
+    `Período ${period.startsAt.toISOString().slice(0, 10)}`,
+  );
+
+  const won = await deps.prisma.$transaction(async (tx) => {
+    const { count } = await tx.subscriptionCharge.updateMany({
+      where: {
+        id: latest.id,
+        checkoutSessionId: null,
+        status: SubscriptionChargeStatus.pending,
+        updatedAt: latest.updatedAt,
+      },
+      data: {
+        status: SubscriptionChargeStatus.pending,
+        checkoutSessionId: session.sessionId,
+        updatedAt: now,
+      },
+    });
+    if (count === 0) return false;
+
+    await logSubscriptionEvent(
+      tx,
+      subscription.id,
+      'payment_session_created',
+      input.actorId,
+      {
+        periodId: period.id,
+        attempt: latest.attempt,
+        reference: latest.reference,
+        recovered: true,
+        now: now.toISOString(),
+      },
+    );
+    return true;
+  });
+
+  if (won) {
+    return checkoutView(
+      subscription.id,
+      latest,
+      session,
+      period.amountMinor,
+      period.currency,
+    );
+  }
+
+  const raced = await deps.prisma.subscriptionCharge.findUnique({
+    where: { id: latest.id },
+    select: { id: true, reference: true, checkoutSessionId: true },
+  });
+  if (raced?.checkoutSessionId) {
+    return checkoutView(
+      subscription.id,
+      { id: raced.id, reference: raced.reference },
+      {
+        sessionId: raced.checkoutSessionId,
+        checkoutScriptUrl: input.gatewayConfig.checkoutScriptUrl,
+        testMode: input.gatewayConfig.testMode,
+      },
+      period.amountMinor,
+      period.currency,
+    );
+  }
+  throw paymentInProgress();
+}
+
+function paymentInProgress(): AppError {
+  return new AppError(
+    409,
+    'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
+    'Hay un intento de pago en curso para este período. Reintenta en unos minutos.',
+  );
 }
 
 /** `POST .../payment-session` never charges a period of a superseded contract. */

@@ -762,6 +762,7 @@ describe('SubscriptionsService — alta', () => {
       subscriptionRow({ status: SubscriptionStatus.expired, nextChargeAt: null }),
     );
     const reopened = {
+      subscription: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       subscriptionPeriod: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         create: jest.fn().mockResolvedValue({ id: 'period-new' }),
