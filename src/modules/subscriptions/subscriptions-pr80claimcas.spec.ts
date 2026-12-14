@@ -95,7 +95,11 @@ interface Harness {
   prisma: {
     subscription: { findUnique: jest.Mock; updateMany: jest.Mock; updateManyAndReturn: jest.Mock };
     subscriptionPeriod: { findFirst: jest.Mock };
-    subscriptionCharge: { findFirst: jest.Mock; findUnique: jest.Mock };
+    subscriptionCharge: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+    };
     $transaction: jest.Mock;
   };
   tx: {
@@ -137,6 +141,7 @@ function buildHarness(row: Row = expiredRow()): Harness {
     subscriptionCharge: {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     $transaction: jest.fn(async (callback: (client: unknown) => unknown) => callback(tx)),
   };
@@ -325,17 +330,32 @@ describe('Sesión de pago — intento diario abandonado', () => {
     expect(harness.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('tras el margen recupera el intento con la misma referencia y un solo ganador', async () => {
+  it('adquiere el intento antes de la red y guarda la sesión sobre la versión adquirida', async () => {
     const abandonedAt = new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000);
     const harness = payableHarness(chargeRow({ updatedAt: abandonedAt }));
 
     const view = await session(harness);
 
+    // La adquisición renueva el lease antes de llamar al gateway: es lo que
+    // impide que otra petición llegue a DaviPay con el mismo intento.
+    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: CHARGE_ID,
+        checkoutSessionId: null,
+        status: SubscriptionChargeStatus.pending,
+        updatedAt: abandonedAt,
+      },
+      data: { updatedAt: NOW },
+    });
+    expect(
+      harness.prisma.subscriptionCharge.updateMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(harness.gateway.createCheckoutSession.mock.invocationCallOrder[0]);
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledWith(
       expect.objectContaining({ reference: 'sub_daily' }),
     );
-    // La red queda fuera de la transacción.
+    // La red queda fuera de la transacción y el CAS compara la versión
+    // adquirida, no la que se leyó antes de renovar el lease.
     expect(
       harness.gateway.createCheckoutSession.mock.invocationCallOrder[0],
     ).toBeLessThan(harness.prisma.$transaction.mock.invocationCallOrder[0]);
@@ -344,7 +364,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
         id: CHARGE_ID,
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
-        updatedAt: abandonedAt,
+        updatedAt: NOW,
       },
       data: {
         status: SubscriptionChargeStatus.pending,
@@ -379,17 +399,119 @@ describe('Sesión de pago — intento diario abandonado', () => {
     const view = await session(harness);
 
     expect(view.checkout.sessionId).toBe('sess-1');
+    expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
     expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it('si otra petición ganó el CAS, devuelve la sesión ganadora sin duplicar el intento', async () => {
+  it('dos recuperaciones simultáneas: una espera en el gateway y la otra recibe 409 sin segunda llamada', async () => {
     const harness = payableHarness(
       chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
     );
-    harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    // La primera petición adquiere el intento; la segunda ya no encuentra la
+    // versión leída porque el lease se renovó.
+    harness.prisma.subscriptionCharge.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValue({ count: 0 });
+    // La segunda tampoco encuentra sesión guardada: la ganadora sigue dentro
+    // de la llamada al gateway.
     harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: CHARGE_ID,
       reference: 'sub_daily',
+      status: SubscriptionChargeStatus.pending,
+      checkoutSessionId: null,
+    });
+
+    let releaseGateway: (session: Row) => void = () => undefined;
+    const insideGateway = new Promise<Row>((resolve) => {
+      releaseGateway = resolve;
+    });
+    harness.gateway.createCheckoutSession.mockImplementation(() => insideGateway);
+
+    const winner = session(harness);
+    await Promise.resolve();
+    // La perdedora no abre un segundo checkout: responde 409 en el acto.
+    await expect(session(harness)).rejects.toMatchObject({
+      status: 409,
+      code: 'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
+    });
+    expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+
+    releaseGateway({
+      sessionId: 'sess-1',
+      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      testMode: true,
+    });
+    const view = await winner;
+
+    expect(view.checkout.sessionId).toBe('sess-1');
+    expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+    expect(harness.tx.subscriptionEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('si el gateway falla, el lease queda renovado y el siguiente intento responde 409', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.gateway.createCheckoutSession.mockRejectedValue(new Error('gateway down'));
+
+    await expect(session(harness)).rejects.toThrow('gateway down');
+
+    // El intento sigue pendiente, sin sesión y con el lease nuevo: no se
+    // escribe nada y la siguiente petición espera el margen.
+    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { updatedAt: NOW } }),
+    );
+    expect(harness.tx.subscriptionCharge.updateMany).not.toHaveBeenCalled();
+    expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
+
+    harness.prisma.subscriptionCharge.findFirst.mockResolvedValue(
+      chargeRow({ updatedAt: NOW }),
+    );
+    await expect(session(harness)).rejects.toMatchObject({
+      code: 'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
+    });
+    expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('un webhook que concilia durante el checkout no se pisa: responde PERIOD_ALREADY_PAID', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.gateway.createCheckoutSession.mockImplementation(async () => {
+      // El webhook confirmó el cobro mientras la sesión estaba en vuelo.
+      harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+      harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
+        id: CHARGE_ID,
+        reference: 'sub_daily',
+        status: SubscriptionChargeStatus.paid,
+        checkoutSessionId: null,
+      });
+      return {
+        sessionId: 'sess-1',
+        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        testMode: true,
+      };
+    });
+
+    await expect(session(harness)).rejects.toMatchObject({
+      status: 409,
+      code: 'PERIOD_ALREADY_PAID',
+    });
+
+    expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
+    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('la petición que no llega al gateway devuelve la sesión ya guardada si sigue pendiente', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: CHARGE_ID,
+      reference: 'sub_daily',
+      status: SubscriptionChargeStatus.pending,
       checkoutSessionId: 'sess-winner',
     });
 
@@ -397,18 +519,19 @@ describe('Sesión de pago — intento diario abandonado', () => {
 
     expect(view.checkout.sessionId).toBe('sess-winner');
     expect(view.chargeId).toBe(CHARGE_ID);
+    expect(harness.gateway.createCheckoutSession).not.toHaveBeenCalled();
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
-    expect(harness.tx.subscriptionCharge.create).not.toHaveBeenCalled();
   });
 
-  it('sin sesión ganadora, el perdedor responde 409 y no escribe evento', async () => {
+  it('sin sesión guardada, la petición que no adquiere el intento responde 409 sin red', async () => {
     const harness = payableHarness(
       chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
     );
-    harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    harness.prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
     harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: CHARGE_ID,
       reference: 'sub_daily',
+      status: SubscriptionChargeStatus.pending,
       checkoutSessionId: null,
     });
 
@@ -416,6 +539,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
       status: 409,
       code: 'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
     });
+    expect(harness.gateway.createCheckoutSession).not.toHaveBeenCalled();
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
   });
 });
