@@ -54,6 +54,7 @@ import {
   dailyChargeReference,
   loadDailyReservation,
   openDailyChargeAttempt,
+  type ChargeClock,
 } from '../src/modules/subscriptions/subscriptions-daily-attempt';
 
 /**
@@ -334,6 +335,9 @@ function buildGateway(failuresToInject = 0, onCheckout?: () => Promise<void> | v
 
 const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
 const PERIOD_END = new Date('2027-01-01T00:00:00.000Z');
+// Instante del escenario: fecha las filas y alimenta el reloj inyectable de los
+// servicios, para que el lease no dependa de la hora real de la máquina.
+const NOW = new Date('2027-01-01T00:00:05.000Z');
 
 interface Fixture {
   establishmentId: string;
@@ -402,12 +406,19 @@ async function seedSubscription(options: {
   return fixture;
 }
 
-function billingService(gateway: PaymentGateway): SubscriptionBillingService {
+function billingService(
+  gateway: PaymentGateway,
+  // El lease y la versión del intento se fechan con este reloj; `runDailyBilling`
+  // solo usa su `now` para elegir las suscripciones vencidas. Los escenarios
+  // fijan el reloj al instante que describen (por ejemplo, la pasada siguiente).
+  clock: ChargeClock = () => NOW,
+): SubscriptionBillingService {
   return new SubscriptionBillingService(
     prisma as unknown as PrismaService,
     config,
     logger,
     gateway,
+    clock,
   );
 }
 
@@ -431,7 +442,6 @@ async function main(): Promise<void> {
   });
 
   // Vencido en el pasado: el cron lo recoge en la misma pasada.
-  const NOW = new Date('2027-01-01T00:00:05.000Z');
 
   // 1. Colisión determinista de la reserva: dos pasadas leen el período sin
   //    cobro (lo que hacen los dos cron antes de reservar) y ambas intentan
@@ -446,6 +456,7 @@ async function main(): Promise<void> {
     prisma: prisma as unknown as PrismaService,
     config,
     logger,
+    clock: () => NOW,
     gateway: collisionGateway.gateway,
   };
   const [seenA, seenB] = await Promise.all([
@@ -456,7 +467,6 @@ async function main(): Promise<void> {
     subscriptionId: collision.subscriptionId,
     period: { id: collisionPeriod!.id, amountMinor: 49_900n, currency: 'COP' },
     periodStart: PERIOD_END,
-    now: NOW,
   };
   const collisionOutcomes = await Promise.all([
     openDailyChargeAttempt(collisionDeps, { ...collisionInput, reservation: seenA.row }),
@@ -614,7 +624,10 @@ async function main(): Promise<void> {
 
   // La pasada siguiente, ya pasado el margen, lo recupera.
   const later = new Date(NOW.getTime() + DAILY_RESERVATION_LEASE_MS + 60_000);
-  const retrySummary = await failingService.runDailyBilling(later);
+  const retrySummary = await billingService(
+    failingGateway.gateway,
+    () => later,
+  ).runDailyBilling(later);
   const retriedRow = await prisma.subscriptionCharge.findFirst({
     where: { subscriptionId: failing.subscriptionId },
     select: { status: true, checkoutSessionId: true },
@@ -683,6 +696,7 @@ async function main(): Promise<void> {
       prisma: prisma as unknown as PrismaService,
       config,
       logger,
+      clock: () => NOW,
       gateway: revokedGateway.gateway,
     },
     {
@@ -690,7 +704,6 @@ async function main(): Promise<void> {
       period: { id: revokedPeriod.id, amountMinor: 49_900n, currency: 'COP' },
       periodStart: PERIOD_END,
       reservation: reservation.row,
-      now: NOW,
     },
   );
 
@@ -730,6 +743,7 @@ async function main(): Promise<void> {
       prisma: prisma as unknown as PrismaService,
       config,
       logger,
+      clock: () => NOW,
       gateway: lateGateway.gateway,
     },
     {
@@ -737,7 +751,6 @@ async function main(): Promise<void> {
       period: { id: latePeriod.id, amountMinor: 49_900n, currency: 'COP' },
       periodStart: PERIOD_END,
       reservation: null,
-      now: NOW,
     },
   );
   const lateRow = await prisma.subscriptionCharge.findFirst({
@@ -804,6 +817,7 @@ async function main(): Promise<void> {
       prisma: prisma as unknown as PrismaService,
       config,
       logger,
+      clock: () => NOW,
       gateway: supersededGateway.gateway,
     },
     {
@@ -811,7 +825,6 @@ async function main(): Promise<void> {
       period: { id: supersededPeriod.id, amountMinor: 49_900n, currency: 'COP' },
       periodStart: PERIOD_END,
       reservation: supersededReservation.row,
-      now: NOW,
     },
   );
   const supersededRow = await prisma.subscriptionCharge.findUnique({
@@ -882,6 +895,7 @@ async function main(): Promise<void> {
       prisma: prisma as unknown as PrismaService,
       config,
       logger,
+      clock: () => NOW,
       gateway: portalGateway.gateway,
     },
     {
@@ -889,7 +903,6 @@ async function main(): Promise<void> {
       period: { id: portalPeriod.id, amountMinor: 49_900n, currency: 'COP' },
       periodStart: PERIOD_END,
       reservation: portalReservation.row,
-      now: NOW,
     },
   );
   const firstAttempt = await prisma.subscriptionCharge.findFirst({
@@ -963,6 +976,7 @@ async function main(): Promise<void> {
       prisma: prisma as unknown as PrismaService,
       config,
       logger,
+      clock: () => NOW,
       gateway: resumedGateway.gateway,
     },
     {
@@ -970,7 +984,6 @@ async function main(): Promise<void> {
       period: { id: resumedPeriod.id, amountMinor: 49_900n, currency: 'COP' },
       periodStart: PERIOD_END,
       reservation: resumedReservation.row,
-      now: NOW,
     },
   );
 
