@@ -11,6 +11,8 @@ import {
   loadDailyReservation,
   openDailyChargeAttempt,
   reasonOf,
+  systemClock,
+  type ChargeClock,
 } from './subscriptions-daily-attempt';
 import {
   isUniqueViolation,
@@ -70,9 +72,23 @@ export class SubscriptionBillingService {
     private readonly config: AppConfigService,
     private readonly logger: AppLogger,
     private readonly gateway: PaymentGateway,
+    /**
+     * Reloj real e inyectable del intento. La fecha del lote (`now` de
+     * `runDailyBilling`) selecciona las vencidas; el lease y la versión de la
+     * reserva se leen de aquí, porque el lote puede arrancar minutos antes del
+     * momento en que de verdad se abre el checkout.
+     */
+    private readonly clock: ChargeClock = systemClock,
   ) {}
 
-  /** Daily billing: evaluates the subscriptions due and charges what it must. */
+  /**
+   * Daily billing: evaluates the subscriptions due and charges what it must.
+   *
+   * `now` es la fecha del lote: se captura una vez al arrancar y decide qué
+   * suscripciones están vencidas. No fecha la reserva del intento — la pasada
+   * puede tardar minutos en llegar a un período concreto y esa hora congelada
+   * pondría la reserva fuera del margen antes de nacer.
+   */
   async runDailyBilling(
     now: Date = new Date(),
     options: DailyBillingOptions = {},
@@ -119,7 +135,7 @@ export class SubscriptionBillingService {
 
       for (const subscription of due) {
         summary.evaluated += 1;
-        await this.billOne(subscription, now, summary, dryRun);
+        await this.billOne(subscription, summary, dryRun);
       }
 
       if (due.length < DUE_BATCH_SIZE) break;
@@ -133,12 +149,11 @@ export class SubscriptionBillingService {
 
   private async billOne(
     subscription: DueSubscription,
-    now: Date,
     summary: DailyBillingSummary,
     dryRun: boolean,
   ): Promise<void> {
     try {
-      await this.billSubscription(subscription, now, summary, dryRun);
+      await this.billSubscription(subscription, summary, dryRun);
     } catch (error) {
       this.logger.raw.warn(
         {
@@ -158,7 +173,6 @@ export class SubscriptionBillingService {
    */
   private async billSubscription(
     subscription: DueSubscription,
-    now: Date,
     summary: DailyBillingSummary,
     dryRun: boolean,
   ): Promise<void> {
@@ -196,10 +210,10 @@ export class SubscriptionBillingService {
       return;
     }
 
-    // Reserva del intento antes de hablar con el gateway: `(period, attempt)`
-    // es único, así que dos ejecuciones solapadas no abren dos sesiones. Una
-    // reserva muerta (sin sesión, pasado el margen) se reclama aquí mismo.
-    const reservation = await loadDailyReservation(this.prisma, period.id, now);
+    // Reserva del intento antes del gateway: `(period, attempt)` es único, así
+    // que dos pasadas solapadas no abren dos sesiones. El margen de reclamo se
+    // mide con el reloj real; la hora del lote solo selecciona las vencidas.
+    const reservation = await loadDailyReservation(this.prisma, period.id, this.clock());
     if (reservation.blocked) {
       summary.skipped += 1;
       return;
@@ -224,13 +238,13 @@ export class SubscriptionBillingService {
         config: this.config,
         logger: this.logger,
         gateway: this.gateway,
+        clock: this.clock,
       },
       {
         subscriptionId: subscription.id,
         period,
         periodStart,
         reservation: reservation.row,
-        now,
       },
     );
     summary[outcome] += 1;

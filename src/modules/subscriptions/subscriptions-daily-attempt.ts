@@ -40,6 +40,21 @@ export const DAILY_CHARGE_ATTEMPT = 1;
 export const DAILY_RESERVATION_LEASE_MS = 15 * 60 * 1000;
 
 /**
+ * Reloj del intento: se lee al adquirir la reserva y otra vez al completarla.
+ *
+ * La hora del lote llega congelada desde el arranque de la pasada y puede ser
+ * anterior al margen de reclamo. Fechar con ella deja la reserva «muerta» antes
+ * de nacer —una pasada que arranca 16 minutos después la reclama mientras la
+ * sesión todavía está en vuelo y abre un segundo checkout para el mismo
+ * período—, así que el lease y la versión se leen del reloj real, inyectado en
+ * los tests.
+ */
+export type ChargeClock = () => Date;
+
+/** Reloj real: el que fecha la reserva cuando nadie inyecta uno. */
+export const systemClock: ChargeClock = () => new Date();
+
+/**
  * Referencia estable del intento: período e intento, sin azar.
  *
  * El reintento del mismo intento reusa la referencia, de modo que la sesión que
@@ -126,6 +141,12 @@ export interface DailyReservation {
  * Estado del intento del período. Un `dryRun` sobre un período que aún no
  * existe no consulta nada: su identificador es un marcador, no un UUID.
  *
+ * `leaseNow` es el reloj real del intento, no la hora congelada del lote: el
+ * margen de reclamo se mide contra el `updatedAt` que escribió el reloj real, y
+ * comparar dos relojes distintos —el del lote puede ir por detrás o por delante
+ * del reloj vivo— entrega una reserva recién creada a la pasada solapada. La
+ * hora del lote solo selecciona qué suscripciones están vencidas.
+ *
  * La lectura pide el intento de mayor número, no una fila cualquiera: el
  * portal abre intentos 2, 3… sobre el mismo período cuando el socio reintenta,
  * y esos intentos ya nacen con su sesión. Reabrir el intento 1 de un período
@@ -135,7 +156,7 @@ export interface DailyReservation {
 export async function loadDailyReservation(
   prisma: PrismaService,
   periodId: string,
-  now: Date,
+  leaseNow: Date,
 ): Promise<DailyReservation> {
   if (periodId === DRY_RUN_PERIOD_ID) return { blocked: false, row: null };
 
@@ -147,13 +168,15 @@ export async function loadDailyReservation(
   if (row === null) return { blocked: false, row: null };
 
   if (row.attempt !== DAILY_CHARGE_ATTEMPT) return { blocked: true, row };
-  return { blocked: !isReclaimableReservation(row, now), row };
+  return { blocked: !isReclaimableReservation(row, leaseNow), row };
 }
 
 /** Condiciones que la reserva tenía que cumplir y que se releen ahora. */
 export interface DailyChargeSnapshot {
   status: SubscriptionStatus;
   autoRenew: boolean;
+  /** Baja programada: el ciclo no se renueva, así que no hay nada que cobrar. */
+  cancelAtPeriodEnd: boolean;
   autoChargeConsentAt: Date | null;
   autoChargeRevokedAt: Date | null;
   currentPeriodEnd: Date | null;
@@ -162,6 +185,7 @@ export interface DailyChargeSnapshot {
 const FRESH_SELECT = {
   status: true,
   autoRenew: true,
+  cancelAtPeriodEnd: true,
   autoChargeConsentAt: true,
   autoChargeRevokedAt: true,
   currentPeriodEnd: true,
@@ -170,8 +194,12 @@ const FRESH_SELECT = {
 /**
  * Revalidación justo antes de abrir el checkout: entre la lectura del lote y la
  * llamada al gateway el socio pudo revocar el consentimiento, apagar la
- * renovación o cerrar el ciclo. Abrir una sesión contra un contrato que ya
- * cambió es cobrarle a quien ya no lo autorizó.
+ * renovación, programar la baja o cerrar el ciclo. Abrir una sesión contra un
+ * contrato que ya cambió es cobrarle a quien ya no lo autorizó.
+ *
+ * La baja programada se relee aquí y no solo en el lote: la pasada puede tardar
+ * minutos entre la selección y el gateway, y una sede que pidió no renovar no
+ * debe recibir un checkout del ciclo que acaba de rechazar.
  */
 export function dailyChargeStillAllowed(
   fresh: DailyChargeSnapshot | null,
@@ -179,6 +207,7 @@ export function dailyChargeStillAllowed(
 ): boolean {
   if (fresh === null) return false;
   if (fresh.status !== SubscriptionStatus.active) return false;
+  if (fresh.cancelAtPeriodEnd) return false;
   if (!fresh.autoRenew) return false;
   if (consentRevoked(fresh)) return false;
   return fresh.currentPeriodEnd?.getTime() === periodStart.getTime();
@@ -207,6 +236,8 @@ export interface DailyChargeDeps {
   config: AppConfigService;
   logger: AppLogger;
   gateway: PaymentGateway;
+  /** Reloj real (inyectable) del lease y de la versión del intento. */
+  clock: ChargeClock;
 }
 
 export interface DailyChargeInput {
@@ -215,7 +246,6 @@ export interface DailyChargeInput {
   periodStart: Date;
   /** Reserva reclamable del período; `null` cuando el intento hay que crearlo. */
   reservation: DailyChargeRow | null;
-  now: Date;
 }
 
 /** Cómo cuenta la pasada este período. */
@@ -233,10 +263,14 @@ export async function openDailyChargeAttempt(
   deps: DailyChargeDeps,
   input: DailyChargeInput,
 ): Promise<DailyChargeOutcome> {
+  // Lease y versión se leen del reloj real en el instante de adquirir el
+  // intento: la hora del lote puede ser anterior al margen de reclamo y
+  // fechar la reserva con ella la entrega muerta a la pasada siguiente.
+  const acquiredAt = deps.clock();
   const claimed =
     input.reservation === null
-      ? await reserveAttempt(deps.prisma, input)
-      : await reclaimAttempt(deps.prisma, input.reservation, input.now);
+      ? await reserveAttempt(deps.prisma, input, acquiredAt)
+      : await reclaimAttempt(deps.prisma, input.reservation, acquiredAt);
   if (claimed === null) return 'skipped';
 
   const fresh = await deps.prisma.subscription.findUnique({
@@ -265,7 +299,7 @@ export async function openDailyChargeAttempt(
     // La respuesta del gateway llega tarde: el cargo pudo quedar pagado por el
     // webhook o reclamado por otra pasada. Sin la versión reservada no se
     // escribe nada y la pasada no se apunta el cobro.
-    if (!(await recordSession(deps.prisma, claimed, session.sessionId, input))) {
+    if (!(await recordSession(deps, claimed, session.sessionId, input))) {
       deps.logger.raw.warn(
         {
           event: 'subscription_daily_session_superseded',
@@ -307,6 +341,7 @@ interface ClaimedCharge {
 async function reserveAttempt(
   prisma: PrismaService,
   input: DailyChargeInput,
+  acquiredAt: Date,
 ): Promise<ClaimedCharge | null> {
   try {
     const created = await prisma.subscriptionCharge.create({
@@ -317,15 +352,16 @@ async function reserveAttempt(
         reference: dailyChargeReference(input.period.id),
         amountMinor: input.period.amountMinor,
         currency: input.period.currency,
-        // La reserva nace con el reloj de esta pasada, no con el del servidor
-        // de base: el margen de reclamo se calcula contra `now` y un desfase
-        // entre ambos relojes convertiría una reserva recién creada en
-        // «muerta», abriendo una segunda sesión para el mismo período.
-        updatedAt: input.now,
+        // La reserva nace con el reloj real de este intento, no con el del
+        // servidor de base ni con la hora congelada del lote: el margen de
+        // reclamo se calcula contra una hora viva, y un desfase convertiría
+        // una reserva recién creada en «muerta», abriendo una segunda sesión
+        // para el mismo período.
+        updatedAt: acquiredAt,
       },
       select: { id: true, reference: true },
     });
-    return { id: created.id, reference: created.reference, version: input.now };
+    return { id: created.id, reference: created.reference, version: acquiredAt };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
     return null;
@@ -346,7 +382,7 @@ async function reserveAttempt(
 async function reclaimAttempt(
   prisma: PrismaService,
   row: DailyChargeRow,
-  now: Date,
+  acquiredAt: Date,
 ): Promise<ClaimedCharge | null> {
   if (row.attempt !== DAILY_CHARGE_ATTEMPT) return null;
 
@@ -360,10 +396,10 @@ async function reclaimAttempt(
       },
       updatedAt: row.updatedAt,
     },
-    data: { status: SubscriptionChargeStatus.pending, updatedAt: now },
+    data: { status: SubscriptionChargeStatus.pending, updatedAt: acquiredAt },
   });
   if (count === 0) return null;
-  return { id: row.id, reference: row.reference, version: now };
+  return { id: row.id, reference: row.reference, version: acquiredAt };
 }
 
 /**
@@ -374,12 +410,16 @@ async function reclaimAttempt(
  * `UPDATE` no encuentra fila y no se escribe nada.
  */
 async function recordSession(
-  prisma: PrismaService,
+  deps: DailyChargeDeps,
   claimed: ClaimedCharge,
   sessionId: string,
   input: DailyChargeInput,
 ): Promise<boolean> {
-  const { count } = await prisma.$transaction(async (tx) => {
+  // El cierre vuelve a leer el reloj: entre la reserva y la respuesta del
+  // gateway pueden pasar minutos, y el `updatedAt` que queda escrito es el que
+  // mide el margen de reclamo de la pasada siguiente.
+  const completedAt = deps.clock();
+  const { count } = await deps.prisma.$transaction(async (tx) => {
     const written = await tx.subscriptionCharge.updateMany({
       where: {
         id: claimed.id,
@@ -391,9 +431,7 @@ async function recordSession(
         // Una reserva reclamada vuelve a estar viva: hay sesión para pagar.
         status: SubscriptionChargeStatus.pending,
         checkoutSessionId: sessionId,
-        // Mismo reloj que la reserva: `updatedAt` es lo que mide el margen
-        // de reclamo de la siguiente pasada.
-        updatedAt: input.now,
+        updatedAt: completedAt,
       },
     });
     if (written.count === 0) return written;
@@ -406,7 +444,7 @@ async function recordSession(
       {
         periodId: input.period.id,
         reference: claimed.reference,
-        now: input.now.toISOString(),
+        now: completedAt.toISOString(),
       },
     );
     return written;
@@ -431,6 +469,9 @@ async function markAttemptFailed(
   reason: string,
 ): Promise<boolean> {
   try {
+    // La versión del cierre también es la del reloj real: la fila queda
+    // reclamable cuando de verdad pasa el margen, no antes.
+    const completedAt = deps.clock();
     const { count } = await deps.prisma.$transaction(async (tx) => {
       const written = await tx.subscriptionCharge.updateMany({
         where: {
@@ -439,9 +480,9 @@ async function markAttemptFailed(
           status: SubscriptionChargeStatus.pending,
           updatedAt: claimed.version,
         },
-        // El intento fallido fecha su `updatedAt` con el reloj de la pasada,
-        // igual que la reserva: el margen de reclamo se mide contra `now`.
-        data: { status: SubscriptionChargeStatus.failed, updatedAt: input.now },
+        // El intento fallido fecha su `updatedAt` con el reloj real, igual que
+        // la reserva: el margen de reclamo se mide contra una hora viva.
+        data: { status: SubscriptionChargeStatus.failed, updatedAt: completedAt },
       });
       if (written.count === 0) return written;
 
@@ -454,7 +495,7 @@ async function markAttemptFailed(
           periodId: input.period.id,
           reference: claimed.reference,
           reason,
-          now: input.now.toISOString(),
+          now: completedAt.toISOString(),
         },
       );
       return written;

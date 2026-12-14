@@ -88,6 +88,8 @@ function buildStore(
     charges: [] as StoredCharge[],
     events: [] as StoredEvent[],
     periods: [] as StoredPeriod[],
+    freshSelects: [] as Record<string, unknown>[],
+    dueWheres: [] as Record<string, unknown>[],
   };
   const subscription =
     options.subscription === undefined ? freshSnapshot() : options.subscription;
@@ -216,12 +218,17 @@ function buildStore(
 
   const prisma = {
     subscription: {
-      async findMany() {
+      async findMany(args: { where?: Record<string, unknown> } = {}) {
         store.calls.push('subscription.findMany');
+        store.dueWheres.push(args.where ?? {});
         return options.due ?? [];
       },
-      async findUnique() {
+      async findUnique(args: { select?: Record<string, unknown> } = {}) {
         store.calls.push('subscription.findUnique');
+        // La relectura de la fila fija que hace la apertura se guarda: lo que
+        // selecciona es parte del contrato (sin `cancelAtPeriodEnd` la baja
+        // programada no se puede revalidar).
+        store.freshSelects.push(args.select ?? {});
         return subscription;
       },
     },
@@ -248,6 +255,7 @@ function freshSnapshot(
   return {
     status: SubscriptionStatus.active,
     autoRenew: true,
+    cancelAtPeriodEnd: false,
     autoChargeConsentAt: PERIOD_START,
     autoChargeRevokedAt: null,
     currentPeriodEnd: PERIOD_START,
@@ -490,6 +498,13 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
         PERIOD_START,
       ),
     ).toBe(false);
+    // Baja programada: el ciclo no se renueva, así que no hay checkout que abrir.
+    expect(
+      dailyChargeStillAllowed(
+        freshSnapshot({ cancelAtPeriodEnd: true }),
+        PERIOD_START,
+      ),
+    ).toBe(false);
   });
 });
 
@@ -499,13 +514,18 @@ describe('cobro diario — apertura del intento', () => {
     const { gateway, sessions } = buildGateway();
 
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: null,
-        now: NOW,
       },
     );
 
@@ -533,30 +553,81 @@ describe('cobro diario — apertura del intento', () => {
     ]);
   });
 
-  it('fecha la reserva con el reloj de la pasada, no con el del servidor', async () => {
-    // El reloj del servidor de base va muy por detrás del reloj inyectado: si
-    // la reserva naciera con el reloj del servidor, `now - updatedAt` superaría
-    // el margen al instante y una segunda pasada la reclamaría como muerta,
-    // abriendo una segunda sesión para el mismo período.
+  it('fecha la reserva con el reloj real, no con la hora congelada del lote', async () => {
+    // La pasada arrancó 16 minutos antes de llegar a este período: su hora del
+    // lote ya cayó fuera del margen de reclamo. Si la reserva naciera con esa
+    // hora, la pasada que arranca ahora (con `NOW` como hora de lote) vería la
+    // fila muerta y abriría una segunda sesión para el mismo período.
     const { prisma, store } = buildStore();
-    const { gateway, sessions } = buildGateway();
-    const runNow = new Date(NOW.getTime() + 30 * 86_400_000);
+    let concurrent: Promise<{ blocked: boolean }> | null = null;
+    const { gateway, sessions } = buildGateway(0, () => {
+      // La pasada solapada consulta el período mientras este checkout está en
+      // vuelo: la fila ya está reservada y todavía no tiene sesión.
+      concurrent = loadDailyReservation(prisma, PERIOD_ID, NOW);
+    });
 
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: null,
-        now: runNow,
       },
     );
 
     expect(outcome).toBe('charged');
     expect(sessions).toHaveLength(1);
-    expect(store.charges[0].updatedAt).toEqual(runNow);
-    expect(isReclaimableReservation(store.charges[0], runNow)).toBe(false);
+    // La fila quedó fechada con el reloj real, no con la hora del lote.
+    expect(store.charges[0].updatedAt).toEqual(NOW);
+    // Y la pasada solapada no la roba: la selección de vencidas sigue el reloj
+    // del lote, pero el lease de la reserva no.
+    expect((await concurrent!).blocked).toBe(true);
+    expect(store.charges).toHaveLength(1);
+    expect(store.events).toHaveLength(1);
+  });
+
+  it('el cierre del intento fecha con el reloj real y no con el del lote', async () => {
+    const acquiredAt = new Date(NOW.getTime() + 5 * 60 * 1000);
+    const completedAt = new Date(NOW.getTime() + 9 * 60 * 1000);
+    const batchNow = new Date(NOW.getTime() - 16 * 60 * 1000);
+    // El gateway responde casi diez minutos después de que el lote arrancara.
+    const ticks = [acquiredAt, completedAt];
+    const { prisma, store } = buildStore();
+    const { gateway } = buildGateway(1);
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => ticks.shift() ?? completedAt,
+      },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+      },
+    );
+
+    expect(outcome).toBe('withoutSession');
+    // El lease nació con la hora de la adquisición y la versión del cierre es
+    // la del fallo: el intento no queda muerto al instante pese a que la hora
+    // del lote es anterior al margen.
+    expect(store.charges[0].updatedAt).toEqual(completedAt);
+    expect(isReclaimableReservation(store.charges[0], completedAt)).toBe(false);
+    expect(isReclaimableReservation(store.charges[0], batchNow)).toBe(false);
+    expect(
+      store.events.find((event) => event.type === 'daily_charge_failed')?.metadata,
+    ).toMatchObject({ now: completedAt.toISOString() });
   });
 
   it('dos pasadas simultáneas abren una sola sesión', async () => {
@@ -567,6 +638,7 @@ describe('cobro diario — apertura del intento', () => {
       config,
       logger: buildLogger() as unknown as AppLogger,
       gateway,
+      clock: () => NOW,
     };
     const input = {
       subscriptionId: SUBSCRIPTION_ID,
@@ -591,7 +663,13 @@ describe('cobro diario — apertura del intento', () => {
     const { prisma, store } = buildStore();
     const { gateway, sessions } = buildGateway(1);
     const logger = buildLogger();
-    const deps = { prisma, config, logger: logger as unknown as AppLogger, gateway };
+    const deps = {
+      prisma,
+      config,
+      logger: logger as unknown as AppLogger,
+      gateway,
+      clock: () => NOW,
+    };
     const input = {
       subscriptionId: SUBSCRIPTION_ID,
       period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
@@ -622,7 +700,6 @@ describe('cobro diario — apertura del intento', () => {
       await openDailyChargeAttempt(deps, {
         ...input,
         reservation: reservation.row,
-        now: LATER,
       }),
     ).toBe('charged');
 
@@ -644,18 +721,65 @@ describe('cobro diario — apertura del intento', () => {
     const { gateway, sessions } = buildGateway();
 
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: null,
-        now: NOW,
       },
     );
 
     expect(outcome).toBe('withoutSession');
     expect(sessions).toHaveLength(0);
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.failed,
+      checkoutSessionId: null,
+    });
+    expect(store.events).toEqual([
+      expect.objectContaining({
+        type: 'daily_charge_failed',
+        metadata: expect.objectContaining({ reason: 'revalidation_failed' }),
+      }),
+    ]);
+  });
+
+  it('la baja programada entre el lote y el checkout no abre sesión', async () => {
+    // La fila del lote ya venía vencida y con consentimiento vigente; la sede
+    // programó la baja mientras la pasada llegaba al período. El checkout no se
+    // abre: la relectura previa lo exige y por eso la selección la incluye.
+    const { prisma, store } = buildStore({
+      subscription: freshSnapshot({ cancelAtPeriodEnd: true }),
+    });
+    const { gateway, sessions } = buildGateway();
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+      },
+    );
+
+    expect(outcome).toBe('withoutSession');
+    expect(sessions).toHaveLength(0);
+    // La relectura justo antes del checkout pide la columna que se revalida:
+    // sin ella el `false` de la baja programada sería invisible.
+    expect(store.freshSelects[0]).toMatchObject({ cancelAtPeriodEnd: true });
     expect(store.charges[0]).toMatchObject({
       status: SubscriptionChargeStatus.failed,
       checkoutSessionId: null,
@@ -684,6 +808,7 @@ describe('cobro diario — apertura del intento', () => {
       config,
       logger: buildLogger() as unknown as AppLogger,
       gateway,
+      clock: () => NOW,
     };
     const first = await loadDailyReservation(prisma, PERIOD_ID, NOW);
     const second = await loadDailyReservation(prisma, PERIOD_ID, NOW);
@@ -722,13 +847,18 @@ describe('cobro diario — apertura del intento', () => {
     const reservation = await loadDailyReservation(prisma, PERIOD_ID, NOW);
     expect(reservation.blocked).toBe(false);
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: reservation.row,
-        now: NOW,
       },
     );
 
@@ -764,13 +894,18 @@ describe('cobro diario — apertura del intento', () => {
 
     const reservation = await loadDailyReservation(prisma, PERIOD_ID, NOW);
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: reservation.row,
-        now: NOW,
       },
     );
 
@@ -798,13 +933,18 @@ describe('cobro diario — apertura del intento', () => {
     });
 
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: null,
-        now: NOW,
       },
     );
 
@@ -827,13 +967,18 @@ describe('cobro diario — apertura del intento', () => {
     });
 
     const outcome = await openDailyChargeAttempt(
-      { prisma, config, logger: buildLogger() as unknown as AppLogger, gateway },
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
       {
         subscriptionId: SUBSCRIPTION_ID,
         period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
         periodStart: PERIOD_START,
         reservation: null,
-        now: NOW,
       },
     );
 
@@ -900,6 +1045,37 @@ describe('cobro diario — apertura del intento', () => {
     expect(sessions).toHaveLength(0);
     expect(store.charges[0].checkoutSessionId).toBeNull();
     expect(store.events).toEqual([]);
+  });
+
+  it('el proceso diario selecciona con la hora del lote y fecha con el reloj real', async () => {
+    // El lote arranca con su hora congelada; el servicio recibe además el reloj
+    // real, que es el que fecha el lease de la reserva.
+    const batchNow = new Date(NOW.getTime() - 16 * 60 * 1000);
+    const realNow = new Date(NOW.getTime());
+    const { prisma, store } = buildStore({
+      due: [dueRow({ nextChargeAt: batchNow })],
+    });
+    const { gateway, sessions } = buildGateway();
+    const service = new SubscriptionBillingService(
+      prisma,
+      config,
+      buildLogger() as unknown as AppLogger,
+      gateway,
+      () => realNow,
+    );
+
+    const summary = await service.runDailyBilling(batchNow);
+
+    expect(summary).toMatchObject({ evaluated: 1, charged: 1 });
+    expect(sessions).toHaveLength(1);
+    // Las vencidas se eligen con la hora del lote…
+    expect(store.dueWheres[0]).toMatchObject({
+      status: SubscriptionStatus.active,
+      nextChargeAt: { lte: batchNow },
+    });
+    // …y la reserva se fecha con el reloj real, no con esa hora vieja.
+    expect(store.charges[0].updatedAt).toEqual(realNow);
+    expect(isReclaimableReservation(store.charges[0], batchNow)).toBe(false);
   });
 
   it('deja un solo cobro y una sola sesión para el período', async () => {
