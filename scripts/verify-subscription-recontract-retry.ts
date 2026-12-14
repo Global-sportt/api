@@ -36,6 +36,10 @@ import {
   SubscriptionStatus,
 } from '@prisma/client';
 import type { AppConfigService } from '../src/config/app-config.service';
+import {
+  TEST_DATABASE_NAME,
+  inspectTestDatabaseUrl,
+} from '../src/config/test-database';
 import type { PaymentGateway } from '../src/modules/card-payments/gateway/payment-gateway.types';
 import { SubscriptionPaymentsService } from '../src/modules/subscriptions/subscriptions-payments.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
@@ -55,8 +59,16 @@ function check(name: string, condition: boolean, detail?: unknown): void {
 
 function assertTestDatabase(url: string | undefined): void {
   if (!url) throw new Error('DATABASE_URL es obligatoria');
-  if (!/reservas_test/.test(url)) {
-    throw new Error('DATABASE_URL debe apuntar a reservas_test');
+  // Mismo guard que los e2e, sin escape: el nombre de base se parsea de la URL
+  // y `ALLOW_NON_TEST_DATABASE` no aplica a este guion (borra datos y llama a
+  // la pasarela), así que se pasa un entorno vacío a propósito.
+  const { databaseName } = inspectTestDatabaseUrl(url, {});
+  if (databaseName !== TEST_DATABASE_NAME) {
+    throw new Error(
+      `DATABASE_URL debe apuntar a ${TEST_DATABASE_NAME} (recibido: ${
+        databaseName ?? 'ninguno'
+      })`,
+    );
   }
 }
 

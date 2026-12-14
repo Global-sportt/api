@@ -14,6 +14,10 @@
  *     posterior lo recupera.
  *  4. La revalidación justo antes del checkout no abre sesión si el socio
  *     revocó el consentimiento entre la lectura del lote y la apertura.
+ *  5. Ninguna pasada del cron ve ni escribe una suscripción que no sea la del
+ *     escenario: el cliente Prisma del guion limita `findMany` al fixture en
+ *     curso y aborta (dejando constancia) cualquier escritura sobre otra fila.
+ *     Así los resúmenes no dependen de lo que haya en la base de test.
  *
  * Uso (base efímera, nunca la de producción):
  *
@@ -44,7 +48,145 @@ import {
   openDailyChargeAttempt,
 } from '../src/modules/subscriptions/subscriptions-daily-attempt';
 
-const prisma = new PrismaClient();
+const basePrisma = new PrismaClient();
+
+/**
+ * Alcance de fixtures.
+ *
+ * `runDailyBilling` enumera **todas** las suscripciones vencidas de la base. En
+ * una base de test compartida (o con residuos de una pasada anterior) eso
+ * cobraría suscripciones ajenas a este guion, abriría sesiones de otros
+ * escenarios y haría que los resúmenes (`charged`, `skipped`) dependieran de lo
+ * que hubiera en la base. El cliente Prisma de este guion restringe la
+ * enumeración a la suscripción del escenario en curso y aborta —dejando
+ * constancia— cualquier escritura sobre una fila ajena: el cron sigue
+ * ejecutándose tal cual, pero solo puede ver ni tocar lo que sembró el guion.
+ */
+const fixtureScope = {
+  enabled: true,
+  subscriptionIds: [] as string[],
+  establishmentIds: [] as string[],
+  violations: [] as string[],
+};
+
+function inFixtureScope(id: string): boolean {
+  return fixtureScope.subscriptionIds.includes(id);
+}
+
+function violationOfScope(model: string, operation: string, detail: string): never {
+  const message = `${model}.${operation} fuera del fixture (${detail})`;
+  fixtureScope.violations.push(message);
+  throw new Error(`[fixture-scope] ${message}`);
+}
+
+/** Ids de un `where` de Prisma: `id`, `id.in` o `AND` anidado. */
+function idsOfWhere(where: unknown): string[] | null {
+  if (where === null || typeof where !== 'object') return null;
+  const record = where as Record<string, unknown>;
+
+  if (typeof record.id === 'string') return [record.id];
+
+  const idFilter = record.id;
+  if (idFilter !== null && typeof idFilter === 'object') {
+    const candidate = (idFilter as { in?: unknown }).in;
+    if (Array.isArray(candidate)) {
+      return candidate.filter((value): value is string => typeof value === 'string');
+    }
+  }
+
+  if (Array.isArray(record.AND)) {
+    const nested = record.AND.map(idsOfWhere).filter(
+      (ids): ids is string[] => ids !== null,
+    );
+    if (nested.length > 0) return nested.flat();
+  }
+
+  return null;
+}
+
+function assertWriteTarget(
+  model: 'subscription' | 'establishment',
+  operation: string,
+  where: unknown,
+): void {
+  if (!fixtureScope.enabled) return;
+
+  const ids = idsOfWhere(where);
+  if (ids === null) {
+    violationOfScope(model, operation, 'sin id en el where');
+  }
+
+  const allowed =
+    model === 'subscription' ? inFixtureScope : (id: string) =>
+      fixtureScope.establishmentIds.includes(id);
+  const foreign = ids.filter((id) => !allowed(id));
+  if (foreign.length > 0) {
+    violationOfScope(model, operation, `id ${foreign.join(', ')}`);
+  }
+}
+
+const prisma = basePrisma.$extends({
+  query: {
+    subscription: {
+      // El único punto por el que el cron puede sacar suscripciones ajenas.
+      async findMany({ args, query }) {
+        if (!fixtureScope.enabled) return query(args);
+        return query({
+          ...args,
+          where: {
+            AND: [
+              (args.where ?? {}) as object,
+              { id: { in: [...fixtureScope.subscriptionIds] } },
+            ],
+          },
+        });
+      },
+      async update({ args, query }) {
+        assertWriteTarget('subscription', 'update', args.where);
+        return query(args);
+      },
+      async updateMany({ args, query }) {
+        assertWriteTarget('subscription', 'updateMany', args.where);
+        return query(args);
+      },
+      async delete({ args, query }) {
+        assertWriteTarget('subscription', 'delete', args.where);
+        return query(args);
+      },
+      async deleteMany({ args, query }) {
+        assertWriteTarget('subscription', 'deleteMany', args.where);
+        return query(args);
+      },
+    },
+    establishment: {
+      // `expireAndFree` revierte la sede al plan gratuito en la misma
+      // transacción: la sede tiene que ser también del escenario.
+      async update({ args, query }) {
+        assertWriteTarget('establishment', 'update', args.where);
+        return query(args);
+      },
+      async updateMany({ args, query }) {
+        assertWriteTarget('establishment', 'updateMany', args.where);
+        return query(args);
+      },
+    },
+  },
+}) as unknown as PrismaClient;
+
+/** Fija el escenario en curso; las violaciones se acumulan hasta comprobarlas. */
+function scopeToFixture(fixture: Fixture): void {
+  fixtureScope.subscriptionIds = [fixture.subscriptionId];
+  fixtureScope.establishmentIds = [fixture.establishmentId];
+}
+
+function checkFixtureScope(label: string): void {
+  check(
+    `${label}: no tocó suscripciones fuera del fixture`,
+    fixtureScope.violations.length === 0,
+    fixtureScope.violations,
+  );
+  fixtureScope.violations = [];
+}
 
 let failures = 0;
 
@@ -164,7 +306,13 @@ async function seedSubscription(options: {
     });
   }
 
-  return { establishmentId: establishment.id, subscriptionId: subscription.id };
+  const fixture = {
+    establishmentId: establishment.id,
+    subscriptionId: subscription.id,
+  };
+  // A partir de aquí el cron solo puede enumerar y escribir esta suscripción.
+  scopeToFixture(fixture);
+  return fixture;
 }
 
 function billingService(gateway: PaymentGateway): SubscriptionBillingService {
@@ -288,6 +436,7 @@ async function main(): Promise<void> {
     [first.charged, second.charged].sort().join(',') === '0,1',
     { first, second },
   );
+  checkFixtureScope('dos cron simultáneos');
 
   // 2. Reserva muerta: el proceso cayó entre la reserva y el gateway.
   const orphan = await seedSubscription({ withPeriod: true });
@@ -395,6 +544,7 @@ async function main(): Promise<void> {
       retriedRow?.checkoutSessionId === 'sess-1',
     retriedRow,
   );
+  checkFixtureScope('fallo del gateway y recuperación');
 
   // 4. Revocación entre la lectura del lote y la apertura del checkout.
   const revoked = await seedSubscription({ due: false });
@@ -760,6 +910,12 @@ async function main(): Promise<void> {
       after === 0,
     { summary: dryRunSummary, before, after },
   );
+
+  // Ninguna pasada del cron tocó una suscripción que no fuera del escenario.
+  checkFixtureScope('cron diario');
+
+  // Fuera del alcance: la limpieza necesita ver y borrar todo lo sembrado.
+  fixtureScope.enabled = false;
 
   // Limpieza: las suscripciones cuelgan de la sede (cascade).
   const establishments = await prisma.establishment.findMany({
