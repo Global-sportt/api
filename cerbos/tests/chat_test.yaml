@@ -1,0 +1,172 @@
+---
+name: "ChatSuite"
+description: "chat read/send — permission map + scope (cliente own, sede establishment)"
+principals:
+  player_a:
+    id: "user_a"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        chat:read: "own"
+        chat:send: "own"
+  player_b:
+    id: "user_b"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        chat:read: "own"
+        chat:send: "own"
+  staff_e1:
+    id: "user_staff_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        chat:read: "establishment"
+        chat:send: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  staff_e1_no_permissions:
+    id: "user_staff_e1_no_permissions"
+    roles: ["authenticated"]
+    attr:
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  owner_e1:
+    id: "user_owner_e1"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        chat:read: "establishment"
+        chat:send: "establishment"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: false
+  platform_admin:
+    id: "user_admin"
+    roles: ["authenticated"]
+    attr:
+      permissions:
+        chat:read: "platform"
+        chat:send: "platform"
+      establishmentId: "E1"
+      membershipStatus: "active"
+      isPlatformAdmin: true
+  anonymous:
+    id: "anonymous"
+    roles: ["anonymous"]
+    attr: {}
+resources:
+  thread_a_e1:
+    id: "thread_a_e1"
+    kind: "chat"
+    attr:
+      playerId: "user_a"
+      establishmentId: "E1"
+  thread_b_e1:
+    id: "thread_b_e1"
+    kind: "chat"
+    attr:
+      playerId: "user_b"
+      establishmentId: "E1"
+  thread_b_e2:
+    id: "thread_b_e2"
+    kind: "chat"
+    attr:
+      playerId: "user_b"
+      establishmentId: "E2"
+tests:
+  - name: "player A can read and send in own thread"
+    input:
+      principals: ["player_a"]
+      resources: ["thread_a_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "player_a"
+        resource: "thread_a_e1"
+        actions:
+          read: EFFECT_ALLOW
+          send: EFFECT_ALLOW
+  - name: "player A cannot read or send in player B thread"
+    input:
+      principals: ["player_a"]
+      resources: ["thread_b_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "player_a"
+        resource: "thread_b_e1"
+        actions:
+          read: EFFECT_DENY
+          send: EFFECT_DENY
+  - name: "staff E1 can read and send in E1 threads"
+    input:
+      principals: ["staff_e1"]
+      resources: ["thread_a_e1", "thread_b_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "staff_e1"
+        resource: "thread_a_e1"
+        actions:
+          read: EFFECT_ALLOW
+          send: EFFECT_ALLOW
+      - principal: "staff_e1"
+        resource: "thread_b_e1"
+        actions:
+          read: EFFECT_ALLOW
+          send: EFFECT_ALLOW
+  - name: "staff E1 cannot read or send in E2 thread"
+    input:
+      principals: ["staff_e1"]
+      resources: ["thread_b_e2"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "staff_e1"
+        resource: "thread_b_e2"
+        actions:
+          read: EFFECT_DENY
+          send: EFFECT_DENY
+  - name: "owner E1 can read and send in E1 threads"
+    input:
+      principals: ["owner_e1"]
+      resources: ["thread_a_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "owner_e1"
+        resource: "thread_a_e1"
+        actions:
+          read: EFFECT_ALLOW
+          send: EFFECT_ALLOW
+  - name: "platform admin can read and send in any thread"
+    input:
+      principals: ["platform_admin"]
+      resources: ["thread_b_e2"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "platform_admin"
+        resource: "thread_b_e2"
+        actions:
+          read: EFFECT_ALLOW
+          send: EFFECT_ALLOW
+  - name: "anonymous is denied"
+    input:
+      principals: ["anonymous"]
+      resources: ["thread_a_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "anonymous"
+        resource: "thread_a_e1"
+        actions:
+          read: EFFECT_DENY
+          send: EFFECT_DENY
+  - name: "staff without the permission is denied"
+    input:
+      principals: ["staff_e1_no_permissions"]
+      resources: ["thread_a_e1"]
+      actions: ["read", "send"]
+    expected:
+      - principal: "staff_e1_no_permissions"
+        resource: "thread_a_e1"
+        actions:
+          read: EFFECT_DENY
+          send: EFFECT_DENY

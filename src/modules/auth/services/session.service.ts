@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AppConfigService } from '@/config/app-config.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
 import { AppError } from '@/common/errors/app-error';
+import type { ClientType } from '@/common/types/client';
 import {
   randomToken,
   sha256,
@@ -45,6 +46,8 @@ export class SessionService {
   async createSession(
     user: UserWithProfile,
     meta: RequestMetadata,
+    /** Cliente que inicia la sesión; decide la audiencia del access token. */
+    client: ClientType = 'web',
   ): Promise<IssuedSession> {
     const sessionId = randomUUID();
     const now = Date.now();
@@ -79,6 +82,7 @@ export class SessionService {
     const access = await this.tokens.signAccessToken({
       userId: user.id,
       sessionId,
+      client,
     });
 
     return {
@@ -95,6 +99,11 @@ export class SessionService {
   async refresh(
     rawRefreshToken: string,
     meta: RequestMetadata,
+    /**
+     * Cliente derivado del transporte de la petición (cookie del portal o
+     * refresh token en el body de la app), nunca de un campo autodeclarado.
+     */
+    client: ClientType = 'web',
   ): Promise<IssuedSession> {
     const parsed = this.parseRefreshToken(rawRefreshToken);
     if (!parsed) {
@@ -167,40 +176,12 @@ export class SessionService {
       );
     }
 
-    const rotated = await this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.refreshToken.updateMany({
-        where: {
-          id: token.id,
-          usedAt: null,
-          revokedAt: null,
-        },
-        data: { usedAt: now, revokedAt: now },
-      });
-
-      if (claimed.count !== 1) return null;
-
-      const replacement = this.newRefreshToken(session.id);
-      const replacementId = randomUUID();
-
-      await tx.refreshToken.create({
-        data: {
-          id: replacementId,
-          sessionId: session.id,
-          tokenHash: replacement.hash,
-          expiresAt: nextExpiresAt,
-        },
-      });
-      await tx.refreshToken.update({
-        where: { id: token.id },
-        data: { replacedByTokenId: replacementId },
-      });
-      await tx.session.update({
-        where: { id: session.id },
-        data: { lastUsedAt: now, expiresAt: nextExpiresAt },
-      });
-
-      return replacement;
-    });
+    const rotated = await this.rotateRefreshToken(
+      session.id,
+      token.id,
+      nextExpiresAt,
+      now,
+    );
 
     if (!rotated) {
       await this.handleReuse(session.id, session.userId, meta);
@@ -210,6 +191,7 @@ export class SessionService {
     const access = await this.tokens.signAccessToken({
       userId: session.userId,
       sessionId: session.id,
+      client,
     });
 
     await this.events.record({
@@ -298,6 +280,53 @@ export class SessionService {
     ]);
 
     return sessionIds.length;
+  }
+
+  /**
+   * Reclama el refresh token usado y emite el reemplazo en una sola
+   * transacción. `null` cuando otra petición ganó la carrera: el llamador lo
+   * trata como reuso.
+   */
+  private async rotateRefreshToken(
+    sessionId: string,
+    tokenId: string,
+    nextExpiresAt: Date,
+    now: Date,
+  ): Promise<{ raw: string; hash: string } | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.refreshToken.updateMany({
+        where: {
+          id: tokenId,
+          usedAt: null,
+          revokedAt: null,
+        },
+        data: { usedAt: now, revokedAt: now },
+      });
+
+      if (claimed.count !== 1) return null;
+
+      const replacement = this.newRefreshToken(sessionId);
+      const replacementId = randomUUID();
+
+      await tx.refreshToken.create({
+        data: {
+          id: replacementId,
+          sessionId,
+          tokenHash: replacement.hash,
+          expiresAt: nextExpiresAt,
+        },
+      });
+      await tx.refreshToken.update({
+        where: { id: tokenId },
+        data: { replacedByTokenId: replacementId },
+      });
+      await tx.session.update({
+        where: { id: sessionId },
+        data: { lastUsedAt: now, expiresAt: nextExpiresAt },
+      });
+
+      return replacement;
+    });
   }
 
   private async handleReuse(

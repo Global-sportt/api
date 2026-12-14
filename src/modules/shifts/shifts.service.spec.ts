@@ -1,0 +1,582 @@
+import {
+  BookingStatus,
+  MembershipStatus,
+  PaymentMethod,
+  ShiftStatus,
+} from '@prisma/client';
+import { AppError } from '@/common/errors/app-error';
+import type { AppLogger } from '@/common/logging/app-logger.service';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
+import type { PrismaService } from '@/prisma/prisma.service';
+import { ShiftsService, type ShiftResponse } from './shifts.service';
+
+const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
+const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+const RESPONSIBLE_ID = '22222222-2222-4222-8222-222222222222';
+const NEW_RESPONSIBLE_ID = '44444444-4444-4444-8444-444444444444';
+const SHIFT_ID = '55555555-5555-4555-8555-555555555555';
+const CLOSE_ID = '66666666-6666-4666-8666-666666666666';
+
+const actor: AuthenticatedPrincipal = {
+  userId: ACTOR_ID,
+  sessionId: 'session-1',
+  client: 'web',
+};
+
+interface ShiftRow {
+  id: string;
+  establishmentId: string;
+  date: Date;
+  startsAt: Date;
+  endsAt: Date;
+  status: ShiftStatus;
+  responsibleUserId: string;
+  openedAt: Date;
+  openedByUserId: string;
+  closedAt: Date | null;
+  closedByUserId: string | null;
+  closes: Array<{
+    id: string;
+    shiftId: string;
+    establishmentId: string;
+    closedAt: Date;
+    closedByUserId: string;
+    responsibleUserId: string;
+    reopenedAt: Date | null;
+    reopenedByUserId: string | null;
+    bookingsCount: number;
+    noShowCount: number;
+    cancelledCount: number;
+    totalMinor: bigint;
+    adjustmentsTotalMinor: bigint;
+    currency: string;
+    paymentTotals: Array<{
+      id: string;
+      shiftCloseId: string;
+      paymentMethod: PaymentMethod;
+      bookingsCount: number;
+      totalMinor: bigint;
+    }>;
+    adjustments: Array<{
+      id: string;
+      shiftCloseId: string;
+      paymentMethod: PaymentMethod;
+      amountMinor: bigint;
+      reason: string;
+    }>;
+  }>;
+}
+
+function shiftRow(overrides: Partial<ShiftRow> = {}): ShiftRow {
+  return {
+    id: SHIFT_ID,
+    establishmentId: ESTABLISHMENT_ID,
+    date: new Date('2026-12-20T00:00:00.000Z'),
+    startsAt: new Date('2026-12-20T15:00:00.000Z'),
+    endsAt: new Date('2026-12-20T19:00:00.000Z'),
+    status: ShiftStatus.open,
+    responsibleUserId: RESPONSIBLE_ID,
+    openedAt: new Date('2026-12-20T14:50:00.000Z'),
+    openedByUserId: ACTOR_ID,
+    closedAt: null,
+    closedByUserId: null,
+    closes: [],
+    ...overrides,
+  };
+}
+
+function closedShiftRow(): ShiftRow {
+  const closedAt = new Date('2026-12-20T19:05:00.000Z');
+  return shiftRow({
+    status: ShiftStatus.closed,
+    closedAt,
+    closedByUserId: ACTOR_ID,
+    closes: [
+      {
+        id: CLOSE_ID,
+        shiftId: SHIFT_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        closedAt,
+        closedByUserId: ACTOR_ID,
+        responsibleUserId: RESPONSIBLE_ID,
+        reopenedAt: null,
+        reopenedByUserId: null,
+        bookingsCount: 3,
+        noShowCount: 1,
+        cancelledCount: 1,
+        totalMinor: 100_000n,
+        adjustmentsTotalMinor: -2_000n,
+        currency: 'COP',
+        paymentTotals: [
+          {
+            id: '77777777-7777-4777-8777-777777777777',
+            shiftCloseId: CLOSE_ID,
+            paymentMethod: PaymentMethod.cash,
+            bookingsCount: 2,
+            totalMinor: 70_000n,
+          },
+          {
+            id: '88888888-8888-4888-8888-888888888888',
+            shiftCloseId: CLOSE_ID,
+            paymentMethod: PaymentMethod.transfer,
+            bookingsCount: 1,
+            totalMinor: 30_000n,
+          },
+        ],
+        adjustments: [
+          {
+            id: '99999999-9999-4999-8999-999999999999',
+            shiftCloseId: CLOSE_ID,
+            paymentMethod: PaymentMethod.cash,
+            amountMinor: -2_000n,
+            reason: 'Faltante de caja',
+          },
+        ],
+      },
+    ],
+  });
+}
+
+interface PrismaMock {
+  establishment: { findUnique: jest.Mock };
+  membership: { findUnique: jest.Mock };
+  booking: { findMany: jest.Mock };
+  shift: {
+    create: jest.Mock;
+    findMany: jest.Mock;
+    findFirst: jest.Mock;
+    findUnique: jest.Mock;
+    updateMany: jest.Mock;
+  };
+  shiftClose: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+  shiftResponsibleChange: { create: jest.Mock };
+  $queryRaw: jest.Mock;
+  $transaction: jest.Mock;
+}
+
+function buildService(): {
+  service: ShiftsService;
+  prisma: PrismaMock;
+  logger: { raw: { info: jest.Mock } };
+} {
+  const prisma: PrismaMock = {
+    establishment: { findUnique: jest.fn() },
+    membership: { findUnique: jest.fn() },
+    booking: { findMany: jest.fn() },
+    shift: {
+      create: jest.fn(),
+      findMany: jest.fn(),
+      findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      updateMany: jest.fn(),
+    },
+    shiftClose: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
+      update: jest.fn(),
+    },
+    shiftResponsibleChange: { create: jest.fn() },
+    $queryRaw: jest.fn().mockResolvedValue([{ 'pg_advisory_xact_lock': null }]),
+    $transaction: jest.fn(async (callback: (client: PrismaMock) => unknown) =>
+      callback(prisma),
+    ),
+  };
+
+  const logger = { raw: { info: jest.fn() } };
+  const service = new ShiftsService(
+    prisma as unknown as PrismaService,
+    logger as unknown as AppLogger,
+  );
+
+  return { service, prisma, logger };
+}
+
+async function expectAppError(
+  promise: Promise<unknown>,
+  status: number,
+  code: string,
+): Promise<void> {
+  try {
+    await promise;
+    throw new Error('Se esperaba un AppError');
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppError);
+    expect((error as AppError).getStatus()).toBe(status);
+    expect((error as AppError).getResponse()).toMatchObject({ code });
+  }
+}
+
+describe('ShiftsService.open', () => {
+  const dto = {
+    date: '2026-12-20',
+    startTime: '10:00',
+    endTime: '14:00',
+    responsibleUserId: RESPONSIBLE_ID,
+  };
+
+  function prime(prisma: PrismaMock): void {
+    prisma.establishment.findUnique.mockResolvedValue({
+      timezone: 'America/Bogota',
+    });
+    prisma.membership.findUnique.mockResolvedValue({
+      status: MembershipStatus.active,
+    });
+  }
+
+  it('abre el turno con el intervalo local convertido a UTC', async () => {
+    const { service, prisma, logger } = buildService();
+    prime(prisma);
+    prisma.shift.create.mockResolvedValue(shiftRow());
+
+    const result = await service.open(actor, ESTABLISHMENT_ID, dto);
+
+    expect(result).toMatchObject({
+      id: SHIFT_ID,
+      status: ShiftStatus.open,
+      startsAt: '2026-12-20T15:00:00.000Z',
+      endsAt: '2026-12-20T19:00:00.000Z',
+      responsibleUserId: RESPONSIBLE_ID,
+    });
+    expect(prisma.shift.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          establishmentId: ESTABLISHMENT_ID,
+          date: new Date('2026-12-20T00:00:00.000Z'),
+          responsibleUserId: RESPONSIBLE_ID,
+          openedByUserId: ACTOR_ID,
+        }),
+      }),
+    );
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'shift.opened', shiftId: SHIFT_ID }),
+      'shift.opened',
+    );
+  });
+
+  it('traduce la violación GiST (23P01) a 409 SHIFT_OVERLAP', async () => {
+    const { service, prisma } = buildService();
+    prime(prisma);
+    prisma.shift.create.mockRejectedValue({ code: '23P01' });
+
+    await expectAppError(
+      service.open(actor, ESTABLISHMENT_ID, dto),
+      409,
+      'SHIFT_OVERLAP',
+    );
+  });
+
+  it('exige que el responsable sea miembro activo de la sede', async () => {
+    const { service, prisma } = buildService();
+    prime(prisma);
+    prisma.membership.findUnique.mockResolvedValue({
+      status: MembershipStatus.suspended,
+    });
+
+    await expectAppError(
+      service.open(actor, ESTABLISHMENT_ID, dto),
+      404,
+      'SHIFT_RESPONSIBLE_NOT_FOUND',
+    );
+    expect(prisma.shift.create).not.toHaveBeenCalled();
+  });
+
+  it('responde 404 si la sede no existe', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishment.findUnique.mockResolvedValue(null);
+
+    await expectAppError(
+      service.open(actor, ESTABLISHMENT_ID, dto),
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+    );
+  });
+});
+
+describe('ShiftsService.close', () => {
+  it('congela la foto con ingresos por método, canceladas aparte y responsable', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        ...shiftRow(),
+        establishment: { currency: 'COP' },
+      })
+      .mockResolvedValueOnce(closedShiftRow());
+    prisma.booking.findMany.mockResolvedValue([
+      {
+        status: BookingStatus.confirmed,
+        totalMinor: 50_000n,
+        paymentMethod: PaymentMethod.cash,
+      },
+      {
+        status: BookingStatus.no_show,
+        totalMinor: 20_000n,
+        paymentMethod: PaymentMethod.cash,
+      },
+      {
+        status: BookingStatus.completed,
+        totalMinor: 30_000n,
+        paymentMethod: PaymentMethod.transfer,
+      },
+      {
+        status: BookingStatus.cancelled,
+        totalMinor: 90_000n,
+        paymentMethod: PaymentMethod.card,
+      },
+    ]);
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shift.findUnique.mockResolvedValue({
+      responsibleUserId: RESPONSIBLE_ID,
+    });
+    prisma.shiftClose.create.mockResolvedValue({ id: CLOSE_ID });
+
+    const result = await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      adjustments: [
+        {
+          paymentMethod: PaymentMethod.cash,
+          amountMinor: -2_000,
+          reason: 'Faltante de caja',
+        },
+      ],
+    });
+
+    expect(prisma.booking.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          establishmentId: ESTABLISHMENT_ID,
+          startsAt: { gte: new Date('2026-12-20T15:00:00.000Z') },
+          endsAt: { lte: new Date('2026-12-20T19:00:00.000Z') },
+        },
+      }),
+    );
+    expect(prisma.shiftClose.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        shiftId: SHIFT_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        closedByUserId: ACTOR_ID,
+        responsibleUserId: RESPONSIBLE_ID,
+        bookingsCount: 3,
+        noShowCount: 1,
+        cancelledCount: 1,
+        totalMinor: 100_000n,
+        adjustmentsTotalMinor: -2_000n,
+        currency: 'COP',
+        paymentTotals: {
+          create: [
+            {
+              paymentMethod: PaymentMethod.cash,
+              bookingsCount: 2,
+              totalMinor: 70_000n,
+            },
+            {
+              paymentMethod: PaymentMethod.transfer,
+              bookingsCount: 1,
+              totalMinor: 30_000n,
+            },
+          ],
+        },
+        adjustments: {
+          create: [
+            {
+              paymentMethod: PaymentMethod.cash,
+              amountMinor: -2_000n,
+              reason: 'Faltante de caja',
+            },
+          ],
+        },
+      }),
+    });
+    expect(result).toMatchObject({
+      status: ShiftStatus.closed,
+      closes: [
+        expect.objectContaining({
+          bookingsCount: 3,
+          cancelledCount: 1,
+          totalMinor: '100000',
+          adjustmentsTotalMinor: '-2000',
+          responsibleUserId: RESPONSIBLE_ID,
+        }),
+      ],
+    } as Partial<ShiftResponse>);
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'shift.closed' }),
+      'shift.closed',
+    );
+  });
+
+  it('la foto toma el responsable vigente dentro de la transacción', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        ...shiftRow(),
+        establishment: { currency: 'COP' },
+      })
+      .mockResolvedValueOnce(closedShiftRow());
+    prisma.booking.findMany.mockResolvedValue([]);
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    // Se reasignó entre la lectura inicial y el cierre: la foto debe guardar
+    // al responsable que sigue vigente al cerrar.
+    prisma.shift.findUnique.mockResolvedValue({
+      responsibleUserId: NEW_RESPONSIBLE_ID,
+    });
+    prisma.shiftClose.create.mockResolvedValue({ id: CLOSE_ID });
+
+    await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {});
+
+    expect(prisma.shift.findUnique).toHaveBeenCalledWith({
+      where: { id: SHIFT_ID },
+      select: { responsibleUserId: true },
+    });
+    expect(prisma.shiftClose.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ responsibleUserId: NEW_RESPONSIBLE_ID }),
+    });
+  });
+
+  it('rechaza cerrar un turno ya cerrado con 409', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue(closedShiftRow());
+
+    await expectAppError(
+      service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {}),
+      409,
+      'SHIFT_ALREADY_CLOSED',
+    );
+    expect(prisma.shiftClose.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('ShiftsService.reopen', () => {
+  it('reabre el turno y marca la última foto, sin borrarla', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        id: SHIFT_ID,
+        status: ShiftStatus.closed,
+        date: new Date('2026-12-20T00:00:00.000Z'),
+      })
+      .mockResolvedValueOnce(shiftRow());
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID });
+
+    const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID);
+
+    expect(prisma.shiftClose.update).toHaveBeenCalledWith({
+      where: { id: CLOSE_ID },
+      data: expect.objectContaining({ reopenedByUserId: ACTOR_ID }),
+    });
+    expect(result.status).toBe(ShiftStatus.open);
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'shift.reopened' }),
+      'shift.reopened',
+    );
+  });
+
+  it('rechaza reabrir un turno abierto con 409', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue({
+      id: SHIFT_ID,
+      status: ShiftStatus.open,
+    });
+
+    await expectAppError(
+      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID),
+      409,
+      'SHIFT_ALREADY_OPEN',
+    );
+  });
+});
+
+describe('ShiftsService.reassign', () => {
+  it('reasigna el responsable y deja el rastro de auditoría', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        id: SHIFT_ID,
+        status: ShiftStatus.open,
+        responsibleUserId: RESPONSIBLE_ID,
+      })
+      .mockResolvedValueOnce(shiftRow({ responsibleUserId: NEW_RESPONSIBLE_ID }));
+    prisma.membership.findUnique.mockResolvedValue({
+      status: MembershipStatus.active,
+    });
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+
+    const result = await service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      responsibleUserId: NEW_RESPONSIBLE_ID,
+    });
+
+    expect(prisma.shiftResponsibleChange.create).toHaveBeenCalledWith({
+      data: {
+        shiftId: SHIFT_ID,
+        establishmentId: ESTABLISHMENT_ID,
+        previousUserId: RESPONSIBLE_ID,
+        newUserId: NEW_RESPONSIBLE_ID,
+        changedByUserId: ACTOR_ID,
+      },
+    });
+    expect(result.responsibleUserId).toBe(NEW_RESPONSIBLE_ID);
+    expect(logger.raw.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'shift.responsible_reassigned',
+        previousUserId: RESPONSIBLE_ID,
+        newUserId: NEW_RESPONSIBLE_ID,
+      }),
+      'shift.responsible_reassigned',
+    );
+  });
+
+  it('rechaza reasignar un turno cerrado', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue({
+      id: SHIFT_ID,
+      status: ShiftStatus.closed,
+      responsibleUserId: RESPONSIBLE_ID,
+    });
+
+    await expectAppError(
+      service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+        responsibleUserId: NEW_RESPONSIBLE_ID,
+      }),
+      409,
+      'SHIFT_NOT_OPEN',
+    );
+  });
+});
+
+describe('ShiftsService.list', () => {
+  it('rechaza rangos de más de 92 días', async () => {
+    const { service } = buildService();
+
+    await expectAppError(
+      service.list(ESTABLISHMENT_ID, {
+        from: '2026-01-01',
+        to: '2026-06-01',
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+  });
+
+  it('lista por fecha local de la sede en orden de inicio', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findMany.mockResolvedValue([shiftRow()]);
+
+    const rows = await service.list(ESTABLISHMENT_ID, {
+      from: '2026-12-20',
+      to: '2026-12-20',
+    });
+
+    expect(prisma.shift.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          establishmentId: ESTABLISHMENT_ID,
+          date: {
+            gte: new Date('2026-12-20T00:00:00.000Z'),
+            lte: new Date('2026-12-20T00:00:00.000Z'),
+          },
+        },
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      }),
+    );
+    expect(rows).toHaveLength(1);
+  });
+});

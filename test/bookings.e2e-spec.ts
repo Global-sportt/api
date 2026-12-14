@@ -9,10 +9,9 @@ import { AppConfigService } from '@/config/app-config.service';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import {
   AUTHORIZATION_SERVICE,
-  PLAN_KIND,
   type AuthorizationService,
-  type QueryPlan,
 } from '@/common/authz/authorization.types';
+import { buildE2eAuthzService } from './e2e-authz-double';
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import {
   MailerService,
@@ -79,57 +78,7 @@ interface AvailabilityBody {
  * uses the real Cerbos PDP with E2E_REAL_CERBOS=1.
  */
 function scopedPdp(): AuthorizationService {
-  return {
-    async can(principal, resourceKind, action, resource): Promise<boolean> {
-      const scope = principal.permissions[`${resourceKind}:${action}`];
-      if (!scope) return false;
-      if (scope === 'platform') return true;
-      if (scope === 'establishment') {
-        return (
-          typeof principal.establishmentId === 'string' &&
-          resource?.establishmentId === principal.establishmentId
-        );
-      }
-      if (scope === 'own') {
-        return resource?.playerId === principal.userId;
-      }
-      return false;
-    },
-    async plan(principal, resourceKind, action): Promise<QueryPlan> {
-      const scope = principal.permissions[`${resourceKind}:${action}`];
-      if (!scope) return { kind: PLAN_KIND.ALWAYS_DENIED };
-      if (scope === 'platform') return { kind: PLAN_KIND.ALWAYS_ALLOWED };
-      if (scope === 'establishment') {
-        return {
-          kind: PLAN_KIND.CONDITIONAL,
-          condition: {
-            expression: {
-              operator: 'eq',
-              operands: [
-                { value: principal.establishmentId ?? null },
-                { variable: 'request.resource.attr.establishmentId' },
-              ],
-            },
-          },
-        };
-      }
-      if (scope === 'own') {
-        return {
-          kind: PLAN_KIND.CONDITIONAL,
-          condition: {
-            expression: {
-              operator: 'eq',
-              operands: [
-                { value: principal.userId },
-                { variable: 'request.resource.attr.playerId' },
-              ],
-            },
-          },
-        };
-      }
-      return { kind: PLAN_KIND.ALWAYS_DENIED };
-    },
-  };
+  return buildE2eAuthzService();
 }
 
 interface SentBookingEmail {
@@ -2082,9 +2031,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
   });
 
   describe('avisos internos de reserva', () => {
-    async function noticeFor(bookingId: string) {
+    async function noticeFor(bookingId: string, kind: 'created' | 'cancelled' = 'created') {
       return prisma.bookingNotice.findUnique({
-        where: { bookingId },
+        where: { bookingId_kind: { bookingId, kind } },
         include: { deliveries: true },
       });
     }
@@ -2273,6 +2222,142 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
           (candidate) => candidate.bookingId === bookingId,
         ),
       ).toBe(false);
+    });
+
+    it('crear y cancelar dejan avisos distintos con el mismo contenido de push', async () => {
+      // Día y hora libres dentro del horario operativo (8:00-20:00) de la cancha.
+      const slot = slotAt(localDate(7), 9);
+      const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
+      const bookingId = created.body.id as string;
+
+      await bearer(
+        request(server()).post(`/api/v1/me/bookings/${bookingId}/cancel`),
+        playerA.token,
+      ).expect(200);
+
+      const createdNotice = await noticeFor(bookingId, 'created');
+      const cancelledNotice = await noticeFor(bookingId, 'cancelled');
+
+      expect(createdNotice).toMatchObject({
+        kind: 'created',
+        spaceId: s1,
+        totalMinor: 25_000n,
+      });
+      expect(cancelledNotice).toMatchObject({
+        kind: 'cancelled',
+        spaceId: s1,
+        totalMinor: 25_000n,
+        status: 'delivered',
+      });
+      expect(cancelledNotice?.id).not.toBe(createdNotice?.id);
+
+      // Sin dispositivos registrados el aviso persiste y el push queda
+      // `skipped_no_device`, con cancha, horario, cliente, pago y enlace.
+      const pushes = await prisma.notificationPush.findMany({
+        where: { dedupeKey: { startsWith: `booking_notice:${bookingId}:` } },
+        orderBy: { dedupeKey: 'asc' },
+      });
+      const pushFor = (kind: string) =>
+        pushes.find(
+          (push) =>
+            push.dedupeKey === `booking_notice:${bookingId}:${kind}:${staff1.userId}`,
+        );
+
+      const createdPush = pushFor('created');
+      const cancelledPush = pushFor('cancelled');
+      expect(createdPush?.status).toBe('skipped_no_device');
+      expect(cancelledPush?.status).toBe('skipped_no_device');
+
+      const dataOf = (payload: unknown) =>
+        (payload as { data: Record<string, unknown> }).data;
+      const createdData = dataOf(createdPush?.payload);
+      const cancelledData = dataOf(cancelledPush?.payload);
+
+      expect(createdData).toMatchObject({
+        event: 'reserva.creada',
+        space: { id: s1, name: 'Cancha 1' },
+        client: { id: playerA.userId },
+        payment: { method: PaymentMethod.cash, totalMinor: '25000' },
+        url: `/reservas/${bookingId}`,
+      });
+      expect(cancelledData.event).toBe('reserva.cancelada');
+      expect({ ...cancelledData, event: null }).toEqual({
+        ...createdData,
+        event: null,
+      });
+    });
+
+    it('el destinatario marca leído su aviso y deja de listarse como no leído', async () => {
+      const slot = slotAt(localDate(7), 10);
+      const created = await createOwnBooking(playerA.token, s1, slot).expect(201);
+      const bookingId = created.body.id as string;
+
+      const staffList = await listNotices(staff1.token, e1.id).expect(200);
+      const notice = (
+        staffList.body as Array<{
+          id: string;
+          bookingId: string;
+          kind: string;
+          recipient: { readAt: string | null };
+        }>
+      ).find((candidate) => candidate.bookingId === bookingId);
+
+      expect(notice).toMatchObject({
+        kind: 'created',
+        recipient: { readAt: null },
+      });
+
+      const read = await bearer(
+        request(server()).post(
+          `/api/v1/establishments/${e1.id}/booking-notices/${notice?.id}/read`,
+        ),
+        staff1.token,
+      ).expect(200);
+      expect(read.body.noticeId).toBe(notice?.id);
+      expect(typeof read.body.readAt).toBe('string');
+
+      // Repetir la marca es idempotente.
+      const again = await bearer(
+        request(server()).post(
+          `/api/v1/establishments/${e1.id}/booking-notices/${notice?.id}/read`,
+        ),
+        staff1.token,
+      ).expect(200);
+      expect(again.body.readAt).toBe(read.body.readAt);
+
+      const unread = await bearer(
+        request(server()).get(
+          `/api/v1/establishments/${e1.id}/booking-notices?unread=true`,
+        ),
+        staff1.token,
+      ).expect(200);
+      expect(
+        (unread.body as Array<{ id: string }>).some(
+          (candidate) => candidate.id === notice?.id,
+        ),
+      ).toBe(false);
+
+      // Un aviso del que el actor no es destinatario responde 404 y no revela
+      // que exista: en e4 no hay Administrador y el Dueño tiene el aviso
+      // apagado, así que el aviso se persiste sin entregas.
+      const orphan = await createTenantBooking(
+        owner1.token,
+        e4.id,
+        s5,
+        playerB.userId,
+        slotAt(localDate(7), 11),
+      ).expect(201);
+      const orphanNotice = await noticeFor(orphan.body.id as string);
+      expect(orphanNotice?.status).toBe('failed');
+      expect(orphanNotice?.deliveries).toEqual([]);
+
+      const foreign = await bearer(
+        request(server()).post(
+          `/api/v1/establishments/${e4.id}/booking-notices/${orphanNotice?.id}/read`,
+        ),
+        owner1.token,
+      ).expect(404);
+      expect(foreign.body.code).toBe('NOTICE_NOT_FOUND');
     });
 
     it('aísla la bandeja por sede y por membresía', async () => {

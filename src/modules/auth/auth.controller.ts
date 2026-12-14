@@ -28,10 +28,15 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import { randomToken } from '@/common/utils/crypto.util';
 import { AppConfigService } from '@/config/app-config.service';
 import { AuthService } from './services/auth.service';
+import { firstQueryValue, oauthFailureRedirect } from './auth-callback';
 import { AuthCookiesService } from './services/auth-cookies.service';
-import { OAuthService, OAuthCallbackError } from './services/oauth.service';
+import { OAuthService } from './services/oauth.service';
 import { SessionService, type IssuedSession } from './services/session.service';
 import type { ClientType } from './auth.constants';
+import {
+  resolveLoginClient,
+  resolveRefreshClient,
+} from './client-identity';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { RefreshDto } from './dto/refresh.dto';
@@ -94,6 +99,7 @@ export class AuthController {
 
   @Public()
   @Post('login')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiOperation({
@@ -110,18 +116,16 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponseDto> {
-    const session = await this.auth.login(dto, requestMetadata(req));
-    return this.respondWithSession(
-      req,
-      res,
-      session,
-      dto.client ?? 'web',
-      randomToken(32),
-    );
+    // El cliente lo decide el servidor: un navegador (Sec-Fetch-*) no puede
+    // pedir la audiencia móvil. Ver `client-identity.ts`.
+    const client = resolveLoginClient(req.headers, dto.client);
+    const session = await this.auth.login(dto, requestMetadata(req), client);
+    return this.respondWithSession(req, res, session, client, randomToken(32));
   }
 
   @Public()
   @Post('refresh')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(200)
   @ApiCookieAuth('refresh-cookie')
@@ -148,17 +152,22 @@ export class AuthController {
       );
     }
 
-    const session = await this.sessions.refresh(raw, requestMetadata(req));
+    const session = await this.sessions.refresh(
+      raw,
+      requestMetadata(req),
+      resolveRefreshClient(fromBody),
+    );
     return this.respondWithSession(
       req,
       res,
       session,
-      fromBody ? (dto.client ?? 'mobile') : 'web',
+      resolveRefreshClient(fromBody),
     );
   }
 
   @Public()
   @Post('logout')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @HttpCode(204)
   @ApiCookieAuth('refresh-cookie')
@@ -179,6 +188,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Post('logout-all')
+  @ApiTags('App móvil')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @HttpCode(200)
   @ApiBearerAuth('access-token')
@@ -199,6 +209,7 @@ export class AuthController {
 
   @AuthenticatedOnly()
   @Get('me')
+  @ApiTags('App móvil')
   @ApiBearerAuth('access-token')
   @ApiOperation({ summary: 'Perfil de la sesión actual' })
   @ApiOkResponse({ type: UserResponseDto })
@@ -317,16 +328,14 @@ export class AuthController {
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const first = (value: string | string[] | undefined) =>
-      typeof value === 'string' ? value : undefined;
     let redirectUrl: string;
 
     try {
       const result = await this.oauth.handleCallback(
         {
-          code: first(query.code),
-          state: first(query.state),
-          error: first(query.error),
+          code: firstQueryValue(query.code),
+          state: firstQueryValue(query.state),
+          error: firstQueryValue(query.error),
         },
         requestMetadata(req),
         this.cookies.getOAuthStateCookie(req),
@@ -338,24 +347,7 @@ export class AuthController {
       });
       redirectUrl = result.redirectUrl;
     } catch (error) {
-      if (error instanceof OAuthCallbackError) {
-        redirectUrl = error.redirectUrl;
-      } else if (
-        error instanceof AppError &&
-        error.code === 'OAUTH_NOT_CONFIGURED'
-      ) {
-        redirectUrl = this.oauth.redirectToError('oauth_not_configured');
-      } else {
-        this.logger.raw.warn(
-          {
-            event: 'oauth_callback_unhandled',
-            requestId: req.id,
-            err: error,
-          },
-          'oauth_callback_unhandled',
-        );
-        redirectUrl = this.oauth.redirectToError('oauth_failed');
-      }
+      redirectUrl = oauthFailureRedirect(error, this.oauth, this.logger, req.id);
     }
 
     // Se borra antes del 302: tras res.redirect() la respuesta ya terminó y

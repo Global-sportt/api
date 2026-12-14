@@ -9,6 +9,7 @@ import {
 import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { TenantGuard } from '@/common/guards/tenant.guard';
+import { PAYMENTS_RECAUDO_EXAMPLE } from '@/docs/swagger-examples';
 import { ListPaymentsQueryDto } from './dto/list-payments-query.dto';
 import { PaymentsPeriodQueryDto } from './dto/payments-period-query.dto';
 import { PaymentsService } from './payments.service';
@@ -33,9 +34,13 @@ export class PaymentsController {
   @ApiOperation({
     summary: 'Recaudo del establecimiento (movimientos y totales por método)',
     description:
-      `${PERIOD_DESCRIPTION} Devuelve totales cobrados del rango completo y movimientos paginados con \`limit\` y \`cursor\`. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos. Con \`includeSummary=true\` añade el objeto \`summary\` (sustituye GET .../payments/summary).`,
+      `${PERIOD_DESCRIPTION} Devuelve totales cobrados del rango completo y movimientos paginados con \`limit\` y \`cursor\`. \`paymentMethod\` filtra solo los movimientos; los totales siguen siendo los tres métodos. El recaudo incluye las reservas canceladas del rango (\`cancelledInRange\` y movimientos con \`status: cancelled\` y \`cancelledAt\`) sin sumarlas a lo cobrado. Con \`includeSummary=true\` añade el objeto \`summary\` (sustituye GET .../payments/summary).`,
   })
-  @ApiOkResponse({ description: 'Movimientos del rango y totales cobrados por método.' })
+  @ApiOkResponse({
+    description:
+      'Movimientos del rango (incluidas canceladas) y totales cobrados por método.',
+    schema: { example: PAYMENTS_RECAUDO_EXAMPLE },
+  })
   @ApiResponse({ status: 400, description: 'Rango de fechas inválido.' })
   @ApiResponse({ status: 403, description: 'Sin permiso report:read en la sede.' })
   @ApiResponse({ status: 404, description: 'La sede no existe.' })

@@ -4,6 +4,7 @@ import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { AuthzModule } from '@/common/authz/authz.module';
 import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { TenantGuard } from '@/common/guards/tenant.guard';
+import { GeocodingModule } from '../geocoding/geocoding.module';
 import {
   AdminEstablishmentsController,
   EstablishmentsController,
@@ -12,6 +13,8 @@ import {
   PublicEstablishmentsController,
 } from './establishments.controller';
 import { UsersModule } from '../users/users.module';
+import { EstablishmentLocationService } from './establishment-location.service';
+import { EstablishmentsCatalogService } from './establishments-catalog.service';
 import { EstablishmentsService } from './establishments.service';
 
 /**
@@ -24,7 +27,7 @@ import { EstablishmentsService } from './establishments.service';
  * is aliased locally so both guards share the same `PermissionResolver`.
  */
 @Module({
-  imports: [AuthzModule, UsersModule],
+  imports: [AuthzModule, UsersModule, GeocodingModule],
   controllers: [
     AdminEstablishmentsController,
     MyEstablishmentsController,
@@ -34,6 +37,8 @@ import { EstablishmentsService } from './establishments.service';
   ],
   providers: [
     EstablishmentsService,
+    EstablishmentsCatalogService,
+    EstablishmentLocationService,
     TenantGuard,
     AuthorizationGuard,
     {

@@ -1,20 +1,30 @@
 import { Injectable } from '@nestjs/common';
 import {
   BookingNoticeDeliveryStatus,
+  BookingNoticeKind,
   BookingNoticeRecipientRole,
   BookingNoticeStatus,
-  MembershipStatus,
+  BookingStatus,
   PaymentMethod,
   Prisma,
 } from '@prisma/client';
-import {
-  SYSTEM_KEY_OWNER,
-  SYSTEM_KEY_STAFF,
-} from '../../common/authz/permissions';
+import { AppError } from '../../common/errors/app-error';
 import { AppLogger } from '../../common/logging/app-logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isUniqueViolation } from './booking-errors';
+import { bookingUrl } from './booking-push-payload';
+import {
+  deliverNotice,
+  loadNoticeBooking,
+  NOTICE_NO_RECIPIENTS,
+  persistFailedNotice,
+  resolveNoticeRecipients,
+  type NoticeBooking,
+  type NoticeClient,
+  type NoticeRecipient,
+} from './booking-notice-persistence';
 import type { ListBookingNoticesQueryDto } from './dto/list-booking-notices-query.dto';
+import { NotificationOutboxService } from './notification-outbox.service';
 
 /**
  * Internal establishment inbox notice created after a booking commits.
@@ -25,73 +35,70 @@ import type { ListBookingNoticesQueryDto } from './dto/list-booking-notices-quer
  * `staff` (the establishment administrator) always, and `owner` only when the
  * establishment has `notifyOwnerOnBooking` enabled. The booking player is
  * never a recipient.
+ *
+ * Creating and cancelling are distinct facts: the notice carries `kind` and
+ * the uniqueness is `(bookingId, kind)`, so a replay never duplicates a row
+ * and a cancellation never overwrites the creation notice.
  */
 @Injectable()
 export class BookingNoticesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    private readonly outbox: NotificationOutboxService,
   ) {}
 
   /**
-   * Resolves recipients and persists the notice. It runs after the booking
-   * transaction has committed and never throws: a failure is recorded (or, at
-   * worst, logged) so a booking that already exists cannot be reported as
-   * failed because of its notice.
+   * Resolves recipients and persists the notice plus its push outbox rows. It
+   * runs after the booking transaction has committed and never throws: a
+   * failure is recorded (or, at worst, logged) so a booking that already exists
+   * cannot be reported as failed because of its notice. A failed notice is
+   * retried later by `BookingNoticeRetryService` respecting `nextAttemptAt`.
    */
-  async createForBooking(bookingId: string): Promise<void> {
+  async createForBooking(
+    bookingId: string,
+    kind: BookingNoticeKind = BookingNoticeKind.created,
+  ): Promise<void> {
     try {
-      const booking = await this.loadBooking(bookingId);
+      const booking = await loadNoticeBooking(this.prisma, bookingId);
 
       if (!booking) {
-        this.logFailure(bookingId, 'BookingNotFound');
+        this.logFailure(bookingId, 'BookingNotFound', undefined, kind);
         return;
       }
 
-      const recipients = await this.resolveRecipients(
-        booking.establishmentId,
-        booking.playerId,
-        booking.establishment.notifyOwnerOnBooking,
-      );
+      const recipients = await this.resolveRecipients(booking);
 
       if (recipients.length === 0) {
         // A venue without an administrator and with owner notifications off
         // still leaves an auditable failed notice for the retry job. Nothing
         // is sent to another establishment.
-        await this.persistFailedNotice(booking, NO_RECIPIENTS);
-        this.logFailure(bookingId, NO_RECIPIENTS, booking.establishmentId);
+        await persistFailedNotice(
+          this.prisma,
+          booking,
+          kind,
+          NOTICE_NO_RECIPIENTS,
+          new Date(),
+        );
+        this.logFailure(
+          bookingId,
+          NOTICE_NO_RECIPIENTS,
+          booking.establishmentId,
+          kind,
+        );
         return;
       }
 
-      const noticeId = await this.prisma.$transaction(async (tx) => {
-        const notice = await tx.bookingNotice.create({
-          data: {
-            ...noticeContent(booking),
-            status: BookingNoticeStatus.delivered,
-            attempts: 1,
-          },
-          select: { id: true },
-        });
-
-        await tx.bookingNoticeDelivery.createMany({
-          data: recipients.map((recipient) => ({
-            noticeId: notice.id,
-            establishmentId: booking.establishmentId,
-            recipientUserId: recipient.userId,
-            recipientRole: recipient.role,
-            status: BookingNoticeDeliveryStatus.delivered,
-            attempts: 1,
-          })),
-        });
-
-        return notice.id;
-      });
+      const noticeId = await this.prisma.$transaction((tx) =>
+        deliverNotice(tx, this.outbox, booking, kind, recipients),
+      );
 
       this.logger.raw.info(
         {
           event: 'booking_notice.created',
           noticeId,
           bookingId,
+          kind,
           establishmentId: booking.establishmentId,
           recipients: recipients.length,
           status: BookingNoticeStatus.delivered,
@@ -103,9 +110,71 @@ export class BookingNoticesService {
       if (isUniqueViolation(error)) return;
 
       const errorName = error instanceof Error ? error.name : 'UnknownError';
-      this.logFailure(bookingId, errorName);
-      await this.recordUnexpectedFailure(bookingId, errorName);
+      this.logFailure(bookingId, errorName, undefined, kind);
+      await this.recordUnexpectedFailure(bookingId, errorName, kind);
     }
+  }
+
+  /**
+   * Aviso de un cambio de estado, escrito **dentro de la transacción** que
+   * persiste el nuevo estado. Hoy solo la cancelación (y la denegación, que es
+   * la misma transición a `cancelled`) genera aviso: escribirlo aquí elimina el
+   * hueco en el que el proceso podía detenerse entre el commit del estado y el
+   * aviso. No captura errores a propósito: si el aviso no se puede escribir, la
+   * transición se revierte completa y el llamador puede reintentarla.
+   */
+  async createForStatusChange(
+    client: NoticeClient,
+    bookingId: string,
+    status: BookingStatus,
+  ): Promise<void> {
+    if (status !== BookingStatus.cancelled) return;
+
+    const kind = BookingNoticeKind.cancelled;
+    const booking = await loadNoticeBooking(client, bookingId);
+
+    // La transición ya validó la reserva dentro de esta misma transacción.
+    if (!booking) return;
+
+    const recipients = await this.resolveRecipients(booking, client);
+
+    if (recipients.length === 0) {
+      await persistFailedNotice(
+        client,
+        booking,
+        kind,
+        NOTICE_NO_RECIPIENTS,
+        new Date(),
+      );
+      this.logFailure(
+        bookingId,
+        NOTICE_NO_RECIPIENTS,
+        booking.establishmentId,
+        kind,
+      );
+      return;
+    }
+
+    const noticeId = await deliverNotice(
+      client,
+      this.outbox,
+      booking,
+      kind,
+      recipients,
+    );
+
+    this.logger.raw.info(
+      {
+        event: 'booking_notice.created',
+        noticeId,
+        bookingId,
+        kind,
+        establishmentId: booking.establishmentId,
+        recipients: recipients.length,
+        status: BookingNoticeStatus.delivered,
+      },
+      'booking_notice_created',
+    );
   }
 
   /**
@@ -121,14 +190,20 @@ export class BookingNoticesService {
     const rows = await this.prisma.bookingNotice.findMany({
       where: {
         establishmentId,
-        deliveries: { some: { recipientUserId: actorId, establishmentId } },
+        deliveries: {
+          some: {
+            recipientUserId: actorId,
+            establishmentId,
+            ...(query.unread ? { readAt: null } : {}),
+          },
+        },
         ...(query.status ? { status: query.status } : {}),
       },
       select: {
         ...noticeResponseSelect,
         deliveries: {
           where: { recipientUserId: actorId },
-          select: { recipientRole: true, status: true },
+          select: { recipientRole: true, status: true, readAt: true },
           take: 1,
         },
       },
@@ -139,106 +214,63 @@ export class BookingNoticesService {
     return rows.map(toBookingNoticeResponse);
   }
 
-  private async loadBooking(
-    bookingId: string,
-  ): Promise<NoticeBooking | null> {
-    return this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      select: {
-        id: true,
-        establishmentId: true,
-        spaceId: true,
-        playerId: true,
-        startsAt: true,
-        endsAt: true,
-        totalMinor: true,
-        currency: true,
-        paymentMethod: true,
-        establishment: { select: { notifyOwnerOnBooking: true } },
+  /**
+   * Marks the caller's own delivery as read. A notice addressed to someone
+   * else is indistinguishable from a missing one (404). Repeating the call is
+   * idempotent and keeps the first `readAt`.
+   */
+  async markRead(
+    actorId: string,
+    establishmentId: string,
+    noticeId: string,
+  ): Promise<MarkNoticeReadResponse> {
+    const delivery = await this.prisma.bookingNoticeDelivery.findFirst({
+      where: {
+        noticeId,
+        recipientUserId: actorId,
+        establishmentId,
       },
+      select: { id: true, readAt: true },
     });
+
+    if (!delivery) throw noticeNotFound();
+
+    if (delivery.readAt) {
+      return { noticeId, readAt: delivery.readAt.toISOString() };
+    }
+
+    const readAt = new Date();
+    await this.prisma.bookingNoticeDelivery.updateMany({
+      where: { id: delivery.id, readAt: null },
+      data: { readAt },
+    });
+
+    const stored = await this.prisma.bookingNoticeDelivery.findUnique({
+      where: { id: delivery.id },
+      select: { readAt: true },
+    });
+
+    return {
+      noticeId,
+      readAt: (stored?.readAt ?? readAt).toISOString(),
+    };
   }
 
   /**
-   * Active memberships of this establishment only. The system keys are the
-   * stable identifiers (the slug is editable). A member holding both groups is
-   * an administrator, so they receive the notice even with the owner flag off.
+   * Active memberships of this establishment only, resolved on the client the
+   * caller owns so the notice written inside a transaction reads the same
+   * snapshot it is about to store.
    */
-  private async resolveRecipients(
-    establishmentId: string,
-    playerId: string,
-    notifyOwner: boolean,
-  ): Promise<NoticeRecipient[]> {
-    const memberships = await this.prisma.membership.findMany({
-      where: {
-        establishmentId,
-        status: MembershipStatus.active,
-        groups: {
-          some: {
-            group: {
-              establishmentId,
-              systemKey: { in: [SYSTEM_KEY_STAFF, SYSTEM_KEY_OWNER] },
-            },
-          },
-        },
-      },
-      select: {
-        userId: true,
-        groups: { select: { group: { select: { systemKey: true } } } },
-      },
-      orderBy: { userId: 'asc' },
-    });
-
-    const recipients = new Map<string, BookingNoticeRecipientRole>();
-
-    for (const membership of memberships) {
-      // The booking client is never a recipient, even if they also hold a
-      // tenant role: this notice is establishment-internal.
-      if (membership.userId === playerId) continue;
-
-      const keys = new Set(
-        membership.groups.map((assignment) => assignment.group.systemKey),
-      );
-
-      if (keys.has(SYSTEM_KEY_STAFF)) {
-        recipients.set(membership.userId, BookingNoticeRecipientRole.staff);
-        continue;
-      }
-
-      if (keys.has(SYSTEM_KEY_OWNER) && notifyOwner) {
-        recipients.set(membership.userId, BookingNoticeRecipientRole.owner);
-      }
-    }
-
-    return [...recipients.entries()]
-      .map(([userId, role]) => ({ userId, role }))
-      .sort((left, right) => {
-        if (left.role !== right.role) {
-          return left.role === BookingNoticeRecipientRole.staff ? -1 : 1;
-        }
-        return left.userId.localeCompare(right.userId);
-      });
-  }
-
-  /** Persists the `failed` notice used by the retry job. */
-  private async persistFailedNotice(
+  private resolveRecipients(
     booking: NoticeBooking,
-    reason: string,
-  ): Promise<void> {
-    try {
-      await this.prisma.bookingNotice.create({
-        data: {
-          ...noticeContent(booking),
-          status: BookingNoticeStatus.failed,
-          attempts: 1,
-          failureReason: reason,
-          nextAttemptAt: new Date(Date.now() + RETRY_DELAY_MS),
-        },
-      });
-    } catch (error) {
-      // A concurrent create already stored the notice for this booking.
-      if (!isUniqueViolation(error)) throw error;
-    }
+    client: NoticeClient = this.prisma,
+  ): Promise<NoticeRecipient[]> {
+    return resolveNoticeRecipients(
+      client,
+      booking.establishmentId,
+      booking.playerId,
+      booking.establishment.notifyOwnerOnBooking,
+    );
   }
 
   /**
@@ -248,11 +280,12 @@ export class BookingNoticesService {
   private async recordUnexpectedFailure(
     bookingId: string,
     reason: string,
+    kind: BookingNoticeKind,
   ): Promise<void> {
     try {
-      const booking = await this.loadBooking(bookingId);
+      const booking = await loadNoticeBooking(this.prisma, bookingId);
       if (!booking) return;
-      await this.persistFailedNotice(booking, reason);
+      await persistFailedNotice(this.prisma, booking, kind, reason, new Date());
     } catch {
       // The error was already logged; nothing else can be done here.
     }
@@ -262,14 +295,16 @@ export class BookingNoticesService {
     bookingId: string,
     reason: string,
     establishmentId?: string,
+    kind: BookingNoticeKind = BookingNoticeKind.created,
   ): void {
     this.logger.raw.error(
       {
         event: 'booking_notice.failed',
         bookingId,
+        kind,
         ...(establishmentId ? { establishmentId } : {}),
         reason,
-        ...(reason === NO_RECIPIENTS ? { retry: true } : {}),
+        ...(reason === NOTICE_NO_RECIPIENTS ? { retry: true } : {}),
       },
       'booking_notice_failed',
     );
@@ -277,34 +312,16 @@ export class BookingNoticesService {
 }
 
 const DEFAULT_LIST_LIMIT = 50;
-const RETRY_DELAY_MS = 5 * 60_000;
-const NO_RECIPIENTS = 'NO_RECIPIENTS';
-
-interface NoticeRecipient {
-  userId: string;
-  role: BookingNoticeRecipientRole;
-}
-
-interface NoticeBooking {
-  id: string;
-  establishmentId: string;
-  spaceId: string;
-  playerId: string;
-  startsAt: Date;
-  endsAt: Date;
-  totalMinor: bigint;
-  currency: string;
-  paymentMethod: PaymentMethod;
-  establishment: { notifyOwnerOnBooking: boolean };
-}
 
 export interface BookingNoticeRecipientView {
   role: BookingNoticeRecipientRole;
   status: BookingNoticeDeliveryStatus;
+  readAt: string | null;
 }
 
 export interface BookingNoticeResponse {
   id: string;
+  kind: BookingNoticeKind;
   status: BookingNoticeStatus;
   attempts: number;
   failureReason: string | null;
@@ -319,12 +336,20 @@ export interface BookingNoticeResponse {
   totalMinor: string;
   currency: string;
   paymentMethod: PaymentMethod;
+  /** Enlace a la reserva, compartido con el push. */
+  url: string;
   recipient: BookingNoticeRecipientView;
   createdAt: string;
 }
 
+export interface MarkNoticeReadResponse {
+  noticeId: string;
+  readAt: string;
+}
+
 const noticeResponseSelect = {
   id: true,
+  kind: true,
   status: true,
   attempts: true,
   failureReason: true,
@@ -356,24 +381,9 @@ type BookingNoticeRow = Prisma.BookingNoticeGetPayload<{
   deliveries: Array<{
     recipientRole: BookingNoticeRecipientRole;
     status: BookingNoticeDeliveryStatus;
+    readAt: Date | null;
   }>;
 };
-
-function noticeContent(
-  booking: NoticeBooking,
-): Prisma.BookingNoticeUncheckedCreateInput {
-  return {
-    establishmentId: booking.establishmentId,
-    bookingId: booking.id,
-    spaceId: booking.spaceId,
-    playerId: booking.playerId,
-    startsAt: booking.startsAt,
-    endsAt: booking.endsAt,
-    totalMinor: booking.totalMinor,
-    currency: booking.currency,
-    paymentMethod: booking.paymentMethod,
-  };
-}
 
 function toBookingNoticeResponse(row: BookingNoticeRow): BookingNoticeResponse {
   const delivery = row.deliveries[0];
@@ -385,6 +395,7 @@ function toBookingNoticeResponse(row: BookingNoticeRow): BookingNoticeResponse {
 
   return {
     id: row.id,
+    kind: row.kind,
     status: row.status,
     attempts: row.attempts,
     failureReason: row.failureReason,
@@ -402,7 +413,20 @@ function toBookingNoticeResponse(row: BookingNoticeRow): BookingNoticeResponse {
     totalMinor: row.totalMinor.toString(),
     currency: row.currency,
     paymentMethod: row.paymentMethod,
-    recipient: { role: delivery.recipientRole, status: delivery.status },
+    url: bookingUrl(row.bookingId),
+    recipient: {
+      role: delivery.recipientRole,
+      status: delivery.status,
+      readAt: delivery.readAt ? delivery.readAt.toISOString() : null,
+    },
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+function noticeNotFound(): AppError {
+  return new AppError(
+    404,
+    'NOTICE_NOT_FOUND',
+    'El aviso no existe o no está dirigido a ti.',
+  );
 }

@@ -50,6 +50,11 @@
     "permission": "booking:read"
   },
   {
+    "key": "GET /establishments/:establishmentId/day-close-notices",
+    "policy": "authorize",
+    "permission": "day:close"
+  },
+  {
     "key": "PATCH /admin/establishments/:id/status",
     "policy": "authorize",
     "permission": "establishment:suspend"
@@ -70,6 +75,11 @@
   },
   {
     "key": "GET /establishments/:establishmentId/customers",
+    "policy": "authorize",
+    "permission": "report:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/reports/monthly",
     "policy": "authorize",
     "permission": "report:read"
   },
@@ -177,6 +187,405 @@
   },
   {
     "key": "GET /webhooks/davipay",
+    "policy": "public"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts",
+    "policy": "authorize",
+    "permission": "shift:open"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/shifts",
+    "policy": "authorize",
+    "permission": "shift:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/shifts/:shiftId",
+    "policy": "authorize",
+    "permission": "shift:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts/:shiftId/close",
+    "policy": "authorize",
+    "permission": "shift:close"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts/:shiftId/reopen",
+    "policy": "authorize",
+    "permission": "shift:reopen"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/shifts/:shiftId/responsible",
+    "policy": "authorize",
+    "permission": "shift:reassign"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/thread",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/thread/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/thread/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /me/bookings/:bookingId/chat",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/chat/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/chat/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/threads",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/chat/threads/:threadId",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/threads/:threadId/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/chat/threads/:threadId/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/bookings/:bookingId/chat",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/bookings/:bookingId/chat/messages",
+    "policy": "authorize",
+    "permission": "chat:send"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/bookings/:bookingId/chat/read",
+    "policy": "authorize",
+    "permission": "chat:read"
+  },
+  {
+    "key": "GET /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "POST /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/capabilities",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "GET /news",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "POST /news",
+    "policy": "authorize",
+    "permission": "news:create"
+  },
+  {
+    "key": "GET /public/news",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/news/:id",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/events",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/events/:id",
+    "policy": "public"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/news",
+    "policy": "authorize",
+    "permission": "news:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/news",
+    "policy": "authorize",
+    "permission": "news:create"
+  },
+  {
+    "key": "POST /me/bookings/:bookingId/call",
+    "policy": "authorize",
+    "permission": "call:create"
+  },
+  {
+    "key": "GET /calls",
+    "policy": "authorize",
+    "permission": "call:read"
+  },
+  {
+    "key": "GET /calls/:callId",
+    "policy": "authorize",
+    "permission": "call:read"
+  },
+  {
+    "key": "POST /calls/:callId/join",
+    "policy": "authorize",
+    "permission": "call:join"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/deportes",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:create"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/grupos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/grupos",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId/asignaciones",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/estado",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/inscripciones/:registrationId/pago",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/partidos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/partidos",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/eventos/competencias/:competitionId/partidos/:matchId/resultado",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/eventos/competencias/:competitionId/tabla",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId/equipos",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "POST /eventos/competencias/:competitionId/equipos",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/competencias/:competitionId/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/equipos/:teamId/ingreso",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "GET /eventos/equipos/:teamId/solicitudes",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "PATCH /eventos/equipos/:teamId/solicitudes/:requestId",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "POST /eventos/inscripciones/:registrationId/pago-davipay",
+    "policy": "authorize",
+    "permission": "eventos:register"
+  },
+  {
+    "key": "GET /me/eventos/inscripciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/eventos/competencias/:competitionId/grupos/:groupId",
+    "policy": "authorize",
+    "permission": "eventos:manage"
+  },
+  {
+    "key": "GET /eventos/competencias/:competitionId/tabla",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /me/eventos/notificaciones",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "PATCH /me/eventos/notificaciones/:notificationId/leida",
+    "policy": "authorize",
+    "permission": "eventos:read"
+  },
+  {
+    "key": "GET /subscriptions/plans",
+    "policy": "authenticated-only"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/subscription",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/upgrade-quote",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/downgrade",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "GET /establishments/:establishmentId/subscription/consents",
+    "policy": "authorize",
+    "permission": "establishment:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/consents",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/subscription/consents/:type",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/auto-charge-consent",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "DELETE /establishments/:establishmentId/subscription/auto-charge-consent",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/payment-method",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/payment-session",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/subscription/upgrade",
+    "policy": "authorize",
+    "permission": "establishment:update"
+  },
+  {
+    "key": "POST /webhooks/davipay/subscriptions",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay/subscriptions",
+    "policy": "public"
+  },
+  {
+    "key": "POST /webhooks/davipay/eventos",
+    "policy": "public"
+  },
+  {
+    "key": "GET /webhooks/davipay/eventos",
+    "policy": "public"
+  },
+  {
+    "key": "GET /public/plans",
     "policy": "public"
   }
 ]

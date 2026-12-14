@@ -1,0 +1,77 @@
+import { PaymentMethod } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Length,
+  Matches,
+  ValidateNested,
+} from 'class-validator';
+import { DATE_ONLY_PATTERN } from '@/modules/bookings/dto/day-close.dto';
+import { SHIFT_TIME_PATTERN } from '../shift-time';
+
+export class CreateShiftDto {
+  @Matches(DATE_ONLY_PATTERN, {
+    message: 'date debe tener formato YYYY-MM-DD.',
+  })
+  @IsDateString({ strict: true, strictSeparator: true })
+  date!: string;
+
+  @Matches(SHIFT_TIME_PATTERN, {
+    message: 'startTime debe tener formato HH:MM.',
+  })
+  startTime!: string;
+
+  @Matches(SHIFT_TIME_PATTERN, {
+    message: 'endTime debe tener formato HH:MM (24:00 solo como fin).',
+  })
+  endTime!: string;
+
+  @IsUUID()
+  responsibleUserId!: string;
+}
+
+export class ListShiftsQueryDto {
+  @Matches(DATE_ONLY_PATTERN, {
+    message: 'from debe tener formato YYYY-MM-DD.',
+  })
+  @IsDateString({ strict: true, strictSeparator: true })
+  from!: string;
+
+  @Matches(DATE_ONLY_PATTERN, {
+    message: 'to debe tener formato YYYY-MM-DD.',
+  })
+  @IsDateString({ strict: true, strictSeparator: true })
+  to!: string;
+}
+
+export class ShiftAdjustmentDto {
+  @IsEnum(PaymentMethod)
+  paymentMethod!: PaymentMethod;
+
+  /** Un ajuste de cero no es un ajuste; el signo lo elige quien cierra. */
+  @IsInt()
+  amountMinor!: number;
+
+  @IsString()
+  @Length(3, 200)
+  reason!: string;
+}
+
+export class CloseShiftDto {
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ShiftAdjustmentDto)
+  adjustments?: ShiftAdjustmentDto[];
+}
+
+export class ReassignShiftDto {
+  @IsUUID()
+  responsibleUserId!: string;
+}

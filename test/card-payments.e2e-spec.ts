@@ -534,11 +534,29 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
       alreadyProcessed: false,
     });
 
-    const booking = await prisma.booking.findUniqueOrThrow({
+    const stored = await prisma.booking.findUniqueOrThrow({
       where: { id: created.body.id as string },
-      select: { status: true },
+      select: { status: true, startsAt: true },
     });
-    expect(booking.status).toBe('confirmed');
+    expect(stored.status).toBe('confirmed');
+
+    // La confirmación firmada programa los recordatorios del cliente: sin esto
+    // la reserva pagada con tarjeta existía y nadie avisaba al jugador.
+    const reminderRows = await prisma.bookingReminder.findMany({
+      where: { bookingId: created.body.id as string },
+      select: { kind: true, playerId: true, status: true, scheduledAt: true },
+      orderBy: { scheduledAt: 'asc' },
+    });
+    expect(reminderRows.map((row) => row.kind)).toEqual(['h3', 'h1', 'start']);
+    expect(reminderRows.every((row) => row.playerId === playerA.userId)).toBe(true);
+    expect(reminderRows.every((row) => row.status === 'pending')).toBe(true);
+    expect(
+      reminderRows.map((row) => row.scheduledAt.getTime()),
+    ).toEqual([
+      stored.startsAt.getTime() - 3 * 60 * 60_000,
+      stored.startsAt.getTime() - 60 * 60_000,
+      stored.startsAt.getTime(),
+    ]);
 
     const payment = await prisma.bookingPayment.findFirstOrThrow({
       where: { reference },

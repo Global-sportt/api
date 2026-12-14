@@ -8,19 +8,9 @@
     "methods": 15
   },
   "classes": {
-    "src/config/app-config.service.ts#AppConfigService": {
-      "lines": 162,
-      "branches": 12,
-      "methods": 18
-    },
     "src/modules/auth/auth.controller.ts#AuthController": {
-      "lines": 348,
-      "branches": 16,
-      "methods": 16
-    },
-    "src/modules/auth/services/mailer.service.ts#MailerService": {
-      "lines": 316,
-      "branches": 11,
+      "lines": 335,
+      "branches": 9,
       "methods": 16
     },
     "src/modules/auth/services/oauth.service.ts#OAuthService": {
@@ -29,9 +19,9 @@
       "methods": 20
     },
     "src/modules/bookings/bookings.service.ts#BookingsService": {
-      "lines": 1433,
-      "branches": 95,
-      "methods": 30
+      "lines": 1251,
+      "branches": 83,
+      "methods": 27
     },
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService": {
       "lines": 681,
@@ -39,8 +29,8 @@
       "methods": 16
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService": {
-      "lines": 693,
-      "branches": 57,
+      "lines": 595,
+      "branches": 39,
       "methods": 14
     }
   },
@@ -55,16 +45,13 @@
       "lines": 86
     },
     "src/modules/auth/services/auth.service.ts#AuthService.login": {
-      "lines": 92
+      "lines": 87
     },
     "src/modules/auth/services/session.service.ts#SessionService.refresh": {
-      "lines": 138
-    },
-    "src/modules/bookings/bookings.service.ts#BookingsService.insertBooking": {
-      "lines": 144
+      "lines": 116
     },
     "src/modules/bookings/bookings.service.ts#BookingsService.resolveBookableSlot": {
-      "lines": 133
+      "lines": 128
     },
     "src/modules/bookings/bookings.service.ts#BookingsService.sendPaymentLinkEmail": {
       "lines": 115
@@ -73,7 +60,7 @@
       "lines": 154
     },
     "src/modules/bookings/day-close.service.ts#DayCloseService.closeDay": {
-      "lines": 124
+      "lines": 105
     },
     "src/modules/card-payments/card-payments.service.ts#CardPaymentsService.createSettlement": {
       "lines": 82
@@ -92,9 +79,6 @@
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.addMembership": {
       "lines": 114
-    },
-    "src/modules/establishments/establishments.service.ts#EstablishmentsService.update": {
-      "lines": 104
     },
     "src/modules/establishments/establishments.service.ts#EstablishmentsService.updateMembership": {
       "lines": 114

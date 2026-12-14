@@ -1,0 +1,93 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "shift"
+  rules:
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "shift:read" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["shift:read"] == "platform" ||
+              (
+                request.principal.attr.permissions["shift:read"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    - actions: ["open"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "shift:open" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["shift:open"] == "platform" ||
+              (
+                request.principal.attr.permissions["shift:open"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    - actions: ["close"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "shift:close" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["shift:close"] == "platform" ||
+              (
+                request.principal.attr.permissions["shift:close"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    # Reabrir y reasignar quedan reservados al dueño: `staff` no recibe estos
+    # códigos, y el alcance establishment exige coincidencia de sede.
+    - actions: ["reopen"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "shift:reopen" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["shift:reopen"] == "platform" ||
+              (
+                request.principal.attr.permissions["shift:reopen"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )
+    - actions: ["reassign"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "shift:reassign" in request.principal.attr.permissions &&
+            (
+              request.principal.attr.permissions["shift:reassign"] == "platform" ||
+              (
+                request.principal.attr.permissions["shift:reassign"] == "establishment" &&
+                has(request.principal.attr.establishmentId) &&
+                has(request.resource.attr.establishmentId) &&
+                request.principal.attr.establishmentId == request.resource.attr.establishmentId
+              )
+            )

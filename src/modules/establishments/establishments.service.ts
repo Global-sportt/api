@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   EstablishmentStatus,
   GroupScope,
@@ -17,8 +17,8 @@ import {
 } from '@/common/authz/permissions';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
-import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { TenantRequestContext } from '@/common/types/express';
+import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { AddMembershipDto } from './dto/add-membership.dto';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
@@ -31,9 +31,14 @@ import type { UpdateMembershipDto } from './dto/update-membership.dto';
 import {
   insertEstablishmentWithOwner,
   parseCreateEstablishmentDto,
+  type ParsedCreateEstablishment,
 } from './establishment-create.helpers';
 import { executeEstablishmentCreation } from './establishment-idempotency';
-import { applyEstablishmentTextProfileUpdates } from './establishment-update.helpers';
+import {
+  buildEstablishmentProfileUpdate,
+  normalizeProfileText,
+  validationError,
+} from './establishment-update.helpers';
 
 const establishmentSelect = {
   id: true,
@@ -43,49 +48,26 @@ const establishmentSelect = {
   currency: true,
   address: true,
   city: true,
+  description: true,
+  latitude: true,
+  longitude: true,
+  geocodingStatus: true,
+  logoUrl: true,
+  primaryColor: true,
+  secondaryColor: true,
+  bannerUrl: true,
   contactPhone: true,
   contactEmail: true,
   cancellationPolicy: true,
   usagePolicy: true,
   rules: true,
   transferKey: true,
+  imageUrl: true,
   paymentReminderMessageTemplate: true,
   status: true,
   notifyOwnerOnBooking: true,
   createdAt: true,
 } satisfies Prisma.EstablishmentSelect;
-
-/**
- * Public profile exposed without authentication. `status` is selected only to
- * filter inactive establishments and never leaves the service.
- */
-const publicEstablishmentSelect = {
-  name: true,
-  slug: true,
-  timezone: true,
-  currency: true,
-  address: true,
-  city: true,
-  contactPhone: true,
-  contactEmail: true,
-  cancellationPolicy: true,
-  usagePolicy: true,
-  rules: true,
-  status: true,
-} satisfies Prisma.EstablishmentSelect;
-
-const ISO_CURRENCY_PATTERN = /^[A-Z]{3}$/;
-
-/** Contract limits for the editable profile text fields. */
-const PROFILE_TEXT_LIMITS = {
-  address: 300,
-  city: 120,
-  contactPhone: 40,
-  cancellationPolicy: 4000,
-  usagePolicy: 4000,
-  rules: 4000,
-  paymentReminderMessageTemplate: 500,
-} as const;
 
 const membershipSelect = {
   id: true,
@@ -166,21 +148,6 @@ export interface MyEstablishment {
   groups: string[];
 }
 
-/** Anonymous view of an active establishment. */
-export interface PublicEstablishment {
-  name: string;
-  slug: string;
-  timezone: string;
-  currency: string;
-  address: string | null;
-  city: string | null;
-  contactPhone: string | null;
-  contactEmail: string | null;
-  cancellationPolicy: string | null;
-  usagePolicy: string | null;
-  rules: string | null;
-}
-
 @Injectable()
 export class EstablishmentsService {
   constructor(
@@ -188,6 +155,8 @@ export class EstablishmentsService {
     private readonly logger: AppLogger,
     @Inject(AUTHZ_PERMISSION_RESOLVER)
     private readonly permissions: PermissionResolver,
+    @Optional()
+    private readonly config?: AppConfigService,
   ) {}
 
   /** Creates the establishment, first owner and default space atomically. */
@@ -196,20 +165,58 @@ export class EstablishmentsService {
     dto: CreateEstablishmentDto,
     idempotencyHeader?: string,
   ): Promise<CreatedEstablishment> {
-    const input = parseCreateEstablishmentDto(dto);
+    return this.createParsed(
+      actorId,
+      parseCreateEstablishmentDto(dto),
+      idempotencyHeader,
+    );
+  }
+
+  /**
+   * Same atomic creation and idempotent receipt as `create`, starting from an
+   * already parsed input. The portal uses it because its venue DTO allows
+   * optional contact fields, so it cannot be parsed by `parseCreateEstablishmentDto`.
+   */
+  async createParsed(
+    actorId: string,
+    input: ParsedCreateEstablishment,
+    idempotencyHeader?: string,
+    preflight?: (tx: Prisma.TransactionClient) => Promise<void>,
+  ): Promise<CreatedEstablishment> {
     return executeEstablishmentCreation({
       prisma: this.prisma,
       actorId,
       idempotencyHeader,
       input,
-      write: (tx) => insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
-      onCreated: ({ id, owner }) => this.audit('establishment.created', {
-        actorId,
-        establishmentId: id,
-        ownerUserId: owner.userId,
-        membershipId: owner.membershipId,
-      }),
+      preflight,
+      write: (tx) =>
+        insertEstablishmentWithOwner(tx, input, establishmentSelect, findTenantGroup),
+      onCreated: ({ id, owner }) =>
+        audit(this.logger, 'establishment.created', {
+          actorId,
+          establishmentId: id,
+          ownerUserId: owner.userId,
+          membershipId: owner.membershipId,
+        }),
     });
+  }
+
+  /**
+   * Writes establishment + owner membership + default space inside the
+   * caller's transaction. Used by the portal owner onboarding, where the user
+   * is created in the same transaction and the whole flow must roll back
+   * together.
+   */
+  async createForNewOwner(
+    tx: Prisma.TransactionClient,
+    input: ParsedCreateEstablishment,
+  ): Promise<CreatedEstablishment> {
+    return insertEstablishmentWithOwner(
+      tx,
+      input,
+      establishmentSelect,
+      findTenantGroup,
+    );
   }
 
   /** Platform listing. Read permission is enforced by `AuthorizationGuard`. */
@@ -279,81 +286,10 @@ export class EstablishmentsService {
     establishmentId: string,
     dto: UpdateEstablishmentDto,
   ): Promise<EstablishmentSummary> {
-    const data: Prisma.EstablishmentUpdateInput = {};
-    const changedFields: string[] = [];
-
-    if (dto.name !== undefined && dto.name !== null) {
-      const name = dto.name.trim();
-      if (!name || name.length > 120) {
-        throw validationError(
-          'name',
-          'El nombre debe tener entre 1 y 120 caracteres.',
-        );
-      }
-      data.name = name;
-      changedFields.push('name');
-    }
-
-    if (dto.timezone !== undefined && dto.timezone !== null) {
-      if (!isValidTimeZone(dto.timezone)) {
-        throw new AppError(
-          400,
-          'VALIDATION_ERROR',
-          'timezone debe ser una zona IANA válida.',
-          [{ field: 'timezone', constraints: ['isTimeZone'] }],
-        );
-      }
-      data.timezone = dto.timezone;
-      changedFields.push('timezone');
-    }
-
-    if (dto.currency !== undefined && dto.currency !== null) {
-      if (!ISO_CURRENCY_PATTERN.test(dto.currency)) {
-        throw validationError(
-          'currency',
-          'currency debe ser un código ISO de 3 letras en mayúsculas.',
-        );
-      }
-      data.currency = dto.currency;
-      changedFields.push('currency');
-    }
-
-    applyEstablishmentTextProfileUpdates(
+    const { data, changedFields } = buildEstablishmentProfileUpdate(
       dto,
-      data,
-      changedFields,
-      normalizeProfileText,
+      this.config?.r2Config?.publicBaseUrl,
     );
-
-    if (dto.notifyOwnerOnBooking !== undefined) {
-      // `null` passes @IsOptional but cannot be stored in a boolean column:
-      // reject it instead of silently clearing the preference.
-      if (typeof dto.notifyOwnerOnBooking !== 'boolean') {
-        throw validationError(
-          'notifyOwnerOnBooking',
-          'notifyOwnerOnBooking debe ser booleano.',
-        );
-      }
-      data.notifyOwnerOnBooking = dto.notifyOwnerOnBooking;
-      changedFields.push('notifyOwnerOnBooking');
-    }
-
-    if (dto.paymentReminderMessageTemplate !== undefined) {
-      data.paymentReminderMessageTemplate = normalizeProfileText(
-        dto.paymentReminderMessageTemplate,
-        'paymentReminderMessageTemplate',
-        PROFILE_TEXT_LIMITS.paymentReminderMessageTemplate,
-      );
-      changedFields.push('paymentReminderMessageTemplate');
-    }
-
-    if (changedFields.length === 0) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'Debes indicar al menos un campo para actualizar.',
-      );
-    }
 
     const existing = await this.prisma.establishment.findUnique({
       where: { id: establishmentId },
@@ -370,7 +306,7 @@ export class EstablishmentsService {
       select: establishmentSelect,
     });
 
-    this.audit('establishment.updated', {
+    audit(this.logger, 'establishment.updated', {
       actorId,
       establishmentId,
       changedFields,
@@ -421,7 +357,7 @@ export class EstablishmentsService {
       return { updated, changed: current.transferKey !== normalized };
     });
 
-    this.audit('establishment.transfer_key_rotated', {
+    audit(this.logger, 'establishment.transfer_key_rotated', {
       actorId,
       establishmentId,
       scope,
@@ -430,29 +366,6 @@ export class EstablishmentsService {
     });
 
     return result.updated;
-  }
-
-  /**
-   * Anonymous profile of an active establishment. A missing or non-active
-   * slug is deliberately indistinguishable (404) to avoid leaking tenants.
-   */
-  async getPublicBySlug(slug: string): Promise<PublicEstablishment> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { slug },
-      select: publicEstablishmentSelect,
-    });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe o no está disponible.',
-      );
-    }
-
-    const { status: _status, ...profile } = establishment;
-
-    return profile;
   }
 
   /**
@@ -518,7 +431,7 @@ export class EstablishmentsService {
     });
 
     if (result.changed) {
-      this.audit('establishment.status_changed', {
+      audit(this.logger, 'establishment.status_changed', {
         actorId,
         establishmentId,
         from: result.from,
@@ -651,7 +564,7 @@ export class EstablishmentsService {
       );
     });
 
-    this.audit('membership.created', {
+    audit(this.logger, 'membership.created', {
       actorId,
       establishmentId,
       membershipId: result.id,
@@ -771,7 +684,7 @@ export class EstablishmentsService {
       );
     });
 
-    this.audit('membership.updated', {
+    audit(this.logger, 'membership.updated', {
       actorId,
       establishmentId,
       membershipId: result.id,
@@ -820,7 +733,7 @@ export class EstablishmentsService {
       );
     });
 
-    this.audit('membership.removed', {
+    audit(this.logger, 'membership.removed', {
       actorId,
       establishmentId,
       membershipId: result.id,
@@ -829,17 +742,25 @@ export class EstablishmentsService {
 
     return result;
   }
+}
 
-  private audit(event: string, fields: Record<string, unknown>): void {
-    this.logger.raw.info(
-      {
-        event,
-        ...fields,
-        decision: 'allow',
-      },
+/**
+ * Evento de auditoría del módulo: quién actuó, sobre qué y qué cambió. Nunca
+ * lleva valores de contacto, texto de políticas ni llaves.
+ */
+function audit(
+  logger: AppLogger,
+  event: string,
+  fields: Record<string, unknown>,
+): void {
+  logger.raw.info(
+    {
       event,
-    );
-  }
+      ...fields,
+      decision: 'allow',
+    },
+    event,
+  );
 }
 
 function toMembershipSummary(membership: MembershipRow): MembershipSummary {
@@ -1046,36 +967,6 @@ function establishmentNotFound(): AppError {
     'ESTABLISHMENT_NOT_FOUND',
     'El establecimiento no existe.',
   );
-}
-
-function validationError(field: string, message: string): AppError {
-  return new AppError(400, 'VALIDATION_ERROR', message, [
-    { field, constraints: [message] },
-  ]);
-}
-
-/**
- * Trims optional profile text. An empty value clears the column (`null`), so a
- * client can remove contact data or a policy without a second endpoint.
- */
-function normalizeProfileText(
-  value: string | null,
-  field: string,
-  maxLength: number,
-): string | null {
-  if (value === null) return null;
-
-  const text = value.trim();
-  if (!text) return null;
-
-  if (text.length > maxLength) {
-    throw validationError(
-      field,
-      `${field} no puede superar ${maxLength} caracteres.`,
-    );
-  }
-
-  return text;
 }
 
 // Re-exported for tests that assert the invariant in isolation.
