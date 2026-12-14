@@ -173,6 +173,12 @@ describe('Swagger contract sections', () => {
   let operations: DocumentedOperation[];
   const previousEnv = new Map<string, string | undefined>();
 
+  // Este `beforeAll` carga la AppModule COMPLETA (todos los módulos, guards,
+  // PDP y configuración) para poder construir el documento OpenAPI. En frío y
+  // con la instrumentación de cobertura por encima, el import dinámico y el
+  // `compile()` superan con holgura el timeout por defecto de 5 s; de ahí el
+  // límite explícito de 30 s, solo para esta carga. No cambia ninguna
+  // aserción: los `it` siguen con el timeout global del repo.
   beforeAll(async () => {
     for (const [key, value] of Object.entries(REQUIRED_ENV)) {
       previousEnv.set(key, process.env[key]);
@@ -188,16 +194,21 @@ describe('Swagger contract sections', () => {
     const app: INestApplication = moduleRef.createNestApplication();
     app.setGlobalPrefix('api/v1');
 
-    document = decorateDocument(
-      SwaggerModule.createDocument(
-        app,
-        buildSwaggerConfig('http://localhost:3000'),
-      ),
-    );
-    operations = documentedOperations(document);
-
-    await app.close();
-  });
+    // `finally`: si la construcción del documento falla, la app se cierra
+    // igualmente y no queda un handle abierto que haga fallar la suite (ni
+    // ensucie la instrumentación de cobertura).
+    try {
+      document = decorateDocument(
+        SwaggerModule.createDocument(
+          app,
+          buildSwaggerConfig('http://localhost:3000'),
+        ),
+      );
+      operations = documentedOperations(document);
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
 
   afterAll(() => {
     for (const [key, value] of previousEnv) {
