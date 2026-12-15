@@ -9,6 +9,8 @@ export interface NewUserProfileInput {
   lastName?: string | null;
   residenceAddress?: string | null;
   residenceCity?: string | null;
+  residenceCountry?: string | null;
+  residenceCityCode?: string | null;
   birthDate?: Date | null;
   sex?: ProfileSex | null;
 }

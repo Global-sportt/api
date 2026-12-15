@@ -116,6 +116,22 @@ afterAll(async () => {
 });
 
 describe('Auth (e2e)', () => {
+  it('publica el catálogo y rechaza un código que no corresponde a la ciudad', async () => {
+    const { body } = await request(server())
+      .get('/api/v1/auth/residence-cities')
+      .expect(200);
+    expect(body).toContainEqual({ code: '05001', name: 'Medellín', department: 'Antioquia' });
+    const payload = buildE2eRegisterBody('invalid-city@example.com', PASSWORD, 'Ciudad', {
+      residenceCityCode: '05001',
+    });
+    await request(server())
+      .post('/api/v1/auth/register')
+      .set('Origin', ORIGIN)
+      .set('X-Forwarded-For', nextIp())
+      .send(payload)
+      .expect(400);
+  });
+
   it('RT-01: registra, verifica el correo, inicia sesión y protege /me', async () => {
     const { email, password, ip, registerBody } = await registerAndVerify();
     const { response, agent, csrf } = await login(email, password, ip);
@@ -145,6 +161,8 @@ describe('Auth (e2e)', () => {
     expect(me.body.nationalId).toBe(registerBody.nationalId);
     expect(me.body.residenceAddress).toBe(registerBody.residenceAddress);
     expect(me.body.residenceCity).toBe(registerBody.residenceCity);
+    expect(me.body.residenceCountry).toBe('CO');
+    expect(me.body.residenceCityCode).toBe('11001');
     expect(me.body.birthDate).toBe(registerBody.birthDate);
     expect(me.body.sex).toBe(registerBody.sex);
     expect(me.body.displayName).toBe(

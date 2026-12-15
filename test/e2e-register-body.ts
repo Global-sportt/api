@@ -39,6 +39,8 @@ export function buildE2eRegisterBody(
     nationalId: nextE2eNationalId(`${email}-${label}`),
     residenceAddress: 'Calle 1 #2-3',
     residenceCity: 'Bogotá',
+    residenceCountry: 'CO',
+    residenceCityCode: '11001',
     birthDate: '1992-03-15',
     sex: ProfileSex.masculino,
     ...overrides,

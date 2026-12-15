@@ -45,3 +45,4 @@ Desktop.ini
 *~
 # Entorno efímero de pruebas CU-DB (credenciales y resultados)
 .cu-test/
+*.graphql

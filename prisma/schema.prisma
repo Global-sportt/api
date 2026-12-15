@@ -297,6 +297,8 @@ model Profile {
   nationalId       String?     @unique @map("national_id")
   residenceAddress String?     @map("residence_address")
   residenceCity    String?     @map("residence_city")
+  residenceCountry String?     @map("residence_country") @db.VarChar(2)
+  residenceCityCode String?    @map("residence_city_code") @db.VarChar(5)
   birthDate        DateTime?   @map("birth_date") @db.Date
   sex              ProfileSex?
   avatarUrl        String?     @map("avatar_url")

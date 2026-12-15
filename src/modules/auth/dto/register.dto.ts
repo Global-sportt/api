@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsDateString,
+  Equals,
   IsEmail,
   IsEnum,
   IsString,
@@ -16,6 +17,7 @@ import {
   PROFILE_FIELD_LIMITS,
   PROFILE_SEX_VALUES,
 } from '@/modules/users/profile.constants';
+import { IsResidenceCity } from '../residence-catalog';
 
 export class RegisterDto {
   @ApiProperty({ example: 'dueno@example.com' })
@@ -70,6 +72,14 @@ export class RegisterDto {
   @MinLength(1)
   @MaxLength(PROFILE_FIELD_LIMITS.residenceAddress)
   residenceAddress!: string;
+
+  @ApiProperty({ example: 'CO', enum: ['CO'] })
+  @Equals('CO', { message: 'El país de residencia debe ser Colombia (CO).' })
+  residenceCountry!: string;
+
+  @ApiProperty({ example: '11001', description: 'Código DIVIPOLA de GET /auth/residence-cities.' })
+  @IsResidenceCity()
+  residenceCityCode!: string;
 
   @ApiProperty({ example: 'Bogotá' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))

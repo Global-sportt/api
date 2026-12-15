@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AppConfigService } from '@/config/app-config.service';
 import { AuthzModule } from '@/common/authz/authz.module';
 import { UsersModule } from '@/modules/users/users.module';
+import { ResidenceCitiesController } from './residence-cities.controller';
 import { AuthController } from './auth.controller';
 import { SessionPermissionsController } from './session-permissions.controller';
 import { AuthService } from './services/auth.service';
@@ -40,7 +41,7 @@ import { VerificationTokenService } from './services/verification-token.service'
       }),
     }),
   ],
-  controllers: [AuthController, SessionPermissionsController],
+  controllers: [AuthController, SessionPermissionsController, ResidenceCitiesController],
   providers: [
     AuthService,
     RegisterAccountService,

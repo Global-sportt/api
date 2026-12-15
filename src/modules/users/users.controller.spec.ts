@@ -63,6 +63,8 @@ describe('AdminUsersController', () => {
         lastName: 'X',
         residenceAddress: 'Oculta',
         residenceCity: 'Bogotá',
+        residenceCountry: 'CO',
+        residenceCityCode: '11001',
         birthDate: '1990-01-01',
         sex: 'masculino',
         avatarUrl: null,
