@@ -44,11 +44,24 @@ export class SubscriptionPlansController {
   @ApiOperation({
     summary: 'Catálogo comercial de planes',
     description:
-      'Precio por periodicidad y límites comerciales de cada nivel. Reutiliza los identificadores `free`, `basic` y `premium` del catálogo de planes; las capacidades las resuelve ese módulo. Los importes van como string.',
+      'Precio por periodicidad, límites comerciales y beneficios de cada nivel. Reutiliza los identificadores `free`, `basic` y `premium` del catálogo de planes. Los importes van como string.',
   })
   @ApiOkResponse({ description: 'Catálogo vigente.' })
   listPlans() {
     return this.subscriptions.listPlans();
+  }
+
+  @Get('plans/:planId')
+  @AuthenticatedOnly()
+  @ApiOperation({
+    summary: 'Detalle comercial de un plan',
+    description:
+      'Nombre, precio por periodicidad, límites y beneficios del plan. Requiere sesión. Un identificador desconocido responde 404.',
+  })
+  @ApiOkResponse({ description: 'Plan con precio, límites y beneficios.' })
+  @ApiNotFoundResponse({ description: 'El plan no existe en el catálogo.' })
+  getPlan(@Param('planId') planId: string) {
+    return this.subscriptions.getPlan(planId);
   }
 }
 

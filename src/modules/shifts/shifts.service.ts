@@ -12,6 +12,7 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
   CloseShiftDto,
   CreateShiftDto,
+  CreateShiftWithdrawalDto,
   ListShiftsQueryDto,
   ReassignShiftDto,
 } from './dto/shift.dto';
@@ -35,13 +36,22 @@ import {
 import {
   summarizeShiftBookings,
   sumShiftAdjustments,
+  type ShiftBookingRow,
 } from './shift-snapshot';
+import {
+  cashAdjustmentsMinor,
+  cashDifferenceMinor,
+  cashSalesMinor,
+  shiftCashSummary,
+  withdrawalsTotalMinor,
+} from './shift-cash';
 
 const shiftInclude = {
   closes: {
     orderBy: { closedAt: 'desc' },
     include: { paymentTotals: true, adjustments: true },
   },
+  withdrawals: { orderBy: { withdrawnAt: 'asc' } },
 } satisfies Prisma.ShiftInclude;
 
 type ShiftWithCloses = Prisma.ShiftGetPayload<{
@@ -61,6 +71,15 @@ export interface ShiftCloseResponse {
   totalMinor: string;
   adjustmentsTotalMinor: string;
   currency: string;
+  openingCashMinor: string;
+  cashSalesMinor: string;
+  withdrawalsTotalMinor: string;
+  refundsTotalMinor: string;
+  shiftTotalMinor: string;
+  profitMinor: string;
+  expectedCashMinor: string;
+  countedCashMinor: string;
+  cashDifferenceMinor: string;
   paymentTotals: Array<{
     paymentMethod: string;
     bookingsCount: number;
@@ -71,6 +90,15 @@ export interface ShiftCloseResponse {
     amountMinor: string;
     reason: string;
   }>;
+}
+
+export interface ShiftWithdrawalResponse {
+  id: string;
+  amountMinor: string;
+  withdrawnAt: string;
+  recordedByUserId: string;
+  withdrawnByUserId: string | null;
+  withdrawnByName: string | null;
 }
 
 /** Resultado interno del cierre: foto calculada y responsable congelado. */
@@ -91,6 +119,15 @@ export interface ShiftResponse {
   openedByUserId: string;
   closedAt: string | null;
   closedByUserId: string | null;
+  openingCashMinor: string;
+  withdrawals: ShiftWithdrawalResponse[];
+  withdrawalsTotalMinor: string;
+  cashSalesMinor: string;
+  refundsTotalMinor: string;
+  salesTotalMinor: string;
+  shiftTotalMinor: string;
+  profitMinor: string;
+  expectedCashMinor: string;
   closes: ShiftCloseResponse[];
 }
 
@@ -110,8 +147,9 @@ export class ShiftsService {
     establishmentId: string,
     dto: CreateShiftDto,
   ): Promise<ShiftResponse> {
-    const establishment = await this.requireEstablishment(establishmentId);
-    await this.requireActiveResponsible(
+    const establishment = await requireEstablishment(this.prisma, establishmentId);
+    await requireActiveResponsible(
+      this.prisma,
       dto.responsibleUserId,
       establishmentId,
     );
@@ -138,6 +176,7 @@ export class ShiftsService {
             responsibleUserId: dto.responsibleUserId,
             openedAt: new Date(),
             openedByUserId: actor.userId,
+            openingCashMinor: BigInt(dto.openingCashMinor ?? 0),
           },
           include: shiftInclude,
         });
@@ -152,7 +191,8 @@ export class ShiftsService {
         endsAt: row.endsAt.toISOString(),
       });
 
-      return toShiftResponse(row);
+      const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
+      return presented;
     } catch (error) {
       rethrowShiftOverlap(error);
     }
@@ -196,7 +236,7 @@ export class ShiftsService {
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
 
-    return rows.map(toShiftResponse);
+    return presentShifts(this.prisma, establishmentId, rows);
   }
 
   async get(
@@ -210,7 +250,76 @@ export class ShiftsService {
 
     if (!row) throw shiftNotFound();
 
-    return toShiftResponse(row);
+    const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
+    return presented;
+  }
+
+  async listWithdrawals(
+    establishmentId: string,
+    shiftId: string,
+  ): Promise<ShiftWithdrawalResponse[]> {
+    const shift = await this.get(establishmentId, shiftId);
+    return shift.withdrawals;
+  }
+
+  async createWithdrawal(
+    actor: AuthenticatedPrincipal,
+    establishmentId: string,
+    shiftId: string,
+    dto: CreateShiftWithdrawalDto,
+  ): Promise<ShiftWithdrawalResponse> {
+    const shift = await this.prisma.shift.findFirst({
+      where: { id: shiftId, establishmentId },
+      select: { id: true, status: true },
+    });
+
+    if (!shift) throw shiftNotFound();
+    if (shift.status !== ShiftStatus.open) {
+      throw new AppError(
+        409,
+        'SHIFT_NOT_OPEN',
+        'Solo se registra un retiro en un turno abierto.',
+      );
+    }
+
+    const withdrawnByName = dto.withdrawnByName?.trim() || null;
+    if (!dto.withdrawnByUserId && !withdrawnByName) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Indica quién retiró el dinero: una cuenta de la sede o un nombre.',
+        [{ field: 'withdrawnByName', constraints: ['required'] }],
+      );
+    }
+
+    if (dto.withdrawnByUserId) {
+      await requireActiveResponsible(
+        this.prisma,
+        dto.withdrawnByUserId,
+        establishmentId,
+      );
+    }
+
+    const row = await this.prisma.shiftWithdrawal.create({
+      data: {
+        shiftId,
+        establishmentId,
+        amountMinor: BigInt(dto.amountMinor),
+        recordedByUserId: actor.userId,
+        withdrawnByUserId: dto.withdrawnByUserId ?? null,
+        withdrawnByName,
+      },
+    });
+
+    this.audit('shift.withdrawal', {
+      actorId: actor.userId,
+      establishmentId,
+      shiftId,
+      withdrawalId: row.id,
+      amountMinor: row.amountMinor.toString(),
+    });
+
+    return toWithdrawalResponse(row);
   }
 
   /**
@@ -236,6 +345,14 @@ export class ShiftsService {
 
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.closed) throw shiftAlreadyClosed();
+    if (!Number.isInteger(dto.countedCashMinor) || dto.countedCashMinor < 0) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'countedCashMinor debe ser un entero mayor o igual a 0.',
+        [{ field: 'countedCashMinor', constraints: ['min'] }],
+      );
+    }
 
     const localDate = formatDateOnly(shift.date);
     const adjustments = closeAdjustments(dto);
@@ -250,6 +367,7 @@ export class ShiftsService {
           shiftId,
           shift,
           adjustments,
+          countedCashMinor: BigInt(dto.countedCashMinor),
           closedAt,
           localDate,
         }),
@@ -361,7 +479,11 @@ export class ShiftsService {
       );
     }
 
-    await this.requireActiveResponsible(dto.responsibleUserId, establishmentId);
+    await requireActiveResponsible(
+      this.prisma,
+      dto.responsibleUserId,
+      establishmentId,
+    );
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -403,36 +525,65 @@ export class ShiftsService {
     return this.get(establishmentId, shiftId);
   }
 
-  private async requireEstablishment(
-    establishmentId: string,
-  ): Promise<{ timezone: string }> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { id: establishmentId },
-      select: { timezone: true },
-    });
-
-    if (!establishment) throw establishmentNotFound();
-
-    return establishment;
-  }
-
-  private async requireActiveResponsible(
-    userId: string,
-    establishmentId: string,
-  ): Promise<void> {
-    const membership = await this.prisma.membership.findUnique({
-      where: { userId_establishmentId: { userId, establishmentId } },
-      select: { status: true },
-    });
-
-    if (!membership || membership.status !== MembershipStatus.active) {
-      throw responsibleNotAuthorized();
-    }
-  }
-
   private audit(event: string, fields: Record<string, unknown>): void {
     this.logger.raw.info({ event, ...fields, decision: 'allow' }, event);
   }
+}
+
+async function requireEstablishment(
+  prisma: PrismaService,
+  establishmentId: string,
+): Promise<{ timezone: string }> {
+  const establishment = await prisma.establishment.findUnique({
+    where: { id: establishmentId },
+    select: { timezone: true },
+  });
+
+  if (!establishment) throw establishmentNotFound();
+
+  return establishment;
+}
+
+async function requireActiveResponsible(
+  prisma: PrismaService,
+  userId: string,
+  establishmentId: string,
+): Promise<void> {
+  const membership = await prisma.membership.findUnique({
+    where: { userId_establishmentId: { userId, establishmentId } },
+    select: { status: true },
+  });
+
+  if (!membership || membership.status !== MembershipStatus.active) {
+    throw responsibleNotAuthorized();
+  }
+}
+
+async function presentShifts(
+  prisma: PrismaService,
+  establishmentId: string,
+  rows: ShiftWithCloses[],
+): Promise<ShiftResponse[]> {
+  if (rows.length === 0) return [];
+
+  const starts = rows.map((row) => row.startsAt.getTime());
+  const ends = rows.map((row) => row.endsAt.getTime());
+  const bookings = await prisma.booking.findMany({
+    where: {
+      establishmentId,
+      startsAt: { gte: new Date(Math.min(...starts)) },
+      endsAt: { lte: new Date(Math.max(...ends)) },
+    },
+    select: {
+      status: true,
+      totalMinor: true,
+      paymentMethod: true,
+      startsAt: true,
+      endsAt: true,
+    },
+  });
+
+  return rows.map((row) => toShiftResponse(row, bookings));
 }
 
 /** Ajustes de cierre con el importe ya convertido a `bigint`. */
@@ -449,8 +600,14 @@ interface CloseShiftInput {
   actor: AuthenticatedPrincipal;
   establishmentId: string;
   shiftId: string;
-  shift: { startsAt: Date; endsAt: Date; establishment: { currency: string } };
+  shift: {
+    startsAt: Date;
+    endsAt: Date;
+    openingCashMinor: bigint;
+    establishment: { currency: string };
+  };
   adjustments: ReturnType<typeof closeAdjustments>;
+  countedCashMinor: bigint;
   closedAt: Date;
   localDate: string;
 }
@@ -491,6 +648,18 @@ async function closeShiftInTransaction(
   });
 
   const snapshot = summarizeShiftBookings(rows);
+  const withdrawals = await tx.shiftWithdrawal.findMany({
+    where: { shiftId, establishmentId },
+    select: { amountMinor: true },
+  });
+  const withdrawn = withdrawalsTotalMinor(withdrawals);
+  const cash = shiftCashSummary({
+    openingCashMinor: shift.openingCashMinor,
+    salesTotalMinor: snapshot.totalMinor,
+    cashSalesMinor: cashSalesMinor(snapshot.paymentTotals),
+    cashAdjustmentsMinor: cashAdjustmentsMinor(adjustments),
+    withdrawalsTotalMinor: withdrawn,
+  });
   // Responsable vigente leído después de la transición: si se reasignó
   // mientras se cerraba, la foto guarda al del cierre.
   const responsibleUserId = await readCloseResponsible(tx, shiftId);
@@ -508,6 +677,18 @@ async function closeShiftInTransaction(
       totalMinor: snapshot.totalMinor,
       adjustmentsTotalMinor: sumShiftAdjustments(adjustments),
       currency: shift.establishment.currency,
+      openingCashMinor: shift.openingCashMinor,
+      cashSalesMinor: cashSalesMinor(snapshot.paymentTotals),
+      withdrawalsTotalMinor: withdrawn,
+      refundsTotalMinor: 0n,
+      shiftTotalMinor: cash.shiftTotalMinor,
+      profitMinor: cash.profitMinor,
+      expectedCashMinor: cash.expectedCashMinor,
+      countedCashMinor: input.countedCashMinor,
+      cashDifferenceMinor: cashDifferenceMinor(
+        input.countedCashMinor,
+        cash.expectedCashMinor,
+      ),
       paymentTotals: { create: snapshot.paymentTotals },
       adjustments: { create: adjustments },
     },
@@ -535,7 +716,29 @@ async function readCloseResponsible(
   return row.responsibleUserId;
 }
 
-function toShiftResponse(row: ShiftWithCloses): ShiftResponse {
+function toShiftResponse(
+  row: ShiftWithCloses,
+  bookings: readonly ShiftWindowBooking[],
+): ShiftResponse {
+  const withdrawals = row.withdrawals.map(toWithdrawalResponse);
+  const withdrawn = withdrawalsTotalMinor(row.withdrawals);
+  const latest = row.closes[0];
+  const frozen = row.status === ShiftStatus.closed && latest && !latest.reopenedAt;
+  const liveRows = bookings.filter(
+    (booking) =>
+      booking.startsAt >= row.startsAt && booking.endsAt <= row.endsAt,
+  );
+  const live = summarizeShiftBookings(liveRows);
+  const sales = frozen ? latest.totalMinor : live.totalMinor;
+  const cashSales = frozen ? latest.cashSalesMinor : cashSalesMinor(live.paymentTotals);
+  const cash = shiftCashSummary({
+    openingCashMinor: row.openingCashMinor,
+    salesTotalMinor: sales,
+    cashSalesMinor: cashSales,
+    cashAdjustmentsMinor: frozen ? cashAdjustmentsMinor(latest.adjustments) : 0n,
+    withdrawalsTotalMinor: frozen ? latest.withdrawalsTotalMinor : withdrawn,
+  });
+
   return {
     id: row.id,
     establishmentId: row.establishmentId,
@@ -548,7 +751,39 @@ function toShiftResponse(row: ShiftWithCloses): ShiftResponse {
     openedByUserId: row.openedByUserId,
     closedAt: row.closedAt ? row.closedAt.toISOString() : null,
     closedByUserId: row.closedByUserId,
+    openingCashMinor: row.openingCashMinor.toString(),
+    withdrawals,
+    withdrawalsTotalMinor: (frozen ? latest.withdrawalsTotalMinor : withdrawn).toString(),
+    cashSalesMinor: cashSales.toString(),
+    refundsTotalMinor: (frozen ? latest.refundsTotalMinor : 0n).toString(),
+    salesTotalMinor: sales.toString(),
+    shiftTotalMinor: (frozen ? latest.shiftTotalMinor : cash.shiftTotalMinor).toString(),
+    profitMinor: (frozen ? latest.profitMinor : cash.profitMinor).toString(),
+    expectedCashMinor: (frozen ? latest.expectedCashMinor : cash.expectedCashMinor).toString(),
     closes: row.closes.map(toShiftCloseResponse),
+  };
+}
+
+interface ShiftWindowBooking extends ShiftBookingRow {
+  startsAt: Date;
+  endsAt: Date;
+}
+
+function toWithdrawalResponse(row: {
+  id: string;
+  amountMinor: bigint;
+  withdrawnAt: Date;
+  recordedByUserId: string;
+  withdrawnByUserId: string | null;
+  withdrawnByName: string | null;
+}): ShiftWithdrawalResponse {
+  return {
+    id: row.id,
+    amountMinor: row.amountMinor.toString(),
+    withdrawnAt: row.withdrawnAt.toISOString(),
+    recordedByUserId: row.recordedByUserId,
+    withdrawnByUserId: row.withdrawnByUserId,
+    withdrawnByName: row.withdrawnByName,
   };
 }
 
@@ -568,6 +803,15 @@ function toShiftCloseResponse(
     totalMinor: row.totalMinor.toString(),
     adjustmentsTotalMinor: row.adjustmentsTotalMinor.toString(),
     currency: row.currency,
+    openingCashMinor: row.openingCashMinor.toString(),
+    cashSalesMinor: row.cashSalesMinor.toString(),
+    withdrawalsTotalMinor: row.withdrawalsTotalMinor.toString(),
+    refundsTotalMinor: row.refundsTotalMinor.toString(),
+    shiftTotalMinor: row.shiftTotalMinor.toString(),
+    profitMinor: row.profitMinor.toString(),
+    expectedCashMinor: row.expectedCashMinor.toString(),
+    countedCashMinor: row.countedCashMinor.toString(),
+    cashDifferenceMinor: row.cashDifferenceMinor.toString(),
     paymentTotals: [...row.paymentTotals]
       .sort((a, b) => a.paymentMethod.localeCompare(b.paymentMethod))
       .map((total) => ({

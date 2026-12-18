@@ -308,6 +308,46 @@ describe('Planes y capacidades (e2e)', () => {
     expect(ids.some((id) => /^e2e-competencias-/.test(id))).toBe(true);
   });
 
+  it('carga el detalle de un plan con sus beneficios', async () => {
+    const response = await bearer(
+      request(server()).get('/api/v1/admin/plans/basic'),
+      admin.token,
+    ).expect(200);
+
+    expect(response.body).toEqual({
+      id: 'basic',
+      name: expect.any(String),
+      benefits: expect.arrayContaining([
+        expect.objectContaining({ capability: 'eventos.gestionar' }),
+      ]),
+    });
+  });
+
+  it('lista las capacidades que un plan puede encender', async () => {
+    const response = await bearer(
+      request(server()).get('/api/v1/admin/plans/capabilities'),
+      admin.token,
+    ).expect(200);
+
+    expect(response.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 'eventos.gestionar' }),
+      ]),
+    );
+  });
+
+  it('reserva el detalle y las capacidades al Maestro', async () => {
+    await bearer(
+      request(server()).get('/api/v1/admin/plans/basic'),
+      owner.token,
+    ).expect(403);
+
+    await bearer(
+      request(server()).get('/api/v1/admin/plans/capabilities'),
+      owner.token,
+    ).expect(403);
+  });
+
   it('publica las capacidades del plan activo en el contexto de la sede', async () => {
     const free = await bearer(
       request(server()).get(`/api/v1/establishments/${establishmentId}/capabilities`),

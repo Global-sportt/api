@@ -2255,9 +2255,9 @@
       "action": "shift.close",
       "permission": "shift:close",
       "state": "shift-open",
-      "policyAllowed": false,
+      "policyAllowed": true,
       "transitionAllowed": true,
-      "allowed": false
+      "allowed": true
     },
     {
       "role": "owner",

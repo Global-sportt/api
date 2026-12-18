@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -13,7 +14,7 @@ import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { PlansService } from './plans.service';
-import type { PlanResponse } from './plans.types';
+import type { PlanCapabilityResponse, PlanResponse } from './plans.types';
 
 /**
  * Catálogo de planes del Maestro.
@@ -40,6 +41,31 @@ export class PlansController {
   @ApiForbiddenResponse({ description: 'Sin permiso plan:manage.' })
   list(): Promise<PlanResponse[]> {
     return this.plans.list();
+  }
+
+  @Get('capabilities')
+  @ApiOperation({
+    summary: 'Listar las capacidades que un plan puede encender',
+    description:
+      'Catálogo estable de capacidades. El Maestro las usa al crear un plan: cada beneficio apunta a una de estas claves.',
+  })
+  @ApiOkResponse({ description: 'Capacidades del catálogo.' })
+  @ApiForbiddenResponse({ description: 'Sin permiso plan:manage.' })
+  listCapabilities(): PlanCapabilityResponse[] {
+    return this.plans.listCapabilities();
+  }
+
+  @Get(':planId')
+  @ApiOperation({
+    summary: 'Detalle de un plan y sus beneficios',
+    description:
+      'Devuelve el identificador, el nombre visible y los beneficios (capacidad + texto). Un identificador desconocido responde 404.',
+  })
+  @ApiOkResponse({ description: 'Plan con sus beneficios.' })
+  @ApiForbiddenResponse({ description: 'Sin permiso plan:manage.' })
+  @ApiNotFoundResponse({ description: 'El plan no existe.' })
+  get(@Param('planId') planId: string): Promise<PlanResponse> {
+    return this.plans.getById(planId);
   }
 
   @Post()

@@ -344,7 +344,7 @@ function closeShift(
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/close`)
-      .send(body),
+      .send({ countedCashMinor: 0, ...body }),
     token,
   );
 }

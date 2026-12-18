@@ -10,6 +10,7 @@ import {
   IsUUID,
   Length,
   Matches,
+  Min,
   ValidateNested,
 } from 'class-validator';
 import { DATE_ONLY_PATTERN } from '@/modules/bookings/dto/day-close.dto';
@@ -34,6 +35,12 @@ export class CreateShiftDto {
 
   @IsUUID()
   responsibleUserId!: string;
+
+  /** Unidades menores. Si se omite, la caja abre en 0. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  openingCashMinor?: number;
 }
 
 export class ListShiftsQueryDto {
@@ -64,11 +71,31 @@ export class ShiftAdjustmentDto {
 }
 
 export class CloseShiftDto {
+  /** Efectivo contado al cerrar, en unidades menores. */
+  @IsInt()
+  @Min(0)
+  countedCashMinor!: number;
+
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => ShiftAdjustmentDto)
   adjustments?: ShiftAdjustmentDto[];
+}
+
+export class CreateShiftWithdrawalDto {
+  @IsInt()
+  @Min(1)
+  amountMinor!: number;
+
+  @IsOptional()
+  @IsUUID()
+  withdrawnByUserId?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(2, 120)
+  withdrawnByName?: string;
 }
 
 export class ReassignShiftDto {

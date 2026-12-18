@@ -539,6 +539,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'credit:read',
   'credit:manage',
   'shift:read',
+  'shift:close',
   'chat:read',
   'chat:send',
   'news:read',

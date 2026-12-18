@@ -24,6 +24,7 @@ import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
   CloseShiftDto,
   CreateShiftDto,
+  CreateShiftWithdrawalDto,
   ListShiftsQueryDto,
   ReassignShiftDto,
 } from './dto/shift.dto';
@@ -79,13 +80,42 @@ export class ShiftsController {
     return this.shifts.get(establishmentId, shiftId);
   }
 
+  @Get(':shiftId/withdrawals')
+  @Authorize('shift', 'read')
+  @ApiOperation({ summary: 'Consultar los retiros de caja de un turno' })
+  @ApiOkResponse({ description: 'Retiros del turno' })
+  withdrawals(
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+  ) {
+    return this.shifts.listWithdrawals(establishmentId, shiftId);
+  }
+
+  @Post(':shiftId/withdrawals')
+  @Authorize('shift', 'close')
+  @HttpCode(201)
+  @ApiOperation({
+    summary: 'Registrar un retiro de caja de un turno abierto',
+    description:
+      'Guarda el importe, quién registra y quién retira. Un turno cerrado responde 409.',
+  })
+  @ApiCreatedResponse({ description: 'Retiro registrado' })
+  createWithdrawal(
+    @CurrentUser() user: AuthenticatedPrincipal,
+    @Param('establishmentId') establishmentId: string,
+    @Param('shiftId') shiftId: string,
+    @Body() dto: CreateShiftWithdrawalDto,
+  ) {
+    return this.shifts.createWithdrawal(user, establishmentId, shiftId, dto);
+  }
+
   @Post(':shiftId/close')
   @Authorize('shift', 'close')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'Exige el efectivo contado. Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
   close(

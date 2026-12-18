@@ -33,6 +33,13 @@ describe('SubscriptionPlansController', () => {
       ),
     ).toBe(true);
     expect(authorizeOf(controller.listPlans)).toBeUndefined();
+    expect(
+      Reflect.getMetadata(
+        AUTHENTICATED_ONLY_METADATA_KEY,
+        controller.getPlan,
+      ),
+    ).toBe(true);
+    expect(authorizeOf(controller.getPlan)).toBeUndefined();
   });
 });
 
