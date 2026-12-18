@@ -147,8 +147,9 @@ export class ShiftsService {
     establishmentId: string,
     dto: CreateShiftDto,
   ): Promise<ShiftResponse> {
-    const establishment = await this.requireEstablishment(establishmentId);
-    await this.requireActiveResponsible(
+    const establishment = await requireEstablishment(this.prisma, establishmentId);
+    await requireActiveResponsible(
+      this.prisma,
       dto.responsibleUserId,
       establishmentId,
     );
@@ -190,7 +191,8 @@ export class ShiftsService {
         endsAt: row.endsAt.toISOString(),
       });
 
-      return this.present(establishmentId, [row]).then((rows) => rows[0]);
+      const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
+      return presented;
     } catch (error) {
       rethrowShiftOverlap(error);
     }
@@ -234,7 +236,7 @@ export class ShiftsService {
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
 
-    return this.present(establishmentId, rows);
+    return presentShifts(this.prisma, establishmentId, rows);
   }
 
   async get(
@@ -248,7 +250,7 @@ export class ShiftsService {
 
     if (!row) throw shiftNotFound();
 
-    const [presented] = await this.present(establishmentId, [row]);
+    const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
     return presented;
   }
 
@@ -291,7 +293,11 @@ export class ShiftsService {
     }
 
     if (dto.withdrawnByUserId) {
-      await this.requireActiveResponsible(dto.withdrawnByUserId, establishmentId);
+      await requireActiveResponsible(
+        this.prisma,
+        dto.withdrawnByUserId,
+        establishmentId,
+      );
     }
 
     const row = await this.prisma.shiftWithdrawal.create({
@@ -473,7 +479,11 @@ export class ShiftsService {
       );
     }
 
-    await this.requireActiveResponsible(dto.responsibleUserId, establishmentId);
+    await requireActiveResponsible(
+      this.prisma,
+      dto.responsibleUserId,
+      establishmentId,
+    );
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -515,62 +525,65 @@ export class ShiftsService {
     return this.get(establishmentId, shiftId);
   }
 
-  private async requireEstablishment(
-    establishmentId: string,
-  ): Promise<{ timezone: string }> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { id: establishmentId },
-      select: { timezone: true },
-    });
-
-    if (!establishment) throw establishmentNotFound();
-
-    return establishment;
-  }
-
-  private async requireActiveResponsible(
-    userId: string,
-    establishmentId: string,
-  ): Promise<void> {
-    const membership = await this.prisma.membership.findUnique({
-      where: { userId_establishmentId: { userId, establishmentId } },
-      select: { status: true },
-    });
-
-    if (!membership || membership.status !== MembershipStatus.active) {
-      throw responsibleNotAuthorized();
-    }
-  }
-
   private audit(event: string, fields: Record<string, unknown>): void {
     this.logger.raw.info({ event, ...fields, decision: 'allow' }, event);
   }
+}
 
-  private async present(
-    establishmentId: string,
-    rows: ShiftWithCloses[],
-  ): Promise<ShiftResponse[]> {
-    if (rows.length === 0) return [];
+async function requireEstablishment(
+  prisma: PrismaService,
+  establishmentId: string,
+): Promise<{ timezone: string }> {
+  const establishment = await prisma.establishment.findUnique({
+    where: { id: establishmentId },
+    select: { timezone: true },
+  });
 
-    const starts = rows.map((row) => row.startsAt.getTime());
-    const ends = rows.map((row) => row.endsAt.getTime());
-    const bookings = await this.prisma.booking.findMany({
-      where: {
-        establishmentId,
-        startsAt: { gte: new Date(Math.min(...starts)) },
-        endsAt: { lte: new Date(Math.max(...ends)) },
-      },
-      select: {
-        status: true,
-        totalMinor: true,
-        paymentMethod: true,
-        startsAt: true,
-        endsAt: true,
-      },
-    });
+  if (!establishment) throw establishmentNotFound();
 
-    return rows.map((row) => toShiftResponse(row, bookings));
+  return establishment;
+}
+
+async function requireActiveResponsible(
+  prisma: PrismaService,
+  userId: string,
+  establishmentId: string,
+): Promise<void> {
+  const membership = await prisma.membership.findUnique({
+    where: { userId_establishmentId: { userId, establishmentId } },
+    select: { status: true },
+  });
+
+  if (!membership || membership.status !== MembershipStatus.active) {
+    throw responsibleNotAuthorized();
   }
+}
+
+async function presentShifts(
+  prisma: PrismaService,
+  establishmentId: string,
+  rows: ShiftWithCloses[],
+): Promise<ShiftResponse[]> {
+  if (rows.length === 0) return [];
+
+  const starts = rows.map((row) => row.startsAt.getTime());
+  const ends = rows.map((row) => row.endsAt.getTime());
+  const bookings = await prisma.booking.findMany({
+    where: {
+      establishmentId,
+      startsAt: { gte: new Date(Math.min(...starts)) },
+      endsAt: { lte: new Date(Math.max(...ends)) },
+    },
+    select: {
+      status: true,
+      totalMinor: true,
+      paymentMethod: true,
+      startsAt: true,
+      endsAt: true,
+    },
+  });
+
+  return rows.map((row) => toShiftResponse(row, bookings));
 }
 
 /** Ajustes de cierre con el importe ya convertido a `bigint`. */
