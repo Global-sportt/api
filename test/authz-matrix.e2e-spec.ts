@@ -166,7 +166,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'credit:manage': 'establishment',
   'shift:read': 'establishment',
   'shift:open': null,
-  'shift:close': null,
+  'shift:close': 'establishment',
   'shift:reopen': null,
   'shift:reassign': null,
   'user:read': null,

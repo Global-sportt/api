@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pdp": "cerbos",
-  "policiesHash": "sha256:7e76661e8e11c85534f631a86ff1a431770bd8f611fc4b6b67625da264fef630",
+  "policiesHash": "sha256:0ccaca9fb8f2c72b609b1c9c096cca26c14b5524df27ff55f3dd43c0a2057aab",
   "roles": [
     "player",
     "staff",
@@ -2255,9 +2255,9 @@
       "action": "shift.close",
       "permission": "shift:close",
       "state": "shift-open",
-      "policyAllowed": false,
+      "policyAllowed": true,
       "transitionAllowed": true,
-      "allowed": false
+      "allowed": true
     },
     {
       "role": "owner",

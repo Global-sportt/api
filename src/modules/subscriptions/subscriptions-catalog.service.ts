@@ -1,3 +1,4 @@
+import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   DEFAULT_CURRENCY,
@@ -13,6 +14,21 @@ import type {
   PublicPlanCatalogView,
 } from './subscriptions.types';
 
+const PLAN_DETAIL_SELECT = {
+  id: true,
+  name: true,
+  benefits: {
+    select: { capabilityCode: true, label: true },
+    orderBy: { capabilityCode: 'asc' as const },
+  },
+};
+
+type PlanDetailRow = {
+  id: string;
+  name: string;
+  benefits: Array<{ capabilityCode: string; label: string }>;
+};
+
 /**
  * Catálogo comercial de planes: la oferta privada del portal y la pública del
  * sitio. No toca suscripciones ni la sede; solo proyecta `PLAN_CATALOG` y, en la
@@ -21,13 +37,46 @@ import type {
 export class SubscriptionCatalogService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** `GET /subscriptions/plans`: commercial catalogue with prices and limits. */
-  listPlans(): PlanCatalogView {
+  /**
+   * `GET /subscriptions/plans`: catálogo comercial con precios, límites y
+   * beneficios. Los precios y límites siguen saliendo de `PLAN_CATALOG`; los
+   * beneficios, de `plan_benefits`.
+   */
+  async listPlans(): Promise<PlanCatalogView> {
+    const byId = await this.planRowsById();
+
     return {
       currency: DEFAULT_CURRENCY,
       periodicities: PERIODICITIES,
-      plans: PLAN_CATALOG.map(toPlanView),
+      plans: PLAN_CATALOG.map((plan) => toPlanView(plan, byId.get(plan.id))),
     };
+  }
+
+  /**
+   * `GET /subscriptions/plans/:planId`: detalle comercial de un plan.
+   *
+   * Incluye precio, límites y beneficios. Un identificador fuera del catálogo
+   * comercial responde 404: el portal no inventa un plan.
+   */
+  async getPlan(planId: string): Promise<PlanView> {
+    const definition = findPlan(planId);
+    if (!definition) {
+      throw new AppError(404, 'PLAN_NOT_FOUND', 'El plan no existe.');
+    }
+
+    const row = await this.prisma.plan.findUnique({
+      where: { id: definition.id },
+      select: PLAN_DETAIL_SELECT,
+    });
+
+    return toPlanView(definition, row ?? undefined);
+  }
+
+  private async planRowsById(): Promise<Map<string, PlanDetailRow>> {
+    const rows = await this.prisma.plan.findMany({
+      select: PLAN_DETAIL_SELECT,
+    });
+    return new Map(rows.map((plan) => [plan.id, plan]));
   }
 
   /**
@@ -95,12 +144,19 @@ function toPlanPrices(
   };
 }
 
-function toPlanView(plan: (typeof PLAN_CATALOG)[number]): PlanView {
+function toPlanView(
+  plan: (typeof PLAN_CATALOG)[number],
+  row?: PlanDetailRow,
+): PlanView {
   return {
     id: plan.id,
-    name: plan.name,
+    name: row?.name ?? plan.name,
     tier: plan.tier,
     prices: toPlanPrices(plan.prices),
     limits: plan.limits,
+    benefits: (row?.benefits ?? []).map((benefit) => ({
+      capability: benefit.capabilityCode,
+      label: benefit.label,
+    })),
   };
 }

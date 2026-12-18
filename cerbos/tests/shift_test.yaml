@@ -34,6 +34,7 @@ principals:
     attr:
       permissions:
         shift:read: "establishment"
+        shift:close: "establishment"
       establishmentId: "E1"
       membershipStatus: "active"
       isPlatformAdmin: false
@@ -106,7 +107,7 @@ tests:
           close: EFFECT_ALLOW
           reopen: EFFECT_ALLOW
           reassign: EFFECT_ALLOW
-  - name: "staff E1 can only read shifts of E1"
+  - name: "staff E1 can read and close shifts of E1"
     input:
       principals: ["staff_e1"]
       resources: ["shift_e1_open"]
@@ -117,7 +118,7 @@ tests:
         actions:
           read: EFFECT_ALLOW
           open: EFFECT_DENY
-          close: EFFECT_DENY
+          close: EFFECT_ALLOW
           reopen: EFFECT_DENY
           reassign: EFFECT_DENY
   - name: "owner E1 cannot touch shifts of E2"

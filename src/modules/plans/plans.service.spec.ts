@@ -20,6 +20,7 @@ type PrismaMock = {
   plan: {
     findMany: jest.Mock;
     findFirst: jest.Mock;
+    findUnique: jest.Mock;
     create: jest.Mock;
   };
 };
@@ -29,6 +30,7 @@ function buildPrisma(): PrismaMock {
     plan: {
       findMany: jest.fn().mockResolvedValue([PLAN_ROW]),
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(PLAN_ROW),
       create: jest.fn().mockResolvedValue(PLAN_ROW),
     },
   };
@@ -81,6 +83,49 @@ describe('PlansService.list', () => {
       select: expect.objectContaining({ id: true, name: true }),
       orderBy: { id: 'asc' },
     });
+  });
+});
+
+describe('PlansService.getById', () => {
+  it('devuelve el plan con sus beneficios', async () => {
+    const prisma = buildPrisma();
+    const { service } = buildService(prisma);
+
+    await expect(service.getById('plan-competencias')).resolves.toEqual({
+      id: 'plan-competencias',
+      name: 'Plan competencias',
+      benefits: [
+        { capability: 'eventos.gestionar', label: 'Competencias' },
+        { capability: 'noticias.crear', label: 'Noticias' },
+      ],
+    });
+    expect(prisma.plan.findUnique).toHaveBeenCalledWith({
+      where: { id: 'plan-competencias' },
+      select: expect.objectContaining({ id: true, name: true }),
+    });
+  });
+
+  it('responde 404 cuando el plan no existe', async () => {
+    const prisma = buildPrisma();
+    prisma.plan.findUnique.mockResolvedValue(null);
+    const { service } = buildService(prisma);
+
+    await expectAppError(service.getById('desconocido'), 'PLAN_NOT_FOUND', 404);
+  });
+});
+
+describe('PlansService.listCapabilities', () => {
+  it('publica el catálogo de capacidades con nombre y descripción', () => {
+    const { service } = buildService(buildPrisma());
+
+    expect(service.listCapabilities()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'eventos.gestionar',
+          name: 'Eventos deportivos',
+        }),
+      ]),
+    );
   });
 });
 
