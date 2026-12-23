@@ -60,15 +60,14 @@ export class PasswordService implements OnModuleInit {
   async verify(hash: string, password: string): Promise<boolean> {
     const exactFormat = hash.startsWith(HASH_PREFIX);
     const encoded = exactFormat ? hash.slice(HASH_PREFIX.length) : hash;
+    // Siempre se hacen dos verificaciones Argon2, sea el hash moderno o
+    // histórico y cambie o no la forma NFKC: así el tiempo de rechazo no
+    // distingue cuentas con hash antiguo de las modernas ni de las inexistentes.
     const exact = await verifyArgon2(encoded, password);
-    if (exact) return true;
-
-    // Solo los hashes históricos (sin prefijo) aplicaban NFKC a la contraseña.
-    // Los nuevos jamás aceptan una variante Unicode distinta de la original.
-    if (exactFormat) return false;
-    const legacy = legacyNfkc(password);
-    if (legacy === password) return false;
-    return verifyArgon2(encoded, legacy);
+    const normalized = await verifyArgon2(encoded, legacyNfkc(password));
+    // Los hashes nuevos jamás aceptan una variante Unicode distinta de la
+    // original; los históricos sí aceptaban la forma NFKC.
+    return exactFormat ? exact : exact || normalized;
   }
 
   async verifyDummy(password: string): Promise<boolean> {
