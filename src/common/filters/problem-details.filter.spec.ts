@@ -143,13 +143,44 @@ describe('ProblemDetailsFilter · valores por defecto y bordes', () => {
     );
   });
 
-  it('no intenta responder si las cabeceras ya salieron', () => {
-    const { filter, host, response } = harness();
-    response.headersSent = true;
+  it('enmascara mensaje y detalles de un AppError 500 y lo registra', () => {
+    const { filter, host, logger, response } = harness();
 
-    filter.catch(new Error('tarde'), host);
+    filter.catch(
+      new AppError(500, 'INTERNAL_ERROR', 'mensaje técnico', {
+        secret: 'no debe salir',
+      }),
+      host,
+    );
+
+    expect(response.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 500,
+        code: 'INTERNAL_ERROR',
+        message: 'Ocurrió un error interno. Intenta de nuevo más tarde.',
+      }),
+    );
+    const body = response.json.mock.calls[0][0] as Record<string, unknown>;
+    expect(body.details).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain('no debe salir');
+    expect(logger.raw.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(AppError) }),
+      'request_failed',
+    );
+  });
+
+  it('registra un 5xx aunque las cabeceras ya salieron y no intenta responder', () => {
+    const { filter, host, logger, response } = harness();
+    response.headersSent = true;
+    const failure = new Error('tarde');
+
+    filter.catch(failure, host);
 
     expect(response.status).not.toHaveBeenCalled();
     expect(response.json).not.toHaveBeenCalled();
+    expect(logger.raw.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: failure, event: 'unhandled_exception' }),
+      'request_failed',
+    );
   });
 });
