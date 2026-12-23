@@ -159,6 +159,32 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Probar recuperación de caja con una base anterior aislada
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: reservas
+          PGPASSWORD: reservas
+          PGDATABASE: caja_anterior
+        run: |
+          set -euo pipefail
+          createdb caja_anterior
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE shifts (status text NOT NULL);
+          CREATE TABLE shift_closes (total_minor bigint NOT NULL);
+          CREATE TABLE _prisma_migrations (id text);
+          INSERT INTO shifts VALUES ('open');
+          SQL
+          if bash scripts/ops/prepare-shift-recovery.sh caja_bloqueada; then exit 1; fi
+          psql -X -v ON_ERROR_STOP=1 -c "UPDATE shifts SET status = 'closed'"
+          bash scripts/ops/prepare-shift-recovery.sh caja_respaldo
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER TABLE shifts ADD COLUMN opening_version integer NOT NULL DEFAULT 1'
+          psql -X -d caja_respaldo -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO shifts VALUES ('open');
+          UPDATE shifts SET status = 'closed';
+          INSERT INTO shift_closes (total_minor) VALUES (100);
+          SQL
+          test "$(psql -X -Atc 'SELECT count(*) FROM shift_closes')" = 0
+
       # Las migraciones ya están aplicadas por `prepare-db` (e2e). El script
       # falla ante cualquier diferencia no documentada en ADR-016.
       - name: Verificar deriva de migraciones

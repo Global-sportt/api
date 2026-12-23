@@ -16,6 +16,8 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
    de nuevo bajo bloqueo y aborta sin convertir fondos desconocidos en cero.
    Si abortó, comprobar la reversión de la transacción y resolver la migración
    fallida como revertida en Prisma antes de reintentar.
+   Antes de iniciar el despliegue detener también los procesos de escritura
+   y preparar la copia de recuperación descrita abajo. Si falla, cancelar.
 3. Aplicar las migraciones antes de reconciliar permisos y actualizar la API.
    La base exige que cada nuevo cierre incluya `shift_total_minor`. Una imagen
    antigua que intente guardar la foto sin ese dato revierte la transacción
@@ -24,10 +26,43 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
    las sesiones abiertas. En una sede de prueba verificar que un cierre sin
    conteo falla sin cerrar el turno y que el personal puede cerrar con un
    conteo explícito. Verificar la diferencia y los retiros antes de reanudar.
-5. Ante una reversión automática de la API, mantener la pausa y restaurar
-   versiones compatibles de ambos componentes. La reversión de la imagen no
-   revierte migraciones ni permisos. No restaurar los valores por defecto para
-   forzar un cierre. Repetir las verificaciones del paso anterior.
+5. Antes de reanudar las escrituras conservar por identificador inmutable las
+   imágenes y el portal verificados con este esquema. Registrar el momento
+   de la reapertura del servicio y la versión desplegada.
+
+## Recuperación de la primera actualización
+
+Preparar la copia **antes de fusionar** si la integración activa el despliegue.
+Conservar las versiones previas del portal, la API y las políticas de Cerbos.
+Reservar espacio para una copia completa y conservar un respaldo independiente.
+Detener la API, los trabajos en segundo plano y los demás clientes de la base.
+Usar una conexión administrativa directa a PostgreSQL con el propietario de
+la base, permiso CREATEDB y acceso a la base postgres. Configurar PGHOST,
+PGUSER y PGPASSFILE sin incluir secretos en el historial. Ejecutar desde el repo
+
+```bash
+PGDATABASE=reservas bash scripts/ops/prepare-shift-recovery.sh reservas_pre_caja
+```
+
+Sustituir ambos nombres por los del entorno. El script crea otra base en el
+mismo servidor, sin reemplazar el origen, y verifica el esquema anterior y los
+recuentos. PostgreSQL no copia los permisos de conexión de la base. Si el
+usuario de la API es distinto del propietario, concederle CONNECT en la copia
+y comprobar sus permisos con esa cuenta. Mantener bloqueado el tráfico y
+desactivados los trabajos hasta decidir el corte. Ensayar las escrituras del
+paso 4 en un entorno aislado, sin movimientos reales en producción.
+
+- **Antes de recibir escrituras nuevas**, si el despliegue falla, detener
+  todos los procesos del despliegue, incluida cualquier imagen restaurada
+  automáticamente. Cambiar la base en DATABASE_URL de la API y de los
+  trabajos a la copia verificada. Restaurar las políticas, API y portal
+  previos. Verificar el historial de Prisma, los permisos y la apertura
+  y cierre con el contrato anterior antes de reanudar. Conservar la base
+  migrada aislada. Al reintentar, partir de la base que recibió las escrituras.
+- **Después de recibir escrituras o ante cualquier duda**, no cambiar a la
+  copia previa. Mantener la base migrada, pausar caja y desplegar el último
+  conjunto compatible verificado o una corrección sobre el esquema actual.
+  Repetir el paso 4. El health check por sí solo no valida caja.
 
 ## Contrato del portal
 
@@ -42,6 +77,12 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
   y `countedCashMinor` al cerrar. Ante 409 `SHIFT_OPENING_CHANGED`, descartar
   el conteo, recargar el turno y contar de nuevo. Nunca actualizar la versión
   automáticamente en una solicitud pendiente.
+
+- El personal puede cerrar sin ajustes. Para incluir ajustes se requiere
+  `establishment:update` en la sede. Un intento sin permiso devuelve 403.
+- El retiro que excedería el límite acumulado devuelve 409
+  `SHIFT_WITHDRAWAL_LIMIT`. Un cierre histórico sin conteo no se puede
+  reabrir y devuelve 409 `SHIFT_HISTORICAL_CLOSE`.
 
 Los cierres históricos devuelven `null` para el conteo y la diferencia.
 Para consultar un plan por cualquier identificador, incluido `capabilities`,

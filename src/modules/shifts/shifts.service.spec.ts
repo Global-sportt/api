@@ -180,7 +180,7 @@ interface PrismaMock {
     updateMany: jest.Mock;
   };
   shiftClose: { create: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
-  shiftWithdrawal: { findUnique: jest.Mock; create: jest.Mock; findMany: jest.Mock };
+  shiftWithdrawal: { aggregate: jest.Mock; findUnique: jest.Mock; create: jest.Mock; findMany: jest.Mock };
   shiftResponsibleChange: { create: jest.Mock };
   $queryRaw: jest.Mock;
   $transaction: jest.Mock;
@@ -208,6 +208,7 @@ function buildService(): {
       update: jest.fn(),
     },
     shiftWithdrawal: {
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amountMinor: null } }),
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
@@ -225,6 +226,8 @@ function buildService(): {
   const service = new ShiftsService(
     prisma as unknown as PrismaService,
     logger as unknown as AppLogger,
+    { resolve: jest.fn().mockResolvedValue({}) },
+    { can: jest.fn().mockResolvedValue(true), plan: jest.fn() },
   );
 
   return { service, prisma, logger };
@@ -261,6 +264,20 @@ describe('ShiftsService.open', () => {
       status: MembershipStatus.active,
     });
   }
+
+  it('revierte la apertura si falla la presentación dentro de la transacción', async () => {
+    const { service, prisma, logger } = buildService();
+    prime(prisma);
+    const tx = {
+      ...prisma,
+      booking: { findMany: jest.fn().mockRejectedValue(new Error('consulta fallida')) },
+    };
+    prisma.$transaction.mockImplementationOnce((work: (client: PrismaMock) => unknown) => work(tx));
+    prisma.shift.create.mockResolvedValue(shiftRow());
+    await expect(service.open(actor, ESTABLISHMENT_ID, dto)).rejects.toThrow('consulta fallida');
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+    expect(logger.raw.info).not.toHaveBeenCalled();
+  });
 
   it('abre el turno con el intervalo local convertido a UTC', async () => {
     const { service, prisma, logger } = buildService();
@@ -582,6 +599,17 @@ describe('ShiftsService.close', () => {
 });
 
 describe('ShiftsService.reopen', () => {
+  it('rechaza la reapertura de una foto histórica sin conteo', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue(closedShiftRow());
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: null });
+    await expectAppError(
+      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID), 409, 'SHIFT_HISTORICAL_CLOSE',
+    );
+    expect(prisma.shiftClose.update).not.toHaveBeenCalled();
+  });
+
   it('reabre el turno y marca la última foto, sin borrarla', async () => {
     const { service, prisma, logger } = buildService();
     prisma.shift.findFirst
@@ -592,7 +620,7 @@ describe('ShiftsService.reopen', () => {
       })
       .mockResolvedValueOnce(shiftRow());
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
-    prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID });
+    prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: 0n });
 
     const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID);
 
@@ -700,6 +728,22 @@ describe('ShiftsService.get', () => {
 });
 
 describe('ShiftsService.createWithdrawal', () => {
+  it('rechaza un retiro que deja la diferencia fuera del rango de BIGINT', async () => {
+    const { service, prisma } = buildService();
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open }]);
+    prisma.shiftWithdrawal.aggregate.mockResolvedValue({
+      _sum: { amountMinor: 9223372036854775807n - BigInt(Number.MAX_SAFE_INTEGER) },
+    });
+    await expectAppError(
+      service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+        amountMinor: 1, withdrawnByName: 'Caja',
+      }, 'limite'),
+      409,
+      'SHIFT_WITHDRAWAL_LIMIT',
+    );
+    expect(prisma.shiftWithdrawal.create).not.toHaveBeenCalled();
+  });
+
   it('registra el retiro con quién lo toma', async () => {
     const { service, prisma, logger } = buildService();
     prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open }]);

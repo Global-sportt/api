@@ -215,7 +215,7 @@ jobs:
 
           for intento in $(seq 1 24); do
             if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
-              echo "API restaurada"
+              echo "::warning::La imagen previa responde. Antes de habilitar caja verificar el esquema y los cierres según docs/despliegue-caja-turnos.md."
               exit 0
             fi
             sleep 5

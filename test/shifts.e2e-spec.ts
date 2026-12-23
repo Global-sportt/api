@@ -662,9 +662,17 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(1);
   });
 
+  it('impide que el personal incorpore ajustes al cierre', async () => {
+    const result = await closeShift(staff1.token, e1.id, shift1Id, {
+      adjustments: [{ paymentMethod: 'cash', amountMinor: 100, reason: 'Sobrante' }],
+    }).expect(403);
+    expect(result.body.code).toBe('SHIFT_ADJUSTMENTS_FORBIDDEN');
+    expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
   it('cierra el turno y congela la foto con totales y método original', async () => {
     const [response, withdrawal] = await Promise.all([
-      closeShift(owner1.token, e1.id, shift1Id).expect(200),
+      closeShift(staff1.token, e1.id, shift1Id).expect(200),
       withdraw(owner1.token, e1.id, 'retiro-2', 1000),
     ]);
     expect([201, 409]).toContain(withdrawal.status);
@@ -676,7 +684,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     const body = response.body as ShiftBody;
 
     expect(body.status).toBe('closed');
-    expect(body.closedByUserId).toBe(owner1.userId);
+    expect(body.closedByUserId).toBe(staff1.userId);
     expect(body.closes).toHaveLength(1);
 
     const snapshot = body.closes[0];

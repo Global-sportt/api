@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { normalizeIdempotencyKey } from '@/common/http/idempotency-key';
-import { Injectable } from '@nestjs/common';
+import {
+  AUTHORIZATION_SERVICE,
+  AUTHZ_PERMISSION_RESOLVER,
+  type AuthorizationService,
+  type PermissionResolver,
+} from '@/common/authz/authorization.types';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   MembershipStatus,
   Prisma,
@@ -139,6 +145,8 @@ export class ShiftsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly logger: AppLogger,
+    @Inject(AUTHZ_PERMISSION_RESOLVER) private readonly permissions: PermissionResolver,
+    @Inject(AUTHORIZATION_SERVICE) private readonly authorization: AuthorizationService,
   ) {}
 
   /**
@@ -323,6 +331,15 @@ export class ShiftsService {
 
     const localDate = formatDateOnly(shift.date);
     const adjustments = closeAdjustments(dto);
+    if (adjustments.length) {
+      const principal = await this.permissions.resolve(actor.userId, establishmentId);
+      const allowed = await this.authorization.can(
+        principal, 'establishment', 'update', { establishmentId },
+      );
+      if (!allowed) {
+        throw new AppError(403, 'SHIFT_ADJUSTMENTS_FORBIDDEN', 'Solo el dueño puede cerrar con ajustes.');
+      }
+    }
     const closedAt = new Date();
     let closed: ClosedShiftSnapshot;
     let presented: ShiftResponse;
@@ -409,10 +426,17 @@ export class ShiftsService {
         const latest = await tx.shiftClose.findFirst({
           where: { shiftId, establishmentId, reopenedAt: null },
           orderBy: { closedAt: 'desc' },
-          select: { id: true },
+          select: { id: true, countedCashMinor: true },
         });
 
         if (!latest) throw shiftCloseNotFound();
+        if (latest.countedCashMinor === null) {
+          throw new AppError(
+            409,
+            'SHIFT_HISTORICAL_CLOSE',
+            'No se puede reabrir un cierre histórico sin fondo inicial confirmado.',
+          );
+        }
 
         await tx.shiftClose.update({
           where: { id: latest.id },
@@ -584,6 +608,21 @@ async function recordWithdrawal(
   const withdrawnByName = dto.withdrawnByUserId
     ? await withdrawalAccountName(tx, dto.withdrawnByUserId, establishmentId)
     : name;
+
+  // El bloqueo FOR UPDATE del turno serializa la suma y la inserción.
+  // Reservar margen para el conteo máximo al calcular la diferencia.
+  const { _sum } = await tx.shiftWithdrawal.aggregate({
+    where: { shiftId, establishmentId },
+    _sum: { amountMinor: true },
+  });
+  const limit = (2n ** 63n - 1n) - BigInt(Number.MAX_SAFE_INTEGER);
+  if ((_sum.amountMinor ?? 0n) + BigInt(dto.amountMinor) > limit) {
+    throw new AppError(
+      409,
+      'SHIFT_WITHDRAWAL_LIMIT',
+      'El retiro excede el límite acumulado de caja.',
+    );
+  }
 
   const row = await tx.shiftWithdrawal.create({
     data: {

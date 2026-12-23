@@ -124,7 +124,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'Exige countedCashMinor y la openingVersion observada al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'Los ajustes requieren establishment:update en la sede. Exige countedCashMinor y la openingVersion observada al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
   close(
@@ -142,7 +142,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Reabrir un turno cerrado',
     description:
-      'Solo dueño o plataforma. La foto anterior se conserva y se marca como reabierta.',
+      'Solo dueño o plataforma. Un cierre histórico sin conteo devuelve 409. La foto anterior se conserva y se marca como reabierta.',
   })
   @ApiOkResponse({ description: 'Turno reabierto' })
   reopen(
