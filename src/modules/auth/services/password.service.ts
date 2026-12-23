@@ -51,18 +51,24 @@ export class PasswordService implements OnModuleInit {
   }
 
   async hash(password: string): Promise<string> {
-    return (await argon2.hash(
-      this.normalize(password),
-      this.options,
-    )) as string;
+    // La contraseña se hashea tal como la escribió la persona: nada de NFKC,
+    // trim ni otras transformaciones que cambien caracteres especiales.
+    const hash = (await argon2.hash(password, this.options)) as string;
+    return `${HASH_PREFIX}${hash}`;
   }
 
   async verify(hash: string, password: string): Promise<boolean> {
-    try {
-      return await argon2.verify(hash, this.normalize(password));
-    } catch {
-      return false;
-    }
+    const exactFormat = hash.startsWith(HASH_PREFIX);
+    const encoded = exactFormat ? hash.slice(HASH_PREFIX.length) : hash;
+    const exact = await verifyArgon2(encoded, password);
+    if (exact) return true;
+
+    // Solo los hashes históricos (sin prefijo) aplicaban NFKC a la contraseña.
+    // Los nuevos jamás aceptan una variante Unicode distinta de la original.
+    if (exactFormat) return false;
+    const legacy = legacyNfkc(password);
+    if (legacy === password) return false;
+    return verifyArgon2(encoded, legacy);
   }
 
   async verifyDummy(password: string): Promise<boolean> {
@@ -72,17 +78,16 @@ export class PasswordService implements OnModuleInit {
   }
 
   assertPolicy(password: string, context: PasswordPolicyContext = {}): void {
-    const normalized = this.normalize(password);
-    const lower = normalized.toLowerCase();
+    const lower = password.toLowerCase();
     const reasons: string[] = [];
 
-    if (normalized.length < 12) {
+    if (password.length < 12) {
       reasons.push('Debe tener al menos 12 caracteres.');
     }
-    if (normalized.length > 128) {
+    if (password.length > 128) {
       reasons.push('No puede superar 128 caracteres.');
     }
-    if (!normalized.trim()) {
+    if (!password.trim()) {
       reasons.push('No puede estar compuesta solo por espacios.');
     }
     if (COMMON_PASSWORDS.has(lower)) {
@@ -103,8 +108,23 @@ export class PasswordService implements OnModuleInit {
       );
     }
   }
+}
 
-  private normalize(password: string): string {
-    return password.normalize('NFKC');
+/** Prefijo de los hashes nuevos; distingue el formato exacto del histórico. */
+const HASH_PREFIX = 'exact$';
+
+async function verifyArgon2(hash: string, password: string): Promise<boolean> {
+  try {
+    return await argon2.verify(hash, password);
+  } catch {
+    return false;
   }
+}
+
+/**
+ * Forma histórica (NFKC) con la que se crearon los hashes antes de preservar
+ * la contraseña exacta. Se conserva solo para verificar hashes antiguos.
+ */
+function legacyNfkc(password: string): string {
+  return password.normalize('NFKC');
 }
