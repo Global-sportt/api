@@ -36,7 +36,7 @@ function harness(request: Partial<Request> = {}) {
   return { filter, host: host as never, logger, response };
 }
 
-describe('ProblemDetailsFilter', () => {
+describe('ProblemDetailsFilter · errores con cuerpo', () => {
   it('conserva código, mensaje, detalles y trace_id de un AppError', () => {
     const { filter, host, response } = harness();
 
@@ -106,7 +106,9 @@ describe('ProblemDetailsFilter', () => {
       }),
     );
   });
+});
 
+describe('ProblemDetailsFilter · valores por defecto y bordes', () => {
   it('usa el mensaje por defecto de un 400 cuando la excepción no trae texto', () => {
     const { filter, host, response } = harness();
 
