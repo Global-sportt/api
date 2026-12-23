@@ -323,6 +323,25 @@ describe('Planes y capacidades (e2e)', () => {
     });
   });
 
+  it('distingue el plan capabilities del catálogo', async () => {
+    const created = await bearer(
+      request(server()).post('/api/v1/admin/plans').send({
+        name: 'Capabilities',
+        benefits: [{ capability: 'noticias.crear', label: 'Publicar noticias' }],
+      }),
+      admin.token,
+    ).expect(201);
+    try {
+      const detail = await bearer(
+        request(server()).get('/api/v1/admin/plans/by-id/capabilities'),
+        admin.token,
+      ).expect(200);
+      expect(detail.body).toEqual(created.body);
+    } finally {
+      await prisma.plan.delete({ where: { id: created.body.id as string } });
+    }
+  });
+
   it('lista las capacidades que un plan puede encender', async () => {
     const response = await bearer(
       request(server()).get('/api/v1/admin/plans/capabilities'),

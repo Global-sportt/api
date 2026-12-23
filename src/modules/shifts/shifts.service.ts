@@ -78,8 +78,8 @@ export interface ShiftCloseResponse {
   shiftTotalMinor: string;
   profitMinor: string;
   expectedCashMinor: string;
-  countedCashMinor: string;
-  cashDifferenceMinor: string;
+  countedCashMinor: string | null;
+  cashDifferenceMinor: string | null;
   paymentTotals: Array<{
     paymentMethod: string;
     bookingsCount: number;
@@ -268,48 +268,9 @@ export class ShiftsService {
     shiftId: string,
     dto: CreateShiftWithdrawalDto,
   ): Promise<ShiftWithdrawalResponse> {
-    const shift = await this.prisma.shift.findFirst({
-      where: { id: shiftId, establishmentId },
-      select: { id: true, status: true },
-    });
-
-    if (!shift) throw shiftNotFound();
-    if (shift.status !== ShiftStatus.open) {
-      throw new AppError(
-        409,
-        'SHIFT_NOT_OPEN',
-        'Solo se registra un retiro en un turno abierto.',
-      );
-    }
-
-    const withdrawnByName = dto.withdrawnByName?.trim() || null;
-    if (!dto.withdrawnByUserId && !withdrawnByName) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'Indica quién retiró el dinero: una cuenta de la sede o un nombre.',
-        [{ field: 'withdrawnByName', constraints: ['required'] }],
-      );
-    }
-
-    if (dto.withdrawnByUserId) {
-      await requireActiveResponsible(
-        this.prisma,
-        dto.withdrawnByUserId,
-        establishmentId,
-      );
-    }
-
-    const row = await this.prisma.shiftWithdrawal.create({
-      data: {
-        shiftId,
-        establishmentId,
-        amountMinor: BigInt(dto.amountMinor),
-        recordedByUserId: actor.userId,
-        withdrawnByUserId: dto.withdrawnByUserId ?? null,
-        withdrawnByName,
-      },
-    });
+    const row = await this.prisma.$transaction((tx) =>
+      recordWithdrawal(tx, actor, establishmentId, shiftId, dto),
+    );
 
     this.audit('shift.withdrawal', {
       actorId: actor.userId,
@@ -345,7 +306,7 @@ export class ShiftsService {
 
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.closed) throw shiftAlreadyClosed();
-    if (!Number.isInteger(dto.countedCashMinor) || dto.countedCashMinor < 0) {
+    if (!Number.isSafeInteger(dto.countedCashMinor) || dto.countedCashMinor < 0) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
@@ -542,6 +503,83 @@ async function requireEstablishment(
   if (!establishment) throw establishmentNotFound();
 
   return establishment;
+}
+
+async function recordWithdrawal(
+  tx: Prisma.TransactionClient,
+  actor: AuthenticatedPrincipal,
+  establishmentId: string,
+  shiftId: string,
+  dto: CreateShiftWithdrawalDto,
+) {
+  // El UPDATE del cierre toma este mismo bloqueo antes de sumar los retiros.
+  const [shift] = await tx.$queryRaw<Array<{ status: ShiftStatus }>>`
+    SELECT status::text AS status FROM shifts
+    WHERE id = ${shiftId}::uuid AND establishment_id = ${establishmentId}::uuid
+    FOR UPDATE
+  `;
+  if (!shift) throw shiftNotFound();
+  if (shift.status !== ShiftStatus.open) {
+    throw new AppError(
+      409,
+      'SHIFT_NOT_OPEN',
+      'Solo se registra un retiro en un turno abierto.',
+    );
+  }
+
+  const name = dto.withdrawnByName?.trim() || null;
+  if (!dto.withdrawnByUserId && !name) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Indica quién retiró el dinero: una cuenta de la sede o un nombre.',
+      [{ field: 'withdrawnByName', constraints: ['required'] }],
+    );
+  }
+
+  const withdrawnByName = dto.withdrawnByUserId
+    ? await withdrawalAccountName(tx, dto.withdrawnByUserId, establishmentId)
+    : name;
+
+  return tx.shiftWithdrawal.create({
+    data: {
+      shiftId,
+      establishmentId,
+      amountMinor: BigInt(dto.amountMinor),
+      recordedByUserId: actor.userId,
+      withdrawnByUserId: dto.withdrawnByUserId ?? null,
+      withdrawnByName,
+    },
+  });
+}
+
+async function withdrawalAccountName(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  establishmentId: string,
+): Promise<string> {
+  const membership = await tx.membership.findUnique({
+    where: { userId_establishmentId: { userId, establishmentId } },
+    select: {
+      status: true,
+      user: {
+        select: {
+          profile: {
+            select: { displayName: true, firstName: true, lastName: true },
+          },
+        },
+      },
+    },
+  });
+  if (membership?.status !== MembershipStatus.active) throw responsibleNotAuthorized();
+
+  // Guardar la identidad al retirar, incluso si luego se elimina la cuenta.
+  const profile = membership.user.profile;
+  return (
+    profile?.displayName?.trim() ||
+    [profile?.firstName, profile?.lastName].filter(Boolean).join(' ').trim() ||
+    'Cuenta ' + userId
+  );
 }
 
 async function requireActiveResponsible(
@@ -810,8 +848,8 @@ function toShiftCloseResponse(
     shiftTotalMinor: row.shiftTotalMinor.toString(),
     profitMinor: row.profitMinor.toString(),
     expectedCashMinor: row.expectedCashMinor.toString(),
-    countedCashMinor: row.countedCashMinor.toString(),
-    cashDifferenceMinor: row.cashDifferenceMinor.toString(),
+    countedCashMinor: row.countedCashMinor?.toString() ?? null,
+    cashDifferenceMinor: row.cashDifferenceMinor?.toString() ?? null,
     paymentTotals: [...row.paymentTotals]
       .sort((a, b) => a.paymentMethod.localeCompare(b.paymentMethod))
       .map((total) => ({

@@ -66,8 +66,8 @@ interface ShiftRow {
         shiftTotalMinor: bigint;
         profitMinor: bigint;
         expectedCashMinor: bigint;
-        countedCashMinor: bigint;
-        cashDifferenceMinor: bigint;
+        countedCashMinor: bigint | null;
+        cashDifferenceMinor: bigint | null;
         paymentTotals: Array<{
       id: string;
       shiftCloseId: string;
@@ -612,15 +612,33 @@ describe('ShiftsService.reassign', () => {
   });
 });
 
+describe('ShiftsService.get', () => {
+  it('distingue un cierre histórico de un conteo explícito en cero', async () => {
+    const { service, prisma } = buildService();
+    const row = closedShiftRow();
+    const close = row.closes[0];
+    prisma.shift.findFirst.mockResolvedValue(row);
+    close.countedCashMinor = null;
+    close.cashDifferenceMinor = null;
+    const result = await service.get(ESTABLISHMENT_ID, SHIFT_ID);
+    expect(result.expectedCashMinor).toBe('68000');
+    expect(result.closes[0]).toMatchObject({
+      countedCashMinor: null, cashDifferenceMinor: null, cashSalesMinor: '70000',
+    });
+    close.countedCashMinor = 0n;
+    close.cashDifferenceMinor = -68000n;
+    const counted = await service.get(ESTABLISHMENT_ID, SHIFT_ID);
+    expect(counted.closes[0].countedCashMinor).toBe('0');
+  });
+});
+
 describe('ShiftsService.createWithdrawal', () => {
   it('registra el retiro con quién lo toma', async () => {
     const { service, prisma, logger } = buildService();
-    prisma.shift.findFirst.mockResolvedValue({
-      id: SHIFT_ID,
-      status: ShiftStatus.open,
-    });
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open }]);
     prisma.membership.findUnique.mockResolvedValue({
       status: MembershipStatus.active,
+      user: { profile: { displayName: 'Ana' } },
     });
     prisma.shiftWithdrawal.create.mockResolvedValue({
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -628,7 +646,7 @@ describe('ShiftsService.createWithdrawal', () => {
       withdrawnAt: new Date('2026-12-20T16:00:00.000Z'),
       recordedByUserId: ACTOR_ID,
       withdrawnByUserId: RESPONSIBLE_ID,
-      withdrawnByName: null,
+      withdrawnByName: 'Ana',
     });
 
     const result = await service.createWithdrawal(
@@ -638,6 +656,12 @@ describe('ShiftsService.createWithdrawal', () => {
       { amountMinor: 10_000, withdrawnByUserId: RESPONSIBLE_ID },
     );
 
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const query = prisma.$queryRaw.mock.calls[0][0] as TemplateStringsArray;
+    expect(query.join('')).toContain('FOR UPDATE');
+    expect(prisma.shiftWithdrawal.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ withdrawnByName: 'Ana' }),
+    });
     expect(result).toMatchObject({
       amountMinor: '10000',
       withdrawnByUserId: RESPONSIBLE_ID,
@@ -650,10 +674,7 @@ describe('ShiftsService.createWithdrawal', () => {
 
   it('rechaza un retiro en un turno cerrado', async () => {
     const { service, prisma } = buildService();
-    prisma.shift.findFirst.mockResolvedValue({
-      id: SHIFT_ID,
-      status: ShiftStatus.closed,
-    });
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.closed }]);
 
     await expectAppError(
       service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, {

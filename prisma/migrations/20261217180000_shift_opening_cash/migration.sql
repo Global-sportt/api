@@ -5,4 +5,4 @@ ALTER TABLE "shifts"
 
 ALTER TABLE "shifts"
   ADD CONSTRAINT "shifts_opening_cash_minor_check"
-  CHECK ("opening_cash_minor" >= 0);
+  CHECK ("opening_cash_minor" >= 0) NOT VALID;

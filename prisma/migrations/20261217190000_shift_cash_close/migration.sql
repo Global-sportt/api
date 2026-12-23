@@ -7,12 +7,16 @@ ALTER TABLE "shift_closes"
   ADD COLUMN "shift_total_minor" BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN "profit_minor" BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN "expected_cash_minor" BIGINT NOT NULL DEFAULT 0,
-  ADD COLUMN "counted_cash_minor" BIGINT NOT NULL DEFAULT 0,
-  ADD COLUMN "cash_difference_minor" BIGINT NOT NULL DEFAULT 0;
+  ADD COLUMN "counted_cash_minor" BIGINT,
+  ADD COLUMN "cash_difference_minor" BIGINT;
 
 ALTER TABLE "shift_closes"
   ADD CONSTRAINT "shift_closes_counted_cash_minor_check"
-  CHECK ("counted_cash_minor" >= 0);
+  CHECK ("counted_cash_minor" >= 0) NOT VALID;
+
+-- La API anterior omite el total de caja. Impedir que confirme cierres sin
+-- arqueo durante la actualización de permisos o una reversión de imagen.
+ALTER TABLE "shift_closes" ALTER COLUMN "shift_total_minor" DROP DEFAULT;
 
 CREATE TABLE "shift_withdrawals" (
   "id" UUID NOT NULL,

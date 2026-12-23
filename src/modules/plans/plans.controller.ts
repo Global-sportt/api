@@ -55,6 +55,13 @@ export class PlansController {
     return this.plans.listCapabilities();
   }
 
+  @Get('by-id/:planId')
+  @ApiOperation({ summary: 'Detalle por identificador, incluido capabilities' })
+  getById(@Param('planId') planId: string): Promise<PlanResponse> {
+    return this.plans.getById(planId);
+  }
+
+  // Compatibilidad con clientes que consultan el detalle por la ruta corta.
   @Get(':planId')
   @ApiOperation({
     summary: 'Detalle de un plan y sus beneficios',

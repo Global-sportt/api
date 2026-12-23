@@ -633,7 +633,21 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   });
 
   it('cierra el turno y congela la foto con totales y método original', async () => {
-    const response = await closeShift(owner1.token, e1.id, shift1Id).expect(200);
+    const [response, withdrawal] = await Promise.all([
+      closeShift(owner1.token, e1.id, shift1Id).expect(200),
+      bearer(
+        request(server())
+          .post(`/api/v1/establishments/${e1.id}/shifts/${shift1Id}/withdrawals`)
+          .send({ amountMinor: 1000, withdrawnByName: 'Caja' }),
+        owner1.token,
+      ),
+    ]);
+    expect([201, 409]).toContain(withdrawal.status);
+    if (withdrawal.status === 409) expect(withdrawal.body.code).toBe('SHIFT_NOT_OPEN');
+    expect(response.body.closes[0]).toMatchObject({
+      withdrawalsTotalMinor: withdrawal.status === 201 ? '1000' : '0',
+      expectedCashMinor: withdrawal.status === 201 ? '24000' : '25000',
+    });
     const body = response.body as ShiftBody;
 
     expect(body.status).toBe('closed');

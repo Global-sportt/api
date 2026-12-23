@@ -1143,11 +1143,11 @@ model ShiftClose {
   withdrawalsTotalMinor BigInt    @default(0) @map("withdrawals_total_minor")
   refundsTotalMinor     BigInt    @default(0) @map("refunds_total_minor")
   /// Base + ventas. La ganancia es este total menos la base.
-  shiftTotalMinor       BigInt    @default(0) @map("shift_total_minor")
+  shiftTotalMinor       BigInt    @map("shift_total_minor")
   profitMinor           BigInt    @default(0) @map("profit_minor")
   expectedCashMinor     BigInt    @default(0) @map("expected_cash_minor")
-  countedCashMinor      BigInt    @default(0) @map("counted_cash_minor")
-  cashDifferenceMinor   BigInt    @default(0) @map("cash_difference_minor")
+  countedCashMinor      BigInt?    @map("counted_cash_minor")
+  cashDifferenceMinor   BigInt?    @map("cash_difference_minor")
 
   shift       Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
   closedBy    User  @relation("ShiftCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)

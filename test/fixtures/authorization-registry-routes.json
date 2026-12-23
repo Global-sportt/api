@@ -305,6 +305,11 @@
     "permission": "plan:manage"
   },
   {
+    "key": "GET /admin/plans/by-id/:planId",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
     "key": "GET /admin/plans/:planId",
     "policy": "authorize",
     "permission": "plan:manage"

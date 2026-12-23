@@ -10,6 +10,7 @@ import {
   IsUUID,
   Length,
   Matches,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -40,6 +41,7 @@ export class CreateShiftDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
   openingCashMinor?: number;
 }
 
@@ -63,6 +65,8 @@ export class ShiftAdjustmentDto {
 
   /** Un ajuste de cero no es un ajuste; el signo lo elige quien cierra. */
   @IsInt()
+  @Min(Number.MIN_SAFE_INTEGER)
+  @Max(Number.MAX_SAFE_INTEGER)
   amountMinor!: number;
 
   @IsString()
@@ -74,6 +78,7 @@ export class CloseShiftDto {
   /** Efectivo contado al cerrar, en unidades menores. */
   @IsInt()
   @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
   countedCashMinor!: number;
 
   @IsOptional()
@@ -86,6 +91,7 @@ export class CloseShiftDto {
 export class CreateShiftWithdrawalDto {
   @IsInt()
   @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
   amountMinor!: number;
 
   @IsOptional()
