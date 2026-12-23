@@ -76,6 +76,10 @@ export class ShiftAdjustmentDto {
 }
 
 export class ReopenShiftDto {
+  /** Identificador de la foto que el dueño eligió corregir. */
+  @IsUUID()
+  closeId!: string;
+
   /** Solo para un cierre histórico. Cero requiere una declaración explícita. */
   @ValidateIf((_dto, value) => value !== undefined)
   @IsInt()

@@ -106,7 +106,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Registrar un retiro de caja de un turno abierto',
     description:
-      'Exige openingVersion. Guarda el importe, quién registra y quién retira. Un turno cerrado responde 409.',
+      'Requiere shift:close y establishment:update en la sede, además de openingVersion. Guarda el importe, quién registra y quién retira. Un turno cerrado responde 409.',
   })
   @ApiCreatedResponse({ description: 'Retiro registrado' })
   createWithdrawal(
@@ -143,7 +143,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Reabrir un turno cerrado',
     description:
-      'Solo dueño o plataforma. Un cierre histórico exige verifiedOpeningCashMinor. La foto anterior se conserva y se marca como reabierta.',
+      'Solo dueño o plataforma. Enviar closeId de la foto vigente. Un cierre histórico exige verifiedOpeningCashMinor. La foto anterior se conserva y se marca como reabierta.',
   })
   @ApiOkResponse({ description: 'Turno reabierto' })
   reopen(

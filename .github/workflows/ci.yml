@@ -159,6 +159,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Ensayar la recuperación de API y portal sin sustituir PostgreSQL
+        run: bash scripts/ci/test-shift-recovery-pair.sh
+
       - name: Probar recuperación de caja con una base anterior aislada
         env:
           PGHOST: 127.0.0.1

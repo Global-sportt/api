@@ -284,6 +284,13 @@ export class ShiftsService {
     if (!idempotencyKey) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Idempotency-Key es obligatoria para registrar retiros.');
     }
+    const principal = await this.permissions.resolve(actor.userId, establishmentId);
+    const allowed = await this.authorization.can(
+      principal, 'establishment', 'update', { establishmentId },
+    );
+    if (!allowed) {
+      throw new AppError(403, 'SHIFT_WITHDRAWAL_FORBIDDEN', 'El retiro requiere autorización del dueño.');
+    }
     const { row, replay } = await this.prisma.$transaction((tx) =>
       recordWithdrawal(tx, actor, establishmentId, shiftId, dto, idempotencyKey),
     );
@@ -399,7 +406,7 @@ export class ShiftsService {
     actor: AuthenticatedPrincipal,
     establishmentId: string,
     shiftId: string,
-    dto: ReopenShiftDto = {},
+    dto: ReopenShiftDto,
   ): Promise<ShiftResponse> {
     const shift = await this.prisma.shift.findFirst({
       where: { id: shiftId, establishmentId },
@@ -427,6 +434,7 @@ export class ShiftsService {
     }
 
     this.audit('shift.reopened', {
+      closeId: dto.closeId,
       actorId: actor.userId,
       establishmentId,
       shiftId,
@@ -542,6 +550,13 @@ async function reopenShiftInTransaction(
     select: { id: true, countedCashMinor: true },
   });
   if (!latest) throw shiftCloseNotFound();
+  if (latest.id !== dto.closeId) {
+    throw new AppError(
+      409,
+      'SHIFT_CLOSE_CHANGED',
+      'El cierre seleccionado ya no está vigente. Actualiza el turno antes de reabrir.',
+    );
+  }
   const verified = dto.verifiedOpeningCashMinor;
   if (latest.countedCashMinor === null && verified == null) {
     throw new AppError(409, 'SHIFT_HISTORICAL_CLOSE', 'Confirma el fondo inicial del turno histórico.');

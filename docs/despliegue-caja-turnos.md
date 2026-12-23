@@ -4,7 +4,8 @@ La API y el portal deben actualizarse en una misma ventana. El cliente anterior
 omite el conteo y la API anterior rechaza el campo nuevo. El valor cero significa
 que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cero.
 
-1. Antes de migrar, comprobar el estado de Prisma y el volumen de
+1. Preparar primero la API y el portal de recuperación de la siguiente sección.
+   Antes de migrar, comprobar el estado de Prisma y el volumen de
    `shifts` y `shift_closes`. Estas migraciones sustituyen las versiones
    preliminares del PR. Si se aplicaron esas versiones en un entorno de prueba,
    revisar su historial antes de actualizarlo. Los ceros de esa versión por sí
@@ -34,6 +35,50 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
 5. Antes de reanudar las escrituras conservar por identificador inmutable las
    imágenes y el portal verificados con este esquema. Registrar el momento
    de la reapertura del servicio y la versión desplegada.
+
+## Recuperar la caja sin descartar escrituras
+
+Antes de fusionar en develop, ensayar en un entorno aislado una versión de
+reserva de la API distinta de la candidata y un portal compatible. Ambos
+deben funcionar con la base migrada y las políticas Cerbos de destino. En el
+primer despliegue preparar esa versión sobre el nuevo contrato antes de abrir
+la caja al tráfico. Si aún no existe, posponer el despliegue. No usar una
+segunda etiqueta de la misma imagen ni el portal anterior sin adaptar.
+
+Ensayar apertura, retiro, cierre y reapertura con los permisos de dueño y
+personal. Simular un fallo tras registrar un retiro y comprobar que se
+conservan su identificador, su versión y el rechazo del reintento duplicado
+como nueva escritura. Registrar los dos identificadores de imagen ensayados.
+Transferir esas imágenes al host de destino y conservar también una copia
+externa. Desde el directorio de Compose, con el script de este commit, ejecutar
+
+```bash
+bash api/scripts/ops/shift-recovery-pair.sh pin "$API_VERIFICADA" "$PORTAL_VERIFICADO"
+bash api/scripts/ops/shift-recovery-pair.sh check "$API_CANDIDATA"
+```
+
+En la primera instalación se puede copiar el script fuera del árbol api antes
+de fusionar. Las variables identifican imágenes Docker locales. El comando
+`pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
+`.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
+comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.
+No acredita por sí solo que el portal sea compatible. Renovar las imágenes
+ensayadas cuando cambien el esquema, el contrato o las políticas.
+
+Si falla el reemplazo de la API o su chequeo de salud, el flujo de desarrollo
+intenta restaurar los dos servicios. Ante un fallo posterior, detener el
+tráfico y los trabajos de escritura y ejecutar desde el mismo directorio
+
+```bash
+bash api/scripts/ops/shift-recovery-pair.sh restore
+```
+
+Este comando consulta el estado de Prisma y recrea solo node y site sin
+aplicar migraciones ni cambiar DATABASE_URL. Si falla, mantener la pausa.
+Validar ambos servicios y los retiros ya confirmados antes de habilitar el
+tráfico. El reemplazo usa un archivo Compose temporal. Durante la recuperación
+no ejecutar otro despliegue ni un `compose up` general hasta corregir la versión
+activa y alinear las imágenes de Compose con la versión elegida.
 
 ## Recuperación de la primera actualización
 
@@ -89,8 +134,13 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   y volver a contar. Nunca sustituir los valores en un envío pendiente.
   Si un agregado excede BIGINT, el cierre devuelve 400 y el turno sigue abierto.
 
-- El personal puede cerrar sin ajustes. Para incluir ajustes se requiere
-  `establishment:update` en la sede. Un intento sin permiso devuelve 403.
+- El personal puede cerrar sin ajustes. Para registrar un retiro o incluir
+  ajustes se requieren `shift:close` y `establishment:update` en la sede.
+  El dueño o la plataforma debe comprobar la entrega y registrar el retiro.
+  El portal debe ocultar el registro al personal sin ese permiso. Un intento sin permiso devuelve 403.
+- En cada reapertura enviar `closeId` con el UUID del cierre seleccionado,
+  también al reintentar. Ante 409 `SHIFT_CLOSE_CHANGED`, recargar el historial
+  y pedir una nueva selección. Nunca sustituir el UUID automáticamente.
 - El retiro que excedería el límite acumulado devuelve 409
   `SHIFT_WITHDRAWAL_LIMIT`. Para reabrir un cierre sin conteo histórico se debe
   documentar el fondo de apertura contrastado con los comprobantes y enviarlo

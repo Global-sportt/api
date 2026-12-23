@@ -474,6 +474,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   const shiftEnd = slotAt(day, 14).startsAt;
 
   let shift1Id: string;
+  let firstCloseId: string;
   let coveredBookingId: string;
 
   beforeAll(async () => {
@@ -542,9 +543,9 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       where: { id: closeId },
       data: { countedCashMinor: null, cashDifferenceMinor: null },
     });
-    await reopenShift(owner2.token, e2.id, id).expect(409);
+    await reopenShift(owner2.token, e2.id, id, { closeId }).expect(409);
     const reopened = await reopenShift(owner2.token, e2.id, id, {
-      verifiedOpeningCashMinor: 3000,
+      closeId, verifiedOpeningCashMinor: 3000,
     }).expect(200);
     expect(reopened.body.openingCashMinor).toBe('3000');
     expect(reopened.body.closes[0]).toMatchObject({
@@ -555,7 +556,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       ...totals, openingVersion: reopened.body.openingVersion, countedCashMinor: 3000,
     }).expect(200);
     expect(corrected.body.closes[0].cashDifferenceMinor).toBe('0');
-    await reopenShift(owner2.token, e2.id, id, { verifiedOpeningCashMinor: 0 }).expect(400);
+    await reopenShift(owner2.token, e2.id, id, { closeId: corrected.body.closes[0].id, verifiedOpeningCashMinor: 0 }).expect(400);
   });
 
   it('abre un turno con hora local y lo expone en el listado', async () => {
@@ -679,6 +680,12 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(0);
   });
 
+  it('el permiso de cierre del personal no autoriza retiros', async () => {
+    const result = await withdraw(staff1.token, e1.id, 'retiro-personal').expect(403);
+    expect(result.body.code).toBe('SHIFT_WITHDRAWAL_FORBIDDEN');
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
   it('deduplica retiros concurrentes y rechaza claves ausentes o reutilizadas con otro importe', async () => {
     await withdraw(owner1.token, e1.id, '').expect(400);
     const [first, retry] = await Promise.all([
@@ -734,6 +741,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(body.closedByUserId).toBe(staff1.userId);
     expect(body.closes).toHaveLength(1);
 
+    firstCloseId = response.body.closes[0].id as string;
     const snapshot = body.closes[0];
     expect(snapshot).toMatchObject({
       responsibleUserId: staff1.userId,
@@ -757,7 +765,9 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   });
 
   it('reabrir conserva la foto anterior y el siguiente cierre inserta otra', async () => {
-    const reopened = await reopenShift(owner1.token, e1.id, shift1Id).expect(200);
+    await reopenShift(owner1.token, e1.id, shift1Id).expect(400);
+    const selected = { closeId: firstCloseId };
+    const reopened = await reopenShift(owner1.token, e1.id, shift1Id, selected).expect(200);
     expect((reopened.body as ShiftBody).status).toBe('open');
     expect(
       (reopened.body as ShiftBody).closes[0].reopenedByUserId,
@@ -779,7 +789,11 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(body.closes[0].reopenedAt).toBeNull();
     expect(body.closes[1].reopenedAt).not.toBeNull();
 
-    const again = await reopenShift(owner1.token, e1.id, shift1Id);
+    const staleReopen = await reopenShift(owner1.token, e1.id, shift1Id, selected).expect(409);
+    expect(staleReopen.body.code).toBe('SHIFT_CLOSE_CHANGED');
+    const again = await reopenShift(owner1.token, e1.id, shift1Id, {
+      closeId: closedAgain.body.closes[0].id,
+    });
     expect(again.status).toBe(200);
   });
 

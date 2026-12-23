@@ -621,13 +621,26 @@ describe('ShiftsService.close', () => {
 });
 
 describe('ShiftsService.reopen', () => {
+  it('no reabre el cierre sucesor ante un reintento tardío', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue(closedShiftRow());
+    prisma.shiftClose.findFirst.mockResolvedValue({ id: 'otro-cierre', countedCashMinor: 0n });
+    await expectAppError(
+      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID }),
+      409,
+      'SHIFT_CLOSE_CHANGED',
+    );
+    expect(prisma.shift.updateMany).not.toHaveBeenCalled();
+    expect(prisma.shiftClose.update).not.toHaveBeenCalled();
+  });
+
   it('rechaza la reapertura de una foto histórica sin conteo', async () => {
     const { service, prisma } = buildService();
     prisma.shift.findFirst.mockResolvedValue(closedShiftRow());
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: null });
     await expectAppError(
-      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID), 409, 'SHIFT_HISTORICAL_CLOSE',
+      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID }), 409, 'SHIFT_HISTORICAL_CLOSE',
     );
     expect(prisma.shiftClose.update).not.toHaveBeenCalled();
   });
@@ -638,7 +651,7 @@ describe('ShiftsService.reopen', () => {
       .mockResolvedValueOnce(shiftRow({ openingCashMinor: BigInt(amount) }));
     prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: null });
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
-    await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { verifiedOpeningCashMinor: amount });
+    await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID, verifiedOpeningCashMinor: amount });
     expect(prisma.shift.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ openingCashMinor: BigInt(amount) }),
     }));
@@ -662,7 +675,7 @@ describe('ShiftsService.reopen', () => {
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: 0n });
 
-    const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID);
+    const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID });
 
     expect(prisma.shiftClose.update).toHaveBeenCalledWith({
       where: { id: CLOSE_ID },
@@ -683,7 +696,7 @@ describe('ShiftsService.reopen', () => {
     });
 
     await expectAppError(
-      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID),
+      service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID }),
       409,
       'SHIFT_ALREADY_OPEN',
     );

@@ -228,11 +228,12 @@ function reopenShift(
   token: string,
   establishmentId: string,
   shiftId: string,
+  closeId: string,
 ): request.Test {
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/reopen`)
-      .send({}),
+      .send({ closeId }),
     token,
   );
 }
@@ -993,7 +994,7 @@ describe('Chat cliente ↔ sede y avisos de cierre/cancelación (e2e)', () => {
     const again = await closeShift(owner1.token, e1.id, shiftId).expect(409);
     expect(again.body.code).toBe('SHIFT_ALREADY_CLOSED');
 
-    const reopened = await reopenShift(owner1.token, e1.id, shiftId).expect(200);
+    const reopened = await reopenShift(owner1.token, e1.id, shiftId, closed.body.closes[0].id as string).expect(200);
     const reopenedBody = reopened.body as ShiftBody;
     expect(reopenedBody.status).toBe('open');
     expect(reopenedBody.closes[0].reopenedAt).not.toBeNull();
