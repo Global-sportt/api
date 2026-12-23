@@ -471,7 +471,7 @@ describe('Matriz de autorización M-* (184 celdas, Prisma + Cerbos)', () => {
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(63); // 63 celdas DENY del contrato
+    ).toHaveLength(62); // El personal puede cerrar turnos (shift:close).
   });
 
   it.each(CELLS)(
