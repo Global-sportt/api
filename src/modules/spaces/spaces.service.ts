@@ -183,24 +183,7 @@ export class SpacesService {
     dto: CreateSpaceDto,
   ): Promise<SpaceListItem> {
     const establishment = await this.requireEstablishment(establishmentId);
-
-    const name = dto.name.trim();
-    if (!name) {
-      throw validationError('name', 'El nombre de la cancha es obligatorio.');
-    }
-
-    const sport = dto.sport.trim();
-    if (!sport) {
-      throw validationError('sport', 'El tipo de deporte es obligatorio.');
-    }
-
-    const slug = dto.slug ?? slugifySpaceName(name);
-    if (!slug) {
-      throw validationError(
-        'slug',
-        'No se pudo generar un slug desde el nombre; indica uno explícitamente.',
-      );
-    }
+    const { name, sport, slug } = parseCreateSpaceInput(dto);
 
     const existing = await this.prisma.space.findUnique({
       where: { establishmentId_slug: { establishmentId, slug } },
@@ -586,6 +569,32 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: ['required'] },
   ]);
+}
+
+function parseCreateSpaceInput(dto: CreateSpaceDto): {
+  name: string;
+  sport: string;
+  slug: string;
+} {
+  const name = dto.name.trim();
+  if (!name) {
+    throw validationError('name', 'El nombre de la cancha es obligatorio.');
+  }
+
+  const sport = dto.sport.trim();
+  if (!sport) {
+    throw validationError('sport', 'El tipo de deporte es obligatorio.');
+  }
+
+  const slug = dto.slug ?? slugifySpaceName(name);
+  if (!slug) {
+    throw validationError(
+      'slug',
+      'No se pudo generar un slug desde el nombre; indica uno explícitamente.',
+    );
+  }
+
+  return { name, sport, slug };
 }
 
 /**
