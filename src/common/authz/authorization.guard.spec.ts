@@ -196,7 +196,7 @@ describe('AuthorizationGuard', () => {
     });
     await expect(operation).rejects.toBeInstanceOf(AppError);
     await expect(operation).rejects.toThrow(
-      'No tienes permisos para realizar esta acción.',
+      'Tu rol no tiene permiso para realizar esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
     );
   });
 
@@ -216,7 +216,7 @@ describe('AuthorizationGuard', () => {
       status: 403,
     });
     await expect(operation).rejects.toThrow(
-      'No tienes permisos para realizar esta acción.',
+      'Tu rol no tiene permiso para realizar esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
     );
     expect(permissions.resolve).not.toHaveBeenCalled();
     expect(authorization.can).not.toHaveBeenCalled();

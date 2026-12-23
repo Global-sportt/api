@@ -99,7 +99,7 @@ export class AuthorizationGuard implements CanActivate {
       throw new AppError(
         403,
         'PERMISSION_DENIED',
-        'No tienes permisos para realizar esta acción.',
+        'Tu rol no tiene permiso para realizar esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
       );
     }
 
@@ -142,7 +142,7 @@ export class AuthorizationGuard implements CanActivate {
       throw new AppError(
         403,
         'PERMISSION_DENIED',
-        'No tienes permisos para realizar esta acción.',
+        'Tu rol no tiene permiso para realizar esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
       );
     }
 

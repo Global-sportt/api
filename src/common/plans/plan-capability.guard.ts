@@ -192,7 +192,7 @@ function denial(): AppError {
   return new AppError(
     403,
     'CAPABILITY_DENIED',
-    'El plan del establecimiento no incluye esta función.',
+    'El plan del establecimiento no incluye esta función. Mejora el plan para usarla.',
   );
 }
 
