@@ -196,6 +196,22 @@ function postEstablishment(
   return idempotencyKey ? builder.set('Idempotency-Key', idempotencyKey) : builder;
 }
 
+/** Simula un dueño con plan pago para que pueda acumular varias sedes. */
+async function markPaid(userId: string): Promise<void> {
+  await prisma.establishment.updateMany({
+    where: {
+      memberships: {
+        some: {
+          userId,
+          status: MembershipStatus.active,
+          groups: { some: { group: { slug: 'owner' } } },
+        },
+      },
+    },
+    data: { planId: 'premium' },
+  });
+}
+
 function putTransferKey(
   establishmentId: string,
   token: string,
@@ -532,6 +548,7 @@ describe('Portal onboarding (e2e)', () => {
       expect(memberships).toEqual([
         { establishmentId: response.body.id as string },
       ]);
+      await markPaid(player.userId);
     });
 
     it('un dueño multisede agrega una segunda sede sin tocar la primera', async () => {
@@ -540,10 +557,12 @@ describe('Portal onboarding (e2e)', () => {
         select: { establishmentId: true, groups: { select: { group: { select: { slug: true } } } } },
       });
 
+      await markPaid(ownerUser.userId);
       const second = await postEstablishment(
         ownerUser.token,
         venueBody({ name: 'Cancha Portal Sur' }),
       ).expect(201);
+      await markPaid(ownerUser.userId);
 
       const self = await bearer(
         request(server()).get('/api/v1/me/establishments'),
@@ -633,6 +652,7 @@ describe('Portal onboarding (e2e)', () => {
     it('rechaza el slug ya ocupado por otra sede', async () => {
       const body = venueBody();
       await postEstablishment(player.token, body).expect(201);
+      await markPaid(player.userId);
 
       const duplicate = await postEstablishment(
         ownerUser.token,
@@ -659,6 +679,7 @@ describe('Portal onboarding (e2e)', () => {
         key,
       ).expect(409);
       expect(reused.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
+      await markPaid(player.userId);
     });
 
     it('solo el dueño de la sede o el Maestro actualizan la llave', async () => {
@@ -666,6 +687,7 @@ describe('Portal onboarding (e2e)', () => {
         player.token,
         venueBody({ slug: uniqueSlug('llave') }),
       ).expect(201);
+      await markPaid(player.userId);
       const establishmentId = created.body.id as string;
 
       const staff = await registerUser('portal-llave-staff');

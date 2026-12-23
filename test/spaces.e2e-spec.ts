@@ -201,6 +201,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.active,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });
@@ -211,6 +212,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.active,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });
@@ -221,6 +223,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.suspended,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });

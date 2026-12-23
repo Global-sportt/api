@@ -333,11 +333,21 @@ describe('Reserva extendida: cancha, grilla e inicio/fin elegidos (e2e)', () => 
       `e2e-extendida-${suffix}`,
       TRANSFER_KEY,
     );
+    // El fixture necesita varias sedes y canchas: las sedes de prueba usan un
+    // plan pago para no chocar con el límite gratuito de la cuenta.
+    await prisma.establishment.update({
+      where: { id: establishment.id },
+      data: { planId: 'premium' },
+    });
     establishmentWithoutKey = await onboardEstablishment(
       owner,
       `e2e-extendida-sin-llave-${suffix}`,
       TRANSFER_KEY,
     );
+    await prisma.establishment.update({
+      where: { id: establishmentWithoutKey.id },
+      data: { planId: 'premium' },
+    });
 
     // El alta exige la llave; el fixture la limpia para reproducir una sede
     // anterior sin transferencias configuradas.

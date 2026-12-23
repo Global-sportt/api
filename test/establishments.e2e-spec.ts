@@ -233,6 +233,22 @@ async function countActiveOwners(establishmentId: string): Promise<number> {
   });
 }
 
+/** Simula un dueño con plan pago para que pueda acumular varias sedes. */
+async function markPaid(userId: string): Promise<void> {
+  await prisma.establishment.updateMany({
+    where: {
+      memberships: {
+        some: {
+          userId,
+          status: MembershipStatus.active,
+          groups: { some: { group: { slug: 'owner' } } },
+        },
+      },
+    },
+    data: { planId: 'premium' },
+  });
+}
+
 describe('Establishments y membresías (e2e)', () => {
   let admin: TestUser;
   let owner1: TestUser;
@@ -307,6 +323,7 @@ describe('Establishments y membresías (e2e)', () => {
     ).expect(201);
 
     e1 = response.body as EstablishmentBody;
+    await markPaid(owner1.userId);
     expect(e1.status).toBe('active');
     expect(e1.transferKey).toBe(TRANSFER_KEY);
     expect(e1.address).toBe(E2E_ESTABLISHMENT_ONBOARDING.address);
@@ -439,6 +456,7 @@ describe('Establishments y membresías (e2e)', () => {
     expect(adminCreate.body.owner).toEqual(
       expect.objectContaining({ userId: owner2.userId, groups: ['owner'] }),
     );
+    await markPaid(owner2.userId);
   });
 
   it('GET /me/establishments devuelve solo las membresías propias', async () => {
@@ -503,6 +521,7 @@ describe('Establishments y membresías (e2e)', () => {
         expect.objectContaining({ id: response.body.id, slug, groups: ['owner'] }),
       ]),
     );
+    await markPaid(player.userId);
   });
 
   it('POST /me/establishments devuelve una sola alta ante reintentos concurrentes y protege el ámbito de la clave', async () => {
@@ -539,11 +558,13 @@ describe('Establishments y membresías (e2e)', () => {
       .expect(({ body }) => expect(body.code).toBe('VALIDATION_ERROR'));
     await submit(player.token, payload, key + '-new-operation').expect(409);
     await submit(owner2.token).expect(409);
+    await markPaid(player.userId);
 
     // El intento que chocó con el slug de otra cuenta no reserva la clave.
     const other = await submit(owner2.token, { ...payload, slug: `${slug}-other` }).expect(201);
     expect(other.body.owner.userId).toBe(owner2.userId);
     expect(other.body.id).not.toBe(first.body.id);
+    await markPaid(owner2.userId);
 
     expect(await prisma.establishment.count({ where: { slug } })).toBe(1);
     expect(await prisma.membership.count({ where: { establishmentId: first.body.id } })).toBe(1);
@@ -1535,6 +1556,7 @@ describe('Establishments y membresías (e2e)', () => {
         'E2E Perfil Ajeno',
         profileOtherOwner.userId,
       );
+      await markPaid(profileOtherOwner.userId);
       suspended = await createProfileEstablishment(
         'E2E Perfil Suspendido',
         profileOtherOwner.userId,
