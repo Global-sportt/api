@@ -165,12 +165,12 @@ export class ShiftsService {
     );
 
     try {
-      const row = await this.prisma.$transaction(async (tx) => {
+      const { row, presented } = await this.prisma.$transaction(async (tx) => {
         // Mismo lock que el cierre diario: la foto del día no puede leer los
         // turnos a mitad de un alta.
         await lockEstablishmentDay(tx, establishmentId, dto.date);
 
-        return tx.shift.create({
+        const created = await tx.shift.create({
           data: {
             establishmentId,
             date: new Date(`${dto.date}T00:00:00.000Z`),
@@ -183,6 +183,11 @@ export class ShiftsService {
           },
           include: shiftInclude,
         });
+
+        // La respuesta se arma dentro de la transacción: si la consulta de
+        // presentación falla, el alta también se revierte.
+        const [shift] = await presentShifts(tx, establishmentId, [created]);
+        return { row: created, presented: shift };
       });
 
       this.audit('shift.opened', {
@@ -194,7 +199,6 @@ export class ShiftsService {
         endsAt: row.endsAt.toISOString(),
       });
 
-      const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
       return presented;
     } catch (error) {
       rethrowShiftOverlap(error);
@@ -246,15 +250,7 @@ export class ShiftsService {
     establishmentId: string,
     shiftId: string,
   ): Promise<ShiftResponse> {
-    const row = await this.prisma.shift.findFirst({
-      where: { id: shiftId, establishmentId },
-      include: shiftInclude,
-    });
-
-    if (!row) throw shiftNotFound();
-
-    const [presented] = await presentShifts(this.prisma, establishmentId, [row]);
-    return presented;
+    return loadPresentedShift(this.prisma, establishmentId, shiftId);
   }
 
   async listWithdrawals(
@@ -329,10 +325,11 @@ export class ShiftsService {
     const adjustments = closeAdjustments(dto);
     const closedAt = new Date();
     let closed: ClosedShiftSnapshot;
+    let presented: ShiftResponse;
 
     try {
-      closed = await this.prisma.$transaction((tx) =>
-        closeShiftInTransaction(tx, {
+      ({ closed, presented } = await this.prisma.$transaction(async (tx) => {
+        const snapshot = await closeShiftInTransaction(tx, {
           actor,
           establishmentId,
           shiftId,
@@ -342,8 +339,16 @@ export class ShiftsService {
           countedCashMinor: BigInt(dto.countedCashMinor),
           closedAt,
           localDate,
-        }),
-      );
+        });
+        // La respuesta se construye antes del commit para no devolver error
+        // después de haber cerrado el turno.
+        const shiftResponse = await loadPresentedShift(
+          tx,
+          establishmentId,
+          shiftId,
+        );
+        return { closed: snapshot, presented: shiftResponse };
+      }));
     } catch (error) {
       if (error instanceof AppError) throw error;
       rethrowShiftOverlap(error);
@@ -360,7 +365,7 @@ export class ShiftsService {
       adjustments: adjustments.length,
     });
 
-    return this.get(establishmentId, shiftId);
+    return presented;
   }
 
   /**
@@ -381,9 +386,10 @@ export class ShiftsService {
     if (shift.status === ShiftStatus.open) throw shiftAlreadyOpen();
 
     const localDate = formatDateOnly(shift.date);
+    let presented: ShiftResponse;
 
     try {
-      await this.prisma.$transaction(async (tx) => {
+      presented = await this.prisma.$transaction(async (tx) => {
         // Reabrir devuelve el turno al agregado del día: se serializa con el
         // cierre diario para que la foto no cuente una franja ya reabierta.
         await lockEstablishmentDay(tx, establishmentId, localDate);
@@ -412,6 +418,8 @@ export class ShiftsService {
           where: { id: latest.id },
           data: { reopenedAt: new Date(), reopenedByUserId: actor.userId },
         });
+
+        return loadPresentedShift(tx, establishmentId, shiftId);
       });
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -424,7 +432,7 @@ export class ShiftsService {
       shiftId,
     });
 
-    return this.get(establishmentId, shiftId);
+    return presented;
   }
 
   /**
@@ -458,8 +466,10 @@ export class ShiftsService {
       establishmentId,
     );
 
+    let presented: ShiftResponse;
+
     try {
-      await this.prisma.$transaction(async (tx) => {
+      presented = await this.prisma.$transaction(async (tx) => {
         const changed = await tx.shift.updateMany({
           where: {
             id: shiftId,
@@ -481,6 +491,8 @@ export class ShiftsService {
             changedByUserId: actor.userId,
           },
         });
+
+        return loadPresentedShift(tx, establishmentId, shiftId);
       });
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -495,7 +507,7 @@ export class ShiftsService {
       newUserId: dto.responsibleUserId,
     });
 
-    return this.get(establishmentId, shiftId);
+    return presented;
   }
 
   private audit(event: string, fields: Record<string, unknown>): void {
@@ -632,8 +644,26 @@ async function requireActiveResponsible(
   }
 }
 
+type ShiftReader = Prisma.TransactionClient | PrismaService;
+
+async function loadPresentedShift(
+  prisma: ShiftReader,
+  establishmentId: string,
+  shiftId: string,
+): Promise<ShiftResponse> {
+  const row = await prisma.shift.findFirst({
+    where: { id: shiftId, establishmentId },
+    include: shiftInclude,
+  });
+
+  if (!row) throw shiftNotFound();
+
+  const [presented] = await presentShifts(prisma, establishmentId, [row]);
+  return presented;
+}
+
 async function presentShifts(
-  prisma: PrismaService,
+  prisma: ShiftReader,
   establishmentId: string,
   rows: ShiftWithCloses[],
 ): Promise<ShiftResponse[]> {

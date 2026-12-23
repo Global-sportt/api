@@ -349,6 +349,20 @@ describe('ShiftsService.open', () => {
       'ESTABLISHMENT_NOT_FOUND',
     );
   });
+
+  it('revierte la apertura si falla la consulta de presentación', async () => {
+    const { service, prisma, logger } = buildService();
+    prime(prisma);
+    prisma.shift.create.mockResolvedValue(shiftRow());
+    prisma.booking.findMany.mockRejectedValue(new Error('db caída'));
+
+    await expect(service.open(actor, ESTABLISHMENT_ID, dto)).rejects.toThrow(
+      'db caída',
+    );
+    expect(prisma.shift.create).toHaveBeenCalledTimes(1);
+    // El alta se hizo dentro de la transacción y no llegó a auditarse.
+    expect(logger.raw.info).not.toHaveBeenCalled();
+  });
 });
 
 describe('ShiftsService.close', () => {
@@ -537,6 +551,33 @@ describe('ShiftsService.close', () => {
       'SHIFT_ALREADY_CLOSED',
     );
     expect(prisma.shiftClose.create).not.toHaveBeenCalled();
+  });
+
+  it('no devuelve error de presentación después de confirmar el cierre', async () => {
+    const { service, prisma, logger } = buildService();
+    prisma.shift.findFirst
+      .mockResolvedValueOnce({
+        ...shiftRow(),
+        establishment: { currency: 'COP' },
+      })
+      .mockResolvedValueOnce(closedShiftRow());
+    prisma.booking.findMany
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('presentación caída'));
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shift.findUnique.mockResolvedValue({
+      responsibleUserId: RESPONSIBLE_ID,
+    });
+    prisma.shiftClose.create.mockResolvedValue({ id: CLOSE_ID });
+
+    await expect(
+      service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+        openingVersion: 1,
+        countedCashMinor: 0,
+      }),
+    ).rejects.toThrow('presentación caída');
+    expect(prisma.shiftClose.create).toHaveBeenCalledTimes(1);
+    expect(logger.raw.info).not.toHaveBeenCalled();
   });
 });
 
