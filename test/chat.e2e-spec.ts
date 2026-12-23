@@ -219,7 +219,7 @@ function closeShift(
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/close`)
-      .send({ countedCashMinor: 0, ...body }),
+      .send({ openingVersion: 1, countedCashMinor: 0, ...body }),
     token,
   );
 }
@@ -999,6 +999,7 @@ describe('Chat cliente ↔ sede y avisos de cierre/cancelación (e2e)', () => {
     expect(reopenedBody.closes[0].reopenedAt).not.toBeNull();
 
     const secondClose = await closeShift(owner1.token, e1.id, shiftId, {
+      openingVersion: reopened.body.openingVersion,
       adjustments: [
         { paymentMethod: 'cash', amountMinor: 2000, reason: 'sobrante de caja' },
       ],

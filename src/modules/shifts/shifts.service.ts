@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { normalizeIdempotencyKey } from '@/common/http/idempotency-key';
 import { Injectable } from '@nestjs/common';
 import {
   MembershipStatus,
@@ -115,6 +117,7 @@ export interface ShiftResponse {
   endsAt: string;
   status: ShiftStatus;
   responsibleUserId: string;
+  openingVersion: number;
   openedAt: string;
   openedByUserId: string;
   closedAt: string | null;
@@ -267,10 +270,16 @@ export class ShiftsService {
     establishmentId: string,
     shiftId: string,
     dto: CreateShiftWithdrawalDto,
+    key: string,
   ): Promise<ShiftWithdrawalResponse> {
-    const row = await this.prisma.$transaction((tx) =>
-      recordWithdrawal(tx, actor, establishmentId, shiftId, dto),
+    const idempotencyKey = normalizeIdempotencyKey(key);
+    if (!idempotencyKey) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Idempotency-Key es obligatoria para registrar retiros.');
+    }
+    const { row, replay } = await this.prisma.$transaction((tx) =>
+      recordWithdrawal(tx, actor, establishmentId, shiftId, dto, idempotencyKey),
     );
+    if (replay) return toWithdrawalResponse(row);
 
     this.audit('shift.withdrawal', {
       actorId: actor.userId,
@@ -306,6 +315,7 @@ export class ShiftsService {
 
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.closed) throw shiftAlreadyClosed();
+    if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
     if (!Number.isSafeInteger(dto.countedCashMinor) || dto.countedCashMinor < 0) {
       throw new AppError(
         400,
@@ -328,6 +338,7 @@ export class ShiftsService {
           shiftId,
           shift,
           adjustments,
+          openingVersion: dto.openingVersion,
           countedCashMinor: BigInt(dto.countedCashMinor),
           closedAt,
           localDate,
@@ -381,6 +392,7 @@ export class ShiftsService {
           where: { id: shiftId, establishmentId, status: ShiftStatus.closed },
           data: {
             status: ShiftStatus.open,
+            openingVersion: { increment: 1 },
             closedAt: null,
             closedByUserId: null,
           },
@@ -511,6 +523,7 @@ async function recordWithdrawal(
   establishmentId: string,
   shiftId: string,
   dto: CreateShiftWithdrawalDto,
+  idempotencyKey: string,
 ) {
   // El UPDATE del cierre toma este mismo bloqueo antes de sumar los retiros.
   const [shift] = await tx.$queryRaw<Array<{ status: ShiftStatus }>>`
@@ -519,6 +532,25 @@ async function recordWithdrawal(
     FOR UPDATE
   `;
   if (!shift) throw shiftNotFound();
+
+  // Consultar bajo el bloqueo y antes de validar el estado. Un retiro
+  // confirmado sigue siendo recuperable si el turno ya se cerró.
+  const requestHash = createHash('sha256')
+    .update(JSON.stringify([dto.amountMinor, dto.withdrawnByUserId ?? null, dto.withdrawnByName?.trim() || null]))
+    .digest('hex');
+  const prior = await tx.shiftWithdrawal.findUnique({
+    where: {
+      shiftId_recordedByUserId_idempotencyKey: {
+        shiftId, recordedByUserId: actor.userId, idempotencyKey,
+      },
+    },
+  });
+  if (prior) {
+    if (prior.requestHash !== requestHash) {
+      throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'La clave ya se usó con otros datos de retiro.');
+    }
+    return { row: prior, replay: true };
+  }
   if (shift.status !== ShiftStatus.open) {
     throw new AppError(
       409,
@@ -541,8 +573,10 @@ async function recordWithdrawal(
     ? await withdrawalAccountName(tx, dto.withdrawnByUserId, establishmentId)
     : name;
 
-  return tx.shiftWithdrawal.create({
+  const row = await tx.shiftWithdrawal.create({
     data: {
+      idempotencyKey,
+      requestHash,
       shiftId,
       establishmentId,
       amountMinor: BigInt(dto.amountMinor),
@@ -551,6 +585,7 @@ async function recordWithdrawal(
       withdrawnByName,
     },
   });
+  return { row, replay: false };
 }
 
 async function withdrawalAccountName(
@@ -633,6 +668,14 @@ function closeAdjustments(dto: CloseShiftDto) {
   }));
 }
 
+function openingChanged(): AppError {
+  return new AppError(
+    409,
+    'SHIFT_OPENING_CHANGED',
+    'El turno se reabrió. Actualiza el turno y vuelve a contar el efectivo.',
+  );
+}
+
 /** Datos del cierre que no cambian dentro de la transacción. */
 interface CloseShiftInput {
   actor: AuthenticatedPrincipal;
@@ -645,6 +688,7 @@ interface CloseShiftInput {
     establishment: { currency: string };
   };
   adjustments: ReturnType<typeof closeAdjustments>;
+  openingVersion: number;
   countedCashMinor: bigint;
   closedAt: Date;
   localDate: string;
@@ -666,7 +710,7 @@ async function closeShiftInTransaction(
   await lockEstablishmentDay(tx, establishmentId, input.localDate);
 
   const changed = await tx.shift.updateMany({
-    where: { id: shiftId, establishmentId, status: ShiftStatus.open },
+    where: { id: shiftId, establishmentId, status: ShiftStatus.open, openingVersion: input.openingVersion },
     data: {
       status: ShiftStatus.closed,
       closedAt,
@@ -674,7 +718,16 @@ async function closeShiftInTransaction(
     },
   });
 
-  if (changed.count === 0) throw shiftAlreadyClosed();
+  if (changed.count === 0) {
+    const current = await tx.shift.findFirst({
+      where: { id: shiftId, establishmentId },
+      select: { openingVersion: true },
+    });
+    if (current && current.openingVersion !== input.openingVersion) {
+      throw openingChanged();
+    }
+    throw shiftAlreadyClosed();
+  }
 
   const rows = await tx.booking.findMany({
     where: {
@@ -785,6 +838,7 @@ function toShiftResponse(
     endsAt: row.endsAt.toISOString(),
     status: row.status,
     responsibleUserId: row.responsibleUserId,
+    openingVersion: row.openingVersion,
     openedAt: row.openedAt.toISOString(),
     openedByUserId: row.openedByUserId,
     closedAt: row.closedAt ? row.closedAt.toISOString() : null,

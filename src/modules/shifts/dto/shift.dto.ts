@@ -75,6 +75,12 @@ export class ShiftAdjustmentDto {
 }
 
 export class CloseShiftDto {
+  /** Versión observada al contar. Cada reapertura la incrementa. */
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  openingVersion!: number;
+
   /** Efectivo contado al cerrar, en unidades menores. */
   @IsInt()
   @Min(0)

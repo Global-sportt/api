@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Param,
   Patch,
@@ -12,6 +13,7 @@ import {
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiHeader,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -19,6 +21,7 @@ import {
 import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { IDEMPOTENCY_HEADER } from '@/common/http/idempotency-key';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
@@ -92,6 +95,11 @@ export class ShiftsController {
   }
 
   @Post(':shiftId/withdrawals')
+  @ApiHeader({
+    name: IDEMPOTENCY_HEADER,
+    required: true,
+    description: 'Clave única del retiro. Reutilizar solo para reintentar el mismo retiro.',
+  })
   @Authorize('shift', 'close')
   @HttpCode(201)
   @ApiOperation({
@@ -105,8 +113,9 @@ export class ShiftsController {
     @Param('establishmentId') establishmentId: string,
     @Param('shiftId') shiftId: string,
     @Body() dto: CreateShiftWithdrawalDto,
+    @Headers(IDEMPOTENCY_HEADER) key: string,
   ) {
-    return this.shifts.createWithdrawal(user, establishmentId, shiftId, dto);
+    return this.shifts.createWithdrawal(user, establishmentId, shiftId, dto, key);
   }
 
   @Post(':shiftId/close')
@@ -115,7 +124,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'Exige el efectivo contado. Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'Exige countedCashMinor y la openingVersion observada al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
   close(

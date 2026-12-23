@@ -1098,7 +1098,8 @@ model Shift {
   openedByUserId    String      @map("opened_by_user_id") @db.Uuid
   closedAt          DateTime?   @map("closed_at") @db.Timestamptz(6)
   closedByUserId    String?     @map("closed_by_user_id") @db.Uuid
-  openingCashMinor  BigInt      @default(0) @map("opening_cash_minor")
+  openingVersion    Int         @default(1) @map("opening_version")
+  openingCashMinor  BigInt      @map("opening_cash_minor")
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1201,12 +1202,15 @@ model ShiftWithdrawal {
   recordedByUserId   String   @map("recorded_by_user_id") @db.Uuid
   withdrawnByUserId  String?  @map("withdrawn_by_user_id") @db.Uuid
   withdrawnByName    String?  @map("withdrawn_by_name")
+  idempotencyKey     String   @map("idempotency_key") @db.VarChar(200)
+  requestHash        String   @map("request_hash")
 
   shift        Shift         @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
   establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
   recordedBy   User          @relation("ShiftWithdrawalRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
   withdrawnBy  User?         @relation("ShiftWithdrawalTakenBy", fields: [withdrawnByUserId], references: [id], onDelete: SetNull)
 
+  @@unique([shiftId, recordedByUserId, idempotencyKey], map: "shift_withdrawals_retry_key")
   @@index([shiftId, withdrawnAt])
   @@index([establishmentId, withdrawnAt])
   @@map("shift_withdrawals")

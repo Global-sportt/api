@@ -27,6 +27,8 @@ CREATE TABLE "shift_withdrawals" (
   "recorded_by_user_id" UUID NOT NULL,
   "withdrawn_by_user_id" UUID,
   "withdrawn_by_name" TEXT,
+  "idempotency_key" VARCHAR(200) NOT NULL,
+  "request_hash" TEXT NOT NULL,
   CONSTRAINT "shift_withdrawals_pkey" PRIMARY KEY ("id"),
   CONSTRAINT "shift_withdrawals_amount_minor_check" CHECK ("amount_minor" > 0),
   CONSTRAINT "shift_withdrawals_taker_check" CHECK (
@@ -34,6 +36,8 @@ CREATE TABLE "shift_withdrawals" (
   )
 );
 
+CREATE UNIQUE INDEX "shift_withdrawals_retry_key"
+  ON "shift_withdrawals"("shift_id", "recorded_by_user_id", "idempotency_key");
 CREATE INDEX "shift_withdrawals_shift_id_withdrawn_at_idx"
   ON "shift_withdrawals"("shift_id", "withdrawn_at");
 CREATE INDEX "shift_withdrawals_establishment_id_withdrawn_at_idx"
