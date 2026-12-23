@@ -9,13 +9,17 @@ const SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
-  space: { findUnique: jest.Mock; create: jest.Mock };
+  space: { findUnique: jest.Mock; create: jest.Mock; count: jest.Mock };
 }
 
 function buildService(): { service: SpacesService; prisma: PrismaMock } {
   const prisma: PrismaMock = {
     establishment: { findUnique: jest.fn() },
-    space: { findUnique: jest.fn(), create: jest.fn() },
+    space: {
+      findUnique: jest.fn(),
+      create: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
   };
   return {
     service: new SpacesService(
@@ -145,6 +149,49 @@ describe('CU-17tj301jmtn — grilla y días al crear la cancha', () => {
         ],
       }),
     ).resolves.toBeDefined();
+  });
+
+  it('rechaza una segunda cancha cuando el plan gratuito ya alcanzó su límite', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishment.findUnique.mockResolvedValue({
+      id: ESTABLISHMENT_ID,
+      planId: 'free',
+    });
+    prisma.space.findUnique.mockResolvedValue(null);
+    prisma.space.count.mockResolvedValue(1);
+
+    await expectAppError(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Dos',
+        sport: 'futbol',
+      }),
+      409,
+      'PLAN_LIMIT_REACHED',
+    );
+
+    expect(prisma.space.count).toHaveBeenCalledWith({
+      where: { establishmentId: ESTABLISHMENT_ID },
+    });
+    expect(prisma.space.create).not.toHaveBeenCalled();
+  });
+
+  it('permite más canchas cuando el plan contratado incluye el cupo', async () => {
+    const { service, prisma } = buildService();
+    prisma.establishment.findUnique.mockResolvedValue({
+      id: ESTABLISHMENT_ID,
+      planId: 'basic',
+    });
+    prisma.space.findUnique.mockResolvedValue(null);
+    prisma.space.count.mockResolvedValue(1);
+    prisma.space.create.mockResolvedValue(createdSpace());
+
+    await expect(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Dos',
+        sport: 'futbol',
+      }),
+    ).resolves.toMatchObject({ id: SPACE_ID });
+    expect(prisma.space.create).toHaveBeenCalled();
   });
 
   it('rechaza una franja que termina antes de iniciar', async () => {

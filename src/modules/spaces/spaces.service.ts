@@ -14,6 +14,7 @@ import {
 } from '@/common/media/media-url';
 import { isValidDateOnly } from '@/common/time/zoned-time';
 import { AppConfigService } from '@/config/app-config.service';
+import { assertSpaceLimit } from '@/common/plans/plan-limits';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { CreateSpaceDto } from './dto/create-space.dto';
 import type { ListSpacesQueryDto } from './dto/list-spaces-query.dto';
@@ -181,7 +182,7 @@ export class SpacesService {
     establishmentId: string,
     dto: CreateSpaceDto,
   ): Promise<SpaceListItem> {
-    await this.requireEstablishment(establishmentId);
+    const establishment = await this.requireEstablishment(establishmentId);
 
     const name = dto.name.trim();
     if (!name) {
@@ -208,6 +209,11 @@ export class SpacesService {
     if (existing) {
       throw spaceSlugConflict(slug);
     }
+
+    const currentSpaces = await this.prisma.space.count({
+      where: { establishmentId },
+    });
+    assertSpaceLimit(establishment.planId, currentSpaces);
 
     // La grilla inicial se valida con las mismas reglas que el PUT de horarios
     // (rangos válidos y sin cruces dentro del día) antes de escribir nada.
@@ -506,10 +512,15 @@ export class SpacesService {
 
   private async requireEstablishment(
     establishmentId: string,
-  ): Promise<{ id: string; timezone: string; currency: string }> {
+  ): Promise<{
+    id: string;
+    timezone: string;
+    currency: string;
+    planId: string;
+  }> {
     const establishment = await this.prisma.establishment.findUnique({
       where: { id: establishmentId },
-      select: { id: true, timezone: true, currency: true },
+      select: { id: true, timezone: true, currency: true, planId: true },
     });
 
     if (!establishment) {

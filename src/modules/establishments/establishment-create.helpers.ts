@@ -8,6 +8,7 @@ import {
 import { OWNER_GROUP_SLUG } from '@/common/authz/permissions';
 import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import { AppError } from '@/common/errors/app-error';
+import { assertFreeEstablishmentLimit } from '@/common/plans/plan-limits';
 import { isValidTimeZone } from '@/common/time/zoned-time';
 import type { CreateEstablishmentDto } from './dto/create-establishment.dto';
 import type { CreatedEstablishment } from './establishments.service';
@@ -127,6 +128,21 @@ export async function insertEstablishmentWithOwner(
   if (!owner || owner.status !== UserStatus.active) {
     throw establishmentOwnerUnavailable();
   }
+
+  // Límite por cuenta: un owner no puede acumular sedes gratuitas.
+  const freeOwned = await tx.establishment.count({
+    where: {
+      planId: 'free',
+      memberships: {
+        some: {
+          userId: owner.id,
+          status: MembershipStatus.active,
+          groups: { some: { group: { slug: OWNER_GROUP_SLUG } } },
+        },
+      },
+    },
+  });
+  assertFreeEstablishmentLimit(freeOwned);
 
   const establishment = await tx.establishment.create({
     data: {
