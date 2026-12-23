@@ -383,6 +383,20 @@ describe('ShiftsService.open', () => {
 });
 
 describe('ShiftsService.close', () => {
+  it('rechaza una diferencia que excede BIGINT antes de persistir la foto', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue(shiftRow());
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    await expectAppError(service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1, cashSalesMinor: '0', withdrawalsTotalMinor: '0',
+      countedCashMinor: 1024,
+      adjustments: Array.from({ length: 1024 }, () => ({
+        paymentMethod: PaymentMethod.cash, amountMinor: -Number.MAX_SAFE_INTEGER, reason: 'Ajuste',
+      })),
+    }), 400, 'VALIDATION_ERROR');
+    expect(prisma.shiftClose.create).not.toHaveBeenCalled();
+  });
+
   it('no confirma un conteo si el turno se reabre entre la lectura y la escritura', async () => {
     const { service, prisma } = buildService();
     prisma.shift.findFirst
@@ -393,6 +407,8 @@ describe('ShiftsService.close', () => {
     await expectAppError(
       service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
         openingVersion: 1,
+        cashSalesMinor: '0',
+        withdrawalsTotalMinor: '0',
         countedCashMinor: 100,
       }),
       409,
@@ -442,6 +458,8 @@ describe('ShiftsService.close', () => {
 
     const result = await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
       openingVersion: 1,
+      cashSalesMinor: '70000',
+      withdrawalsTotalMinor: '0',
       countedCashMinor: 68_000,
       adjustments: [
         {
@@ -546,6 +564,8 @@ describe('ShiftsService.close', () => {
 
     await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
       openingVersion: 1,
+      cashSalesMinor: '0',
+      withdrawalsTotalMinor: '0',
       countedCashMinor: 0,
     });
 
@@ -563,7 +583,7 @@ describe('ShiftsService.close', () => {
     prisma.shift.findFirst.mockResolvedValue(closedShiftRow());
 
     await expectAppError(
-      service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, { openingVersion: 1, countedCashMinor: 0 }),
+      service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, { openingVersion: 1, cashSalesMinor: '0', withdrawalsTotalMinor: '0', countedCashMinor: 0, }),
       409,
       'SHIFT_ALREADY_CLOSED',
     );
@@ -590,6 +610,8 @@ describe('ShiftsService.close', () => {
     await expect(
       service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
         openingVersion: 1,
+        cashSalesMinor: '0',
+        withdrawalsTotalMinor: '0',
         countedCashMinor: 0,
       }),
     ).rejects.toThrow('presentación caída');
@@ -608,6 +630,24 @@ describe('ShiftsService.reopen', () => {
       service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID), 409, 'SHIFT_HISTORICAL_CLOSE',
     );
     expect(prisma.shiftClose.update).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 45000])('registra el fondo histórico verificado de %i al reabrir', async (amount) => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValueOnce(closedShiftRow())
+      .mockResolvedValueOnce(shiftRow({ openingCashMinor: BigInt(amount) }));
+    prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: null });
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { verifiedOpeningCashMinor: amount });
+    expect(prisma.shift.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ openingCashMinor: BigInt(amount) }),
+    }));
+    expect(prisma.shiftClose.update).toHaveBeenCalledWith({
+      where: { id: CLOSE_ID },
+      data: expect.objectContaining({
+        reopenedByUserId: ACTOR_ID, verifiedOpeningCashMinor: BigInt(amount),
+      }),
+    });
   });
 
   it('reabre el turno y marca la última foto, sin borrarla', async () => {
@@ -730,13 +770,13 @@ describe('ShiftsService.get', () => {
 describe('ShiftsService.createWithdrawal', () => {
   it('rechaza un retiro que deja la diferencia fuera del rango de BIGINT', async () => {
     const { service, prisma } = buildService();
-    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open }]);
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open, openingVersion: 1 }]);
     prisma.shiftWithdrawal.aggregate.mockResolvedValue({
       _sum: { amountMinor: 9223372036854775807n - BigInt(Number.MAX_SAFE_INTEGER) },
     });
     await expectAppError(
       service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, {
-        amountMinor: 1, withdrawnByName: 'Caja',
+        openingVersion: 1, amountMinor: 1, withdrawnByName: 'Caja',
       }, 'limite'),
       409,
       'SHIFT_WITHDRAWAL_LIMIT',
@@ -746,7 +786,7 @@ describe('ShiftsService.createWithdrawal', () => {
 
   it('registra el retiro con quién lo toma', async () => {
     const { service, prisma, logger } = buildService();
-    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open }]);
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open, openingVersion: 1 }]);
     prisma.membership.findUnique.mockResolvedValue({
       status: MembershipStatus.active,
       user: { profile: { displayName: 'Ana' } },
@@ -764,7 +804,7 @@ describe('ShiftsService.createWithdrawal', () => {
       actor,
       ESTABLISHMENT_ID,
       SHIFT_ID,
-      { amountMinor: 10_000, withdrawnByUserId: RESPONSIBLE_ID },
+      { openingVersion: 1, amountMinor: 10_000, withdrawnByUserId: RESPONSIBLE_ID },
       'retiro-1',
     );
 
@@ -790,6 +830,7 @@ describe('ShiftsService.createWithdrawal', () => {
 
     await expectAppError(
       service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+        openingVersion: 1,
         amountMinor: 10_000,
         withdrawnByName: 'Caja',
       }, 'retiro-2'),

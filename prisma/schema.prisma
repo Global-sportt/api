@@ -1147,6 +1147,7 @@ model ShiftClose {
   shiftTotalMinor       BigInt    @map("shift_total_minor")
   profitMinor           BigInt    @default(0) @map("profit_minor")
   expectedCashMinor     BigInt    @default(0) @map("expected_cash_minor")
+  verifiedOpeningCashMinor BigInt? @map("verified_opening_cash_minor")
   countedCashMinor      BigInt?    @map("counted_cash_minor")
   cashDifferenceMinor   BigInt?    @map("cash_difference_minor")
 
@@ -1201,6 +1202,7 @@ model ShiftWithdrawal {
   withdrawnAt        DateTime @default(now()) @map("withdrawn_at") @db.Timestamptz(6)
   recordedByUserId   String   @map("recorded_by_user_id") @db.Uuid
   withdrawnByUserId  String?  @map("withdrawn_by_user_id") @db.Uuid
+  openingVersion     Int      @map("opening_version")
   withdrawnByName    String?  @map("withdrawn_by_name")
   idempotencyKey     String   @map("idempotency_key") @db.VarChar(200)
   requestHash        String   @map("request_hash")

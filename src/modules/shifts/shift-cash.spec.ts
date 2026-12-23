@@ -1,6 +1,7 @@
 import { PaymentMethod } from '@prisma/client';
 import {
   cashDifferenceMinor,
+  requireCashRange,
   shiftCashSummary,
 } from './shift-cash';
 
@@ -32,5 +33,14 @@ describe('shiftCashSummary', () => {
     expect(summary.expectedCashMinor).toBe(0n);
     expect(summary.profitMinor).toBe(30_000n);
     expect(PaymentMethod.transfer).toBe('transfer');
+  });
+});
+
+describe('requireCashRange', () => {
+  it('acepta ambos extremos y rechaza el primer valor exterior', () => {
+    const bound = 2n ** 63n;
+    expect(() => requireCashRange([-bound, bound - 1n])).not.toThrow();
+    expect(() => requireCashRange([bound])).toThrow();
+    expect(() => requireCashRange([-bound - 1n])).toThrow();
   });
 });

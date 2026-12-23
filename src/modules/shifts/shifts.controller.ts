@@ -30,6 +30,7 @@ import {
   CreateShiftWithdrawalDto,
   ListShiftsQueryDto,
   ReassignShiftDto,
+  ReopenShiftDto,
 } from './dto/shift.dto';
 import { ShiftsService } from './shifts.service';
 
@@ -105,7 +106,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Registrar un retiro de caja de un turno abierto',
     description:
-      'Guarda el importe, quién registra y quién retira. Un turno cerrado responde 409.',
+      'Exige openingVersion. Guarda el importe, quién registra y quién retira. Un turno cerrado responde 409.',
   })
   @ApiCreatedResponse({ description: 'Retiro registrado' })
   createWithdrawal(
@@ -124,7 +125,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'Los ajustes requieren establishment:update en la sede. Exige countedCashMinor y la openingVersion observada al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'Los ajustes requieren establishment:update en la sede. Exige countedCashMinor, openingVersion, withdrawalsTotalMinor y cashSalesMinor observados al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
   close(
@@ -142,15 +143,16 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Reabrir un turno cerrado',
     description:
-      'Solo dueño o plataforma. Un cierre histórico sin conteo devuelve 409. La foto anterior se conserva y se marca como reabierta.',
+      'Solo dueño o plataforma. Un cierre histórico exige verifiedOpeningCashMinor. La foto anterior se conserva y se marca como reabierta.',
   })
   @ApiOkResponse({ description: 'Turno reabierto' })
   reopen(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('establishmentId') establishmentId: string,
     @Param('shiftId') shiftId: string,
+    @Body() dto: ReopenShiftDto,
   ) {
-    return this.shifts.reopen(user, establishmentId, shiftId);
+    return this.shifts.reopen(user, establishmentId, shiftId, dto);
   }
 
   @Patch(':shiftId/responsible')

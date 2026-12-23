@@ -20,6 +20,24 @@ BEGIN
                AND column_name = 'opening_version') THEN
     RAISE EXCEPTION 'La base ya tiene el esquema de caja';
   END IF;
+  -- SUM(bigint) produce numeric. Comprobar sin convertir a bigint antes del límite.
+  IF EXISTS (
+    SELECT 1 FROM public.shift_closes c
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(SUM(p.total_minor), 0) AS sales
+      FROM public.shift_close_payment_totals p
+      WHERE p.shift_close_id = c.id AND p.payment_method = 'cash'
+    ) p
+    CROSS JOIN LATERAL (
+      SELECT COALESCE(SUM(a.amount_minor), 0) AS adjustments
+      FROM public.shift_close_adjustments a
+      WHERE a.shift_close_id = c.id AND a.payment_method = 'cash'
+    ) a
+    WHERE p.sales NOT BETWEEN -9223372036854775808 AND 9223372036854775807
+       OR p.sales + a.adjustments NOT BETWEEN -9223372036854775808 AND 9223372036854775807
+  ) THEN
+    RAISE EXCEPTION 'Hay cierres históricos de efectivo fuera del rango BIGINT. Revisar antes de migrar.';
+  END IF;
 END $$;
 SELECT (SELECT count(*) FROM public.shifts),
        (SELECT count(*) FROM public.shift_closes),

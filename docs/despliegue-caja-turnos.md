@@ -16,6 +16,11 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
    de nuevo bajo bloqueo y aborta sin convertir fondos desconocidos en cero.
    Si abortó, comprobar la reversión de la transacción y resolver la migración
    fallida como revertida en Prisma antes de reintentar.
+   El script y la primera migración comprueban las ventas históricas de
+   efectivo y su suma con los ajustes en precisión decimal antes de convertir
+   a BIGINT. Si fallan, detener el despliegue y revisar los importes contra
+   los comprobantes de la sede. No truncar los importes. Si son correctos,
+   ampliar la capacidad de almacenamiento antes de reintentar.
    Antes de iniciar el despliegue detener también los procesos de escritura
    y preparar la copia de recuperación descrita abajo. Si falla, cancelar.
 3. Aplicar las migraciones antes de reconciliar permisos y actualizar la API.
@@ -67,22 +72,32 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
 ## Contrato del portal
 
 - Para cada retiro generar una clave aleatoria distinta antes del primer envío.
-  Conservarla junto con la operación pendiente y enviarla en `Idempotency-Key`
+  Guardar y enviar en el cuerpo la `openingVersion` de la apertura original.
+  Si el turno se reabrió, un retiro confirmado se recupera con los mismos
+  datos. Un retiro pendiente sin confirmar devuelve 409 `SHIFT_OPENING_CHANGED`.
+  Conciliar la salida física en la sede antes de iniciar otra operación.
+  Conservar la clave junto con la operación pendiente y enviarla en `Idempotency-Key`
   (hasta 200 caracteres). Reutilizar la clave y los datos si se pierde la
   respuesta, incluso tras recargar. En el mismo turno y con la misma cuenta,
   el servidor devuelve el retiro original, incluso después del cierre.
   Cambiar los datos devuelve 409 `IDEMPOTENCY_KEY_REUSED`. Una clave ausente
   devuelve 400. No generar otra clave para el mismo movimiento.
-- Guardar `openingVersion` del turno al iniciar el arqueo. Enviar esa versión
-  y `countedCashMinor` al cerrar. Ante 409 `SHIFT_OPENING_CHANGED`, descartar
-  el conteo, recargar el turno y contar de nuevo. Nunca actualizar la versión
-  automáticamente en una solicitud pendiente.
+- Al comenzar el conteo, guardar `openingVersion`, `cashSalesMinor` y
+  `withdrawalsTotalMinor` de la misma respuesta del turno. Enviar esos campos
+  al cerrar junto con `countedCashMinor`. Los dos totales son cadenas decimales.
+  Ante 409 `SHIFT_CASH_CHANGED` o `SHIFT_OPENING_CHANGED`, actualizar el turno
+  y volver a contar. Nunca sustituir los valores en un envío pendiente.
+  Si un agregado excede BIGINT, el cierre devuelve 400 y el turno sigue abierto.
 
 - El personal puede cerrar sin ajustes. Para incluir ajustes se requiere
   `establishment:update` en la sede. Un intento sin permiso devuelve 403.
 - El retiro que excedería el límite acumulado devuelve 409
-  `SHIFT_WITHDRAWAL_LIMIT`. Un cierre histórico sin conteo no se puede
-  reabrir y devuelve 409 `SHIFT_HISTORICAL_CLOSE`.
+  `SHIFT_WITHDRAWAL_LIMIT`. Para reabrir un cierre sin conteo histórico se debe
+  documentar el fondo de apertura contrastado con los comprobantes y enviarlo
+  en `verifiedOpeningCashMinor` como entero, incluso cuando sea cero. Sin ese
+  dato la API devuelve 409 `SHIFT_HISTORICAL_CLOSE`. La foto anterior conserva
+  los importes originales y registra por separado el fondo verificado, la
+  fecha y quién reabrió. Un cierre con conteo no permite cambiar su fondo.
 
 Los cierres históricos devuelven `null` para el conteo y la diferencia.
 Para consultar un plan por cualquier identificador, incluido `capabilities`,

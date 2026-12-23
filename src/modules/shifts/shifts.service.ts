@@ -23,6 +23,7 @@ import {
   CreateShiftWithdrawalDto,
   ListShiftsQueryDto,
   ReassignShiftDto,
+  ReopenShiftDto,
 } from './dto/shift.dto';
 import {
   establishmentNotFound,
@@ -50,6 +51,7 @@ import {
   cashAdjustmentsMinor,
   cashDifferenceMinor,
   cashSalesMinor,
+  requireCashRange,
   shiftCashSummary,
   withdrawalsTotalMinor,
 } from './shift-cash';
@@ -86,6 +88,7 @@ export interface ShiftCloseResponse {
   shiftTotalMinor: string;
   profitMinor: string;
   expectedCashMinor: string;
+  verifiedOpeningCashMinor: string | null;
   countedCashMinor: string | null;
   cashDifferenceMinor: string | null;
   paymentTotals: Array<{
@@ -101,6 +104,7 @@ export interface ShiftCloseResponse {
 }
 
 export interface ShiftWithdrawalResponse {
+  openingVersion: number;
   id: string;
   amountMinor: string;
   withdrawnAt: string;
@@ -353,6 +357,8 @@ export class ShiftsService {
           shift,
           adjustments,
           openingVersion: dto.openingVersion,
+          withdrawalsTotalMinor: dto.withdrawalsTotalMinor,
+          cashSalesMinor: dto.cashSalesMinor,
           countedCashMinor: BigInt(dto.countedCashMinor),
           closedAt,
           localDate,
@@ -393,6 +399,7 @@ export class ShiftsService {
     actor: AuthenticatedPrincipal,
     establishmentId: string,
     shiftId: string,
+    dto: ReopenShiftDto = {},
   ): Promise<ShiftResponse> {
     const shift = await this.prisma.shift.findFirst({
       where: { id: shiftId, establishmentId },
@@ -411,38 +418,7 @@ export class ShiftsService {
         // cierre diario para que la foto no cuente una franja ya reabierta.
         await lockEstablishmentDay(tx, establishmentId, localDate);
 
-        const changed = await tx.shift.updateMany({
-          where: { id: shiftId, establishmentId, status: ShiftStatus.closed },
-          data: {
-            status: ShiftStatus.open,
-            openingVersion: { increment: 1 },
-            closedAt: null,
-            closedByUserId: null,
-          },
-        });
-
-        if (changed.count === 0) throw shiftAlreadyOpen();
-
-        const latest = await tx.shiftClose.findFirst({
-          where: { shiftId, establishmentId, reopenedAt: null },
-          orderBy: { closedAt: 'desc' },
-          select: { id: true, countedCashMinor: true },
-        });
-
-        if (!latest) throw shiftCloseNotFound();
-        if (latest.countedCashMinor === null) {
-          throw new AppError(
-            409,
-            'SHIFT_HISTORICAL_CLOSE',
-            'No se puede reabrir un cierre histórico sin fondo inicial confirmado.',
-          );
-        }
-
-        await tx.shiftClose.update({
-          where: { id: latest.id },
-          data: { reopenedAt: new Date(), reopenedByUserId: actor.userId },
-        });
-
+        await reopenShiftInTransaction(tx, establishmentId, shiftId, actor.userId, dto);
         return loadPresentedShift(tx, establishmentId, shiftId);
       });
     } catch (error) {
@@ -553,6 +529,49 @@ async function requireEstablishment(
   return establishment;
 }
 
+async function reopenShiftInTransaction(
+  tx: Prisma.TransactionClient,
+  establishmentId: string,
+  shiftId: string,
+  actorId: string,
+  dto: ReopenShiftDto,
+): Promise<void> {
+  const latest = await tx.shiftClose.findFirst({
+    where: { shiftId, establishmentId, reopenedAt: null },
+    orderBy: { closedAt: 'desc' },
+    select: { id: true, countedCashMinor: true },
+  });
+  if (!latest) throw shiftCloseNotFound();
+  const verified = dto.verifiedOpeningCashMinor;
+  if (latest.countedCashMinor === null && verified == null) {
+    throw new AppError(409, 'SHIFT_HISTORICAL_CLOSE', 'Confirma el fondo inicial del turno histórico.');
+  }
+  if (latest.countedCashMinor !== null && verified !== undefined) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'El fondo registrado no se puede sustituir.');
+  }
+  const base = verified === undefined ? undefined : BigInt(verified);
+  const changed = await tx.shift.updateMany({
+    where: { id: shiftId, establishmentId, status: ShiftStatus.closed },
+    data: {
+      status: ShiftStatus.open,
+      openingVersion: { increment: 1 },
+      ...(base !== undefined && { openingCashMinor: base }),
+      closedAt: null,
+      closedByUserId: null,
+    },
+  });
+  if (changed.count === 0) throw shiftAlreadyOpen();
+
+  await tx.shiftClose.update({
+    where: { id: latest.id },
+    data: {
+      reopenedAt: new Date(),
+      reopenedByUserId: actorId,
+      ...(base !== undefined && { verifiedOpeningCashMinor: base }),
+    },
+  });
+}
+
 async function recordWithdrawal(
   tx: Prisma.TransactionClient,
   actor: AuthenticatedPrincipal,
@@ -562,8 +581,8 @@ async function recordWithdrawal(
   idempotencyKey: string,
 ) {
   // El UPDATE del cierre toma este mismo bloqueo antes de sumar los retiros.
-  const [shift] = await tx.$queryRaw<Array<{ status: ShiftStatus }>>`
-    SELECT status::text AS status FROM shifts
+  const [shift] = await tx.$queryRaw<Array<{ status: ShiftStatus; openingVersion: number }>>`
+    SELECT status::text AS status, opening_version AS "openingVersion" FROM shifts
     WHERE id = ${shiftId}::uuid AND establishment_id = ${establishmentId}::uuid
     FOR UPDATE
   `;
@@ -572,7 +591,7 @@ async function recordWithdrawal(
   // Consultar bajo el bloqueo y antes de validar el estado. Un retiro
   // confirmado sigue siendo recuperable si el turno ya se cerró.
   const requestHash = createHash('sha256')
-    .update(JSON.stringify([dto.amountMinor, dto.withdrawnByUserId ?? null, dto.withdrawnByName?.trim() || null]))
+    .update(JSON.stringify([dto.openingVersion, dto.amountMinor, dto.withdrawnByUserId ?? null, dto.withdrawnByName?.trim() || null]))
     .digest('hex');
   const prior = await tx.shiftWithdrawal.findUnique({
     where: {
@@ -594,6 +613,8 @@ async function recordWithdrawal(
       'Solo se registra un retiro en un turno abierto.',
     );
   }
+
+  if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
 
   const name = dto.withdrawnByName?.trim() || null;
   if (!dto.withdrawnByUserId && !name) {
@@ -627,6 +648,7 @@ async function recordWithdrawal(
   const row = await tx.shiftWithdrawal.create({
     data: {
       idempotencyKey,
+      openingVersion: dto.openingVersion,
       requestHash,
       shiftId,
       establishmentId,
@@ -758,6 +780,8 @@ interface CloseShiftInput {
   };
   adjustments: ReturnType<typeof closeAdjustments>;
   openingVersion: number;
+  withdrawalsTotalMinor: string;
+  cashSalesMinor: string;
   countedCashMinor: bigint;
   closedAt: Date;
   localDate: string;
@@ -813,13 +837,24 @@ async function closeShiftInTransaction(
     select: { amountMinor: true },
   });
   const withdrawn = withdrawalsTotalMinor(withdrawals);
+  const sales = cashSalesMinor(snapshot.paymentTotals);
+  if (withdrawn.toString() !== input.withdrawalsTotalMinor || sales.toString() !== input.cashSalesMinor) {
+    throw new AppError(409, 'SHIFT_CASH_CHANGED', 'Cambió la caja. Actualiza el turno y vuelve a contar.');
+  }
   const cash = shiftCashSummary({
     openingCashMinor: shift.openingCashMinor,
     salesTotalMinor: snapshot.totalMinor,
-    cashSalesMinor: cashSalesMinor(snapshot.paymentTotals),
+    cashSalesMinor: sales,
     cashAdjustmentsMinor: cashAdjustmentsMinor(adjustments),
     withdrawalsTotalMinor: withdrawn,
   });
+  const difference = cashDifferenceMinor(input.countedCashMinor, cash.expectedCashMinor);
+  const adjustmentTotal = sumShiftAdjustments(adjustments);
+  requireCashRange([
+    snapshot.totalMinor, sales, withdrawn, adjustmentTotal, difference,
+    cash.expectedCashMinor, cash.shiftTotalMinor, cash.profitMinor,
+    ...snapshot.paymentTotals.map((payment) => payment.totalMinor),
+  ]);
   // Responsable vigente leído después de la transición: si se reasignó
   // mientras se cerraba, la foto guarda al del cierre.
   const responsibleUserId = await readCloseResponsible(tx, shiftId);
@@ -835,20 +870,17 @@ async function closeShiftInTransaction(
       noShowCount: snapshot.noShowCount,
       cancelledCount: snapshot.cancelledCount,
       totalMinor: snapshot.totalMinor,
-      adjustmentsTotalMinor: sumShiftAdjustments(adjustments),
+      adjustmentsTotalMinor: adjustmentTotal,
       currency: shift.establishment.currency,
       openingCashMinor: shift.openingCashMinor,
-      cashSalesMinor: cashSalesMinor(snapshot.paymentTotals),
+      cashSalesMinor: sales,
       withdrawalsTotalMinor: withdrawn,
       refundsTotalMinor: 0n,
       shiftTotalMinor: cash.shiftTotalMinor,
       profitMinor: cash.profitMinor,
       expectedCashMinor: cash.expectedCashMinor,
       countedCashMinor: input.countedCashMinor,
-      cashDifferenceMinor: cashDifferenceMinor(
-        input.countedCashMinor,
-        cash.expectedCashMinor,
-      ),
+      cashDifferenceMinor: difference,
       paymentTotals: { create: snapshot.paymentTotals },
       adjustments: { create: adjustments },
     },
@@ -931,6 +963,7 @@ interface ShiftWindowBooking extends ShiftBookingRow {
 }
 
 function toWithdrawalResponse(row: {
+  openingVersion: number;
   id: string;
   amountMinor: bigint;
   withdrawnAt: Date;
@@ -941,6 +974,7 @@ function toWithdrawalResponse(row: {
   return {
     id: row.id,
     amountMinor: row.amountMinor.toString(),
+    openingVersion: row.openingVersion,
     withdrawnAt: row.withdrawnAt.toISOString(),
     recordedByUserId: row.recordedByUserId,
     withdrawnByUserId: row.withdrawnByUserId,
@@ -971,6 +1005,7 @@ function toShiftCloseResponse(
     shiftTotalMinor: row.shiftTotalMinor.toString(),
     profitMinor: row.profitMinor.toString(),
     expectedCashMinor: row.expectedCashMinor.toString(),
+    verifiedOpeningCashMinor: row.verifiedOpeningCashMinor?.toString() ?? null,
     countedCashMinor: row.countedCashMinor?.toString() ?? null,
     cashDifferenceMinor: row.cashDifferenceMinor?.toString() ?? null,
     paymentTotals: [...row.paymentTotals]

@@ -170,12 +170,22 @@ jobs:
           createdb caja_anterior
           psql -X -v ON_ERROR_STOP=1 <<'SQL'
           CREATE TABLE shifts (status text NOT NULL);
-          CREATE TABLE shift_closes (total_minor bigint NOT NULL);
+          CREATE TABLE shift_closes (id int PRIMARY KEY DEFAULT 1, total_minor bigint NOT NULL);
+          CREATE TABLE shift_close_payment_totals (shift_close_id int, payment_method text, total_minor bigint);
+          CREATE TABLE shift_close_adjustments (shift_close_id int, payment_method text, amount_minor bigint);
           CREATE TABLE _prisma_migrations (id text);
           INSERT INTO shifts VALUES ('open');
           SQL
           if bash scripts/ops/prepare-shift-recovery.sh caja_bloqueada; then exit 1; fi
           psql -X -v ON_ERROR_STOP=1 -c "UPDATE shifts SET status = 'closed'"
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO shift_closes VALUES (2, 9223372036854775807);
+          INSERT INTO shift_close_payment_totals VALUES (2, 'cash', 9223372036854775807);
+          INSERT INTO shift_close_adjustments VALUES (2, 'cash', 1);
+          SQL
+          if bash scripts/ops/prepare-shift-recovery.sh caja_desbordada; then exit 1; fi
+          if psql -X -v ON_ERROR_STOP=1 -f prisma/migrations/20261217180000_shift_opening_cash/migration.sql; then exit 1; fi
+          psql -X -v ON_ERROR_STOP=1 -c "UPDATE shift_close_adjustments SET amount_minor = -1"
           bash scripts/ops/prepare-shift-recovery.sh caja_respaldo
           psql -X -v ON_ERROR_STOP=1 -c 'ALTER TABLE shifts ADD COLUMN opening_version integer NOT NULL DEFAULT 1'
           psql -X -d caja_respaldo -v ON_ERROR_STOP=1 <<'SQL'
@@ -183,7 +193,7 @@ jobs:
           UPDATE shifts SET status = 'closed';
           INSERT INTO shift_closes (total_minor) VALUES (100);
           SQL
-          test "$(psql -X -Atc 'SELECT count(*) FROM shift_closes')" = 0
+          test "$(psql -X -Atc 'SELECT count(*) FROM shift_closes')" = 1
 
       # Las migraciones ya están aplicadas por `prepare-db` (e2e). El script
       # falla ante cualquier diferencia no documentada en ADR-016.

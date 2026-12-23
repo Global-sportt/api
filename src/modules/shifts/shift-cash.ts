@@ -1,3 +1,4 @@
+import { AppError } from '@/common/errors/app-error';
 import { PaymentMethod } from '@prisma/client';
 
 export interface ShiftCashInput {
@@ -60,4 +61,15 @@ export function withdrawalsTotalMinor(
   withdrawals: ReadonlyArray<{ amountMinor: bigint }>,
 ): bigint {
   return withdrawals.reduce((total, row) => total + row.amountMinor, 0n);
+}
+
+/** Verificar antes de enviar los agregados a las columnas BIGINT de PostgreSQL. */
+export function requireCashRange(values: readonly bigint[]): void {
+  if (values.some((v) => v < -(2n ** 63n) || v >= 2n ** 63n)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Los importes de caja del cierre exceden el rango permitido.',
+    );
+  }
 }

@@ -7,6 +7,7 @@ ALTER TABLE "shift_closes"
   ADD COLUMN "shift_total_minor" BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN "profit_minor" BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN "expected_cash_minor" BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN "verified_opening_cash_minor" BIGINT CHECK ("verified_opening_cash_minor" >= 0),
   ADD COLUMN "counted_cash_minor" BIGINT,
   ADD COLUMN "cash_difference_minor" BIGINT;
 
@@ -22,6 +23,7 @@ CREATE TABLE "shift_withdrawals" (
   "id" UUID NOT NULL,
   "shift_id" UUID NOT NULL,
   "establishment_id" UUID NOT NULL,
+  "opening_version" INTEGER NOT NULL CHECK ("opening_version" > 0),
   "amount_minor" BIGINT NOT NULL,
   "withdrawn_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "recorded_by_user_id" UUID NOT NULL,

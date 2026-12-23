@@ -344,7 +344,7 @@ function closeShift(
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/close`)
-      .send({ openingVersion: 1, countedCashMinor: 0, ...body }),
+      .send({ openingVersion: 1, withdrawalsTotalMinor: '500', cashSalesMinor: '25000', countedCashMinor: 0, ...body }),
     token,
   );
 }
@@ -353,11 +353,12 @@ function reopenShift(
   token: string,
   establishmentId: string,
   shiftId: string,
+  body: Record<string, unknown> = {},
 ): request.Test {
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/reopen`)
-      .send({}),
+      .send(body),
     token,
   );
 }
@@ -528,6 +529,35 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     await app.close();
   });
 
+  it('permite corregir el fondo histórico sin reemplazar la foto original', async () => {
+    const opened = await openShift(owner2.token, e2.id, {
+      date: localDate(5), startTime: '08:00', endTime: '09:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const original = await closeShift(owner2.token, e2.id, id, totals).expect(200);
+    const closeId = original.body.closes[0].id as string;
+    await prisma.shiftClose.update({
+      where: { id: closeId },
+      data: { countedCashMinor: null, cashDifferenceMinor: null },
+    });
+    await reopenShift(owner2.token, e2.id, id).expect(409);
+    const reopened = await reopenShift(owner2.token, e2.id, id, {
+      verifiedOpeningCashMinor: 3000,
+    }).expect(200);
+    expect(reopened.body.openingCashMinor).toBe('3000');
+    expect(reopened.body.closes[0]).toMatchObject({
+      id: closeId, openingCashMinor: '0', countedCashMinor: null,
+      verifiedOpeningCashMinor: '3000', reopenedByUserId: owner2.userId,
+    });
+    const corrected = await closeShift(owner2.token, e2.id, id, {
+      ...totals, openingVersion: reopened.body.openingVersion, countedCashMinor: 3000,
+    }).expect(200);
+    expect(corrected.body.closes[0].cashDifferenceMinor).toBe('0');
+    await reopenShift(owner2.token, e2.id, id, { verifiedOpeningCashMinor: 0 }).expect(400);
+  });
+
   it('abre un turno con hora local y lo expone en el listado', async () => {
     const response = await openShift(owner1.token, e1.id, {
       date: day,
@@ -635,7 +665,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   function withdraw(token: string, venue: string, key: string, amountMinor = 500) {
     const req = request(server())
       .post(`/api/v1/establishments/${venue}/shifts/${shift1Id}/withdrawals`)
-      .send({ amountMinor, withdrawnByName: 'Caja' });
+      .send({ openingVersion: 1, amountMinor, withdrawnByName: 'Caja' });
     if (key) req.set('Idempotency-Key', key);
     return bearer(req, token);
   }
@@ -670,13 +700,30 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
   });
 
+  it('rechaza el conteo anterior a un retiro o a un cambio en ventas', async () => {
+    for (const stale of [{ withdrawalsTotalMinor: '0' }, { cashSalesMinor: '0' }]) {
+      const result = await closeShift(owner1.token, e1.id, shift1Id, stale).expect(409);
+      expect(result.body.code).toBe('SHIFT_CASH_CHANGED');
+    }
+    expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
   it('cierra el turno y congela la foto con totales y método original', async () => {
-    const [response, withdrawal] = await Promise.all([
-      closeShift(staff1.token, e1.id, shift1Id).expect(200),
+    const [attempt, withdrawal] = await Promise.all([
+      closeShift(staff1.token, e1.id, shift1Id),
       withdraw(owner1.token, e1.id, 'retiro-2', 1000),
     ]);
     expect([201, 409]).toContain(withdrawal.status);
     if (withdrawal.status === 409) expect(withdrawal.body.code).toBe('SHIFT_NOT_OPEN');
+    let response = attempt;
+    if (withdrawal.status === 201) {
+      expect(attempt.status).toBe(409);
+      expect(attempt.body.code).toBe('SHIFT_CASH_CHANGED');
+      response = await closeShift(staff1.token, e1.id, shift1Id, {
+        withdrawalsTotalMinor: '1500', countedCashMinor: 23500,
+      }).expect(200);
+    }
+    expect(response.status).toBe(200);
     expect(response.body.closes[0]).toMatchObject({
       withdrawalsTotalMinor: withdrawal.status === 201 ? '1500' : '500',
       expectedCashMinor: withdrawal.status === 201 ? '23500' : '24500',
@@ -717,10 +764,15 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     ).toBe(owner1.userId);
 
     expect(reopened.body.openingVersion).toBe(2);
+    const late = await withdraw(owner1.token, e1.id, 'retiro-tardio').expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
+    const retry = await withdraw(owner1.token, e1.id, 'retiro-1').expect(201);
+    expect(retry.body).toMatchObject({ id: withdrawalId, openingVersion: 1 });
     const stale = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
     expect(stale.body.code).toBe('SHIFT_OPENING_CHANGED');
     const closedAgain = await closeShift(owner1.token, e1.id, shift1Id, {
       openingVersion: reopened.body.openingVersion,
+      withdrawalsTotalMinor: reopened.body.withdrawalsTotalMinor,
     }).expect(200);
     const body = closedAgain.body as ShiftBody;
     expect(body.closes).toHaveLength(2);
@@ -752,6 +804,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
 
     const closed = await closeShift(owner1.token, e1.id, shift1Id, {
       openingVersion: reassigned.body.openingVersion,
+      withdrawalsTotalMinor: reassigned.body.withdrawalsTotalMinor,
     }).expect(200);
     const body = closed.body as ShiftBody;
     expect(body.responsibleUserId).toBe(staff2.userId);

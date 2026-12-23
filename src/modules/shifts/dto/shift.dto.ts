@@ -12,6 +12,7 @@ import {
   Matches,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { DATE_ONLY_PATTERN } from '@/modules/bookings/dto/day-close.dto';
@@ -74,7 +75,23 @@ export class ShiftAdjustmentDto {
   reason!: string;
 }
 
+export class ReopenShiftDto {
+  /** Solo para un cierre histórico. Cero requiere una declaración explícita. */
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  verifiedOpeningCashMinor?: number;
+}
+
 export class CloseShiftDto {
+  /** Totales observados al iniciar el conteo, tal como los devuelve el turno. */
+  @Matches(/^(0|[1-9]\d{0,18})$/)
+  withdrawalsTotalMinor!: string;
+
+  @Matches(/^(0|[1-9]\d{0,18})$/)
+  cashSalesMinor!: string;
+
   /** Versión observada al contar. Cada reapertura la incrementa. */
   @IsInt()
   @Min(1)
@@ -95,6 +112,11 @@ export class CloseShiftDto {
 }
 
 export class CreateShiftWithdrawalDto {
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  openingVersion!: number;
+
   @IsInt()
   @Min(1)
   @Max(Number.MAX_SAFE_INTEGER)
