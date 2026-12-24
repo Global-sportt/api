@@ -109,6 +109,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         }
         details = record.details;
       }
+      // Un 403 de permiso sin cuerpo describe el rol, no un fallo interno.
+      if (status === HttpStatus.FORBIDDEN && !message && !code) {
+        message = 'Tu rol no tiene permiso para realizar esta acción.';
+      }
     } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       const mapped = this.mapPrismaError(exception);
       status = mapped.status;
