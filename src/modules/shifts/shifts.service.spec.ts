@@ -735,6 +735,17 @@ describe('ShiftsService.reopen', () => {
 });
 
 describe('ShiftsService.reassign', () => {
+  it('conserva la declaración al seleccionar al titular con otra capitalización', async () => {
+    const { service, prisma } = buildService();
+    const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    prisma.shift.findFirst.mockResolvedValue({ ...shiftRow(), responsibleUserId: userId });
+    await expectAppError(service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1, responsibleUserId: userId.toUpperCase(),
+    }), 409, 'SHIFT_RESPONSIBLE_UNCHANGED');
+    expect(prisma.shift.updateMany).not.toHaveBeenCalled();
+    expect(prisma.shiftResponsibleChange.create).not.toHaveBeenCalled();
+  });
+
   it('rechaza una reasignación de la apertura anterior', async () => {
     const { service, prisma } = buildService();
     prisma.shift.findFirst.mockResolvedValue({ ...shiftRow(), openingVersion: 2 });

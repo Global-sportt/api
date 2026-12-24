@@ -30,8 +30,8 @@ que se contó la caja y estaba vacía. Nunca completar un conteo omitido con cer
    completa, incluso si el personal ya recibió el permiso de cierre.
 4. Publicar el cliente compatible con el contrato de caja de abajo y recargar
    las sesiones abiertas. En una sede de prueba verificar que un cierre sin
-   conteo falla sin cerrar el turno y que el personal puede cerrar con un
-   conteo explícito. Verificar la diferencia y los retiros antes de reanudar.
+   conteo falla sin cerrar el turno y que el personal puede declarar un
+   conteo explícito y otra persona autorizada puede confirmar el cierre. Verificar la diferencia y los retiros antes de reanudar.
 5. Antes de reanudar las escrituras conservar por identificador inmutable las
    imágenes y el portal verificados con este esquema. Registrar el momento
    de la reapertura del servicio y la versión desplegada.
@@ -80,6 +80,50 @@ tráfico. El reemplazo usa un archivo Compose temporal. Durante la recuperación
 no ejecutar otro despliegue ni un `compose up` general hasta corregir la versión
 activa y alinear las imágenes de Compose con la versión elegida.
 
+## Recuperar el contrato anterior en la misma base migrada
+
+Si falla la pareja compatible, se puede habilitar temporalmente el contrato
+previo en la base actual, incluso después de recibir escrituras. Esta vía es
+manual y requiere la base completamente migrada. Mantener la copia de seguridad.
+El modo anterior carece de retiros y arqueos independientes. Habilitarlo solo
+para operar con fondo cero y conciliación manual. Si se necesita operar sobre
+turnos ya abiertos con la versión nueva, usar la pareja compatible.
+
+1. Pausar el tráfico, los trabajos y todos los escritores. Conservar los scripts
+   de este commit fuera del directorio que se va a revertir. Registrar las sedes
+   con turnos abiertos y mantenerlas fuera del tráfico. No reabrir, reasignar
+   ni cerrar turnos preexistentes con los binarios anteriores.
+2. Con el propietario de las tablas y las variables de conexión de PostgreSQL
+   apuntando a la base migrada, ejecutar desde la raíz de la API
+
+   ```bash
+   psql -X -f scripts/ops/enable-legacy-shifts.sql
+   ```
+
+   El script instala los controles en una transacción. Si falla, mantener la
+   pausa. Solo las aperturas de esta ventana reciben la marca temporal
+   `legacy_recovery`. Los cierres suman las ventas y los ajustes de efectivo
+   al confirmar la transacción. El conteo y la diferencia permanecen nulos.
+3. Restaurar las imágenes anteriores verificadas de API y portal junto con
+   sus políticas Cerbos, sin ejecutar migraciones ni cambiar de base. Usar
+   la entrada directa `node dist/main.js`. Antes de abrir tráfico ejecutar
+   `npm run authz:reconcile` y `npm run authz:check` de esa versión. Comprobar
+   que el personal no pueda cerrar, que el dueño pueda abrir y cerrar un
+   turno de prueba y que se conserven los movimientos previos. Si alguna
+   verificación falla, mantener la pausa.
+4. Para volver a la versión nueva, cerrar todos los turnos marcados usando la
+   API anterior. Pausar los escritores y ejecutar
+
+   ```bash
+   psql -X -f scripts/ops/disable-legacy-shifts.sql
+   ```
+
+   El script aborta si quedan aperturas de recuperación. Elimina únicamente
+   los controles y la marca temporal. Conserva las fotos y los movimientos.
+   Restaurar la pareja compatible y sus políticas, reconciliar y comprobar
+   permisos y verificar la caja antes de reanudar. Los cierres sin conteo
+   requieren verificar el fondo antes de una futura reapertura.
+
 ## Recuperación de la primera actualización
 
 Preparar la copia **antes de fusionar** si la integración activa el despliegue.
@@ -112,6 +156,7 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
 - **Después de recibir escrituras o ante cualquier duda**, no cambiar a la
   copia previa. Mantener la base migrada, pausar caja y desplegar el último
   conjunto compatible verificado o una corrección sobre el esquema actual.
+  Como alternativa limitada, seguir el procedimiento manual del contrato anterior.
   Repetir el paso 4. El health check por sí solo no valida caja.
 
 ## Comprobaciones antes de levantar la pausa
@@ -151,8 +196,8 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
 4. Las versiones mezcladas del portal y la API no admiten un cierre común.
    Mantener la ventana coordinada y recargar las sesiones antiguas.
 5. Incluso sin escrituras nuevas, la API anterior no funciona sobre el esquema
-   migrado. Para usarla se necesita la copia previa verificada y mantener
-   detenidos los escritores hasta completar el cambio.
+   migrado. Para usarla sobre la misma base se requiere el modo manual
+   de recuperación. Mantener detenidos los escritores durante el cambio.
 
 ## Contrato del portal
 
@@ -192,9 +237,13 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   ambos importes en `declaredCashMinor` y `countedCashMinor`. Sin declaración
   pendiente, el administrador puede cerrar directamente.
   Un retiro, una reasignación o un cambio del efectivo por reservas invalida
-  la declaración. Para reemplazarla enviar
-  también su identificador. Ante 409 `SHIFT_COUNT_CHANGED`, recargar y contar
-  de nuevo. Para registrar un retiro o incluir
+  la declaración. Seleccionar al responsable actual devuelve 409
+  `SHIFT_RESPONSIBLE_UNCHANGED` y conserva el conteo sin registrar un cambio.
+  Para reemplazar una declaración vigente, enviar su identificador en
+  `cashCountId`. Tras una invalidación o un 409 `SHIFT_COUNT_CHANGED`, recargar
+  el turno y volver a contar. Si `pendingCashCountId` es nulo, enviar el nuevo
+  conteo sin `cashCountId`. Si hay una declaración nueva, revisarla antes
+  de usar su identificador. Para registrar un retiro o incluir
   ajustes se requieren `shift:close` y `establishment:update` en la sede.
   El dueño o la plataforma debe comprobar la entrega y registrar el retiro.
   El portal debe ocultar el registro al personal sin ese permiso. Un intento sin permiso devuelve 403.

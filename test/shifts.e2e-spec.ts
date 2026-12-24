@@ -669,6 +669,30 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     await closeShift(owner1.token, e1.id, id, empty).expect(200);
   });
 
+  it('permite eliminar la cuenta receptora y conserva la identidad registrada al retirar', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(10), startTime: '08:00', endTime: '09:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const shiftId = opened.body.id as string;
+    const recipient = await prisma.user.create({
+      data: {
+        email: randomUUID() + '@example.com',
+        memberships: { create: { establishmentId: e1.id, status: 'active' } },
+      },
+    });
+    const result = await bearer(request(server())
+      .post(`/api/v1/establishments/${e1.id}/shifts/${shiftId}/withdrawals`)
+      .set('Idempotency-Key', randomUUID())
+      .send({ openingVersion: 1, amountMinor: 10, withdrawnByUserId: recipient.id }),
+    owner1.token).expect(201);
+    await prisma.user.delete({ where: { id: recipient.id } });
+    expect(await prisma.shiftWithdrawal.findUniqueOrThrow({ where: { id: result.body.id as string } }))
+      .toMatchObject({
+        withdrawnByUserId: null, withdrawnByName: 'Cuenta ' + recipient.id, recordedByUserId: owner1.userId,
+      });
+  });
+
   it('abre un turno con hora local y lo expone en el listado', async () => {
     const response = await openShift(owner1.token, e1.id, {
       date: day,
@@ -831,6 +855,12 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     const draft = await closeShift(staff1.token, e1.id, shift1Id, { countedCashMinor: 24500 }).expect(202);
     cashCountId = draft.body.pendingCashCountId as string;
     expect(cashCountId).toBeTruthy();
+    const same = await reassignShift(owner1.token, e1.id, shift1Id, staff1.userId, 1).expect(409);
+    expect(same.body.code).toBe('SHIFT_RESPONSIBLE_UNCHANGED');
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id: shift1Id } })).toMatchObject({
+      cashCountId, declaredCashMinor: 24500n, responsibleUserId: staff1.userId,
+    });
+    expect(await prisma.shiftResponsibleChange.count({ where: { shiftId: shift1Id } })).toBe(0);
     expect(draft.body).toMatchObject({ status: 'open', closes: [] });
     expect(draft.body).not.toHaveProperty('declaredCashMinor');
     const stale = await closeShift(owner1.token, e1.id, shift1Id).expect(409);

@@ -466,6 +466,9 @@ export class ShiftsService {
     }
 
     if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
+    if (dto.responsibleUserId.toLowerCase() === shift.responsibleUserId.toLowerCase()) {
+      throw new AppError(409, 'SHIFT_RESPONSIBLE_UNCHANGED', 'La persona seleccionada ya es responsable del turno.');
+    }
     await requireActiveResponsible(
       this.prisma,
       dto.responsibleUserId,
