@@ -164,13 +164,16 @@ jobs:
 
       - name: Verificar el contrato anterior en una base migrada aislada
         env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
           PGHOST: 127.0.0.1
           PGUSER: reservas
           PGPASSWORD: reservas
         run: |
           set -euo pipefail
           createdb caja_compatibilidad
-          pg_dump --section=pre-data --schema-only reservas_test | psql -X -q -v ON_ERROR_STOP=1 caja_compatibilidad
+          # Usar pg_dump del servidor. El cliente de Ubuntu puede emitir SET incompatibles con PostgreSQL 16.
+          docker exec "$PG_CONTAINER" pg_dump -U "$PGUSER" --section=pre-data --schema-only reservas_test |
+            psql -X -q -v ON_ERROR_STOP=1 caja_compatibilidad
           psql -X -d caja_compatibilidad -f scripts/ci/test-legacy-shifts.sql
 
       - name: Probar recuperación de caja con una base anterior aislada
