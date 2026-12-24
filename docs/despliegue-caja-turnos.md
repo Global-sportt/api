@@ -156,6 +156,10 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
 
 ## Contrato del portal
 
+- Si una venta en efectivo coincide con el cierre, la primera operación en
+  obtener el bloqueo del día tiene prioridad. Una venta posterior a la foto
+  recibe 409 `SHIFT_ALREADY_CLOSED`. Verificar el turno antes de cobrar.
+  Si la venta llega primero, actualizar el arqueo y contar de nuevo.
 - Para cada retiro generar una clave aleatoria distinta antes del primer envío.
   Guardar y enviar en el cuerpo la `openingVersion` de la apertura original.
   Si el turno se reabrió, un retiro confirmado se recupera con los mismos
@@ -187,7 +191,8 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   se prohíbe verificar el propio conteo. El 200 confirma el cierre y conserva
   ambos importes en `declaredCashMinor` y `countedCashMinor`. Sin declaración
   pendiente, el administrador puede cerrar directamente.
-  Un retiro o reasignación invalida la declaración. Para reemplazarla enviar
+  Un retiro, una reasignación o un cambio del efectivo por reservas invalida
+  la declaración. Para reemplazarla enviar
   también su identificador. Ante 409 `SHIFT_COUNT_CHANGED`, recargar y contar
   de nuevo. Para registrar un retiro o incluir
   ajustes se requieren `shift:close` y `establishment:update` en la sede.

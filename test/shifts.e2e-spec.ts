@@ -23,6 +23,7 @@ import {
   type QueryPlan,
 } from '@/common/authz/authorization.types';
 import { wallClockToUtc } from '@/common/time/zoned-time';
+import { lockEstablishmentDay } from '@/common/db/advisory-lock';
 import { BookingRemindersService } from '@/modules/bookings/booking-reminders.service';
 import { NotificationOutboxService } from '@/modules/bookings/notification-outbox.service';
 import { PrismaService } from '@/prisma/prisma.service';
@@ -594,6 +595,78 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     }).expect(200);
     expect(corrected.body.closes[0].cashDifferenceMinor).toBe('0');
     await reopenShift(owner2.token, e2.id, id, { closeId: corrected.body.closes[0].id, verifiedOpeningCashMinor: 0 }).expect(400);
+  });
+
+  it.each([true, false])('serializa la venta y el cierre (venta primero = %s)', async (saleFirst) => {
+    const date = localDate(saleFirst ? 6 : 7);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const sale = createOwnBooking(playerB.token, s1, slotAt(date, 11));
+    const close = closeShift(owner1.token, e1.id, id, {
+      cashSalesMinor: '0', withdrawalsTotalMinor: '0',
+    });
+    const pending: Promise<request.Response>[] = [];
+    // Retener el día hasta observar las dos peticiones en la cola real de PostgreSQL.
+    await prisma.$transaction(async (tx) => {
+      await lockEstablishmentDay(tx, e1.id, date);
+      for (const req of saleFirst ? [sale, close] : [close, sale]) {
+        pending.push(req.then((response) => response));
+        const deadline = Date.now() + 3000;
+        for (;;) {
+          const [row] = await tx.$queryRaw<Array<{ waiting: number }>>`
+            SELECT count(*)::int AS waiting FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
+              AND classid = hashtext(${e1.id})::oid AND objid = hashtext(${date})::oid
+          `;
+          if (row.waiting === pending.length) break;
+          if (Date.now() >= deadline) throw new Error('La petición no tomó el bloqueo diario');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+    }, { timeout: 10000 });
+    const [first, second] = await Promise.all(pending);
+    expect(first.status).toBe(saleFirst ? 201 : 200);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe(saleFirst ? 'SHIFT_CASH_CHANGED' : 'SHIFT_ALREADY_CLOSED');
+    if (saleFirst) {
+      const retry = await closeShift(owner1.token, e1.id, id, {
+        withdrawalsTotalMinor: '0', cashSalesMinor: '25000', countedCashMinor: 25000,
+      }).expect(200);
+      expect(retry.body.closes[0].cashSalesMinor).toBe('25000');
+    } else {
+      expect(await prisma.booking.count({
+        where: { spaceId: s1, startsAt: new Date(slotAt(date, 11).startsAt) },
+      })).toBe(0);
+    }
+  });
+
+  it('invalida la declaración al vender o cancelar, pero no al conservar el mismo efectivo', async () => {
+    const date = localDate(8);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const empty = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const full = { ...empty, cashSalesMinor: '25000', countedCashMinor: 25000 };
+    const draft = await closeShift(staff1.token, e1.id, id, empty).expect(202);
+    const sale = await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+    const stale = await closeShift(owner1.token, e1.id, id, {
+      ...full, cashCountId: draft.body.pendingCashCountId,
+    }).expect(409);
+    expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
+    const fresh = await closeShift(staff1.token, e1.id, id, full).expect(202);
+    const where = { id: sale.body.id as string };
+    await prisma.booking.update({ where, data: { status: BookingStatus.checked_in } });
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      cashCountId: fresh.body.pendingCashCountId,
+    });
+    await prisma.booking.update({ where, data: { status: BookingStatus.cancelled } });
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      cashCountId: null, declaredAt: null, declaredCashMinor: null,
+    });
+    await closeShift(owner1.token, e1.id, id, empty).expect(200);
   });
 
   it('abre un turno con hora local y lo expone en el listado', async () => {

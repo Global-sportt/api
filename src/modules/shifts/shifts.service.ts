@@ -317,9 +317,7 @@ export class ShiftsService {
    * pueden crear dos fotos, y el perdedor recibe el mismo 409.
    *
    * Todo ocurre bajo el lock del día local (el mismo que usa el cierre diario)
-   * y la foto se lee después de la transición: el responsable que queda
-   * congelado es el vigente en el cierre y las reservas contadas son las del
-   * turno ya cerrado.
+   * y se bloquean las reservas antes de confirmar el responsable vigente.
    */
   async close(
     actor: AuthenticatedPrincipal,
@@ -826,8 +824,7 @@ interface CloseShiftInput {
 
 /**
  * Cuerpo transaccional del cierre: lock del día, transición condicionada y
- * foto con el responsable vigente. La foto se lee después de la transición,
- * así lo que queda congelado es el estado que se confirma.
+ * foto con el responsable vigente y las reservas protegidas hasta el commit.
  */
 async function closeShiftInTransaction(
   tx: Prisma.TransactionClient,
@@ -838,6 +835,16 @@ async function closeShiftInTransaction(
 
   // Serializa con el cierre diario y con abrir/reabrir el mismo día.
   await lockEstablishmentDay(tx, establishmentId, input.localDate);
+
+  // Orden común con el trigger de cancelación: primero reservas y después turno.
+  // La cancelación no puede modificar una reserva entre la lectura y el commit.
+  const rows = await tx.$queryRaw<ShiftBookingRow[]>`
+    SELECT status::text AS status, total_minor AS "totalMinor", payment_method::text AS "paymentMethod"
+    FROM bookings
+    WHERE establishment_id = ${establishmentId}::uuid
+      AND starts_at >= ${shift.startsAt} AND ends_at <= ${shift.endsAt}
+    ORDER BY id FOR SHARE
+  `;
 
   const changed = await tx.shift.updateMany({
     where: { id: shiftId, establishmentId, status: ShiftStatus.open, openingVersion: input.openingVersion, cashCountId: input.cashCountId },
@@ -860,15 +867,6 @@ async function closeShiftInTransaction(
     if (current?.status === ShiftStatus.open) throw countChanged();
     throw shiftAlreadyClosed();
   }
-
-  // La cancelación no puede modificar una reserva entre la lectura y el commit.
-  const rows = await tx.$queryRaw<ShiftBookingRow[]>`
-    SELECT status::text AS status, total_minor AS "totalMinor", payment_method::text AS "paymentMethod"
-    FROM bookings
-    WHERE establishment_id = ${establishmentId}::uuid
-      AND starts_at >= ${shift.startsAt} AND ends_at <= ${shift.endsAt}
-    ORDER BY id FOR SHARE
-  `;
 
   const snapshot = summarizeShiftBookings(rows);
   const withdrawals = await tx.shiftWithdrawal.findMany({
