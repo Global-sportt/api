@@ -1,6 +1,8 @@
 -- Validar una vez liberados los bloqueos exclusivos de las migraciones previas.
 ALTER TABLE "shifts" VALIDATE CONSTRAINT "shifts_opening_cash_minor_check";
-ALTER TABLE "shift_closes" VALIDATE CONSTRAINT "shift_closes_counted_cash_minor_check";
+ALTER TABLE "shift_closes"
+  VALIDATE CONSTRAINT "shift_closes_counted_cash_minor_check",
+  VALIDATE CONSTRAINT "shift_closes_verified_opening_cash_minor_check";
 
 -- Antes del arqueo no había base ni retiros. Usar solo la foto del cierre,
 -- incluso para turnos reabiertos. Conteo y diferencia permanecen en NULL.

@@ -589,6 +589,12 @@ async function reopenShiftInTransaction(
   });
 }
 
+function withdrawalHash(dto: CreateShiftWithdrawalDto, accountId: string | null) {
+  return createHash('sha256')
+    .update(JSON.stringify([dto.openingVersion, dto.amountMinor, accountId, dto.withdrawnByName?.trim() || null]))
+    .digest('hex');
+}
+
 async function recordWithdrawal(
   tx: Prisma.TransactionClient,
   actor: AuthenticatedPrincipal,
@@ -607,9 +613,8 @@ async function recordWithdrawal(
 
   // Consultar bajo el bloqueo y antes de validar el estado. Un retiro
   // confirmado sigue siendo recuperable si el turno ya se cerró.
-  const requestHash = createHash('sha256')
-    .update(JSON.stringify([dto.openingVersion, dto.amountMinor, dto.withdrawnByUserId ?? null, dto.withdrawnByName?.trim() || null]))
-    .digest('hex');
+  const accountId = dto.withdrawnByUserId?.toLowerCase() ?? null;
+  const requestHash = withdrawalHash(dto, accountId);
   const prior = await tx.shiftWithdrawal.findUnique({
     where: {
       shiftId_recordedByUserId_idempotencyKey: {
@@ -618,7 +623,11 @@ async function recordWithdrawal(
     },
   });
   if (prior) {
-    if (prior.requestHash !== requestHash) {
+    // Admitir también el reintento literal de un UUID guardado antes de normalizarlo.
+    const legacyHash = dto.withdrawnByUserId && dto.withdrawnByUserId !== accountId
+      ? withdrawalHash(dto, dto.withdrawnByUserId)
+      : null;
+    if (prior.requestHash !== requestHash && prior.requestHash !== legacyHash) {
       throw new AppError(409, 'IDEMPOTENCY_KEY_REUSED', 'La clave ya se usó con otros datos de retiro.');
     }
     return { row: prior, replay: true };
@@ -634,7 +643,7 @@ async function recordWithdrawal(
   if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
 
   const name = dto.withdrawnByName?.trim() || null;
-  if (!dto.withdrawnByUserId && !name) {
+  if (!accountId && !name) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',
@@ -643,8 +652,8 @@ async function recordWithdrawal(
     );
   }
 
-  const withdrawnByName = dto.withdrawnByUserId
-    ? await withdrawalAccountName(tx, dto.withdrawnByUserId, establishmentId)
+  const withdrawnByName = accountId
+    ? await withdrawalAccountName(tx, accountId, establishmentId)
     : name;
 
   // El bloqueo FOR UPDATE del turno serializa la suma y la inserción.
@@ -675,7 +684,7 @@ async function recordWithdrawal(
       establishmentId,
       amountMinor: BigInt(dto.amountMinor),
       recordedByUserId: actor.userId,
-      withdrawnByUserId: dto.withdrawnByUserId ?? null,
+      withdrawnByUserId: accountId,
       withdrawnByName,
     },
   });

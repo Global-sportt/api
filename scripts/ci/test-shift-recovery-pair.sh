@@ -8,6 +8,8 @@ trap 'docker compose down --remove-orphans' EXIT
 cat > docker-compose.yml <<'YAML'
 services:
   node:
+    environment:
+      DATABASE_URL: postgresql://db/fixture
     image: shift-test:next
     command: ["sleep", "infinity"]
     volumes:
@@ -56,6 +58,27 @@ docker compose up -d
 if bash "$tool" check shift-test:foreign; then exit 1; fi
 if bash "$tool" check shift-test:standby; then exit 1; fi
 bash "$tool" check shift-test:next
+# Un override exclusivo de node no debe redirigir la recuperación.
+cat > docker-compose.override.yml <<'YAML'
+services:
+  node:
+    environment:
+      DATABASE_URL: postgresql://db/other_fixture
+YAML
+if bash "$tool" check shift-test:next 2>check/error; then exit 1; fi
+if bash "$tool" restore 2>>check/error; then exit 1; fi
+cat > docker-compose.override.yml <<'YAML'
+services:
+  node:
+    environment:
+      SESSION_KEY: test-only-override
+YAML
+if bash "$tool" check shift-test:next 2>>check/error; then exit 1; fi
+if bash "$tool" restore 2>>check/error; then exit 1; fi
+test "$(grep -c 'cambiaría la configuración de node' check/error)" = 4
+if grep -Eq 'postgresql://|test-only-override' check/error; then exit 1; fi
+test ! -e check/reconciled
+rm docker-compose.override.yml
 touch check/fail
 before=$(docker compose ps -q node)
 if bash "$tool" restore; then exit 1; fi

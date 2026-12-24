@@ -4,6 +4,7 @@ import {
   PaymentMethod,
   ShiftStatus,
 } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import { AppError } from '@/common/errors/app-error';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
@@ -852,6 +853,25 @@ describe('ShiftsService.createWithdrawal', () => {
       409,
       'SHIFT_WITHDRAWAL_LIMIT',
     );
+    expect(prisma.shiftWithdrawal.create).not.toHaveBeenCalled();
+  });
+
+  it.each(['canonical', 'legacy'])('recupera el retiro sin duplicarlo con hash %s', async (format) => {
+    const { service, prisma } = buildService();
+    const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const original = format === 'legacy' ? account.toUpperCase() : account;
+    const requestHash = createHash('sha256')
+      .update(JSON.stringify([1, 100, original, null])).digest('hex');
+    prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.closed }]);
+    prisma.shiftWithdrawal.findUnique.mockResolvedValue({
+      id: 'retiro', requestHash, openingVersion: 1, amountMinor: 100n, withdrawnAt: new Date(),
+      recordedByUserId: ACTOR_ID, withdrawnByUserId: account, withdrawnByName: 'Ana',
+    });
+    const dto = { openingVersion: 1, amountMinor: 100, withdrawnByUserId: account.toUpperCase() };
+    const result = await service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, dto, 'retry');
+    expect(result.id).toBe('retiro');
+    await expectAppError(service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID,
+      { ...dto, amountMinor: 101 }, 'retry'), 409, 'IDEMPOTENCY_KEY_REUSED');
     expect(prisma.shiftWithdrawal.create).not.toHaveBeenCalled();
   });
 

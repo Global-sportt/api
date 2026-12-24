@@ -60,6 +60,31 @@ print(hashlib.sha256(json.dumps(site, sort_keys=True).encode()).hexdigest())
 ' "$mode"
 }
 
+# Comparar la configuración sin enviar secretos a argumentos, archivos ni registros.
+node_contract() {
+  "$@" config --format json | python3 -c '
+import hashlib, json, sys
+node = json.load(sys.stdin)["services"]["node"]
+env = node.get("environment") or {}
+url = env.get("DATABASE_URL")
+if not url or not url.strip():
+    sys.exit("Falta DATABASE_URL en el servicio node de Compose.")
+# La recuperación sustituye únicamente la imagen y el proceso de arranque.
+for field in ("image", "entrypoint", "command"):
+    node.pop(field, None)
+print(hashlib.sha256(json.dumps(node, sort_keys=True).encode()).hexdigest())
+'
+}
+
+verify_node_contract() {
+  local candidate_contract
+  candidate_contract=$(node_contract "$@")
+  if [[ $candidate_contract != "$active_node_contract" ]]; then
+    echo "La recuperación cambiaría la configuración de node. Revisa DATABASE_URL y los overrides de Compose." >&2
+    return 1
+  fi
+}
+
 validate_site() {
   local mode=$1 active explicit project running
   active=$(docker compose ps --all -q site)
@@ -68,6 +93,8 @@ validate_site() {
     echo 'Se necesita un único contenedor site del proyecto de recuperación.' >&2
     return 1
   fi
+  active_node_contract=$(node_contract docker compose)
+  verify_node_contract "${base[@]}"
   current_contract=$(site_contract full docker compose)
   base_contract=$(site_contract full "${base[@]}")
   [[ $current_contract == "$base_contract" ]]
@@ -148,6 +175,7 @@ services:
 YAML
     compose=(docker compose -f docker-compose.yml -f "$override")
     pin_site_ports >> "$override"
+    verify_node_contract "${compose[@]}"
     original_contract=$(site_contract runtime "${base[@]}")
     restored_contract=$(site_contract runtime "${compose[@]}")
     [[ $original_contract == "$restored_contract" ]]

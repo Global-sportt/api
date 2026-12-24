@@ -62,7 +62,12 @@ de fusionar. Las variables identifican imágenes Docker locales. El comando
 `pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
 `.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
 comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.
-No acredita por sí solo que el portal sea compatible. Renovar las imágenes
+El control y la restauración exigen que `node.environment.DATABASE_URL`
+esté definida. La configuración efectiva de `node` debe coincidir con la de
+recuperación salvo la imagen, el punto de entrada y el comando de arranque.
+Si solo se define en un override, alinear la configuración base mediante el
+mismo secreto antes de reintentar. No imprimir la URL ni añadirla al repositorio.
+La verificación de las imágenes no acredita por sí sola que el portal sea compatible. Renovar las imágenes
 ensayadas cuando cambien el esquema, el contrato o las políticas.
 
 Si falla el reemplazo de la API o su chequeo de salud, el flujo de desarrollo

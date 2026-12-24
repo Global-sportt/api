@@ -658,10 +658,16 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
     const fresh = await closeShift(staff1.token, e1.id, id, full).expect(202);
     const where = { id: sale.body.id as string };
-    await prisma.booking.update({ where, data: { status: BookingStatus.checked_in } });
-    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
-      cashCountId: fresh.body.pendingCashCountId,
+    const readCount = () => prisma.shift.findUniqueOrThrow({
+      where: { id },
+      select: { cashCountId: true, declaredCashMinor: true, declaredAt: true },
     });
+    const before = await readCount();
+    expect(before).toEqual({
+      cashCountId: fresh.body.pendingCashCountId, declaredCashMinor: 25000n, declaredAt: expect.any(Date),
+    });
+    await prisma.booking.update({ where, data: { status: BookingStatus.checked_in } });
+    expect(await readCount()).toEqual(before);
     await prisma.booking.update({ where, data: { status: BookingStatus.cancelled } });
     expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
       cashCountId: null, declaredAt: null, declaredCashMinor: null,
@@ -681,11 +687,20 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
         memberships: { create: { establishmentId: e1.id, status: 'active' } },
       },
     });
-    const result = await bearer(request(server())
-      .post(`/api/v1/establishments/${e1.id}/shifts/${shiftId}/withdrawals`)
-      .set('Idempotency-Key', randomUUID())
-      .send({ openingVersion: 1, amountMinor: 10, withdrawnByUserId: recipient.id }),
-    owner1.token).expect(201);
+    const key = randomUUID();
+    const withdrawById = (withdrawnByUserId: string) => bearer(
+      request(server())
+        .post(`/api/v1/establishments/${e1.id}/shifts/${shiftId}/withdrawals`)
+        .set('Idempotency-Key', key)
+        .send({ openingVersion: 1, amountMinor: 10, withdrawnByUserId }),
+      owner1.token,
+    );
+    const result = await withdrawById(recipient.id.toUpperCase()).expect(201);
+    const retry = await withdrawById(recipient.id).expect(201);
+    expect(retry.body.id).toBe(result.body.id);
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId } })).toBe(1);
+    const conflict = await withdrawById(staff1.userId).expect(409);
+    expect(conflict.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
     await prisma.user.delete({ where: { id: recipient.id } });
     expect(await prisma.shiftWithdrawal.findUniqueOrThrow({ where: { id: result.body.id as string } }))
       .toMatchObject({
