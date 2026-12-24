@@ -8,9 +8,11 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
+  ApiAcceptedResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
   ApiHeader,
@@ -18,6 +20,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
@@ -125,16 +128,20 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'El personal solo cierra su turno asignado si cuadra el efectivo. Los ajustes y las diferencias requieren establishment:update en la sede. Exige countedCashMinor, openingVersion, withdrawalsTotalMinor y cashSalesMinor observados al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'El responsable declara su conteo. Otra persona con establishment:update confirma con cashCountId y un recuento independiente. Exige countedCashMinor, openingVersion, withdrawalsTotalMinor y cashSalesMinor observados al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
-  close(
+  @ApiAcceptedResponse({ description: 'Conteo pendiente de verificación. El turno sigue abierto.' })
+  async close(
+    @Res({ passthrough: true }) response: Response,
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('establishmentId') establishmentId: string,
     @Param('shiftId') shiftId: string,
     @Body() dto: CloseShiftDto,
   ) {
-    return this.shifts.close(user, establishmentId, shiftId, dto);
+    const result = await this.shifts.close(user, establishmentId, shiftId, dto);
+    if (result.status === 'open') response.status(202);
+    return result;
   }
 
   @Post(':shiftId/reopen')
@@ -160,7 +167,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Reasignar el responsable autorizado de un turno abierto',
     description:
-      'Solo dueño o plataforma. Cada reasignación deja un registro persistente con actor, anterior y nuevo.',
+      'Solo dueño o plataforma. Requiere openingVersion. Cada reasignación deja un registro persistente con actor, anterior y nuevo.',
   })
   @ApiOkResponse({ description: 'Turno con el nuevo responsable' })
   reassign(

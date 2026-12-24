@@ -89,6 +89,10 @@ export class ReopenShiftDto {
 }
 
 export class CloseShiftDto {
+  @IsOptional()
+  @IsUUID()
+  cashCountId?: string;
+
   /** Totales observados al iniciar el conteo, tal como los devuelve el turno. */
   @Matches(/^(0|[1-9]\d{0,18})$/)
   withdrawalsTotalMinor!: string;
@@ -137,6 +141,11 @@ export class CreateShiftWithdrawalDto {
 }
 
 export class ReassignShiftDto {
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  openingVersion!: number;
+
   @IsUUID()
   responsibleUserId!: string;
 }

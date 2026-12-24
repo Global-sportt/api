@@ -46,34 +46,84 @@ actual=$(schema_id "$api")
 # No crear un site paralelo si el host usa otro proyecto o un override distinto.
 base=(docker compose -f docker-compose.yml)
 site_contract() {
+  local mode=$1
+  shift
   "$@" config --format json | python3 -c '
 import hashlib, json, sys
 config = json.load(sys.stdin)
 site = config["services"]["site"]
 # La imagen debe cambiar. El resto del contrato de ejecución se conserva.
 site.pop("image", None)
+if sys.argv[1] == "runtime":
+    site.pop("ports", None)
 print(hashlib.sha256(json.dumps(site, sort_keys=True).encode()).hexdigest())
-'
+' "$mode"
 }
 
-validate_active_site() {
-  local active explicit
-  active=$(docker compose ps -q site)
-  explicit=$("${base[@]}" ps -q site)
+validate_site() {
+  local mode=$1 active explicit project running
+  active=$(docker compose ps --all -q site)
+  explicit=$("${base[@]}" ps --all -q site)
   if [[ -z $active || $active =~ [[:space:]] || $active != "$explicit" ]]; then
-    echo 'No hay un único portal site activo en el proyecto de recuperación.' >&2
+    echo 'Se necesita un único contenedor site del proyecto de recuperación.' >&2
     return 1
   fi
-  [[ $(docker inspect -f '{{.State.Running}}' "$active") == true ]]
-  site_routes=$(docker inspect -f '{{json .HostConfig.PortBindings}} {{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$active")
-  current_contract=$(site_contract docker compose)
-  base_contract=$(site_contract "${base[@]}")
+  current_contract=$(site_contract full docker compose)
+  base_contract=$(site_contract full "${base[@]}")
   [[ $current_contract == "$base_contract" ]]
+  project=$("${base[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+  running=$(docker inspect -f '{{.State.Running}}' "$active")
+  [[ $mode == restore || $running == true ]]
+  # Un contenedor parado pierde NetworkSettings.Ports. Guardar la publicación
+  # efectiva antes de detenerlo para poder repetir una recuperación interrumpida.
+  site_routes=$(docker inspect "$active" | python3 -c '
+import json, os, sys, tempfile
+project, contract, mode = sys.argv[1:]
+container, = json.load(sys.stdin)
+labels = container["Config"]["Labels"]
+if labels.get("com.docker.compose.project") != project or labels.get("com.docker.compose.service") != "site":
+    sys.exit("El contenedor no pertenece al portal esperado")
+network = container["NetworkSettings"]
+networks = sorted(network["Networks"])
+path = ".shift-site-routes"
+if container["State"]["Running"]:
+    ports = sorted((key, item["HostIp"], item["HostPort"])
+                   for key, bindings in (network["Ports"] or {}).items()
+                   for item in bindings or [])
+    if container["HostConfig"]["PortBindings"] and not ports:
+        sys.exit("El portal no publicó sus puertos")
+    state = dict(project=project, contract=contract, networks=networks, ports=ports)
+    if mode != "verify":
+        with tempfile.NamedTemporaryFile(mode="w", dir=".", delete=False) as f:
+            json.dump(state, f)
+        os.replace(f.name, path)
+else:
+    if mode != "restore":
+        sys.exit("El portal debe estar activo")
+    with open(path) as f:
+        state = json.load(f)
+    if (state["project"], state["contract"], state["networks"]) != (project, contract, networks):
+        sys.exit("La configuración guardada no corresponde al portal detenido")
+print(json.dumps([state["networks"], state["ports"]]))
+' "$project" "$current_contract" "$mode")
+}
+
+pin_site_ports() {
+  python3 -c '
+import json, sys
+_, ports = json.load(sys.stdin)
+bindings = []
+for key, host, published in ports:
+    target, protocol = key.split("/")
+    bindings.append(dict(target=int(target), protocol=protocol, host_ip=host, published=published))
+if bindings:
+    print("    ports: !override " + json.dumps(bindings))
+' <<< "$site_routes"
 }
 
 case "$command" in
   check)
-    validate_active_site
+    validate_site check
     candidate=$(image_id "${2:?Falta la imagen candidata}")
     candidate_schema=$(schema_id "$candidate")
     if [[ $candidate_schema != "$schema" || $candidate == "$api" ]]; then
@@ -82,7 +132,7 @@ case "$command" in
     fi
     ;;
   restore)
-    validate_active_site
+    validate_site restore
     previous_routes=$site_routes
     # No cambiar DATABASE_URL ni ejecutar migrate deploy durante la recuperación.
     override=$(mktemp .shift-override.XXXXXX)
@@ -97,8 +147,10 @@ services:
     image: $site_tag
 YAML
     compose=(docker compose -f docker-compose.yml -f "$override")
-    restored_contract=$(site_contract "${compose[@]}")
-    [[ $current_contract == "$restored_contract" ]]
+    pin_site_ports >> "$override"
+    original_contract=$(site_contract runtime "${base[@]}")
+    restored_contract=$(site_contract runtime "${compose[@]}")
+    [[ $original_contract == "$restored_contract" ]]
     "${compose[@]}" run -T --no-deps --rm --pull never --entrypoint /app/node_modules/.bin/prisma node migrate status </dev/null
     # Un fallo entre sedes puede haber confirmado solo parte de los permisos.
     run_npm=("${compose[@]}" run -T --no-deps --rm --pull never --entrypoint npm node run)
@@ -114,7 +166,7 @@ YAML
       if [[ $service == site ]]; then expected=$site; fi
       [[ $(docker inspect -f '{{.Image}}' "$container") == "$expected" ]]
     done
-    validate_active_site
+    validate_site verify
     [[ $previous_routes == "$site_routes" ]]
     ;;
   *) echo "Operación desconocida: $command" >&2; exit 1 ;;

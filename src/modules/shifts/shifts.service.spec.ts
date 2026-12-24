@@ -214,7 +214,7 @@ function buildService(): {
       findMany: jest.fn().mockResolvedValue([]),
     },
     shiftResponsibleChange: { create: jest.fn() },
-    $queryRaw: jest.fn().mockResolvedValue([{ 'pg_advisory_xact_lock': null }]),
+    $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(async (callback: (client: PrismaMock) => unknown) =>
       callback(prisma),
     ),
@@ -420,6 +420,42 @@ describe('ShiftsService.close', () => {
     expect(prisma.shiftClose.create).not.toHaveBeenCalled();
   });
 
+  it('conserva la declaración y el conteo independiente aunque difieran', async () => {
+    const { service, prisma } = buildService();
+    const declaredAt = new Date();
+    prisma.shift.findFirst.mockResolvedValueOnce({
+      ...shiftRow(), establishment: { currency: 'COP' },
+      cashCountId: CLOSE_ID, declaredCashMinor: 123n, declaredAt,
+    }).mockResolvedValueOnce(closedShiftRow());
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shift.findUnique.mockResolvedValue({ responsibleUserId: RESPONSIBLE_ID });
+    await service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1, cashCountId: CLOSE_ID, countedCashMinor: 120,
+      withdrawalsTotalMinor: '0', cashSalesMinor: '0',
+    });
+    expect(prisma.shiftClose.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        cashCountId: CLOSE_ID, declaredCashMinor: 123n, declaredAt,
+        countedCashMinor: 120n, closedByUserId: ACTOR_ID, responsibleUserId: RESPONSIBLE_ID,
+      }),
+    });
+  });
+
+  it('impide aprobar el conteo propio tras adquirir permisos', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValueOnce({
+      ...shiftRow(), establishment: { currency: 'COP' },
+      cashCountId: CLOSE_ID, declaredCashMinor: 0n, declaredAt: new Date(),
+    });
+    prisma.shift.updateMany.mockResolvedValue({ count: 1 });
+    prisma.shift.findUnique.mockResolvedValue({ responsibleUserId: ACTOR_ID });
+    await expectAppError(service.close(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1, cashCountId: CLOSE_ID, countedCashMinor: 0,
+      withdrawalsTotalMinor: '0', cashSalesMinor: '0',
+    }), 403, 'SHIFT_SELF_REVIEW_FORBIDDEN');
+    expect(prisma.shiftClose.create).not.toHaveBeenCalled();
+  });
+
   it('congela la foto con ingresos por método, canceladas aparte y responsable', async () => {
     const { service, prisma, logger } = buildService();
     prisma.shift.findFirst
@@ -428,7 +464,7 @@ describe('ShiftsService.close', () => {
         establishment: { currency: 'COP' },
       })
       .mockResolvedValueOnce(closedShiftRow());
-    prisma.booking.findMany.mockResolvedValue([
+    prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([
       {
         status: BookingStatus.confirmed,
         totalMinor: 50_000n,
@@ -470,15 +506,11 @@ describe('ShiftsService.close', () => {
       ],
     });
 
-    expect(prisma.booking.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          establishmentId: ESTABLISHMENT_ID,
-          startsAt: { gte: new Date('2026-12-20T15:00:00.000Z') },
-          endsAt: { lte: new Date('2026-12-20T19:00:00.000Z') },
-        },
-      }),
-    );
+    const [sql, site, start, end] = prisma.$queryRaw.mock.calls[1] as [TemplateStringsArray, string, Date, Date];
+    expect(sql.join('')).toContain('ORDER BY id FOR SHARE');
+    expect([site, start, end]).toEqual([
+      ESTABLISHMENT_ID, new Date('2026-12-20T15:00:00.000Z'), new Date('2026-12-20T19:00:00.000Z'),
+    ]);
     expect(prisma.shiftClose.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         shiftId: SHIFT_ID,
@@ -599,7 +631,6 @@ describe('ShiftsService.close', () => {
       })
       .mockResolvedValueOnce(closedShiftRow());
     prisma.booking.findMany
-      .mockResolvedValueOnce([])
       .mockRejectedValueOnce(new Error('presentación caída'));
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shift.findUnique.mockResolvedValue({
@@ -704,12 +735,22 @@ describe('ShiftsService.reopen', () => {
 });
 
 describe('ShiftsService.reassign', () => {
+  it('rechaza una reasignación de la apertura anterior', async () => {
+    const { service, prisma } = buildService();
+    prisma.shift.findFirst.mockResolvedValue({ ...shiftRow(), openingVersion: 2 });
+    await expectAppError(service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1, responsibleUserId: NEW_RESPONSIBLE_ID,
+    }), 409, 'SHIFT_OPENING_CHANGED');
+    expect(prisma.shift.updateMany).not.toHaveBeenCalled();
+  });
+
   it('reasigna el responsable y deja el rastro de auditoría', async () => {
     const { service, prisma, logger } = buildService();
     prisma.shift.findFirst
       .mockResolvedValueOnce({
         id: SHIFT_ID,
         status: ShiftStatus.open,
+        openingVersion: 1,
         responsibleUserId: RESPONSIBLE_ID,
       })
       .mockResolvedValueOnce(shiftRow({ responsibleUserId: NEW_RESPONSIBLE_ID }));
@@ -719,9 +760,14 @@ describe('ShiftsService.reassign', () => {
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+      openingVersion: 1,
       responsibleUserId: NEW_RESPONSIBLE_ID,
     });
 
+    expect(prisma.shift.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ openingVersion: 1 }),
+      data: expect.objectContaining({ cashCountId: null }),
+    });
     expect(prisma.shiftResponsibleChange.create).toHaveBeenCalledWith({
       data: {
         shiftId: SHIFT_ID,
@@ -752,6 +798,7 @@ describe('ShiftsService.reassign', () => {
 
     await expectAppError(
       service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
+        openingVersion: 1,
         responsibleUserId: NEW_RESPONSIBLE_ID,
       }),
       409,

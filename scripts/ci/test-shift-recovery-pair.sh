@@ -63,7 +63,12 @@ test -f check/reconciled
 test "$before" = "$(docker compose ps -q node)"
 rm check/fail check/reconciled
 db=$(docker compose ps -q db)
+port=$(docker compose port site 8000)
+test -n "$port"
+docker compose stop site
+if bash "$tool" check shift-test:next; then exit 1; fi
 bash "$tool" restore
+test "$port" = "$(docker compose port site 8000)"
 test -f check/verified
 test -n "$db"
 test "$db" = "$(docker compose ps -q db)"

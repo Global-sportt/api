@@ -370,13 +370,14 @@ function reassignShift(
   establishmentId: string,
   shiftId: string,
   responsibleUserId: string,
+  openingVersion: number,
 ): request.Test {
   return bearer(
     request(server())
       .patch(
         `/api/v1/establishments/${establishmentId}/shifts/${shiftId}/responsible`,
       )
-      .send({ responsibleUserId }),
+      .send({ responsibleUserId, openingVersion }),
     token,
   );
 }
@@ -476,6 +477,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   const shiftEnd = slotAt(day, 14).startsAt;
 
   let shift1Id: string;
+  let cashCountId: string;
   let firstCloseId: string;
   let coveredBookingId: string;
 
@@ -547,6 +549,23 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     })).rejects.toThrow('Permisos de caja incompletos o excesivos en sede ' + e2.id);
     await assertShiftGrants(prisma);
   });
+
+  it.each(['shift:open', 'shift:reopen', 'shift:reassign', 'establishment:update'])(
+    'detecta el permiso excesivo %s del personal',
+    async (code) => {
+      await expect(prisma.$transaction(async (tx) => {
+        const group = await tx.securityGroup.findFirstOrThrow({
+          where: { establishmentId: e2.id, systemKey: SYSTEM_KEY_STAFF },
+        });
+        const permission = await tx.permission.findFirstOrThrow({ where: { code } });
+        await tx.securityGroupPermission.create({
+          data: { groupId: group.id, permissionId: permission.id, scope: 'establishment' },
+        });
+        await assertShiftGrants(tx);
+        throw new Error('No se detectó el permiso excesivo');
+      })).rejects.toThrow('Permisos de caja incompletos o excesivos en sede ' + e2.id);
+    },
+  );
 
   it('permite corregir el fondo histórico sin reemplazar la foto original', async () => {
     const opened = await openShift(owner2.token, e2.id, {
@@ -733,18 +752,23 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
   });
 
-  it('solo permite al responsable cerrar sin diferencias y revierte los rechazos', async () => {
+  it('exige una verificación independiente aunque el responsable declare el saldo esperado', async () => {
     const other = await closeShift(staff2.token, e1.id, shift1Id, { countedCashMinor: 24500 }).expect(403);
     expect(other.body.code).toBe('SHIFT_NOT_RESPONSIBLE');
-    const mismatch = await closeShift(staff1.token, e1.id, shift1Id, { countedCashMinor: 24499 }).expect(409);
-    expect(mismatch.body.code).toBe('SHIFT_CASH_REVIEW_REQUIRED');
+    const draft = await closeShift(staff1.token, e1.id, shift1Id, { countedCashMinor: 24500 }).expect(202);
+    cashCountId = draft.body.pendingCashCountId as string;
+    expect(cashCountId).toBeTruthy();
+    expect(draft.body).toMatchObject({ status: 'open', closes: [] });
+    expect(draft.body).not.toHaveProperty('declaredCashMinor');
+    const stale = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
     expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
     expect(await prisma.shift.findUnique({ where: { id: shift1Id } })).toMatchObject({ status: 'open' });
   });
 
   it('cierra el turno y congela la foto con totales y método original', async () => {
     const [attempt, withdrawal] = await Promise.all([
-      closeShift(staff1.token, e1.id, shift1Id, { countedCashMinor: 24500 }),
+      closeShift(owner1.token, e1.id, shift1Id, { cashCountId, countedCashMinor: 24500 }),
       withdraw(owner1.token, e1.id, 'retiro-2', 1000),
     ]);
     expect([201, 409]).toContain(withdrawal.status);
@@ -752,8 +776,8 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     let response = attempt;
     if (withdrawal.status === 201) {
       expect(attempt.status).toBe(409);
-      expect(attempt.body.code).toBe('SHIFT_CASH_CHANGED');
-      response = await closeShift(staff1.token, e1.id, shift1Id, {
+      expect(attempt.body.code).toBe('SHIFT_COUNT_CHANGED');
+      response = await closeShift(owner1.token, e1.id, shift1Id, {
         withdrawalsTotalMinor: '1500', countedCashMinor: 23500,
       }).expect(200);
     }
@@ -765,7 +789,10 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     const body = response.body as ShiftBody;
 
     expect(body.status).toBe('closed');
-    expect(body.closedByUserId).toBe(staff1.userId);
+    expect(body.closedByUserId).toBe(owner1.userId);
+    expect(body.closes[0]).toMatchObject(withdrawal.status === 201
+      ? { cashCountId: null, declaredCashMinor: null }
+      : { cashCountId, declaredCashMinor: '24500' });
     expect(body.closes).toHaveLength(1);
 
     firstCloseId = response.body.closes[0].id as string;
@@ -825,11 +852,14 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   });
 
   it('reasigna el responsable con auditoría y lo congela en el cierre', async () => {
+    const late = await reassignShift(owner1.token, e1.id, shift1Id, staff2.userId, 2).expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
     const reassigned = await reassignShift(
       owner1.token,
       e1.id,
       shift1Id,
       staff2.userId,
+      3,
     ).expect(200);
     expect((reassigned.body as ShiftBody).responsibleUserId).toBe(staff2.userId);
 

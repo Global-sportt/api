@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { normalizeIdempotencyKey } from '@/common/http/idempotency-key';
 import {
   AUTHORIZATION_SERVICE,
@@ -89,6 +89,9 @@ export interface ShiftCloseResponse {
   profitMinor: string;
   expectedCashMinor: string;
   verifiedOpeningCashMinor: string | null;
+  cashCountId: string | null;
+  declaredCashMinor: string | null;
+  declaredAt: string | null;
   countedCashMinor: string | null;
   cashDifferenceMinor: string | null;
   paymentTotals: Array<{
@@ -128,6 +131,7 @@ export interface ShiftResponse {
   status: ShiftStatus;
   responsibleUserId: string;
   openingVersion: number;
+  pendingCashCountId: string | null;
   openedAt: string;
   openedByUserId: string;
   closedAt: string | null;
@@ -331,15 +335,10 @@ export class ShiftsService {
     if (!shift) throw shiftNotFound();
     if (shift.status === ShiftStatus.closed) throw shiftAlreadyClosed();
     if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
-    if (!Number.isSafeInteger(dto.countedCashMinor) || dto.countedCashMinor < 0) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'countedCashMinor debe ser un entero mayor o igual a 0.',
-        [{ field: 'countedCashMinor', constraints: ['min'] }],
-      );
-    }
+    validateCashCount(dto.countedCashMinor);
 
+    const cashCountId = dto.cashCountId?.toLowerCase() ?? null;
+    if ((shift.cashCountId ?? null) !== cashCountId) throw countChanged();
     const localDate = formatDateOnly(shift.date);
     const adjustments = closeAdjustments(dto);
     const principal = await this.permissions.resolve(actor.userId, establishmentId);
@@ -362,6 +361,7 @@ export class ShiftsService {
           shift,
           adjustments,
           canManageCash,
+          cashCountId,
           openingVersion: dto.openingVersion,
           withdrawalsTotalMinor: dto.withdrawalsTotalMinor,
           cashSalesMinor: dto.cashSalesMinor,
@@ -383,7 +383,7 @@ export class ShiftsService {
       rethrowShiftOverlap(error);
     }
 
-    this.audit('shift.closed', {
+    this.audit(canManageCash ? 'shift.closed' : 'shift.count_declared', {
       actorId: actor.userId,
       establishmentId,
       shiftId,
@@ -455,7 +455,7 @@ export class ShiftsService {
   ): Promise<ShiftResponse> {
     const shift = await this.prisma.shift.findFirst({
       where: { id: shiftId, establishmentId },
-      select: { id: true, status: true, responsibleUserId: true },
+      select: { id: true, status: true, openingVersion: true, responsibleUserId: true },
     });
 
     if (!shift) throw shiftNotFound();
@@ -467,6 +467,7 @@ export class ShiftsService {
       );
     }
 
+    if (dto.openingVersion !== shift.openingVersion) throw openingChanged();
     await requireActiveResponsible(
       this.prisma,
       dto.responsibleUserId,
@@ -482,9 +483,10 @@ export class ShiftsService {
             id: shiftId,
             establishmentId,
             status: ShiftStatus.open,
+            openingVersion: dto.openingVersion,
             responsibleUserId: shift.responsibleUserId,
           },
-          data: { responsibleUserId: dto.responsibleUserId },
+          data: { ...clearCount, responsibleUserId: dto.responsibleUserId },
         });
 
         if (changed.count === 0) throw shiftReassignConflict();
@@ -659,6 +661,10 @@ async function recordWithdrawal(
     );
   }
 
+  await tx.shift.updateMany({
+    where: { id: shiftId, establishmentId, cashCountId: { not: null } },
+    data: clearCount,
+  });
   const row = await tx.shiftWithdrawal.create({
     data: {
       idempotencyKey,
@@ -782,11 +788,27 @@ function openingChanged(): AppError {
 }
 
 /** Datos del cierre que no cambian dentro de la transacción. */
+function validateCashCount(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'countedCashMinor debe ser un entero mayor o igual a 0.',
+      [{ field: 'countedCashMinor', constraints: ['min'] }]);
+  }
+}
+
+const clearCount = { cashCountId: null, declaredCashMinor: null, declaredAt: null };
+
+function countChanged() {
+  return new AppError(409, 'SHIFT_COUNT_CHANGED', 'La declaración cambió. Actualiza el turno y vuelve a contar.');
+}
+
 interface CloseShiftInput {
+  cashCountId: string | null;
   actor: AuthenticatedPrincipal;
   establishmentId: string;
   shiftId: string;
   shift: {
+    declaredCashMinor: bigint | null;
+    declaredAt: Date | null;
     startsAt: Date;
     endsAt: Date;
     openingCashMinor: bigint;
@@ -818,33 +840,35 @@ async function closeShiftInTransaction(
   await lockEstablishmentDay(tx, establishmentId, input.localDate);
 
   const changed = await tx.shift.updateMany({
-    where: { id: shiftId, establishmentId, status: ShiftStatus.open, openingVersion: input.openingVersion },
-    data: {
+    where: { id: shiftId, establishmentId, status: ShiftStatus.open, openingVersion: input.openingVersion, cashCountId: input.cashCountId },
+    data: input.canManageCash ? {
+      ...clearCount,
       status: ShiftStatus.closed,
       closedAt,
       closedByUserId: actor.userId,
-    },
+    } : { cashCountId: randomUUID(), declaredCashMinor: input.countedCashMinor, declaredAt: closedAt },
   });
 
   if (changed.count === 0) {
     const current = await tx.shift.findFirst({
       where: { id: shiftId, establishmentId },
-      select: { openingVersion: true },
+      select: { openingVersion: true, status: true },
     });
     if (current && current.openingVersion !== input.openingVersion) {
       throw openingChanged();
     }
+    if (current?.status === ShiftStatus.open) throw countChanged();
     throw shiftAlreadyClosed();
   }
 
-  const rows = await tx.booking.findMany({
-    where: {
-      establishmentId,
-      startsAt: { gte: shift.startsAt },
-      endsAt: { lte: shift.endsAt },
-    },
-    select: { status: true, totalMinor: true, paymentMethod: true },
-  });
+  // La cancelación no puede modificar una reserva entre la lectura y el commit.
+  const rows = await tx.$queryRaw<ShiftBookingRow[]>`
+    SELECT status::text AS status, total_minor AS "totalMinor", payment_method::text AS "paymentMethod"
+    FROM bookings
+    WHERE establishment_id = ${establishmentId}::uuid
+      AND starts_at >= ${shift.startsAt} AND ends_at <= ${shift.endsAt}
+    ORDER BY id FOR SHARE
+  `;
 
   const snapshot = summarizeShiftBookings(rows);
   const withdrawals = await tx.shiftWithdrawal.findMany({
@@ -875,10 +899,11 @@ async function closeShiftInTransaction(
   const responsibleUserId = await readCloseResponsible(tx, shiftId);
   // El UPDATE conserva el bloqueo del turno hasta confirmar la foto.
   if (!input.canManageCash && actor.userId !== responsibleUserId) {
-    throw new AppError(403, 'SHIFT_NOT_RESPONSIBLE', 'Solo el responsable asignado puede cerrar este turno sin supervisión.');
+    throw new AppError(403, 'SHIFT_NOT_RESPONSIBLE', 'Solo el responsable asignado puede declarar el efectivo de este turno.');
   }
-  if (!input.canManageCash && difference !== 0n) {
-    throw new AppError(409, 'SHIFT_CASH_REVIEW_REQUIRED', 'El dueño debe revisar y confirmar la diferencia de caja.');
+  if (!input.canManageCash) return { snapshot, responsibleUserId };
+  if (input.cashCountId && actor.userId === responsibleUserId) {
+    throw new AppError(403, 'SHIFT_SELF_REVIEW_FORBIDDEN', 'Otra persona debe verificar la declaración.');
   }
 
   await tx.shiftClose.create({
@@ -901,6 +926,9 @@ async function closeShiftInTransaction(
       shiftTotalMinor: cash.shiftTotalMinor,
       profitMinor: cash.profitMinor,
       expectedCashMinor: cash.expectedCashMinor,
+      cashCountId: input.cashCountId,
+      declaredCashMinor: shift.declaredCashMinor,
+      declaredAt: shift.declaredAt,
       countedCashMinor: input.countedCashMinor,
       cashDifferenceMinor: difference,
       paymentTotals: { create: snapshot.paymentTotals },
@@ -962,6 +990,7 @@ function toShiftResponse(
     status: row.status,
     responsibleUserId: row.responsibleUserId,
     openingVersion: row.openingVersion,
+    pendingCashCountId: row.cashCountId ?? null,
     openedAt: row.openedAt.toISOString(),
     openedByUserId: row.openedByUserId,
     closedAt: row.closedAt ? row.closedAt.toISOString() : null,
@@ -1028,6 +1057,9 @@ function toShiftCloseResponse(
     profitMinor: row.profitMinor.toString(),
     expectedCashMinor: row.expectedCashMinor.toString(),
     verifiedOpeningCashMinor: row.verifiedOpeningCashMinor?.toString() ?? null,
+    cashCountId: row.cashCountId ?? null,
+    declaredCashMinor: row.declaredCashMinor?.toString() ?? null,
+    declaredAt: row.declaredAt?.toISOString() ?? null,
     countedCashMinor: row.countedCashMinor?.toString() ?? null,
     cashDifferenceMinor: row.cashDifferenceMinor?.toString() ?? null,
     paymentTotals: [...row.paymentTotals]

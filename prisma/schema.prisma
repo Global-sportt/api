@@ -1087,6 +1087,9 @@ model Promotion {
 /// turnos abiertos de la misma sede y entre turnos abiertos del mismo
 /// responsable, incluso concurrentes. `date` es la fecha local (calendario).
 model Shift {
+  cashCountId        String?   @map("cash_count_id") @db.Uuid
+  declaredCashMinor  BigInt?   @map("declared_cash_minor")
+  declaredAt         DateTime? @map("declared_at") @db.Timestamptz(6)
   id                String      @id @default(uuid()) @db.Uuid
   establishmentId   String      @map("establishment_id") @db.Uuid
   date              DateTime    @db.Date
@@ -1123,6 +1126,9 @@ model Shift {
 /// Foto inmutable de un turno al cerrarlo. Reabrir no borra ni reescribe la
 /// foto: la marca con `reopenedAt` y el siguiente cierre inserta una fila nueva.
 model ShiftClose {
+  cashCountId        String?   @map("cash_count_id") @db.Uuid
+  declaredCashMinor  BigInt?   @map("declared_cash_minor")
+  declaredAt         DateTime? @map("declared_at") @db.Timestamptz(6)
   id                    String    @id @default(uuid()) @db.Uuid
   shiftId               String    @map("shift_id") @db.Uuid
   establishmentId       String    @map("establishment_id") @db.Uuid

@@ -116,11 +116,17 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
 
 ## Comprobaciones antes de levantar la pausa
 
-- Confirmar que el host cuenta con Python 3 y que el proxy público dirige el
+- Confirmar que el host cuenta con Python 3 y Compose 2.24.4 o posterior
+  para usar `!override`. Confirmar que el proxy público dirige el
   tráfico al único servicio `site` activo del proyecto de Compose. El script
   comprueba el identificador del contenedor, la configuración efectiva,
   los puertos y las redes. Verificar también la versión que responde en la URL
   pública. Una comprobación de Docker no certifica la ruta del proxy.
+  Conservar `.shift-site-routes` junto al manifiesto. El chequeo inicial
+  registra los puertos publicados por Docker, incluso los dinámicos. Si el
+  portal queda detenido, repetir la restauración en el mismo proyecto con
+  ese archivo y la misma configuración. Si falta el contenedor o cambiaron
+  las redes, mantener la pausa y revisar la configuración antes de continuar.
 - El despliegue escribe el marcador antes de migrar. Si falta, no se ejecuta
   una restauración ni se informa que se recuperó la API. Si Prisma detecta
   una migración incompleta, mantener la pausa y revisar el estado de la base.
@@ -168,11 +174,22 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   y volver a contar. Nunca sustituir los valores en un envío pendiente.
   Si un agregado excede BIGINT, el cierre devuelve 400 y el turno sigue abierto.
 
-- El personal solo puede cerrar el turno que tiene asignado y cuando el
-  efectivo cuadra. Si otra persona es responsable se devuelve 403
-  `SHIFT_NOT_RESPONSIBLE`. Una diferencia devuelve 409
-  `SHIFT_CASH_REVIEW_REQUIRED`. Mantener el conteo real y pedir al dueño
-  que revise el arqueo y cierre con el importe comprobado. Para registrar un retiro o incluir
+  El conteo admite enteros de 0 a 9007199254740991. Si el efectivo real
+  excede ese máximo, mantener la pausa y escalar para ampliar el contrato
+  a cadenas decimales. Redondear el valor alteraría la conciliación.
+- Para reasignar enviar la `openingVersion` original. Una reapertura invalida
+  la reasignación pendiente. Recargar y confirmar la selección de nuevo.
+- En `POST /close`, el personal asignado declara el efectivo y recibe 202
+  con el turno abierto y un `pendingCashCountId`, incluso si el saldo cuadra.
+  Otro empleado sin permisos de administración recibe 403 `SHIFT_NOT_RESPONSIBLE`.
+  El dueño o administrador debe contar por separado y enviar el identificador
+  en `cashCountId` junto con su propio conteo. Con una declaración pendiente
+  se prohíbe verificar el propio conteo. El 200 confirma el cierre y conserva
+  ambos importes en `declaredCashMinor` y `countedCashMinor`. Sin declaración
+  pendiente, el administrador puede cerrar directamente.
+  Un retiro o reasignación invalida la declaración. Para reemplazarla enviar
+  también su identificador. Ante 409 `SHIFT_COUNT_CHANGED`, recargar y contar
+  de nuevo. Para registrar un retiro o incluir
   ajustes se requieren `shift:close` y `establishment:update` en la sede.
   El dueño o la plataforma debe comprobar la entrega y registrar el retiro.
   El portal debe ocultar el registro al personal sin ese permiso. Un intento sin permiso devuelve 403.

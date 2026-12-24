@@ -394,7 +394,9 @@ export async function assertShiftGrants(db: AuthzDb): Promise<void> {
           securityGroups: {
             some: {
               systemKey: SYSTEM_KEY_STAFF,
-              permissions: { some: { permission: { code: 'establishment:update' } } },
+              permissions: { some: { permission: { code: { in: [
+                'establishment:update', 'shift:open', 'shift:reopen', 'shift:reassign',
+              ] } } } },
             },
           },
         },
