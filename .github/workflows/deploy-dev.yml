@@ -98,7 +98,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'REMOTE' | tee "$RUNNER_TEMP/deploy-api.log"
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" <<'REMOTE' | tee "$RUNNER_TEMP/deploy-api.log"
           set -euo pipefail
           destino="$1"
           sha="$2"
@@ -130,14 +130,16 @@ jobs:
           bash api/scripts/ops/shift-recovery-pair.sh check n7q4d8-node:local </dev/null
 
           # Aplica las migraciones pendientes con la imagen nueva antes de
-          # tocar el contenedor en servicio. Si falla, la version anterior
-          # sigue atendiendo y no se reemplaza nada.
+          # tocar el contenedor en servicio. Si falla la migración, Prisma
+          # debe confirmar el estado del esquema antes de restaurar la pareja.
           # bash -s lee el guion por stdin. Si Compose lo hereda, su primer
           # run puede consumir las órdenes de reconciliación y reinicio.
+          # Publicar el marcador completo antes de cualquier cambio de esquema.
+          cp .shift-recovery-pair "$marker.tmp"
+          mv "$marker.tmp" "$marker"
           docker compose run -T --rm --no-deps --entrypoint "" node npm run db:deploy </dev/null
-          # Una vez migrada la base ya no se puede restaurar la imagen antigua.
-          cp .shift-recovery-pair "$marker"
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
+          docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:check </dev/null
 
           docker compose up -d node
 
@@ -178,7 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID" <<'REMOTE'
+            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" <<'REMOTE' | tee "$RUNNER_TEMP/restore-api.log"
           set -euo pipefail
           destino="$1"
           run_id="$2"
@@ -186,13 +188,20 @@ jobs:
 
           marker=".deploy-rollback-$run_id"
           if [ ! -f "$marker" ]; then
-            echo "No hay pareja registrada por este despliegue; no se revierte."
+            echo "Sin restauración $run_id"
             exit 0
           fi
 
           cmp "$marker" .shift-recovery-pair
           bash api/scripts/ops/shift-recovery-pair.sh restore </dev/null
+          echo "Restauración completada $run_id"
           REMOTE
+
+          if grep -Fxq "Sin restauración $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/restore-api.log"; then
+            echo "::warning::No se ejecutó la recuperación. El despliegue no registró el marcador."
+            exit 0
+          fi
+          grep -Fxq "Restauración completada $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/restore-api.log"
 
           for intento in $(seq 1 24); do
             if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then

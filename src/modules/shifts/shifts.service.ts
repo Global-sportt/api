@@ -342,14 +342,12 @@ export class ShiftsService {
 
     const localDate = formatDateOnly(shift.date);
     const adjustments = closeAdjustments(dto);
-    if (adjustments.length) {
-      const principal = await this.permissions.resolve(actor.userId, establishmentId);
-      const allowed = await this.authorization.can(
-        principal, 'establishment', 'update', { establishmentId },
-      );
-      if (!allowed) {
-        throw new AppError(403, 'SHIFT_ADJUSTMENTS_FORBIDDEN', 'Solo el dueño puede cerrar con ajustes.');
-      }
+    const principal = await this.permissions.resolve(actor.userId, establishmentId);
+    const canManageCash = await this.authorization.can(
+      principal, 'establishment', 'update', { establishmentId },
+    );
+    if (adjustments.length && !canManageCash) {
+      throw new AppError(403, 'SHIFT_ADJUSTMENTS_FORBIDDEN', 'Solo el dueño puede cerrar con ajustes.');
     }
     const closedAt = new Date();
     let closed: ClosedShiftSnapshot;
@@ -363,6 +361,7 @@ export class ShiftsService {
           shiftId,
           shift,
           adjustments,
+          canManageCash,
           openingVersion: dto.openingVersion,
           withdrawalsTotalMinor: dto.withdrawalsTotalMinor,
           cashSalesMinor: dto.cashSalesMinor,
@@ -434,7 +433,7 @@ export class ShiftsService {
     }
 
     this.audit('shift.reopened', {
-      closeId: dto.closeId,
+      closeId: dto.closeId.toLowerCase(),
       actorId: actor.userId,
       establishmentId,
       shiftId,
@@ -550,7 +549,7 @@ async function reopenShiftInTransaction(
     select: { id: true, countedCashMinor: true },
   });
   if (!latest) throw shiftCloseNotFound();
-  if (latest.id !== dto.closeId) {
+  if (latest.id !== dto.closeId.toLowerCase()) {
     throw new AppError(
       409,
       'SHIFT_CLOSE_CHANGED',
@@ -794,6 +793,7 @@ interface CloseShiftInput {
     establishment: { currency: string };
   };
   adjustments: ReturnType<typeof closeAdjustments>;
+  canManageCash: boolean;
   openingVersion: number;
   withdrawalsTotalMinor: string;
   cashSalesMinor: string;
@@ -873,6 +873,13 @@ async function closeShiftInTransaction(
   // Responsable vigente leído después de la transición: si se reasignó
   // mientras se cerraba, la foto guarda al del cierre.
   const responsibleUserId = await readCloseResponsible(tx, shiftId);
+  // El UPDATE conserva el bloqueo del turno hasta confirmar la foto.
+  if (!input.canManageCash && actor.userId !== responsibleUserId) {
+    throw new AppError(403, 'SHIFT_NOT_RESPONSIBLE', 'Solo el responsable asignado puede cerrar este turno sin supervisión.');
+  }
+  if (!input.canManageCash && difference !== 0n) {
+    throw new AppError(409, 'SHIFT_CASH_REVIEW_REQUIRED', 'El dueño debe revisar y confirmar la diferencia de caja.');
+  }
 
   await tx.shiftClose.create({
     data: {

@@ -114,6 +114,40 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   conjunto compatible verificado o una corrección sobre el esquema actual.
   Repetir el paso 4. El health check por sí solo no valida caja.
 
+## Comprobaciones antes de levantar la pausa
+
+- Confirmar que el host cuenta con Python 3 y que el proxy público dirige el
+  tráfico al único servicio `site` activo del proyecto de Compose. El script
+  comprueba el identificador del contenedor, la configuración efectiva,
+  los puertos y las redes. Verificar también la versión que responde en la URL
+  pública. Una comprobación de Docker no certifica la ruta del proxy.
+- El despliegue escribe el marcador antes de migrar. Si falta, no se ejecuta
+  una restauración ni se informa que se recuperó la API. Si Prisma detecta
+  una migración incompleta, mantener la pausa y revisar el estado de la base.
+- Tanto al desplegar como al recuperar, ejecutar la reconciliación idempotente
+  y comprobar los permisos de cierre y administración de cada sede. La imagen
+  de reserva debe incluir la verificación por sede. Si se interrumpe a mitad
+  del proceso, corregir el error y repetir la reconciliación y verificación
+  completas. No basta con el chequeo de salud ni con probar una sola sede.
+
+## Cinco riesgos operativos revisados
+
+1. Después de la primera escritura nueva conservar la base actual y recuperar
+   ambas imágenes compatibles. Volver a la copia anterior perdería movimientos.
+2. Registrar y confirmar el retiro antes de entregar dinero. Si el resultado es
+   ambiguo, detener la entrega y el cierre. Recuperar el movimiento con la
+   misma clave y conciliar físicamente cualquier salida ya efectuada antes
+   de confirmar el arqueo. La API desconoce las entregas sin registrar.
+3. Un retiro aceptado no garantiza que todos los ajustes posteriores quepan en
+   BIGINT. Ante un 400 por rango, revisar el movimiento y los comprobantes.
+   No omitir ajustes válidos para cerrar. Si las cifras son correctas, escalar
+   para ampliar el rango de almacenamiento. El turno queda abierto.
+4. Las versiones mezcladas del portal y la API no admiten un cierre común.
+   Mantener la ventana coordinada y recargar las sesiones antiguas.
+5. Incluso sin escrituras nuevas, la API anterior no funciona sobre el esquema
+   migrado. Para usarla se necesita la copia previa verificada y mantener
+   detenidos los escritores hasta completar el cambio.
+
 ## Contrato del portal
 
 - Para cada retiro generar una clave aleatoria distinta antes del primer envío.
@@ -134,7 +168,11 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   y volver a contar. Nunca sustituir los valores en un envío pendiente.
   Si un agregado excede BIGINT, el cierre devuelve 400 y el turno sigue abierto.
 
-- El personal puede cerrar sin ajustes. Para registrar un retiro o incluir
+- El personal solo puede cerrar el turno que tiene asignado y cuando el
+  efectivo cuadra. Si otra persona es responsable se devuelve 403
+  `SHIFT_NOT_RESPONSIBLE`. Una diferencia devuelve 409
+  `SHIFT_CASH_REVIEW_REQUIRED`. Mantener el conteo real y pedir al dueño
+  que revise el arqueo y cierre con el importe comprobado. Para registrar un retiro o incluir
   ajustes se requieren `shift:close` y `establishment:update` en la sede.
   El dueño o la plataforma debe comprobar la entrega y registrar el retiro.
   El portal debe ocultar el registro al personal sin ese permiso. Un intento sin permiso devuelve 403.

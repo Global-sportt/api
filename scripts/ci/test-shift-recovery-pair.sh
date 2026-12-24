@@ -10,16 +10,31 @@ services:
   node:
     image: shift-test:next
     command: ["sleep", "infinity"]
+    volumes:
+      - ./check:/check
   site:
+    ports: ["127.0.0.1::8000"]
     image: shift-test:next
     command: ["sleep", "infinity"]
   db:
     image: postgres:16
     command: ["sleep", "infinity"]
 YAML
+mkdir check
+cat > npm <<'SH'
+#!/bin/sh
+set -eu
+case "$*" in
+  "run authz:reconcile") touch /check/reconciled ;;
+  "run authz:check") test -f /check/reconciled && test ! -f /check/fail && touch /check/verified && echo 'AUTHZ_SHIFT_GRANTS_VERIFIED' ;;
+  *) exit 1 ;;
+esac
+SH
 cat > Dockerfile <<'DOCKER'
 FROM postgres:16
 WORKDIR /app
+COPY --chmod=755 npm /usr/local/bin/npm
+RUN mkdir -p scripts && echo AUTHZ_SHIFT_GRANTS_VERIFIED > scripts/authz-reconcile.ts
 RUN mkdir -p prisma/migrations/20261217200000_shift_cash_history node_modules/.bin \
  && echo 'SELECT 1;' > prisma/migrations/20261217200000_shift_cash_history/migration.sql \
  && printf '#!/bin/sh\ntest "$*" = "migrate status"\n' > node_modules/.bin/prisma \
@@ -36,11 +51,19 @@ done
 docker build -q --build-arg SCHEMA=two -t shift-test:foreign .
 if bash "$tool" check shift-test:next; then exit 1; fi
 bash "$tool" pin shift-test:standby shift-test:web
+if bash "$tool" restore; then exit 1; fi
+docker compose up -d
 if bash "$tool" check shift-test:foreign; then exit 1; fi
 if bash "$tool" check shift-test:standby; then exit 1; fi
 bash "$tool" check shift-test:next
-docker compose up -d
+touch check/fail
+before=$(docker compose ps -q node)
+if bash "$tool" restore; then exit 1; fi
+test -f check/reconciled
+test "$before" = "$(docker compose ps -q node)"
+rm check/fail check/reconciled
 db=$(docker compose ps -q db)
 bash "$tool" restore
+test -f check/verified
 test -n "$db"
 test "$db" = "$(docker compose ps -q db)"

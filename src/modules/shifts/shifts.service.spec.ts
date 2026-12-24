@@ -15,7 +15,7 @@ const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
 const RESPONSIBLE_ID = '22222222-2222-4222-8222-222222222222';
 const NEW_RESPONSIBLE_ID = '44444444-4444-4444-8444-444444444444';
 const SHIFT_ID = '55555555-5555-4555-8555-555555555555';
-const CLOSE_ID = '66666666-6666-4666-8666-666666666666';
+const CLOSE_ID = 'aaaaaaaa-6666-4666-8666-666666666666';
 
 const actor: AuthenticatedPrincipal = {
   userId: ACTOR_ID,
@@ -675,7 +675,7 @@ describe('ShiftsService.reopen', () => {
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shiftClose.findFirst.mockResolvedValue({ id: CLOSE_ID, countedCashMinor: 0n });
 
-    const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID });
+    const result = await service.reopen(actor, ESTABLISHMENT_ID, SHIFT_ID, { closeId: CLOSE_ID.toUpperCase() });
 
     expect(prisma.shiftClose.update).toHaveBeenCalledWith({
       where: { id: CLOSE_ID },
