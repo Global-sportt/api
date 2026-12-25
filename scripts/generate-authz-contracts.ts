@@ -168,7 +168,8 @@ function hashPolicies(): string {
   for (const file of files) {
     hash.update(file);
     hash.update('\0');
-    hash.update(readFileSync(join(directory, file)));
+    // Git puede entregar CRLF en Windows y LF en CI para la misma política.
+    hash.update(readFileSync(join(directory, file), 'utf8').replace(/\r\n/g, '\n'));
     hash.update('\0');
   }
 
@@ -214,7 +215,7 @@ function finish(artifacts: Record<string, string>): void {
 
 function readFileSafe(path: string): string | null {
   try {
-    return readFileSync(path, 'utf8');
+    return readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
   } catch {
     return null;
   }
