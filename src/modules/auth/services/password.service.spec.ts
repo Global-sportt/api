@@ -1,3 +1,4 @@
+import * as argon2 from 'argon2';
 import { PasswordService } from './password.service';
 
 describe('PasswordService', () => {
@@ -11,6 +12,42 @@ describe('PasswordService', () => {
     const hash = await service.hash('frase-segura-2026');
     expect(hash).toContain('$argon2id$');
     await expect(service.verify(hash, 'frase-segura-2026')).resolves.toBe(true);
+  });
+
+  it('preserva exactamente los caracteres especiales al hashear y verificar', async () => {
+    const exact = 'Cl@ve-ñandú#2026!€';
+    const hash = await service.hash(exact);
+
+    await expect(service.verify(hash, exact)).resolves.toBe(true);
+    // Otra normalización Unicode (NFD) es otra contraseña: no se canonicaliza.
+    await expect(service.verify(hash, exact.normalize('NFD'))).resolves.toBe(
+      false,
+    );
+    const decomposedHash = await service.hash(exact.normalize('NFD'));
+    await expect(service.verify(decomposedHash, exact)).resolves.toBe(false);
+    await expect(service.verify(hash, 'Cl@ve-ñandu#2026!€')).resolves.toBe(false);
+  });
+
+  it('sigue aceptando hashes antiguos creados con normalización NFKC', async () => {
+    const original = 'Clave-ﬁ-2026-segura';
+    const legacyHash = await argon2.hash(original.normalize('NFKC'), {
+      type: argon2.argon2id,
+    });
+
+    await expect(service.verify(legacyHash, original)).resolves.toBe(true);
+    // El hash nuevo ya no normaliza: un carácter distinto no coincide.
+    const fresh = await service.hash(original);
+    await expect(service.verify(fresh, 'Clave-fi-2026-segura')).resolves.toBe(
+      false,
+    );
+  });
+
+  it('evalúa la política sobre la contraseña exacta, no sobre su forma NFKC', () => {
+    // `ﬁ` se expande a "fi" con NFKC: 8 caracteres reales no pueden pasar por 13.
+    expect(() => service.assertPolicy('ﬁ'.repeat(5) + 'abc')).toThrow(
+      'política de seguridad',
+    );
+    expect(() => service.assertPolicy('Cl@ve-ñandú#2026!€')).not.toThrow();
   });
 
   it('rechaza la contraseña incorrecta y los hashes corruptos', async () => {
