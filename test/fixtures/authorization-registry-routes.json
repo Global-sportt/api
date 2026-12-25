@@ -531,11 +531,13 @@
   },
   {
     "key": "GET /subscriptions/plans",
-    "policy": "authenticated-only"
+    "policy": "authorize",
+    "permission": "plan:read"
   },
   {
     "key": "GET /subscriptions/plans/:planId",
-    "policy": "authenticated-only"
+    "policy": "authorize",
+    "permission": "plan:read"
   },
   {
     "key": "GET /establishments/:establishmentId/subscription",

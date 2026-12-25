@@ -7,6 +7,7 @@ principals:
     roles: ["authenticated"]
     attr:
       permissions:
+        plan:read: "platform"
         plan:manage: "platform"
       isPlatformAdmin: true
   owner_e1:
@@ -23,6 +24,7 @@ principals:
     roles: ["authenticated"]
     attr:
       permissions:
+        plan:read: "establishment"
         plan:manage: "establishment"
       establishmentId: "E1"
       membershipStatus: "active"
@@ -32,6 +34,7 @@ principals:
     roles: ["authenticated"]
     attr:
       permissions:
+        plan:read: "own"
         booking:read: "own"
       isPlatformAdmin: false
   anonymous:
@@ -44,6 +47,32 @@ resources:
     kind: "plan"
     attr: {}
 tests:
+  - name: "commercial plan access requires a valid global grant"
+    input:
+      principals: ["platform_admin", "player_a", "owner_e1", "stale_establishment_grant", "anonymous"]
+      resources: ["plan_catalog"]
+      actions: ["read"]
+    expected:
+      - principal: "platform_admin"
+        resource: "plan_catalog"
+        actions:
+          read: EFFECT_ALLOW
+      - principal: "player_a"
+        resource: "plan_catalog"
+        actions:
+          read: EFFECT_ALLOW
+      - principal: "owner_e1"
+        resource: "plan_catalog"
+        actions:
+          read: EFFECT_DENY
+      - principal: "stale_establishment_grant"
+        resource: "plan_catalog"
+        actions:
+          read: EFFECT_DENY
+      - principal: "anonymous"
+        resource: "plan_catalog"
+        actions:
+          read: EFFECT_DENY
   - name: "platform admin manages the catalog"
     input:
       principals: ["platform_admin"]

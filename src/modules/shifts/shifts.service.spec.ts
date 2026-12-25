@@ -819,6 +819,33 @@ describe('ShiftsService.reassign', () => {
   });
 });
 
+describe.each(['get', 'list'] as const)('lectura consistente de %s', (method) => {
+  it('consulta el turno y las ventas en la misma transacción de lectura repetible', async () => {
+    const { service, prisma } = buildService();
+    const row = shiftRow();
+    const tx = buildService().prisma;
+    tx.shift.findFirst.mockResolvedValue(row);
+    tx.shift.findMany.mockResolvedValue([row]);
+    tx.booking.findMany.mockResolvedValue([{
+      startsAt: row.startsAt, endsAt: row.endsAt, totalMinor: 25000n,
+      status: BookingStatus.confirmed, paymentMethod: PaymentMethod.cash,
+    }]);
+    prisma.$transaction.mockImplementation((read: (client: PrismaMock) => unknown) => read(tx));
+
+    const result = method === 'get'
+      ? await service.get(ESTABLISHMENT_ID, SHIFT_ID)
+      : (await service.list(ESTABLISHMENT_ID, { from: '2026-12-20', to: '2026-12-20' }))[0];
+
+    expect(result.cashSalesMinor).toBe('25000');
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'RepeatableRead' });
+    expect(prisma.shift.findFirst).not.toHaveBeenCalled();
+    expect(prisma.shift.findMany).not.toHaveBeenCalled();
+    expect(prisma.booking.findMany).not.toHaveBeenCalled();
+    expect(tx.booking.findMany).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ShiftsService.get', () => {
   it('distingue un cierre histórico de un conteo explícito en cero', async () => {
     const { service, prisma } = buildService();

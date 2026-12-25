@@ -18,6 +18,7 @@ import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import {
   AUTHORIZATION_SERVICE,
+  AUTHZ_PERMISSION_RESOLVER,
   PLAN_KIND,
   type AuthorizationService,
   type QueryPlan,
@@ -26,6 +27,8 @@ import { wallClockToUtc } from '@/common/time/zoned-time';
 import { lockEstablishmentDay } from '@/common/db/advisory-lock';
 import { BookingRemindersService } from '@/modules/bookings/booking-reminders.service';
 import { NotificationOutboxService } from '@/modules/bookings/notification-outbox.service';
+import { ShiftsService } from '@/modules/shifts/shifts.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 import { buildE2eRegisterBody } from './e2e-register-body';
@@ -708,6 +711,44 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       });
   });
 
+  it.each(['get', 'list'] as const)('%s no mezcla un retiro posterior con ventas nuevas', async (method) => {
+    const date = localDate(method === 'get' ? 4 : 5);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    // Intercalar dos commits reales entre la lectura del turno y la de reservas.
+    const reader = prisma.$extends({
+      query: {
+        booking: {
+          async findMany({ args, query }) {
+            await bearer(
+              request(server()).post(`/api/v1/establishments/${e1.id}/shifts/${id}/withdrawals`)
+                .set('Idempotency-Key', randomUUID())
+                .send({ openingVersion: 1, amountMinor: 50, withdrawnByName: 'Caja' }),
+              owner1.token,
+            ).expect(201);
+            await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+            return query(args);
+          },
+        },
+      },
+    });
+    const service = new ShiftsService(
+      reader as unknown as PrismaService, app.get(AppLogger),
+      app.get(AUTHZ_PERMISSION_RESOLVER), app.get(AUTHORIZATION_SERVICE),
+    );
+    const snapshot = method === 'get'
+      ? await service.get(e1.id, id)
+      : (await service.list(e1.id, { from: date, to: date })).find((row) => row.id === id);
+    expect(snapshot).toMatchObject({
+      cashSalesMinor: '0', withdrawalsTotalMinor: '0', expectedCashMinor: '0',
+    });
+    expect(await app.get(ShiftsService).get(e1.id, id)).toMatchObject({
+      cashSalesMinor: '25000', withdrawalsTotalMinor: '50', expectedCashMinor: '24950',
+    });
+  });
+
   it('abre un turno con hora local y lo expone en el listado', async () => {
     const response = await openShift(owner1.token, e1.id, {
       date: day,
@@ -821,6 +862,22 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   }
 
   let withdrawalId: string;
+
+  it('impide al personal cerrar un turno ajeno usando cualquiera de las dos sedes', async () => {
+    const opened = await openShift(owner2.token, e2.id, {
+      date: localDate(2), startTime: '16:00', endTime: '17:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const wrongShift = await closeShift(staff2.token, e1.id, id, totals).expect(404);
+    expect(wrongShift.body.code).toBe('SHIFT_NOT_FOUND');
+    await closeShift(staff2.token, e2.id, id, totals).expect(403);
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'open', cashCountId: null,
+    });
+    expect(await prisma.shiftClose.count({ where: { shiftId: id } })).toBe(0);
+    await closeShift(owner2.token, e2.id, id, totals).expect(200);
+  });
 
   it('rechaza el turno de otra sede y el acceso a una sede ajena sin registrar retiros', async () => {
     const wrongShift = await withdraw(owner2.token, e2.id, 'turno-ajeno').expect(404);

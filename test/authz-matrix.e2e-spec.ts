@@ -68,6 +68,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:read': 'own',
   'plan:manage': null,
   'news:create': null,
   'news:read': null,
@@ -121,6 +122,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': 'establishment',
+  'plan:read': 'own',
   'plan:manage': null,
   'news:create': 'establishment',
   'news:read': 'establishment',
@@ -172,6 +174,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'user:read': null,
   'user:reset-password': null,
   'user:block': null,
+  'plan:read': 'own',
   'plan:manage': null,
   'news:create': null,
   'news:read': 'establishment',
@@ -254,6 +257,7 @@ const scopePdp: AuthorizationService = {
       );
     }
     if (scope === 'own') {
+      if (resourceKind === 'plan' && action === 'read') return true;
       return (
         resource?.playerId === principal.userId ||
         resource?.userId === principal.userId
@@ -292,7 +296,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (184 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (188 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -463,9 +467,9 @@ describe('Matriz de autorización M-* (184 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 184 IDs M-* únicos (46 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(184);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(184);
+  it('genera exactamente 188 IDs M-* únicos (47 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(188);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(188);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);

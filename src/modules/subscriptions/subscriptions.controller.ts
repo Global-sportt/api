@@ -18,7 +18,6 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { SubscriptionConsentType } from '@prisma/client';
-import { AuthenticatedOnly } from '@/common/authz/authenticated-only.decorator';
 import { Authorize } from '@/common/authz/authorize.decorator';
 import { AuthorizationGuard } from '@/common/authz/authorization.guard';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
@@ -40,7 +39,7 @@ export class SubscriptionPlansController {
   constructor(private readonly subscriptions: SubscriptionsService) {}
 
   @Get('plans')
-  @AuthenticatedOnly()
+  @Authorize('plan', 'read')
   @ApiOperation({
     summary: 'Catálogo comercial de planes',
     description:
@@ -52,7 +51,7 @@ export class SubscriptionPlansController {
   }
 
   @Get('plans/:planId')
-  @AuthenticatedOnly()
+  @Authorize('plan', 'read')
   @ApiOperation({
     summary: 'Detalle comercial de un plan',
     description:

@@ -296,6 +296,16 @@
       "sensitive": false
     },
     {
+      "code": "plan:read",
+      "resource": "plan",
+      "action": "read",
+      "allowedScopes": [
+        "own",
+        "platform"
+      ],
+      "sensitive": false
+    },
+    {
       "code": "price:manage",
       "resource": "price",
       "action": "manage",
@@ -475,7 +485,8 @@
       "chat:read",
       "chat:send",
       "eventos:read",
-      "eventos:register"
+      "eventos:register",
+      "plan:read"
     ],
     "staff": [
       "booking:cancel",
@@ -569,6 +580,7 @@
       "payment:read",
       "payment:settle",
       "plan:manage",
+      "plan:read",
       "price:manage",
       "price:read",
       "report:read",

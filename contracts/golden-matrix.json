@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pdp": "cerbos",
-  "policiesHash": "sha256:7e76661e8e11c85534f631a86ff1a431770bd8f611fc4b6b67625da264fef630",
+  "policiesHash": "sha256:4bbbc1fc34a4bf76114d249aff98385f68adb0d78977473375d3c225744bb4bf",
   "roles": [
     "player",
     "staff",

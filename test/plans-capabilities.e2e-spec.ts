@@ -2,6 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { GroupScope } from '@prisma/client';
 import request from 'supertest';
+import { PermissionResolver } from '@/common/authz/permission-resolver.service';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/app.setup';
 import { AppConfigService } from '../src/config/app-config.service';
@@ -38,6 +39,7 @@ function scopedPdp(): AuthorizationService {
       const scope = principal.permissions[`${resourceKind}:${action}`];
       if (!scope) return false;
       if (scope === 'platform') return true;
+      if (resourceKind === 'plan' && action === 'read') return scope === 'own';
       if (scope === 'establishment') {
         return (
           typeof principal.establishmentId === 'string' &&
@@ -202,6 +204,28 @@ describe('Planes y capacidades (e2e)', () => {
   afterAll(async () => {
     await prisma.plan.deleteMany({ where: { id: { startsWith: 'e2e-' } } });
     await app.close();
+  });
+
+  it('rechaza el listado y el detalle con sesión válida pero sin plan:read', async () => {
+    const user = await registerUser('sinlectura');
+    await prisma.userGlobalGroup.deleteMany({ where: { userId: user.userId } });
+    app.get(PermissionResolver).invalidate();
+    for (const path of ['/api/v1/subscriptions/plans', '/api/v1/subscriptions/plans/basic']) {
+      const denied = await bearer(request(server()).get(path), user.token).expect(403);
+      expect(denied.body.code).toBe('PERMISSION_DENIED');
+    }
+  });
+
+  it('permite consultar planes sin sede y reserva su administración al Maestro', async () => {
+    const url = '/api/v1/subscriptions/plans';
+    await request(server()).get(url + '/basic').set('Origin', ORIGIN).expect(401);
+    for (const user of [outsider, owner, admin]) {
+      const catalog = await bearer(request(server()).get(url), user.token).expect(200);
+      expect(catalog.body.plans).toContainEqual(expect.objectContaining({ id: 'basic' }));
+      const detail = await bearer(request(server()).get(url + '/basic'), user.token).expect(200);
+      expect(detail.body.id).toBe('basic');
+    }
+    await bearer(request(server()).get('/api/v1/admin/plans'), outsider.token).expect(403);
   });
 
   it('el Maestro crea un plan con nombre y beneficios', async () => {

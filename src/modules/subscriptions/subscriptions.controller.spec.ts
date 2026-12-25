@@ -20,26 +20,16 @@ function authorizeOf(
 }
 
 describe('SubscriptionPlansController', () => {
-  it('el catálogo exige sesión pero no un permiso de sede', () => {
+  it('el catálogo exige plan:read sin permisos de administración', () => {
     const controller = SubscriptionPlansController.prototype;
 
     expect(Reflect.getMetadata(PATH_METADATA, SubscriptionPlansController)).toBe(
       'subscriptions',
     );
-    expect(
-      Reflect.getMetadata(
-        AUTHENTICATED_ONLY_METADATA_KEY,
-        controller.listPlans,
-      ),
-    ).toBe(true);
-    expect(authorizeOf(controller.listPlans)).toBeUndefined();
-    expect(
-      Reflect.getMetadata(
-        AUTHENTICATED_ONLY_METADATA_KEY,
-        controller.getPlan,
-      ),
-    ).toBe(true);
-    expect(authorizeOf(controller.getPlan)).toBeUndefined();
+    for (const handler of [controller.listPlans, controller.getPlan]) {
+      expect(Reflect.getMetadata(AUTHENTICATED_ONLY_METADATA_KEY, handler)).toBeUndefined();
+      expect(authorizeOf(handler)?.permission).toBe('plan:read');
+    }
   });
 });
 

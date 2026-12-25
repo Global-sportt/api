@@ -272,6 +272,12 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   fecha y quién reabrió. Un cierre con conteo no permite cambiar su fondo.
 
 Los cierres históricos devuelven `null` para el conteo y la diferencia.
+El listado y el detalle de planes comerciales en `/subscriptions/plans`
+requieren `plan:read`. Publicar la política de Cerbos y reconciliar los grupos
+antes de habilitar estas rutas. El grupo global de jugadores recibe lectura
+sin exigir una membresía de sede. La administración sigue reservada a
+`plan:manage`. El catálogo público mantiene su acceso sin sesión.
+
 Para consultar un plan por cualquier identificador, incluido `capabilities`,
 usar `GET /admin/plans/by-id/:planId`. La ruta `GET /admin/plans/capabilities`
 sigue devolviendo el catálogo.

@@ -247,26 +247,31 @@ export class ShiftsService {
       );
     }
 
-    const rows = await this.prisma.shift.findMany({
-      where: {
-        establishmentId,
-        date: {
-          gte: new Date(`${from}T00:00:00.000Z`),
-          lte: new Date(`${to}T00:00:00.000Z`),
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.shift.findMany({
+        where: {
+          establishmentId,
+          date: {
+            gte: new Date(`${from}T00:00:00.000Z`),
+            lte: new Date(`${to}T00:00:00.000Z`),
+          },
         },
-      },
-      include: shiftInclude,
-      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-    });
+        include: shiftInclude,
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      });
 
-    return presentShifts(this.prisma, establishmentId, rows);
+      return presentShifts(tx, establishmentId, rows);
+    }, shiftReadOptions);
   }
 
   async get(
     establishmentId: string,
     shiftId: string,
   ): Promise<ShiftResponse> {
-    return loadPresentedShift(this.prisma, establishmentId, shiftId);
+    return this.prisma.$transaction(
+      (tx) => loadPresentedShift(tx, establishmentId, shiftId),
+      shiftReadOptions,
+    );
   }
 
   async listWithdrawals(
@@ -735,10 +740,11 @@ async function requireActiveResponsible(
   }
 }
 
-type ShiftReader = Prisma.TransactionClient | PrismaService;
+// Las reservas, los retiros y la cabecera deben corresponder al mismo instante.
+const shiftReadOptions = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead };
 
 async function loadPresentedShift(
-  prisma: ShiftReader,
+  prisma: Prisma.TransactionClient,
   establishmentId: string,
   shiftId: string,
 ): Promise<ShiftResponse> {
@@ -754,7 +760,7 @@ async function loadPresentedShift(
 }
 
 async function presentShifts(
-  prisma: ShiftReader,
+  prisma: Prisma.TransactionClient,
   establishmentId: string,
   rows: ShiftWithCloses[],
 ): Promise<ShiftResponse[]> {
