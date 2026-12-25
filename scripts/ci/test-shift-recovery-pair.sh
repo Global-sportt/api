@@ -15,13 +15,18 @@ services:
     volumes:
       - ./check:/check
   site:
+    configs: [portal]
     ports: ["127.0.0.1::8000"]
     image: shift-test:next
     command: ["sleep", "infinity"]
   db:
     image: postgres:16
     command: ["sleep", "infinity"]
+configs:
+  portal:
+    file: ./portal.conf
 YAML
+touch portal.conf other.conf
 mkdir check
 cat > npm <<'SH'
 #!/bin/sh
@@ -76,6 +81,13 @@ YAML
 if bash "$tool" check shift-test:next 2>>check/error; then exit 1; fi
 if bash "$tool" restore 2>>check/error; then exit 1; fi
 test "$(grep -c 'cambiaría la configuración de node' check/error)" = 4
+cat > docker-compose.override.yml <<'YAML'
+configs:
+  portal:
+    file: ./other.conf
+YAML
+if bash "$tool" check shift-test:next; then exit 1; fi
+if bash "$tool" restore; then exit 1; fi
 if grep -Eq 'postgresql://|test-only-override' check/error; then exit 1; fi
 test ! -e check/reconciled
 rm docker-compose.override.yml
@@ -88,9 +100,38 @@ rm check/fail check/reconciled
 db=$(docker compose ps -q db)
 port=$(docker compose port site 8000)
 test -n "$port"
+original=$(docker compose ps -q site)
+name=$(docker inspect -f '{{.Name}}' "$original")
+# Compose ha usado tanto el ID como el nombre lógico para marcar un reemplazo.
+replacement() {
+  docker create --name "${original:0:12}_${name#/}" \
+    --label "com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+    --label com.docker.compose.service=site \
+    --label com.docker.compose.container-number=1 \
+    --label com.docker.compose.config-hash=test \
+    --label com.docker.compose.oneoff=False \
+    --label "com.docker.compose.replace=${2:-site-1}" "$1" sleep infinity
+}
+# Fallo antes de detener el original.
+pending=$(replacement shift-test:web "$original")
+bash "$tool" restore
+if docker inspect "$pending" >/dev/null 2>&1; then exit 1; fi
+test "$port" = "$(docker compose port site 8000)"
+bash "$tool" check shift-test:next
+original=$(docker compose ps -q site)
+name=$(docker inspect -f '{{.Name}}' "$original")
+# Fallo después de detener el original.
 docker compose stop site
 if bash "$tool" check shift-test:next; then exit 1; fi
+foreign=$(replacement shift-test:next)
+if bash "$tool" restore; then exit 1; fi
+docker inspect "$foreign" "$original" >/dev/null
+docker container rm "$foreign"
+pending=$(replacement shift-test:web)
+test "$(docker compose ps --all -q site | wc -l)" = 2
 bash "$tool" restore
+if docker inspect "$pending" >/dev/null 2>&1; then exit 1; fi
+test "$(docker compose ps --all -q site | wc -l)" = 1
 test "$port" = "$(docker compose port site 8000)"
 test -f check/verified
 test -n "$db"

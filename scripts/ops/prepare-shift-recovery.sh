@@ -45,12 +45,54 @@ SELECT (SELECT count(*) FROM public.shifts),
 SQL
 }
 
+if [[ $source_db == "$recovery_db" ]]; then
+  echo 'La copia debe tener otro nombre.' >&2
+  exit 1
+fi
+
 before=$(preflight "$source_db")
-# PostgreSQL rechaza la copia si aún hay sesiones en el origen.
-psql -X -v ON_ERROR_STOP=1 -d postgres -v src="$source_db" -v dst="$recovery_db" <<'SQL'
-CREATE DATABASE :"dst" TEMPLATE :"src";
-REVOKE CONNECT ON DATABASE :"dst" FROM PUBLIC;
+# Publicar el nombre solicitado solo tras validar. Un reintento nunca limpia
+# el destino definitivo, ni siquiera si otro proceso lo creó mientras tanto.
+staging=$(psql -X -qAt -v ON_ERROR_STOP=1 -d postgres -v dst="$recovery_db" <<'SQL'
+SELECT 'shift_tmp_' || replace(gen_random_uuid()::text, '-', '')
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = :'dst');
 SQL
-after=$(preflight "$recovery_db")
+)
+[[ $staging =~ ^shift_tmp_[a-f0-9]{32}$ ]] || { echo 'El destino ya existe.' >&2; exit 1; }
+
+created_oid=
+cleanup_staging() {
+  local status=$?
+  if [[ $created_oid =~ ^[0-9]+$ ]]; then
+    # Verificar identidad y nombre. No forzar la desconexión de otras sesiones.
+    if ! psql -X -q -v ON_ERROR_STOP=1 -d postgres -v tmp="$staging" -v id="$created_oid" <<'SQL'
+SELECT format('DROP DATABASE %I', datname) FROM pg_database
+WHERE datname = :'tmp' AND oid = :'id'::oid AND datdba = current_user::regrole
+\gexec
+SQL
+    then
+      echo "No se pudo limpiar la copia provisional $staging (OID $created_oid)." >&2
+    fi
+  fi
+  exit "$status"
+}
+trap cleanup_staging EXIT
+
+# PostgreSQL rechaza la copia si aún hay sesiones en el origen.
+created_oid=$(psql -X -qAt -v ON_ERROR_STOP=1 -d postgres -v src="$source_db" -v tmp="$staging" <<'SQL'
+CREATE DATABASE :"tmp" TEMPLATE :"src" ALLOW_CONNECTIONS false;
+SELECT oid FROM pg_database WHERE datname = :'tmp';
+SQL
+)
+[[ $created_oid =~ ^[0-9]+$ ]]
+psql -X -v ON_ERROR_STOP=1 -d postgres -v tmp="$staging" <<'SQL'
+REVOKE CONNECT ON DATABASE :"tmp" FROM PUBLIC;
+ALTER DATABASE :"tmp" ALLOW_CONNECTIONS true;
+SQL
+after=$(preflight "$staging")
 [[ "$before" == "$after" ]] || { echo 'La copia no coincide con el origen' >&2; exit 1; }
+psql -X -v ON_ERROR_STOP=1 -d postgres -v tmp="$staging" -v dst="$recovery_db" <<'SQL'
+ALTER DATABASE :"tmp" RENAME TO :"dst";
+SQL
+trap - EXIT
 echo "Copia previa verificada en $recovery_db. Mantener los escritores detenidos."

@@ -45,40 +45,42 @@ actual=$(schema_id "$api")
 
 # No crear un site paralelo si el host usa otro proyecto o un override distinto.
 base=(docker compose -f docker-compose.yml)
-site_contract() {
-  local mode=$1
-  shift
+# Incluir las definiciones globales utilizadas por el servicio, sin imprimir secretos.
+service_contract() {
+  local service=$1 mode=$2
+  shift 2
   "$@" config --format json | python3 -c '
 import hashlib, json, sys
+name, mode = sys.argv[1:]
 config = json.load(sys.stdin)
-site = config["services"]["site"]
-# La imagen debe cambiar. El resto del contrato de ejecución se conserva.
-site.pop("image", None)
-if sys.argv[1] == "runtime":
-    site.pop("ports", None)
-print(hashlib.sha256(json.dumps(site, sort_keys=True).encode()).hexdigest())
-' "$mode"
-}
-
-# Comparar la configuración sin enviar secretos a argumentos, archivos ni registros.
-node_contract() {
-  "$@" config --format json | python3 -c '
-import hashlib, json, sys
-node = json.load(sys.stdin)["services"]["node"]
-env = node.get("environment") or {}
-url = env.get("DATABASE_URL")
-if not url or not url.strip():
-    sys.exit("Falta DATABASE_URL en el servicio node de Compose.")
-# La recuperación sustituye únicamente la imagen y el proceso de arranque.
-for field in ("image", "entrypoint", "command"):
-    node.pop(field, None)
-print(hashlib.sha256(json.dumps(node, sort_keys=True).encode()).hexdigest())
-'
+service = config["services"][name]
+service.pop("image", None)
+if name == "node":
+    url = (service.get("environment") or {}).get("DATABASE_URL")
+    if not url or not url.strip():
+        sys.exit("Falta DATABASE_URL en el servicio node de Compose.")
+    for field in ("entrypoint", "command"):
+        service.pop(field, None)
+elif mode == "runtime":
+    service.pop("ports", None)
+contract = {"service": service}
+for kind in ("configs", "secrets", "volumes", "networks"):
+    definitions = config.get(kind) or {}
+    resources = {}
+    for ref in service.get(kind) or []:
+        if kind == "volumes" and isinstance(ref, dict) and ref.get("type") != "volume":
+            continue
+        source = ref.get("source") if isinstance(ref, dict) else ref
+        if source:
+            resources[source] = definitions.get(source)
+    contract[kind] = resources
+print(hashlib.sha256(json.dumps(contract, sort_keys=True).encode()).hexdigest())
+' "$service" "$mode"
 }
 
 verify_node_contract() {
   local candidate_contract
-  candidate_contract=$(node_contract "$@")
+  candidate_contract=$(service_contract node full "$@")
   if [[ $candidate_contract != "$active_node_contract" ]]; then
     echo "La recuperación cambiaría la configuración de node. Revisa DATABASE_URL y los overrides de Compose." >&2
     return 1
@@ -86,40 +88,66 @@ verify_node_contract() {
 }
 
 validate_site() {
-  local mode=$1 active explicit project running
-  active=$(docker compose ps --all -q site)
-  explicit=$("${base[@]}" ps --all -q site)
-  if [[ -z $active || $active =~ [[:space:]] || $active != "$explicit" ]]; then
-    echo 'Se necesita un único contenedor site del proyecto de recuperación.' >&2
+  local mode=$1 active explicit project result id
+  local -a ids
+  active=$(docker compose ps --all -q site | sort)
+  explicit=$("${base[@]}" ps --all -q site | sort)
+  if [[ -z $active || $active != "$explicit" ]]; then
+    echo 'No coinciden los contenedores site del proyecto de recuperación.' >&2
     return 1
   fi
-  active_node_contract=$(node_contract docker compose)
+  active_node_contract=$(service_contract node full docker compose)
   verify_node_contract "${base[@]}"
-  current_contract=$(site_contract full docker compose)
-  base_contract=$(site_contract full "${base[@]}")
+  current_contract=$(service_contract site full docker compose)
+  base_contract=$(service_contract site full "${base[@]}")
   [[ $current_contract == "$base_contract" ]]
   project=$("${base[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
-  running=$(docker inspect -f '{{.State.Running}}' "$active")
-  [[ $mode == restore || $running == true ]]
+  mapfile -t ids <<< "$active"
+  for id in "${ids[@]}"; do [[ $id =~ ^[a-f0-9]{12,64}$ ]]; done
   # Un contenedor parado pierde NetworkSettings.Ports. Guardar la publicación
   # efectiva antes de detenerlo para poder repetir una recuperación interrumpida.
-  site_routes=$(docker inspect "$active" | python3 -c '
+  result=$(docker inspect "${ids[@]}" | python3 -c '
 import json, os, sys, tempfile
-project, contract, mode = sys.argv[1:]
-container, = json.load(sys.stdin)
-labels = container["Config"]["Labels"]
-if labels.get("com.docker.compose.project") != project or labels.get("com.docker.compose.service") != "site":
-    sys.exit("El contenedor no pertenece al portal esperado")
+project, contract, mode, target_image = sys.argv[1:]
+containers = json.load(sys.stdin)
+path = ".shift-site-routes"
+for item in containers:
+    labels = item["Config"]["Labels"]
+    if labels.get("com.docker.compose.project") != project or labels.get("com.docker.compose.service") != "site":
+        sys.exit("El contenedor no pertenece al portal esperado")
+pending = "-"
+if len(containers) == 1:
+    container, = containers
+elif mode == "restore" and len(containers) == 2:
+    with open(path) as f:
+        original = json.load(f).get("container_id")
+    by_id = {item["Id"]: item for item in containers}
+    if original not in by_id:
+        sys.exit("No se pudo identificar el portal original")
+    container = by_id.pop(original)
+    replacement, = by_id.values()
+    name = container["Name"].lstrip("/")
+    labels = replacement["Config"]["Labels"]
+    number = container["Config"]["Labels"].get("com.docker.compose.container-number")
+    if (container["State"]["Status"] not in ("running", "exited")
+        or replacement["State"]["Status"] != "created"
+        or replacement["Image"] != target_image
+        or replacement["Name"] != "/" + original[:12] + "_" + name
+        or not number or labels.get("com.docker.compose.container-number") != number
+        or labels.get("com.docker.compose.replace") not in (original, name, "site-" + number, "site_" + number)):
+        sys.exit("Duplicado de site ambiguo. Se conservan ambos contenedores.")
+    pending = replacement["Id"]
+else:
+    sys.exit("Se necesita un único portal site")
 network = container["NetworkSettings"]
 networks = sorted(network["Networks"])
-path = ".shift-site-routes"
 if container["State"]["Running"]:
     ports = sorted((key, item["HostIp"], item["HostPort"])
                    for key, bindings in (network["Ports"] or {}).items()
                    for item in bindings or [])
     if container["HostConfig"]["PortBindings"] and not ports:
         sys.exit("El portal no publicó sus puertos")
-    state = dict(project=project, contract=contract, networks=networks, ports=ports)
+    state = dict(project=project, contract=contract, networks=networks, ports=ports, container_id=container["Id"])
     if mode != "verify":
         with tempfile.NamedTemporaryFile(mode="w", dir=".", delete=False) as f:
             json.dump(state, f)
@@ -131,8 +159,10 @@ else:
         state = json.load(f)
     if (state["project"], state["contract"], state["networks"]) != (project, contract, networks):
         sys.exit("La configuración guardada no corresponde al portal detenido")
-print(json.dumps([state["networks"], state["ports"]]))
-' "$project" "$current_contract" "$mode")
+print(pending, json.dumps([state["networks"], state["ports"]]))
+' "$project" "$current_contract" "$mode" "$site")
+  pending_site=${result%% *}
+  site_routes=${result#* }
 }
 
 pin_site_ports() {
@@ -176,8 +206,8 @@ YAML
     compose=(docker compose -f docker-compose.yml -f "$override")
     pin_site_ports >> "$override"
     verify_node_contract "${compose[@]}"
-    original_contract=$(site_contract runtime "${base[@]}")
-    restored_contract=$(site_contract runtime "${compose[@]}")
+    original_contract=$(service_contract site runtime "${base[@]}")
+    restored_contract=$(service_contract site runtime "${compose[@]}")
     [[ $original_contract == "$restored_contract" ]]
     "${compose[@]}" run -T --no-deps --rm --pull never --entrypoint /app/node_modules/.bin/prisma node migrate status </dev/null
     # Un fallo entre sedes puede haber confirmado solo parte de los permisos.
@@ -187,6 +217,13 @@ YAML
     "${run_npm[@]}" authz:check </dev/null |
       grep -Fx 'AUTHZ_SHIFT_GRANTS_VERIFIED'
 
+    if [[ $pending_site != - ]]; then
+      # Revalidar justo antes de retirar únicamente el sustituto sin iniciar.
+      duplicate=$pending_site
+      validate_site restore
+      [[ $duplicate =~ ^[a-f0-9]{64}$ && $duplicate == "$pending_site" && $site_routes == "$previous_routes" ]]
+      docker container rm "$duplicate"
+    fi
     "${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate node site
     for service in node site; do
       container=$("${compose[@]}" ps -q "$service")

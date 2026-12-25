@@ -202,8 +202,7 @@ jobs:
           SQL
           if bash scripts/ops/prepare-shift-recovery.sh caja_desbordada; then exit 1; fi
           if psql -X -v ON_ERROR_STOP=1 -f prisma/migrations/20261217180000_shift_opening_cash/migration.sql; then exit 1; fi
-          psql -X -v ON_ERROR_STOP=1 -c "UPDATE shift_close_adjustments SET amount_minor = -1"
-          bash scripts/ops/prepare-shift-recovery.sh caja_respaldo
+          bash scripts/ci/test-shift-copy.sh
           psql -X -v ON_ERROR_STOP=1 -c 'ALTER TABLE shifts ADD COLUMN opening_version integer NOT NULL DEFAULT 1'
           psql -X -d caja_respaldo -v ON_ERROR_STOP=1 <<'SQL'
           INSERT INTO shifts VALUES ('open');

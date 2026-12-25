@@ -144,8 +144,12 @@ PGDATABASE=reservas bash scripts/ops/prepare-shift-recovery.sh reservas_pre_caja
 ```
 
 Sustituir ambos nombres por los del entorno. El script crea otra base en el
-mismo servidor, sin reemplazar el origen, y verifica el esquema anterior y los
-recuentos. PostgreSQL no copia los permisos de conexión de la base. Si el
+mismo servidor. Usa un nombre provisional y solo publica la copia con el
+nombre solicitado tras verificar esquema y recuentos. Si falla, intenta retirar
+solo la base provisional cuyo nombre y OID corresponden a esa ejecución.
+Si hay conexiones abiertas, revisar el aviso de limpieza antes de reintentar.
+El procedimiento operativo usa el esquema public. La migración de caja valida
+las tablas del esquema activo de Prisma. PostgreSQL no copia los permisos de conexión de la base. Si el
 usuario de la API es distinto del propietario, concederle CONNECT en la copia
 y comprobar sus permisos con esa cuenta. Mantener bloqueado el tráfico y
 desactivados los trabajos hasta decidir el corte. Ensayar las escrituras del
@@ -175,7 +179,11 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   Conservar `.shift-site-routes` junto al manifiesto. El chequeo inicial
   registra los puertos publicados por Docker, incluso los dinámicos. Si el
   portal queda detenido, repetir la restauración en el mismo proyecto con
-  ese archivo y la misma configuración. Si falta el contenedor o cambiaron
+  ese archivo y la misma configuración. Ante una recreación interrumpida,
+  el reintento solo retira un sustituto sin iniciar si coinciden el ID original
+  guardado, el nombre temporal, la imagen fijada y las etiquetas de Compose.
+  Ante duplicados ambiguos, inspeccionar ambos antes de continuar.
+  Si falta el contenedor o cambiaron
   las redes, mantener la pausa y revisar la configuración antes de continuar.
 - El despliegue escribe el marcador antes de migrar. Si falta, no se ejecuta
   una restauración ni se informa que se recuperó la API. Si Prisma detecta

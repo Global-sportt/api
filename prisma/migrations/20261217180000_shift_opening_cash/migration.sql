@@ -10,15 +10,15 @@ BEGIN
   END IF;
   -- SUM(bigint) produce numeric. Comprobar sin convertir a bigint antes del límite.
   IF EXISTS (
-    SELECT 1 FROM public.shift_closes c
+    SELECT 1 FROM shift_closes c
     CROSS JOIN LATERAL (
       SELECT COALESCE(SUM(p.total_minor), 0) AS sales
-      FROM public.shift_close_payment_totals p
+      FROM shift_close_payment_totals p
       WHERE p.shift_close_id = c.id AND p.payment_method = 'cash'
     ) p
     CROSS JOIN LATERAL (
       SELECT COALESCE(SUM(a.amount_minor), 0) AS adjustments
-      FROM public.shift_close_adjustments a
+      FROM shift_close_adjustments a
       WHERE a.shift_close_id = c.id AND a.payment_method = 'cash'
     ) a
     WHERE p.sales NOT BETWEEN -9223372036854775808 AND 9223372036854775807
