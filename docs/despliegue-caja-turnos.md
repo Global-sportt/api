@@ -98,15 +98,30 @@ turnos ya abiertos con la versión nueva, usar la pareja compatible.
    de este commit fuera del directorio que se va a revertir. Registrar las sedes
    con turnos abiertos y mantenerlas fuera del tráfico. No reabrir, reasignar
    ni cerrar turnos preexistentes con los binarios anteriores.
-2. Con el propietario de las tablas y las variables de conexión de PostgreSQL
-   apuntando a la base migrada, ejecutar desde la raíz de la API
+   Desde la raíz de la versión nueva, guardar los dos scripts y registrar la
+   ruta absoluta impresa para volver a exportar `RECOVERY_DIR` si cambia la sesión.
 
    ```bash
-   psql -X -f scripts/ops/enable-legacy-shifts.sql
+   RECOVERY_DIR=$(mktemp -d "$HOME/shift-recovery.XXXXXXXX") || exit 1
+   export RECOVERY_DIR
+   cp scripts/ops/{enable,disable}-legacy-shifts.sql "$RECOVERY_DIR/" || exit 1
+   printf '%s\n' "$RECOVERY_DIR"
+   ```
+
+2. Con el propietario de las tablas, permiso CREATE en la base y las variables de conexión
+   apuntando a la base migrada, ejecutar
+
+   ```bash
+   psql -X -v ON_ERROR_STOP=1 -f "${RECOVERY_DIR:?}/enable-legacy-shifts.sql"
    ```
 
    El script instala los controles en una transacción. Si falla, mantener la
-   pausa. Solo las aperturas de esta ventana reciben la marca temporal
+   pausa. El permiso `plan:read` y sus asignaciones quedan temporalmente fuera
+   del catálogo, guardados en el esquema `shift_legacy_backup`. Conservarlo
+   hasta terminar y evitar cambios de grupos o permisos durante la ventana.
+   La API anterior devuelve 409 `SLOT_TAKEN` si se intenta registrar una
+   reserva en efectivo en un turno cerrado. No repetir el cobro.
+   Solo las aperturas de esta ventana reciben la marca temporal
    `legacy_recovery`. Los cierres suman las ventas y los ajustes de efectivo
    al confirmar la transacción. El conteo y la diferencia permanecen nulos.
 3. Restaurar las imágenes anteriores verificadas de API y portal junto con
@@ -120,11 +135,12 @@ turnos ya abiertos con la versión nueva, usar la pareja compatible.
    API anterior. Pausar los escritores y ejecutar
 
    ```bash
-   psql -X -f scripts/ops/disable-legacy-shifts.sql
+   psql -X -v ON_ERROR_STOP=1 -f "${RECOVERY_DIR:?}/disable-legacy-shifts.sql"
    ```
 
-   El script aborta si quedan aperturas de recuperación. Elimina únicamente
-   los controles y la marca temporal. Conserva las fotos y los movimientos.
+   El script aborta si quedan aperturas de recuperación. Restaura
+   el permiso y sus asignaciones a los grupos aún existentes y elimina el
+   esquema auxiliar, los controles y la marca temporal. Conserva las fotos y los movimientos.
    Restaurar la pareja compatible y sus políticas, reconciliar y comprobar
    permisos y verificar la caja antes de reanudar. Los cierres sin conteo
    requieren verificar el fondo antes de una futura reapertura.
@@ -239,8 +255,9 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   El conteo admite enteros de 0 a 9007199254740991. Si el efectivo real
   excede ese máximo, mantener la pausa y escalar para ampliar el contrato
   a cadenas decimales. Redondear el valor alteraría la conciliación.
-- Para reasignar enviar la `openingVersion` original. Una reapertura invalida
-  la reasignación pendiente. Recargar y confirmar la selección de nuevo.
+- Para reasignar enviar la `openingVersion` original. Cada reapertura o
+  cambio de responsable incrementa la versión e invalida conteos, retiros
+  pendientes y reasignaciones anteriores, aunque vuelva el mismo responsable. Recargar y confirmar la selección de nuevo.
 - En `POST /close`, el personal asignado declara el efectivo y recibe 202
   con el turno abierto y un `pendingCashCountId`, incluso si el saldo cuadra.
   Otro empleado sin permisos de administración recibe 403 `SHIFT_NOT_RESPONSIBLE`.

@@ -128,7 +128,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Cerrar el turno y congelar la foto',
     description:
-      'El responsable declara su conteo. Otra persona con establishment:update confirma con cashCountId y un recuento independiente. Exige countedCashMinor, openingVersion, withdrawalsTotalMinor y cashSalesMinor observados al contar. Una reapertura invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
+      'El responsable declara su conteo. Otra persona con establishment:update confirma con cashCountId y un recuento independiente. Exige countedCashMinor, openingVersion, withdrawalsTotalMinor y cashSalesMinor observados al contar. Una reapertura o reasignación invalida el conteo anterior (409 SHIFT_OPENING_CHANGED). Incluye confirmed, checked_in, completed y no_show; cancelled se informa aparte. Cerrar un turno ya cerrado responde 409 SHIFT_ALREADY_CLOSED.',
   })
   @ApiOkResponse({ description: 'Turno cerrado con su foto' })
   @ApiAcceptedResponse({ description: 'Conteo pendiente de verificación. El turno sigue abierto.' })
@@ -167,7 +167,7 @@ export class ShiftsController {
   @ApiOperation({
     summary: 'Reasignar el responsable autorizado de un turno abierto',
     description:
-      'Solo dueño o plataforma. Requiere openingVersion. Cada reasignación deja un registro persistente con actor, anterior y nuevo.',
+      'Solo dueño o plataforma. Requiere openingVersion. Cada reasignación incrementa la versión y deja un registro persistente con actor, anterior y nuevo.',
   })
   @ApiOkResponse({ description: 'Turno con el nuevo responsable' })
   reassign(

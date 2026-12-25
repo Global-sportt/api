@@ -105,6 +105,9 @@ jobs:
       # generaciones consecutivas difieren (orden de claves inestable).
       - name: Contratos de autorización
         run: npm run authz:contracts:check
+      - name: Verificar checksums de contratos
+        working-directory: contracts
+        run: sha256sum -c checksums.txt
 
       - name: Typecheck
         run: npm run typecheck

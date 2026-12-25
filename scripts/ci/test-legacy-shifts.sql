@@ -5,9 +5,25 @@ INSERT INTO shifts (id, establishment_id, date, starts_at, ends_at, responsible_
 VALUES ('00000000-0000-4000-8000-000000000001', gen_random_uuid(), current_date,
   now(), now()+interval '1 hour', gen_random_uuid(), now(), gen_random_uuid(), now(), 50, gen_random_uuid(), 42, now());
 
+INSERT INTO permissions (id, code, resource, action, allowed_scopes, updated_at)
+VALUES ('00000000-0000-4000-8000-000000000002', 'plan:read', 'plan', 'read', '{platform}', now()),
+       (gen_random_uuid(), 'plan:manage', 'plan', 'manage', '{platform}', now());
+INSERT INTO security_groups (id, slug, name, scope, updated_at)
+VALUES (gen_random_uuid(), 'custom', 'Custom', 'global', now());
+INSERT INTO security_group_permissions (group_id, permission_id, scope)
+SELECT id, '00000000-0000-4000-8000-000000000002', 'platform' FROM security_groups;
+
+CREATE TEMP TABLE cash_probe (establishment_id uuid, starts_at timestamptz, ends_at timestamptz);
+CREATE TRIGGER check_cash BEFORE INSERT ON cash_probe FOR EACH ROW
+EXECUTE FUNCTION public.lock_cash_booking_day();
+
 \ir ../ops/enable-legacy-shifts.sql
 DO $$
 BEGIN
+  IF EXISTS (SELECT 1 FROM permissions WHERE code = 'plan:read')
+    OR EXISTS (SELECT 1 FROM security_group_permissions)
+    OR NOT EXISTS (SELECT 1 FROM permissions WHERE code = 'plan:manage')
+    THEN RAISE EXCEPTION 'Catálogo incompatible con la API anterior'; END IF;
   BEGIN
     UPDATE shifts SET status = 'closed' WHERE NOT legacy_recovery;
     RAISE EXCEPTION 'Se permitió modificar un turno protegido';
@@ -38,9 +54,28 @@ INSERT INTO shift_close_adjustments (id, shift_close_id, payment_method, amount_
 SELECT gen_random_uuid(), id, 'cash', -20, 'ajuste' FROM shift_closes;
 COMMIT;
 
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO cash_probe SELECT establishment_id, starts_at, ends_at FROM shifts WHERE status = 'closed';
+    RAISE EXCEPTION 'Se permitió una venta tardía';
+  EXCEPTION WHEN SQLSTATE '23P01' THEN NULL;
+  END;
+END;
+$$;
+
 \ir ../ops/disable-legacy-shifts.sql
 DO $$
 BEGIN
+  BEGIN
+    INSERT INTO cash_probe SELECT establishment_id, starts_at, ends_at FROM shifts WHERE status = 'closed';
+    RAISE EXCEPTION 'Se permitió una venta tardía';
+  EXCEPTION WHEN SQLSTATE '23S01' THEN NULL;
+  END;
+  IF NOT EXISTS (SELECT 1 FROM permissions p JOIN security_group_permissions g ON g.permission_id = p.id
+    JOIN security_groups sg ON sg.id = g.group_id WHERE p.code = 'plan:read'
+    AND p.id = '00000000-0000-4000-8000-000000000002' AND g.scope = 'platform' AND sg.slug = 'custom')
+    THEN RAISE EXCEPTION 'No se recuperó el permiso personalizado'; END IF;
   IF NOT EXISTS (SELECT 1 FROM shift_closes WHERE shift_total_minor = 300 AND profit_minor = 300
     AND expected_cash_minor = 180 AND cash_sales_minor = 200 AND counted_cash_minor IS NULL
     AND cash_difference_minor IS NULL) THEN RAISE EXCEPTION 'Foto histórica incorrecta'; END IF;

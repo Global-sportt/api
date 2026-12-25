@@ -492,7 +492,7 @@ export class ShiftsService {
             openingVersion: dto.openingVersion,
             responsibleUserId: shift.responsibleUserId,
           },
-          data: { ...clearCount, responsibleUserId: dto.responsibleUserId },
+          data: { ...clearCount, openingVersion: { increment: 1 }, responsibleUserId: dto.responsibleUserId },
         });
 
         if (changed.count === 0) throw shiftReassignConflict();
@@ -799,7 +799,7 @@ function openingChanged(): AppError {
   return new AppError(
     409,
     'SHIFT_OPENING_CHANGED',
-    'El turno se reabrió. Actualiza el turno y vuelve a contar el efectivo.',
+    'Se reabrió el turno o cambió el responsable. Actualiza el turno y vuelve a contar el efectivo.',
   );
 }
 

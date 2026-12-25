@@ -215,7 +215,7 @@ function finish(artifacts: Record<string, string>): void {
 
 function readFileSafe(path: string): string | null {
   try {
-    return readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+    return readFileSync(path, 'utf8');
   } catch {
     return null;
   }

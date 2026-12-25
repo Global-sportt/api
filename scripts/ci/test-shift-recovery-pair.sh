@@ -117,7 +117,10 @@ pending=$(replacement shift-test:web "$original")
 bash "$tool" restore
 if docker inspect "$pending" >/dev/null 2>&1; then exit 1; fi
 test "$port" = "$(docker compose port site 8000)"
-bash "$tool" check shift-test:next
+assert_saved_site() {
+  test "$(docker compose ps -q site)" = "$(python3 -c 'import json; print(json.load(open(".shift-site-routes"))["container_id"])')"
+}
+assert_saved_site
 original=$(docker compose ps -q site)
 name=$(docker inspect -f '{{.Name}}' "$original")
 # Fallo después de detener el original.
@@ -133,6 +136,7 @@ bash "$tool" restore
 if docker inspect "$pending" >/dev/null 2>&1; then exit 1; fi
 test "$(docker compose ps --all -q site | wc -l)" = 1
 test "$port" = "$(docker compose port site 8000)"
+assert_saved_site
 test -f check/verified
 test -n "$db"
 test "$db" = "$(docker compose ps -q db)"

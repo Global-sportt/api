@@ -749,6 +749,28 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     });
   });
 
+  it('rechaza un conteo anterior aunque el responsable vuelva a ser el mismo', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(12),
+      startTime: '16:00',
+      endTime: '17:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = (opened.body as ShiftBody).id;
+    const first = await reassignShift(owner1.token, e1.id, id, staff2.userId, 1).expect(200);
+    expect(first.body.openingVersion).toBe(2);
+    const back = await reassignShift(owner1.token, e1.id, id, staff1.userId, 2).expect(200);
+    expect(back.body.openingVersion).toBe(3);
+    const totals = { cashSalesMinor: '0', withdrawalsTotalMinor: '0' };
+    const late = await closeShift(staff1.token, e1.id, id, { ...totals, openingVersion: 1 }).expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
+    const current = { ...totals, openingVersion: 3 };
+    const count = await closeShift(staff1.token, e1.id, id, current).expect(202);
+    await closeShift(owner1.token, e1.id, id, {
+      ...current, cashCountId: count.body.pendingCashCountId,
+    }).expect(200);
+  });
+
   it('abre un turno con hora local y lo expone en el listado', async () => {
     const response = await openShift(owner1.token, e1.id, {
       date: day,

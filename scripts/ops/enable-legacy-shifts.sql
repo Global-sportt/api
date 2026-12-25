@@ -5,6 +5,20 @@ SET LOCAL lock_timeout = '10s';
 SET LOCAL search_path = pg_catalog, public;
 LOCK TABLE public.shifts, public.shift_closes, public.shift_withdrawals IN ACCESS EXCLUSIVE MODE;
 
+LOCK TABLE public.permissions, public.security_group_permissions IN SHARE ROW EXCLUSIVE MODE;
+
+-- El catálogo anterior rechaza plan:read. Conservar también las asignaciones personalizadas.
+CREATE SCHEMA shift_legacy_backup;
+REVOKE ALL ON SCHEMA shift_legacy_backup FROM PUBLIC;
+CREATE TABLE shift_legacy_backup.saved_permission AS
+  SELECT * FROM public.permissions WHERE code = 'plan:read';
+CREATE TABLE shift_legacy_backup.saved_grants AS
+  SELECT g.* FROM public.security_group_permissions g
+  JOIN shift_legacy_backup.saved_permission p ON p.id = g.permission_id;
+DELETE FROM public.security_group_permissions
+WHERE permission_id IN (SELECT id FROM shift_legacy_backup.saved_permission);
+DELETE FROM public.permissions WHERE code = 'plan:read';
+
 -- Una columna transitoria separa estas aperturas de todas las preexistentes.
 ALTER TABLE public.shifts ADD COLUMN legacy_recovery boolean NOT NULL DEFAULT false;
 

@@ -19,4 +19,12 @@ DROP FUNCTION public.guard_legacy_close();
 DROP TRIGGER guard_legacy_shift ON public.shifts;
 DROP FUNCTION public.guard_legacy_shift();
 ALTER TABLE public.shifts DROP COLUMN legacy_recovery;
+LOCK TABLE public.permissions, public.security_group_permissions IN SHARE ROW EXCLUSIVE MODE;
+INSERT INTO public.permissions SELECT * FROM shift_legacy_backup.saved_permission;
+-- No recrear grupos eliminados durante la recuperación.
+INSERT INTO public.security_group_permissions
+  SELECT g.* FROM shift_legacy_backup.saved_grants g
+  JOIN public.security_groups sg ON sg.id = g.group_id;
+DROP TABLE shift_legacy_backup.saved_grants, shift_legacy_backup.saved_permission;
+DROP SCHEMA shift_legacy_backup;
 COMMIT;

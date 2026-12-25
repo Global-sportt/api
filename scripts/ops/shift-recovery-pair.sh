@@ -108,7 +108,7 @@ validate_site() {
   # efectiva antes de detenerlo para poder repetir una recuperación interrumpida.
   result=$(docker inspect "${ids[@]}" | python3 -c '
 import json, os, sys, tempfile
-project, contract, mode, target_image = sys.argv[1:]
+project, contract, mode, target_image, expected_routes = sys.argv[1:]
 containers = json.load(sys.stdin)
 path = ".shift-site-routes"
 for item in containers:
@@ -148,10 +148,11 @@ if container["State"]["Running"]:
     if container["HostConfig"]["PortBindings"] and not ports:
         sys.exit("El portal no publicó sus puertos")
     state = dict(project=project, contract=contract, networks=networks, ports=ports, container_id=container["Id"])
-    if mode != "verify":
-        with tempfile.NamedTemporaryFile(mode="w", dir=".", delete=False) as f:
-            json.dump(state, f)
-        os.replace(f.name, path)
+    if mode == "verify" and json.dumps([networks, ports]) != expected_routes:
+        sys.exit("Las rutas del portal restaurado cambiaron")
+    with tempfile.NamedTemporaryFile(mode="w", dir=".", delete=False) as f:
+        json.dump(state, f)
+    os.replace(f.name, path)
 else:
     if mode != "restore":
         sys.exit("El portal debe estar activo")
@@ -160,7 +161,7 @@ else:
     if (state["project"], state["contract"], state["networks"]) != (project, contract, networks):
         sys.exit("La configuración guardada no corresponde al portal detenido")
 print(pending, json.dumps([state["networks"], state["ports"]]))
-' "$project" "$current_contract" "$mode" "$site")
+' "$project" "$current_contract" "$mode" "$site" "${previous_routes:-}")
   pending_site=${result%% *}
   site_routes=${result#* }
 }

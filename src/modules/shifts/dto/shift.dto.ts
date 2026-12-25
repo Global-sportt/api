@@ -100,7 +100,7 @@ export class CloseShiftDto {
   @Matches(/^(0|[1-9]\d{0,18})$/)
   cashSalesMinor!: string;
 
-  /** Versión observada al contar. Cada reapertura la incrementa. */
+  /** Versión observada al contar. Cada reapertura o reasignación la incrementa. */
   @IsInt()
   @Min(1)
   @Max(2147483647)
