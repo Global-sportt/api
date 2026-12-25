@@ -371,3 +371,38 @@ export async function reconcileAuthz(
     tenantGrants,
   };
 }
+
+/** Comprueba las concesiones de caja de todas las sedes, no solo el catálogo. */
+export async function assertShiftGrants(db: AuthzDb): Promise<void> {
+  const missing = (systemKey: string, code: PermissionCode) => ({
+    securityGroups: {
+      none: {
+        systemKey,
+        permissions: {
+          some: { scope: PermissionScope.establishment, permission: { code } },
+        },
+      },
+    },
+  });
+  const invalid = await db.establishment.findFirst({
+    where: {
+      OR: [
+        missing(SYSTEM_KEY_STAFF, 'shift:close'),
+        missing(SYSTEM_KEY_OWNER, 'shift:close'),
+        missing(SYSTEM_KEY_OWNER, 'establishment:update'),
+        {
+          securityGroups: {
+            some: {
+              systemKey: SYSTEM_KEY_STAFF,
+              permissions: { some: { permission: { code: { in: [
+                'establishment:update', 'shift:open', 'shift:reopen', 'shift:reassign',
+              ] } } } },
+            },
+          },
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  if (invalid) throw new Error('Permisos de caja incompletos o excesivos en sede ' + invalid.id);
+}
