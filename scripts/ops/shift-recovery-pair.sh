@@ -3,7 +3,15 @@
 set -euo pipefail
 umask 077
 manifest=.shift-recovery-pair
-command=${1:?Uso: pin API PORTAL | check API | restore}
+command=${1:?Uso: pin API PORTAL | check API | restore | pin-api API | check-api API | restore-api}
+api_only=false
+case "$command" in
+  pin-api|check-api|restore-api)
+    api_only=true
+    command=${command%-api}
+    manifest=.shift-recovery-api
+    ;;
+esac
 image_id() {
   docker image inspect --format '{{.Id}}' "$1"
 }
@@ -13,6 +21,9 @@ schema_id() {
   docker run --rm --network none --entrypoint sh "$1" -ec '
     cd /app/prisma
     test -s migrations/20261217200000_shift_cash_history/migration.sql
+    test -s migrations/20261225193000_widen_cash_balances/migration.sql
+    grep -q expectedCashWide schema.prisma
+    grep -q cashDifferenceWide schema.prisma
     grep -q AUTHZ_SHIFT_GRANTS_VERIFIED /app/scripts/authz-reconcile.ts
     sha256sum schema.prisma migrations/*/migration.sql
   ' </dev/null | sha256sum | cut -d' ' -f1
@@ -20,11 +31,14 @@ schema_id() {
 
 if [[ $command == pin ]]; then
   api=$(image_id "${2:?Falta la imagen de API validada}")
-  site=$(image_id "${3:?Falta la imagen del portal validado}")
-  [[ $api != "$site" ]]
+  site=-
+  if ! "$api_only"; then
+    site=$(image_id "${3:?Falta la imagen del portal validado}")
+    [[ $api != "$site" ]]
+    docker tag "$site" "shift-recovery-site:${site#sha256:}"
+  fi
   schema=$(schema_id "$api")
   docker tag "$api" "shift-recovery-api:${api#sha256:}"
-  docker tag "$site" "shift-recovery-site:${site#sha256:}"
   tmp=$(mktemp "$manifest.XXXXXX")
   printf '%s %s %s\n' "$api" "$site" "$schema" > "$tmp"
   mv "$tmp" "$manifest"
@@ -32,14 +46,19 @@ if [[ $command == pin ]]; then
 fi
 
 if [[ ! -s $manifest ]]; then
-  echo 'Falta la pareja de recuperación de caja. Consulta docs/despliegue-caja-turnos.md.' >&2
+  echo "Falta $manifest. Consulta docs/despliegue-caja-turnos.md." >&2
   exit 1
 fi
 read -r api site schema < "$manifest"
-[[ $api =~ ^sha256:[a-f0-9]{64}$ && $site =~ ^sha256:[a-f0-9]{64}$ && $schema =~ ^[a-f0-9]{64}$ ]]
+[[ $api =~ ^sha256:[a-f0-9]{64}$ && $schema =~ ^[a-f0-9]{64}$ ]]
 api_tag="shift-recovery-api:${api#sha256:}"
 site_tag="shift-recovery-site:${site#sha256:}"
-[[ $(image_id "$api_tag") == "$api" && $(image_id "$site_tag") == "$site" ]]
+[[ $(image_id "$api_tag") == "$api" ]]
+if "$api_only"; then
+  [[ $site == - ]]
+else
+  [[ $site =~ ^sha256:[a-f0-9]{64}$ && $(image_id "$site_tag") == "$site" ]]
+fi
 actual=$(schema_id "$api")
 [[ $actual == "$schema" ]]
 
@@ -83,6 +102,20 @@ verify_node_contract() {
   candidate_contract=$(service_contract node full "$@")
   if [[ $candidate_contract != "$active_node_contract" ]]; then
     echo "La recuperación cambiaría la configuración de node. Revisa DATABASE_URL y los overrides de Compose." >&2
+    return 1
+  fi
+}
+
+verify_api_only() {
+  local project current portals
+  project=$("${base[@]}" config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+  current=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+  [[ -n $project && $project == "$current" ]]
+  active_node_contract=$(service_contract node full docker compose)
+  verify_node_contract "${base[@]}"
+  portals=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=site")
+  if [[ -n $portals ]]; then
+    echo 'Detener el portal antes de recuperar únicamente la API.' >&2
     return 1
   fi
 }
@@ -181,7 +214,16 @@ if bindings:
 
 case "$command" in
   check)
-    validate_site check
+    if "$api_only"; then
+      verify_api_only
+    else
+      validate_site check
+      live_site=$("${base[@]}" ps -q site)
+      if [[ -z $live_site || $(docker inspect -f '{{.Image}}' "$live_site") != "$site" ]]; then
+        echo 'El portal activo no corresponde a la imagen ensayada. Coordinar la actualización o detenerlo.' >&2
+        exit 1
+      fi
+    fi
     candidate=$(image_id "${2:?Falta la imagen candidata}")
     candidate_schema=$(schema_id "$candidate")
     if [[ $candidate_schema != "$schema" || $candidate == "$api" ]]; then
@@ -190,8 +232,15 @@ case "$command" in
     fi
     ;;
   restore)
-    validate_site restore
-    previous_routes=$site_routes
+    services=(node)
+    pending_site=-
+    if "$api_only"; then
+      verify_api_only
+    else
+      validate_site restore
+      previous_routes=$site_routes
+      services+=(site)
+    fi
     # No cambiar DATABASE_URL ni ejecutar migrate deploy durante la recuperación.
     override=$(mktemp .shift-override.XXXXXX)
     trap 'rm -f "$override"' EXIT
@@ -201,15 +250,16 @@ services:
     image: $api_tag
     entrypoint: ["node", "dist/main.js"]
     command: []
-  site:
-    image: $site_tag
 YAML
     compose=(docker compose -f docker-compose.yml -f "$override")
-    pin_site_ports >> "$override"
+    if ! "$api_only"; then
+      printf '  site:\n    image: %s\n' "$site_tag" >> "$override"
+      pin_site_ports >> "$override"
+      original_contract=$(service_contract site runtime "${base[@]}")
+      restored_contract=$(service_contract site runtime "${compose[@]}")
+      [[ $original_contract == "$restored_contract" ]]
+    fi
     verify_node_contract "${compose[@]}"
-    original_contract=$(service_contract site runtime "${base[@]}")
-    restored_contract=$(service_contract site runtime "${compose[@]}")
-    [[ $original_contract == "$restored_contract" ]]
     "${compose[@]}" run -T --no-deps --rm --pull never --entrypoint /app/node_modules/.bin/prisma node migrate status </dev/null
     # Un fallo entre sedes puede haber confirmado solo parte de los permisos.
     run_npm=("${compose[@]}" run -T --no-deps --rm --pull never --entrypoint npm node run)
@@ -225,15 +275,20 @@ YAML
       [[ $duplicate =~ ^[a-f0-9]{64}$ && $duplicate == "$pending_site" && $site_routes == "$previous_routes" ]]
       docker container rm "$duplicate"
     fi
-    "${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate node site
-    for service in node site; do
+    if "$api_only"; then verify_api_only; fi
+    "${compose[@]}" up -d --no-deps --no-build --pull never --force-recreate "${services[@]}"
+    for service in "${services[@]}"; do
       container=$("${compose[@]}" ps -q "$service")
       expected=$api
       if [[ $service == site ]]; then expected=$site; fi
       [[ $(docker inspect -f '{{.Image}}' "$container") == "$expected" ]]
     done
-    validate_site verify
-    [[ $previous_routes == "$site_routes" ]]
+    if "$api_only"; then
+      verify_api_only
+    else
+      validate_site verify
+      [[ $previous_routes == "$site_routes" ]]
+    fi
     ;;
   *) echo "Operación desconocida: $command" >&2; exit 1 ;;
 esac

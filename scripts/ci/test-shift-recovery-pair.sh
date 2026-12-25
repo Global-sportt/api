@@ -17,7 +17,7 @@ services:
   site:
     configs: [portal]
     ports: ["127.0.0.1::8000"]
-    image: shift-test:next
+    image: shift-test:web
     command: ["sleep", "infinity"]
   db:
     image: postgres:16
@@ -49,19 +49,37 @@ RUN mkdir -p prisma/migrations/20261217200000_shift_cash_history node_modules/.b
  && chmod +x node_modules/.bin/prisma /usr/local/bin/node
 ARG SCHEMA=one
 RUN echo "$SCHEMA" > prisma/schema.prisma
+RUN if [ "$SCHEMA" != old ]; then \
+      mkdir -p prisma/migrations/20261225193000_widen_cash_balances && \
+      echo 'SELECT 1;' > prisma/migrations/20261225193000_widen_cash_balances/migration.sql && \
+      echo 'expectedCashWide cashDifferenceWide' >> prisma/schema.prisma; fi
 ARG VERSION
 LABEL version=$VERSION
 DOCKER
 for version in next standby web; do
   docker build -q --build-arg VERSION="$version" -t "shift-test:$version" .
 done
+docker build -q --build-arg SCHEMA=old -t shift-test:old .
+if bash "$tool" pin-api shift-test:old; then exit 1; fi
 docker build -q --build-arg SCHEMA=two -t shift-test:foreign .
 if bash "$tool" check shift-test:next; then exit 1; fi
 bash "$tool" pin shift-test:standby shift-test:web
 if bash "$tool" restore; then exit 1; fi
+bash "$tool" pin-api shift-test:standby
+bash "$tool" check-api shift-test:next
+if bash "$tool" check-api shift-test:foreign; then exit 1; fi
+bash "$tool" restore-api
+test -z "$(docker compose ps --all -q site)"
+test -n "$(docker compose ps -q node)"
+rm -f check/verified check/reconciled
 docker compose up -d
+if bash "$tool" check-api shift-test:next; then exit 1; fi
+if bash "$tool" restore-api; then exit 1; fi
 if bash "$tool" check shift-test:foreign; then exit 1; fi
 if bash "$tool" check shift-test:standby; then exit 1; fi
+bash "$tool" pin shift-test:standby shift-test:next
+if bash "$tool" check shift-test:next; then exit 1; fi
+bash "$tool" pin shift-test:standby shift-test:web
 bash "$tool" check shift-test:next
 # Un override exclusivo de node no debe redirigir la recuperación.
 cat > docker-compose.override.yml <<'YAML'

@@ -16,6 +16,8 @@ DROP TRIGGER finish_legacy_close ON public.shift_closes;
 DROP FUNCTION public.finish_legacy_close();
 DROP TRIGGER guard_legacy_close ON public.shift_closes;
 DROP FUNCTION public.guard_legacy_close();
+DROP TRIGGER require_recovery_snapshot ON public.shifts;
+DROP FUNCTION public.require_recovery_snapshot();
 DROP TRIGGER guard_legacy_shift ON public.shifts;
 DROP FUNCTION public.guard_legacy_shift();
 ALTER TABLE public.shifts DROP COLUMN legacy_recovery;
@@ -26,5 +28,6 @@ INSERT INTO public.security_group_permissions
   SELECT g.* FROM shift_legacy_backup.saved_grants g
   JOIN public.security_groups sg ON sg.id = g.group_id;
 DROP TABLE shift_legacy_backup.saved_grants, shift_legacy_backup.saved_permission;
+DROP TABLE shift_legacy_backup.approved_close;
 DROP SCHEMA shift_legacy_backup;
 COMMIT;

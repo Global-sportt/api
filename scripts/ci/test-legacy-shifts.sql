@@ -5,6 +5,11 @@ INSERT INTO shifts (id, establishment_id, date, starts_at, ends_at, responsible_
 VALUES ('00000000-0000-4000-8000-000000000001', gen_random_uuid(), current_date,
   now(), now()+interval '1 hour', gen_random_uuid(), now(), gen_random_uuid(), now(), 50, gen_random_uuid(), 42, now());
 
+INSERT INTO shift_withdrawals (id, shift_id, establishment_id, opening_version, amount_minor,
+  recorded_by_user_id, withdrawn_by_name, idempotency_key, request_hash)
+SELECT gen_random_uuid(), id, establishment_id, opening_version, 10, opened_by_user_id,
+  'Caja', 'retiro-1', 'hash' FROM shifts;
+
 INSERT INTO permissions (id, code, resource, action, allowed_scopes, updated_at)
 VALUES ('00000000-0000-4000-8000-000000000002', 'plan:read', 'plan', 'read', '{platform}', now()),
        (gen_random_uuid(), 'plan:manage', 'plan', 'manage', '{platform}', now());
@@ -64,6 +69,50 @@ BEGIN
 END;
 $$;
 
+SELECT id AS shift_id, establishment_id AS venue_id, opening_version AS version,
+  opened_by_user_id AS reviewer_id FROM shifts WHERE NOT legacy_recovery
+\gset
+\set counted 43
+\ir ../ops/approve-legacy-close.sql
+DO $$
+BEGIN
+  BEGIN
+    UPDATE shifts SET status = 'closed', closed_at = now(), closed_by_user_id = gen_random_uuid()
+      WHERE NOT legacy_recovery;
+    RAISE EXCEPTION 'Cierre por otro usuario';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Turno protegido durante la recuperación' THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE shifts SET status = 'closed', closed_at = now(), closed_by_user_id = opened_by_user_id
+      WHERE NOT legacy_recovery;
+    SET CONSTRAINTS require_recovery_snapshot IMMEDIATE;
+    RAISE EXCEPTION 'Se permitió cerrar sin foto';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'Falta la foto del cierre de recuperación' THEN RAISE; END IF;
+  END;
+END;
+$$;
+BEGIN;
+UPDATE shifts SET status = 'closed', closed_at = now(), closed_by_user_id = opened_by_user_id
+WHERE NOT legacy_recovery;
+INSERT INTO shift_closes (id, shift_id, establishment_id, closed_at, closed_by_user_id,
+  responsible_user_id, bookings_count, no_show_count, cancelled_count, total_minor, adjustments_total_minor, currency)
+SELECT gen_random_uuid(), id, establishment_id, closed_at, closed_by_user_id, responsible_user_id,
+  1, 0, 0, 20, -5, 'COP' FROM shifts WHERE NOT legacy_recovery;
+INSERT INTO shift_close_payment_totals (id, shift_close_id, payment_method, bookings_count, total_minor)
+SELECT gen_random_uuid(), id, 'cash', 1, 20 FROM shift_closes WHERE shift_id = :'shift_id';
+INSERT INTO shift_close_adjustments (id, shift_close_id, payment_method, amount_minor, reason)
+SELECT gen_random_uuid(), id, 'cash', -5, 'ajuste' FROM shift_closes WHERE shift_id = :'shift_id';
+COMMIT;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM shift_legacy_backup.approved_close) THEN
+    RAISE EXCEPTION 'Autorización sin consumir';
+  END IF;
+END;
+$$;
+
 \ir ../ops/disable-legacy-shifts.sql
 DO $$
 BEGIN
@@ -72,6 +121,9 @@ BEGIN
     RAISE EXCEPTION 'Se permitió una venta tardía';
   EXCEPTION WHEN SQLSTATE '23S01' THEN NULL;
   END;
+  IF to_regnamespace('shift_legacy_backup') IS NOT NULL THEN
+    RAISE EXCEPTION 'Quedaron objetos de recuperación';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM permissions p JOIN security_group_permissions g ON g.permission_id = p.id
     JOIN security_groups sg ON sg.id = g.group_id WHERE p.code = 'plan:read'
     AND p.id = '00000000-0000-4000-8000-000000000002' AND g.scope = 'platform' AND sg.slug = 'custom')
@@ -79,8 +131,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM shift_closes WHERE shift_total_minor = 300 AND profit_minor = 300
     AND expected_cash_minor = 180 AND cash_sales_minor = 200 AND counted_cash_minor IS NULL
     AND cash_difference_minor IS NULL) THEN RAISE EXCEPTION 'Foto histórica incorrecta'; END IF;
-  IF NOT EXISTS (SELECT 1 FROM shifts WHERE declared_cash_minor = 42 AND opening_cash_minor = 50
-    AND cash_count_id IS NOT NULL AND status = 'open') THEN RAISE EXCEPTION 'Se perdió la declaración'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM shift_closes WHERE declared_cash_minor = 42 AND opening_cash_minor = 50
+    AND cash_count_id IS NOT NULL AND declared_at IS NOT NULL AND counted_cash_minor = 43
+    AND withdrawals_total_minor = 10 AND cash_sales_minor = 20 AND expected_cash_minor = 55
+    AND cash_difference_minor = -12 AND shift_total_minor = 70 AND profit_minor = 20) THEN RAISE EXCEPTION 'Se perdió la declaración'; END IF;
   BEGIN
     INSERT INTO shifts (id, establishment_id, date, starts_at, ends_at, responsible_user_id,
       opened_at, opened_by_user_id, updated_at)

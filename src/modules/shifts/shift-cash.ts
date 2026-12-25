@@ -63,9 +63,22 @@ export function withdrawalsTotalMinor(
   return withdrawals.reduce((total, row) => total + row.amountMinor, 0n);
 }
 
+function fitsBigInt(value: bigint): boolean {
+  return value >= -(2n ** 63n) && value < 2n ** 63n;
+}
+
+export function storedCashBalances(expected: bigint, difference: bigint) {
+  return {
+    expectedCashMinor: fitsBigInt(expected) ? expected : null,
+    expectedCashWide: fitsBigInt(expected) ? null : expected.toString(),
+    cashDifferenceMinor: fitsBigInt(difference) ? difference : null,
+    cashDifferenceWide: fitsBigInt(difference) ? null : difference.toString(),
+  };
+}
+
 /** Verificar antes de enviar los agregados a las columnas BIGINT de PostgreSQL. */
 export function requireCashRange(values: readonly bigint[]): void {
-  if (values.some((v) => v < -(2n ** 63n) || v >= 2n ** 63n)) {
+  if (values.some((v) => !fitsBigInt(v))) {
     throw new AppError(
       400,
       'VALIDATION_ERROR',

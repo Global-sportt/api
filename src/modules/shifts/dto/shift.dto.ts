@@ -12,6 +12,7 @@ import {
   Matches,
   Max,
   Min,
+  ValidateBy,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -88,6 +89,12 @@ export class ReopenShiftDto {
   verifiedOpeningCashMinor?: number;
 }
 
+export function isCashCount(value: unknown): boolean {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0;
+  return typeof value === 'string' && /^(0|[1-9][0-9]{0,18})$/.test(value)
+    && BigInt(value) <= 9223372036854775807n;
+}
+
 export class CloseShiftDto {
   @IsOptional()
   @IsUUID()
@@ -100,17 +107,21 @@ export class CloseShiftDto {
   @Matches(/^(0|[1-9]\d{0,18})$/)
   cashSalesMinor!: string;
 
-  /** Versión observada al contar. Cada reapertura o reasignación la incrementa. */
+  /** Versión observada al contar. Cambia al reabrir, reasignar o modificar el efectivo de reservas. */
   @IsInt()
   @Min(1)
   @Max(2147483647)
   openingVersion!: number;
 
   /** Efectivo contado al cerrar, en unidades menores. */
-  @IsInt()
-  @Min(0)
-  @Max(Number.MAX_SAFE_INTEGER)
-  countedCashMinor!: number;
+  @ValidateBy({
+    name: 'cashCount',
+    validator: {
+      validate: isCashCount,
+      defaultMessage: () => 'Usa un entero seguro o una cadena decimal de 0 a 9223372036854775807.',
+    },
+  })
+  countedCashMinor!: number | string;
 
   @IsOptional()
   @IsArray()

@@ -632,10 +632,10 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     const [first, second] = await Promise.all(pending);
     expect(first.status).toBe(saleFirst ? 201 : 200);
     expect(second.status).toBe(409);
-    expect(second.body.code).toBe(saleFirst ? 'SHIFT_CASH_CHANGED' : 'SHIFT_ALREADY_CLOSED');
+    expect(second.body.code).toBe(saleFirst ? 'SHIFT_OPENING_CHANGED' : 'SHIFT_ALREADY_CLOSED');
     if (saleFirst) {
       const retry = await closeShift(owner1.token, e1.id, id, {
-        withdrawalsTotalMinor: '0', cashSalesMinor: '25000', countedCashMinor: 25000,
+        openingVersion: 2, withdrawalsTotalMinor: '0', cashSalesMinor: '25000', countedCashMinor: 25000,
       }).expect(200);
       expect(retry.body.closes[0].cashSalesMinor).toBe('25000');
     } else {
@@ -645,6 +645,54 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     }
   });
 
+  it('conserva el conteo exacto por encima del rango seguro de JavaScript', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(13), startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0', countedCashMinor: '9223372036854775807' };
+    const draft = await closeShift(staff1.token, e1.id, id, totals).expect(202);
+    const result = await closeShift(owner1.token, e1.id, id, {
+      ...totals, cashCountId: draft.body.pendingCashCountId,
+      adjustments: [{ paymentMethod: 'cash', amountMinor: -2, reason: 'Ajuste' }],
+    }).expect(200);
+    expect(result.body.closes[0]).toMatchObject({
+      countedCashMinor: totals.countedCashMinor, declaredCashMinor: totals.countedCashMinor,
+      expectedCashMinor: '-2', cashDifferenceMinor: '9223372036854775809',
+    });
+    const detail = await app.get(ShiftsService).get(e1.id, id);
+    const history = await listShifts(owner1.token, e1.id, localDate(13), localDate(13)).expect(200);
+    for (const shift of [detail, history.body[0] as typeof detail]) {
+      expect(shift.expectedCashMinor).toBe('-2');
+      expect(shift.closes[0].cashDifferenceMinor).toBe('9223372036854775809');
+    }
+  });
+
+  it('invalida conteos sin enviar aunque otra venta reponga el mismo efectivo', async () => {
+    const date = localDate(11);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const sale = await createOwnBooking(playerB.token, s1, slotAt(date, 10)).expect(201);
+    const observed = await prisma.shift.findUniqueOrThrow({ where: { id } });
+    const count = {
+      openingVersion: observed.openingVersion, cashSalesMinor: '25000',
+      withdrawalsTotalMinor: '0', countedCashMinor: 25000,
+    };
+    await prisma.booking.update({
+      where: { id: sale.body.id as string }, data: { status: BookingStatus.cancelled },
+    });
+    await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+    for (const actor of [staff1, owner1]) {
+      const stale = await closeShift(actor.token, e1.id, id, count).expect(409);
+      expect(stale.body.code).toBe('SHIFT_OPENING_CHANGED');
+    }
+    const current = await prisma.shift.findUniqueOrThrow({ where: { id } });
+    expect(current).toMatchObject({ status: 'open', cashCountId: null, openingVersion: count.openingVersion + 2 });
+    await closeShift(owner1.token, e1.id, id, { ...count, openingVersion: current.openingVersion }).expect(200);
+  });
+
   it('invalida la declaración al vender o cancelar, pero no al conservar el mismo efectivo', async () => {
     const date = localDate(8);
     const opened = await openShift(owner1.token, e1.id, {
@@ -652,7 +700,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     }).expect(201);
     const id = opened.body.id as string;
     const empty = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
-    const full = { ...empty, cashSalesMinor: '25000', countedCashMinor: 25000 };
+    const full = { ...empty, openingVersion: 2, cashSalesMinor: '25000', countedCashMinor: 25000 };
     const draft = await closeShift(staff1.token, e1.id, id, empty).expect(202);
     const sale = await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
     const stale = await closeShift(owner1.token, e1.id, id, {
@@ -675,7 +723,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
       cashCountId: null, declaredAt: null, declaredCashMinor: null,
     });
-    await closeShift(owner1.token, e1.id, id, empty).expect(200);
+    await closeShift(owner1.token, e1.id, id, { ...empty, openingVersion: 3 }).expect(200);
   });
 
   it('permite eliminar la cuenta receptora y conserva la identidad registrada al retirar', async () => {
@@ -875,10 +923,15 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(outsideStored?.responsibleAdminId).toBeNull();
   });
 
+  // La venta de las 10:00 aumentó la versión inicial de este turno.
+  function closeAfterSale(token: string, body: Record<string, unknown> = {}) {
+    return closeShift(token, e1.id, shift1Id, { openingVersion: 2, ...body });
+  }
+
   function withdraw(token: string, venue: string, key: string, amountMinor = 500) {
     const req = request(server())
       .post(`/api/v1/establishments/${venue}/shifts/${shift1Id}/withdrawals`)
-      .send({ openingVersion: 1, amountMinor, withdrawnByName: 'Caja' });
+      .send({ openingVersion: 2, amountMinor, withdrawnByName: 'Caja' });
     if (key) req.set('Idempotency-Key', key);
     return bearer(req, token);
   }
@@ -928,7 +981,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   });
 
   it('impide que el personal incorpore ajustes al cierre', async () => {
-    const result = await closeShift(staff1.token, e1.id, shift1Id, {
+    const result = await closeAfterSale(staff1.token, {
       adjustments: [{ paymentMethod: 'cash', amountMinor: 100, reason: 'Sobrante' }],
     }).expect(403);
     expect(result.body.code).toBe('SHIFT_ADJUSTMENTS_FORBIDDEN');
@@ -937,19 +990,19 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
 
   it('rechaza el conteo anterior a un retiro o a un cambio en ventas', async () => {
     for (const stale of [{ withdrawalsTotalMinor: '0' }, { cashSalesMinor: '0' }]) {
-      const result = await closeShift(owner1.token, e1.id, shift1Id, stale).expect(409);
+      const result = await closeAfterSale(owner1.token, stale).expect(409);
       expect(result.body.code).toBe('SHIFT_CASH_CHANGED');
     }
     expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
   });
 
   it('exige una verificación independiente aunque el responsable declare el saldo esperado', async () => {
-    const other = await closeShift(staff2.token, e1.id, shift1Id, { countedCashMinor: 24500 }).expect(403);
+    const other = await closeAfterSale(staff2.token, { countedCashMinor: 24500 }).expect(403);
     expect(other.body.code).toBe('SHIFT_NOT_RESPONSIBLE');
-    const draft = await closeShift(staff1.token, e1.id, shift1Id, { countedCashMinor: 24500 }).expect(202);
+    const draft = await closeAfterSale(staff1.token, { countedCashMinor: 24500 }).expect(202);
     cashCountId = draft.body.pendingCashCountId as string;
     expect(cashCountId).toBeTruthy();
-    const same = await reassignShift(owner1.token, e1.id, shift1Id, staff1.userId, 1).expect(409);
+    const same = await reassignShift(owner1.token, e1.id, shift1Id, staff1.userId, 2).expect(409);
     expect(same.body.code).toBe('SHIFT_RESPONSIBLE_UNCHANGED');
     expect(await prisma.shift.findUniqueOrThrow({ where: { id: shift1Id } })).toMatchObject({
       cashCountId, declaredCashMinor: 24500n, responsibleUserId: staff1.userId,
@@ -957,7 +1010,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(await prisma.shiftResponsibleChange.count({ where: { shiftId: shift1Id } })).toBe(0);
     expect(draft.body).toMatchObject({ status: 'open', closes: [] });
     expect(draft.body).not.toHaveProperty('declaredCashMinor');
-    const stale = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    const stale = await closeAfterSale(owner1.token).expect(409);
     expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
     expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
     expect(await prisma.shift.findUnique({ where: { id: shift1Id } })).toMatchObject({ status: 'open' });
@@ -965,7 +1018,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
 
   it('cierra el turno y congela la foto con totales y método original', async () => {
     const [attempt, withdrawal] = await Promise.all([
-      closeShift(owner1.token, e1.id, shift1Id, { cashCountId, countedCashMinor: 24500 }),
+      closeAfterSale(owner1.token, { cashCountId, countedCashMinor: 24500 }),
       withdraw(owner1.token, e1.id, 'retiro-2', 1000),
     ]);
     expect([201, 409]).toContain(withdrawal.status);
@@ -974,7 +1027,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     if (withdrawal.status === 201) {
       expect(attempt.status).toBe(409);
       expect(attempt.body.code).toBe('SHIFT_COUNT_CHANGED');
-      response = await closeShift(owner1.token, e1.id, shift1Id, {
+      response = await closeAfterSale(owner1.token, {
         withdrawalsTotalMinor: '1500', countedCashMinor: 23500,
       }).expect(200);
     }
@@ -1011,7 +1064,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
 
     const retry = await withdraw(owner1.token, e1.id, 'retiro-1').expect(201);
     expect(retry.body.id).toBe(withdrawalId);
-    const again = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    const again = await closeAfterSale(owner1.token).expect(409);
     expect(again.body.code).toBe('SHIFT_ALREADY_CLOSED');
   });
 
@@ -1024,14 +1077,14 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       (reopened.body as ShiftBody).closes[0].reopenedByUserId,
     ).toBe(owner1.userId);
 
-    expect(reopened.body.openingVersion).toBe(2);
+    expect(reopened.body.openingVersion).toBe(3);
     const late = await withdraw(owner1.token, e1.id, 'retiro-tardio').expect(409);
     expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
     const retry = await withdraw(owner1.token, e1.id, 'retiro-1').expect(201);
-    expect(retry.body).toMatchObject({ id: withdrawalId, openingVersion: 1 });
-    const stale = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    expect(retry.body).toMatchObject({ id: withdrawalId, openingVersion: 2 });
+    const stale = await closeAfterSale(owner1.token).expect(409);
     expect(stale.body.code).toBe('SHIFT_OPENING_CHANGED');
-    const closedAgain = await closeShift(owner1.token, e1.id, shift1Id, {
+    const closedAgain = await closeAfterSale(owner1.token, {
       openingVersion: reopened.body.openingVersion,
       withdrawalsTotalMinor: reopened.body.withdrawalsTotalMinor,
     }).expect(200);
@@ -1049,14 +1102,14 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   });
 
   it('reasigna el responsable con auditoría y lo congela en el cierre', async () => {
-    const late = await reassignShift(owner1.token, e1.id, shift1Id, staff2.userId, 2).expect(409);
+    const late = await reassignShift(owner1.token, e1.id, shift1Id, staff2.userId, 3).expect(409);
     expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
     const reassigned = await reassignShift(
       owner1.token,
       e1.id,
       shift1Id,
       staff2.userId,
-      3,
+      4,
     ).expect(200);
     expect((reassigned.body as ShiftBody).responsibleUserId).toBe(staff2.userId);
 
@@ -1070,7 +1123,7 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       changedByUserId: owner1.userId,
     });
 
-    const closed = await closeShift(owner1.token, e1.id, shift1Id, {
+    const closed = await closeAfterSale(owner1.token, {
       openingVersion: reassigned.body.openingVersion,
       withdrawalsTotalMinor: reassigned.body.withdrawalsTotalMinor,
     }).expect(200);

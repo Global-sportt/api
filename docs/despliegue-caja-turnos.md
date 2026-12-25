@@ -62,6 +62,15 @@ de fusionar. Las variables identifican imágenes Docker locales. El comando
 `pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
 `.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
 comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.
+El portal activo debe usar la misma imagen que el portal ensayado. Detener
+el tráfico hasta verificar el contrato de cierre con la API candidata.
+Una pestaña con código anterior requiere recargar el portal.
+El script rechaza imágenes anteriores a la migración de saldos ampliados.
+En el ensayo comprobar un cierre con diferencia superior a BIGINT en el detalle
+y el historial tras la restauración. Si falla, conservar la base y preparar una
+imagen compatible. No usar versiones intermedias con saldos BIGINT obligatorios.
+La recuperación manual solo admite la versión previa a la introducción de caja,
+que no consulta estos campos. Verificar los saldos por SQL en ese caso.
 El control y la restauración exigen que `node.environment.DATABASE_URL`
 esté definida. La configuración efectiva de `node` debe coincidir con la de
 recuperación salvo la imagen, el punto de entrada y el comando de arranque.
@@ -85,6 +94,25 @@ tráfico. El reemplazo usa un archivo Compose temporal. Durante la recuperación
 no ejecutar otro despliegue ni un `compose up` general hasta corregir la versión
 activa y alinear las imágenes de Compose con la versión elegida.
 
+## Despliegue y recuperación sin portal activo
+
+Si el servicio site está ausente o detenido, cerrar el acceso al portal
+(incluidos proxies o instalaciones externas) y aislar los escritores.
+Desde el proyecto de Compose con la API de reserva ensayada, ejecutar
+
+```bash
+bash api/scripts/ops/shift-recovery-pair.sh pin-api "$API_VERIFICADA"
+bash api/scripts/ops/shift-recovery-pair.sh check-api "$API_CANDIDATA"
+```
+
+Usar la ejecución manual de Deploy dev con `api_only` activado. La ejecución
+automática conserva el despliegue en pareja. El modo individual usa el
+manifiesto separado `.shift-recovery-api` y comprueba la configuración de
+node y la ausencia de un portal activo en el proyecto. Si falla, el flujo
+intenta restaurar solo node. Para repetir la restauración manualmente usar
+`bash api/scripts/ops/shift-recovery-pair.sh restore-api`. Verificar permisos,
+datos e imagen del portal compatible antes de habilitar tráfico.
+
 ## Recuperar el contrato anterior en la misma base migrada
 
 Si falla la pareja compatible, se puede habilitar temporalmente el contrato
@@ -92,19 +120,20 @@ previo en la base actual, incluso después de recibir escrituras. Esta vía es
 manual y requiere la base completamente migrada. Mantener la copia de seguridad.
 El modo anterior carece de retiros y arqueos independientes. Habilitarlo solo
 para operar con fondo cero y conciliación manual. Si se necesita operar sobre
-turnos ya abiertos con la versión nueva, usar la pareja compatible.
+turnos ya abiertos con la versión nueva, usar la pareja compatible o el
+procedimiento de cierre individual del paso 4.
 
 1. Pausar el tráfico, los trabajos y todos los escritores. Conservar los scripts
    de este commit fuera del directorio que se va a revertir. Registrar las sedes
-   con turnos abiertos y mantenerlas fuera del tráfico. No reabrir, reasignar
-   ni cerrar turnos preexistentes con los binarios anteriores.
-   Desde la raíz de la versión nueva, guardar los dos scripts y registrar la
+   con turnos abiertos y mantenerlas fuera del tráfico general hasta terminar
+   el paso 4. No reabrir ni reasignar turnos preexistentes.
+   Desde la raíz de la versión nueva, guardar los tres scripts y registrar la
    ruta absoluta impresa para volver a exportar `RECOVERY_DIR` si cambia la sesión.
 
    ```bash
    RECOVERY_DIR=$(mktemp -d "$HOME/shift-recovery.XXXXXXXX") || exit 1
    export RECOVERY_DIR
-   cp scripts/ops/{enable,disable}-legacy-shifts.sql "$RECOVERY_DIR/" || exit 1
+   cp scripts/ops/{enable-legacy-shifts,disable-legacy-shifts,approve-legacy-close}.sql "$RECOVERY_DIR/" || exit 1
    printf '%s\n' "$RECOVERY_DIR"
    ```
 
@@ -120,7 +149,10 @@ turnos ya abiertos con la versión nueva, usar la pareja compatible.
    del catálogo, guardados en el esquema `shift_legacy_backup`. Conservarlo
    hasta terminar y evitar cambios de grupos o permisos durante la ventana.
    La API anterior devuelve 409 `SLOT_TAKEN` si se intenta registrar una
-   reserva en efectivo en un turno cerrado. No repetir el cobro.
+   reserva en efectivo en un turno cerrado. No repetir el cobro. La versión
+   anterior propone horarios por ocupación sin consultar la caja. Durante
+   la recuperación bloquear las altas públicas de reservas en efectivo y
+   verificar el turno abierto antes de ofrecer otra franja manualmente.
    Solo las aperturas de esta ventana reciben la marca temporal
    `legacy_recovery`. Los cierres suman las ventas y los ajustes de efectivo
    al confirmar la transacción. El conteo y la diferencia permanecen nulos.
@@ -131,7 +163,31 @@ turnos ya abiertos con la versión nueva, usar la pareja compatible.
    que el personal no pueda cerrar, que el dueño pueda abrir y cerrar un
    turno de prueba y que se conserven los movimientos previos. Si alguna
    verificación falla, mantener la pausa.
-4. Para volver a la versión nueva, cerrar todos los turnos marcados usando la
+4. Para cerrar un turno preexistente, mantener detenidos los movimientos de
+   la sede. Consultar `id`, `establishment_id` y `opening_version` de la fila
+   abierta en `public.shifts`. El dueño autorizado debe contar físicamente
+   el efectivo antes de consultar el saldo. Si existe una declaración previa,
+   el verificador debe ser otra persona. Registrar la intervención y usar el
+   UUID de la cuenta que confirmará el cierre. Como propietario del esquema,
+   con esas variables y el importe contado en unidades menores, ejecutar
+
+   ```bash
+   psql -X -v shift_id="${SHIFT_ID:?}" -v venue_id="${VENUE_ID:?}" \
+     -v version="${OPENING_VERSION:?}" -v reviewer_id="${REVIEWER_ID:?}" \
+     -v counted="${COUNTED_MINOR:?}" -f "${RECOVERY_DIR:?}/approve-legacy-close.sql"
+   ```
+
+   Permitir únicamente al verificador cerrar ese turno con la API anterior
+   dentro de 15 minutos. Se conserva la declaración, se suman fondo y ventas
+   en efectivo con sus ajustes y se descuentan los retiros. Verificar en
+   `shift_closes` el conteo y la diferencia antes de devolver tráfico a la sede.
+   La autorización se consume al confirmar. Ante un error, comprobar primero
+   si existe la foto. Si sigue abierto, volver a contar antes de renovar.
+   Para revocar, eliminar solo la fila del turno de
+   `shift_legacy_backup.approved_close`. Los turnos sin autorización siguen
+   protegidos y pueden retomarse con la pareja compatible.
+
+5. Para volver a la versión nueva, cerrar todos los turnos marcados usando la
    API anterior. Pausar los escritores y ejecutar
 
    ```bash
@@ -218,10 +274,11 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
    ambiguo, detener la entrega y el cierre. Recuperar el movimiento con la
    misma clave y conciliar físicamente cualquier salida ya efectuada antes
    de confirmar el arqueo. La API desconoce las entregas sin registrar.
-3. Un retiro aceptado no garantiza que todos los ajustes posteriores quepan en
-   BIGINT. Ante un 400 por rango, revisar el movimiento y los comprobantes.
-   No omitir ajustes válidos para cerrar. Si las cifras son correctas, escalar
-   para ampliar el rango de almacenamiento. El turno queda abierto.
+3. Los saldos y diferencias fuera de BIGINT se guardan en columnas
+   NUMERIC(20,0) adicionales. Para informes usar COALESCE(expected_cash_wide,
+   expected_cash_minor) y COALESCE(cash_difference_wide, cash_difference_minor).
+   Conservar ambas columnas tras una reversión. Los retiros acumulados y el total de
+   ajustes se validan individualmente contra el rango de BIGINT.
 4. Las versiones mezcladas del portal y la API no admiten un cierre común.
    Mantener la ventana coordinada y recargar las sesiones antiguas.
 5. Incluso sin escrituras nuevas, la API anterior no funciona sobre el esquema
@@ -252,11 +309,12 @@ paso 4 en un entorno aislado, sin movimientos reales en producción.
   y volver a contar. Nunca sustituir los valores en un envío pendiente.
   Si un agregado excede BIGINT, el cierre devuelve 400 y el turno sigue abierto.
 
-  El conteo admite enteros de 0 a 9007199254740991. Si el efectivo real
-  excede ese máximo, mantener la pausa y escalar para ampliar el contrato
-  a cadenas decimales. Redondear el valor alteraría la conciliación.
-- Para reasignar enviar la `openingVersion` original. Cada reapertura o
-  cambio de responsable incrementa la versión e invalida conteos, retiros
+  El conteo admite números JSON enteros de 0 a 9007199254740991 o cadenas
+  decimales de 0 a 9223372036854775807 sin signo, exponentes ni ceros
+  iniciales. Para cifras grandes conservar la cadena exacta desde el input.
+- Para reasignar enviar la `openingVersion` original. Cada reapertura,
+  cambio de responsable o movimiento de efectivo en reservas incrementa
+  la versión (aunque el saldo vuelva al valor inicial) e invalida conteos, retiros
   pendientes y reasignaciones anteriores, aunque vuelva el mismo responsable. Recargar y confirmar la selección de nuevo.
 - En `POST /close`, el personal asignado declara el efectivo y recibe 202
   con el turno abierto y un `pendingCashCountId`, incluso si el saldo cuadra.

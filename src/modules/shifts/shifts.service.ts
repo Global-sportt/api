@@ -19,6 +19,7 @@ import { PrismaService } from '@/prisma/prisma.service';
 import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
   CloseShiftDto,
+  isCashCount,
   CreateShiftDto,
   CreateShiftWithdrawalDto,
   ListShiftsQueryDto,
@@ -52,6 +53,7 @@ import {
   cashDifferenceMinor,
   cashSalesMinor,
   requireCashRange,
+  storedCashBalances,
   shiftCashSummary,
   withdrawalsTotalMinor,
 } from './shift-cash';
@@ -662,12 +664,12 @@ async function recordWithdrawal(
     : name;
 
   // El bloqueo FOR UPDATE del turno serializa la suma y la inserción.
-  // Reservar margen para el conteo máximo al calcular la diferencia.
+  // El retiro acumulado se persiste en BIGINT y la diferencia en NUMERIC.
   const { _sum } = await tx.shiftWithdrawal.aggregate({
     where: { shiftId, establishmentId },
     _sum: { amountMinor: true },
   });
-  const limit = (2n ** 63n - 1n) - BigInt(Number.MAX_SAFE_INTEGER);
+  const limit = 2n ** 63n - 1n;
   if ((_sum.amountMinor ?? 0n) + BigInt(dto.amountMinor) > limit) {
     throw new AppError(
       409,
@@ -799,13 +801,13 @@ function openingChanged(): AppError {
   return new AppError(
     409,
     'SHIFT_OPENING_CHANGED',
-    'Se reabrió el turno o cambió el responsable. Actualiza el turno y vuelve a contar el efectivo.',
+    'Cambió la apertura, el responsable o el efectivo de las reservas. Actualiza el turno y vuelve a contar el efectivo.',
   );
 }
 
 /** Datos del cierre que no cambian dentro de la transacción. */
-function validateCashCount(value: number) {
-  if (!Number.isSafeInteger(value) || value < 0) {
+function validateCashCount(value: number | string) {
+  if (!isCashCount(value)) {
     throw new AppError(400, 'VALIDATION_ERROR', 'countedCashMinor debe ser un entero mayor o igual a 0.',
       [{ field: 'countedCashMinor', constraints: ['min'] }]);
   }
@@ -906,8 +908,8 @@ async function closeShiftInTransaction(
   const difference = cashDifferenceMinor(input.countedCashMinor, cash.expectedCashMinor);
   const adjustmentTotal = sumShiftAdjustments(adjustments);
   requireCashRange([
-    snapshot.totalMinor, sales, withdrawn, adjustmentTotal, difference,
-    cash.expectedCashMinor, cash.shiftTotalMinor, cash.profitMinor,
+    snapshot.totalMinor, sales, withdrawn, adjustmentTotal,
+    cash.shiftTotalMinor, cash.profitMinor,
     ...snapshot.paymentTotals.map((payment) => payment.totalMinor),
   ]);
   // Responsable vigente leído después de la transición: si se reasignó
@@ -941,12 +943,11 @@ async function closeShiftInTransaction(
       refundsTotalMinor: 0n,
       shiftTotalMinor: cash.shiftTotalMinor,
       profitMinor: cash.profitMinor,
-      expectedCashMinor: cash.expectedCashMinor,
+      ...storedCashBalances(cash.expectedCashMinor, difference),
       cashCountId: input.cashCountId,
       declaredCashMinor: shift.declaredCashMinor,
       declaredAt: shift.declaredAt,
       countedCashMinor: input.countedCashMinor,
-      cashDifferenceMinor: difference,
       paymentTotals: { create: snapshot.paymentTotals },
       adjustments: { create: adjustments },
     },
@@ -972,6 +973,12 @@ async function readCloseResponsible(
   if (!row) throw shiftNotFound();
 
   return row.responsibleUserId;
+}
+
+function frozenExpected(row: ShiftWithCloses['closes'][number]): string {
+  const expected = row.expectedCashWide ?? row.expectedCashMinor;
+  if (expected == null) throw new Error('Cierre sin efectivo esperado');
+  return expected.toString();
 }
 
 function toShiftResponse(
@@ -1019,7 +1026,7 @@ function toShiftResponse(
     salesTotalMinor: sales.toString(),
     shiftTotalMinor: (frozen ? latest.shiftTotalMinor : cash.shiftTotalMinor).toString(),
     profitMinor: (frozen ? latest.profitMinor : cash.profitMinor).toString(),
-    expectedCashMinor: (frozen ? latest.expectedCashMinor : cash.expectedCashMinor).toString(),
+    expectedCashMinor: frozen ? frozenExpected(latest) : cash.expectedCashMinor.toString(),
     closes: row.closes.map(toShiftCloseResponse),
   };
 }
@@ -1071,13 +1078,13 @@ function toShiftCloseResponse(
     refundsTotalMinor: row.refundsTotalMinor.toString(),
     shiftTotalMinor: row.shiftTotalMinor.toString(),
     profitMinor: row.profitMinor.toString(),
-    expectedCashMinor: row.expectedCashMinor.toString(),
+    expectedCashMinor: frozenExpected(row),
     verifiedOpeningCashMinor: row.verifiedOpeningCashMinor?.toString() ?? null,
     cashCountId: row.cashCountId ?? null,
     declaredCashMinor: row.declaredCashMinor?.toString() ?? null,
     declaredAt: row.declaredAt?.toISOString() ?? null,
     countedCashMinor: row.countedCashMinor?.toString() ?? null,
-    cashDifferenceMinor: row.cashDifferenceMinor?.toString() ?? null,
+    cashDifferenceMinor: (row.cashDifferenceWide ?? row.cashDifferenceMinor)?.toString() ?? null,
     paymentTotals: [...row.paymentTotals]
       .sort((a, b) => a.paymentMethod.localeCompare(b.paymentMethod))
       .map((total) => ({
