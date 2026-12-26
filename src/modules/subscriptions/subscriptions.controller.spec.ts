@@ -1,3 +1,7 @@
+import { CheckoutValidationController } from './checkout-validation.controller';
+import { BillingAdminController } from './billing-admin.controller';
+import { BillingCampaignsController, RedeemController } from './billing-campaigns.controller';
+import { MasterTransfersController, TransferReportsController } from './transfer-reports.controller';
 import { PATH_METADATA } from '@nestjs/common/constants';
 import {
   AUTHENTICATED_ONLY_METADATA_KEY,
@@ -18,6 +22,17 @@ function authorizeOf(
 ): { permission: string } | undefined {
   return Reflect.getMetadata(AUTHORIZE_METADATA_KEY, handler);
 }
+
+describe('Permisos de facturación',()=>{
+  it.each([BillingAdminController,BillingCampaignsController,MasterTransfersController])(
+    'reserva el panel a permisos de plataforma',controller=>{
+      expect(Reflect.getMetadata(AUTHORIZE_METADATA_KEY,controller)?.permission).toBe('plan:manage');
+    },
+  );
+  it.each([CheckoutValidationController.prototype.validate,RedeemController.prototype.redeem,RedeemController.prototype.offers,TransferReportsController.prototype.report])(
+    'exige permisos sobre la sede',handler=>expect(authorizeOf(handler)?.permission).toBe('establishment:update'),
+  );
+});
 
 describe('SubscriptionPlansController', () => {
   it('el catálogo exige plan:read sin permisos de administración', () => {

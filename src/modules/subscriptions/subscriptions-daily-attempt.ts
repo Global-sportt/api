@@ -4,6 +4,8 @@ import {
   type Prisma,
 } from '@prisma/client';
 import type { AppLogger } from '@/common/logging/app-logger.service';
+import { persistReservedSession } from './checkout-persistence';
+import { DEFAULT_RETRIES, GRACE_DAYS } from './billing-cycle';
 import type { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '@/prisma/prisma.service';
@@ -28,7 +30,8 @@ import {
 /** Período de mentira de un `dryRun`: no existe fila y no se escribe ninguna. */
 export const DRY_RUN_PERIOD_ID = 'dry-run-period';
 
-/** Un solo intento automático por período: `(period, attempt)` es único. */
+/** La unicidad de (período, intento) decide qué proceso abre el checkout. */
+export const RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const DAILY_CHARGE_ATTEMPT = 1;
 
 /**
@@ -97,6 +100,8 @@ export interface DailyChargeRow {
   reference: string;
   attempt: number;
   status: SubscriptionChargeStatus;
+  providerStatus?: string | null;
+  providerTransactionId?: string | null;
   checkoutSessionId: string | null;
   updatedAt: Date;
 }
@@ -106,6 +111,8 @@ const RESERVATION_SELECT = {
   reference: true,
   attempt: true,
   status: true,
+  providerStatus: true,
+  providerTransactionId: true,
   checkoutSessionId: true,
   updatedAt: true,
 } satisfies Prisma.SubscriptionChargeSelect;
@@ -119,7 +126,7 @@ export function isReclaimableReservation(
   row: DailyChargeRow,
   now: Date,
 ): boolean {
-  if (row.checkoutSessionId !== null) return false;
+  if (row.providerTransactionId || row.checkoutSessionId !== null) return false;
   if (
     row.status !== SubscriptionChargeStatus.pending &&
     row.status !== SubscriptionChargeStatus.failed
@@ -131,6 +138,7 @@ export function isReclaimableReservation(
 
 /** Resultado de mirar el período antes de reservar. */
 export interface DailyReservation {
+  nextAttempt?: number;
   /** Ya hay un intento vivo (o en vuelo) del período: no se cobra otra vez. */
   blocked: boolean;
   /** Reserva reclamable del período, si la hay. */
@@ -148,10 +156,7 @@ export interface DailyReservation {
  * hora del lote solo selecciona qué suscripciones están vencidas.
  *
  * La lectura pide el intento de mayor número, no una fila cualquiera: el
- * portal abre intentos 2, 3… sobre el mismo período cuando el socio reintenta,
- * y esos intentos ya nacen con su sesión. Reabrir el intento 1 de un período
- * que el portal ya está gestionando duplicaría el checkout, así que la pasada
- * diaria se aparta en cuanto el último intento no es el suyo.
+ * portal también abre intentos. Una sesión pendiente impide otro intento.
  */
 export async function loadDailyReservation(
   prisma: PrismaService,
@@ -167,8 +172,22 @@ export async function loadDailyReservation(
   });
   if (row === null) return { blocked: false, row: null };
 
-  if (row.attempt !== DAILY_CHARGE_ATTEMPT) return { blocked: true, row };
-  return { blocked: !isReclaimableReservation(row, leaseNow), row };
+  if (row.providerStatus === 'checkout_blocked' && !row.checkoutSessionId) {
+    return { blocked:true, row };
+  }
+  const rejected = row.status === SubscriptionChargeStatus.declined ||
+    row.status === SubscriptionChargeStatus.failed;
+  const elapsed = leaseNow.getTime() - row.updatedAt.getTime();
+  // Una sesión viva o un resultado incierto nunca se sustituyen por otro cargo.
+  // El plazo se cuenta desde el último fallo, también si hay varias réplicas.
+  if (rejected && row.checkoutSessionId && elapsed >= RETRY_INTERVAL_MS) {
+    return { blocked: false, row: null, nextAttempt: row.attempt + 1 };
+  }
+  const automatic = row.reference === dailyChargeReference(periodId, row.attempt);
+  return {
+    blocked: !automatic || elapsed < RETRY_INTERVAL_MS || !isReclaimableReservation(row, leaseNow),
+    row,
+  };
 }
 
 /** Condiciones que la reserva tenía que cumplir y que se releen ahora. */
@@ -241,6 +260,7 @@ export interface DailyChargeDeps {
 }
 
 export interface DailyChargeInput {
+  nextAttempt?: number;
   subscriptionId: string;
   period: ChargeablePeriod;
   periodStart: Date;
@@ -270,7 +290,7 @@ export async function openDailyChargeAttempt(
   const claimed =
     input.reservation === null
       ? await reserveAttempt(deps.prisma, input, acquiredAt)
-      : await reclaimAttempt(deps.prisma, input.reservation, acquiredAt);
+      : await reclaimAttempt(deps.prisma, input.reservation, acquiredAt, input.period.id);
   if (claimed === null) return 'skipped';
 
   const fresh = await deps.prisma.subscription.findUnique({
@@ -321,7 +341,8 @@ export async function openDailyChargeAttempt(
       },
       'subscription_daily_charge_failed',
     );
-    const marked = await markAttemptFailed(deps, claimed, input, 'gateway_error');
+    const reason = checkoutFailureKind(error);
+    const marked = await markAttemptFailed(deps, claimed, input, reason);
     return marked ? 'withoutSession' : 'skipped';
   }
 }
@@ -348,8 +369,8 @@ async function reserveAttempt(
       data: {
         subscriptionId: input.subscriptionId,
         periodId: input.period.id,
-        attempt: DAILY_CHARGE_ATTEMPT,
-        reference: dailyChargeReference(input.period.id),
+        attempt: input.nextAttempt ?? DAILY_CHARGE_ATTEMPT,
+        reference: dailyChargeReference(input.period.id, input.nextAttempt),
         amountMinor: input.period.amountMinor,
         currency: input.period.currency,
         // La reserva nace con el reloj real de este intento, no con el del
@@ -376,20 +397,20 @@ async function reserveAttempt(
  * pasada concurrente nunca la vean como «fallida» mientras hay un checkout en
  * vuelo.
  *
- * El diario solo reclama su propio intento: a partir del segundo, el período
- * lo gestiona el portal y esta pasada no lo reabre.
+ * El diario solo reclama sus referencias deterministas.
  */
 async function reclaimAttempt(
   prisma: PrismaService,
   row: DailyChargeRow,
   acquiredAt: Date,
+  periodId: string,
 ): Promise<ClaimedCharge | null> {
-  if (row.attempt !== DAILY_CHARGE_ATTEMPT) return null;
+  if (row.reference !== dailyChargeReference(periodId, row.attempt)) return null;
 
   const { count } = await prisma.subscriptionCharge.updateMany({
     where: {
       id: row.id,
-      attempt: DAILY_CHARGE_ATTEMPT,
+      attempt: row.attempt,
       checkoutSessionId: null,
       status: {
         in: [SubscriptionChargeStatus.pending, SubscriptionChargeStatus.failed],
@@ -419,7 +440,7 @@ async function recordSession(
   // gateway pueden pasar minutos, y el `updatedAt` que queda escrito es el que
   // mide el margen de reclamo de la pasada siguiente.
   const completedAt = deps.clock();
-  const { count } = await deps.prisma.$transaction(async (tx) => {
+  const { count } = await persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
     const written = await tx.subscriptionCharge.updateMany({
       where: {
         id: claimed.id,
@@ -442,13 +463,15 @@ async function recordSession(
       'daily_charge_opened',
       null,
       {
+        graceDays: GRACE_DAYS, retryHours: RETRY_INTERVAL_MS / 3600000,
+        maxRetries: deps.config.env.SUBSCRIPTIONS_MAX_RETRIES ?? DEFAULT_RETRIES,
         periodId: input.period.id,
         reference: claimed.reference,
         now: completedAt.toISOString(),
       },
     );
     return written;
-  });
+  }));
   return count > 0;
 }
 
@@ -482,7 +505,10 @@ async function markAttemptFailed(
         },
         // El intento fallido fecha su `updatedAt` con el reloj real, igual que
         // la reserva: el margen de reclamo se mide contra una hora viva.
-        data: { status: SubscriptionChargeStatus.failed, updatedAt: completedAt },
+        data: {
+          status: SubscriptionChargeStatus.failed, updatedAt: completedAt,
+          ...(reason==='checkout_blocked' ? {providerStatus:reason} : {}),
+        },
       });
       if (written.count === 0) return written;
 
@@ -492,6 +518,8 @@ async function markAttemptFailed(
         'daily_charge_failed',
         null,
         {
+          graceDays: GRACE_DAYS, retryHours: RETRY_INTERVAL_MS / 3600000,
+          maxRetries: deps.config.env.SUBSCRIPTIONS_MAX_RETRIES ?? DEFAULT_RETRIES,
           periodId: input.period.id,
           reference: claimed.reference,
           reason,
@@ -514,6 +542,20 @@ async function markAttemptFailed(
   }
 }
 
+/** Un error de configuración requiere intervención antes de repetirlo. */
+export function checkoutFailureKind(error: unknown) {
+  if (!error || typeof error !== 'object') return 'gateway_error';
+  const {code,details} = error as {code?:string;details?:{status?:number}};
+  const status=details?.status;
+  if (code==='GATEWAY_UNAVAILABLE' && status && status>=400 && status<500 &&
+      ![408,425,429].includes(status)) return 'checkout_blocked';
+  if (code==='GATEWAY_UNAVAILABLE' && status && status>=400) return 'gateway_transient';
+  return 'gateway_error';
+}
+
 export function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof Error && ['TimeoutError','AbortError'].includes(error.name)) return 'timeout';
+  if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' &&
+    /^(P[0-9]{4}|ECONNRESET|ETIMEDOUT|ECONNREFUSED|DAVIPAY_[A-Z_]+)$/.test(error.code)) return error.code;
+  return 'billing_error';
 }

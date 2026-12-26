@@ -11,18 +11,41 @@ import {
 } from './subscriptions.controller';
 import { SubscriptionWebhookController } from './davipay-subscription-webhook.controller';
 import { PublicPlansController } from './public-plans.controller';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { BillingNoticesService } from './billing-notices.service';
+import { TransferReportsController, MasterTransfersController } from './transfer-reports.controller';
+import { TransferReportsService } from './transfer-reports.service';
+import { BillingCampaignsService } from './billing-campaigns.service';
+import { BillingCampaignsController, RedeemController } from './billing-campaigns.controller';
+import { CheckoutValidationController } from './checkout-validation.controller';
+import { BillingAdminService } from './billing-admin.service';
+import { BillingAdminController } from './billing-admin.controller';
+import { SubscriptionScheduler } from './subscriptions.scheduler';
+import { SubscriptionReconciliationService } from './subscription-reconciliation.service';
 import { SubscriptionsService } from './subscriptions.service';
 
 @Module({
-  imports: [AuthzModule, CardPaymentsModule],
+  imports: [AuthzModule, CardPaymentsModule, AuthModule],
   controllers: [
+    BillingAdminController,
+    CheckoutValidationController,
+    BillingCampaignsController,
+    RedeemController,
+    TransferReportsController,
+    MasterTransfersController,
     PublicPlansController,
     SubscriptionPlansController,
     EstablishmentSubscriptionsController,
     SubscriptionWebhookController,
   ],
   providers: [
+    BillingAdminService,
+    BillingCampaignsService,
+    TransferReportsService,
+    BillingNoticesService,
     SubscriptionsService,
+    SubscriptionScheduler,
+    SubscriptionReconciliationService,
     TenantGuard,
     AuthorizationGuard,
     {

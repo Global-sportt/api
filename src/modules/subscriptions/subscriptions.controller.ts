@@ -5,6 +5,8 @@ import {
   Get,
   Param,
   ParseEnumPipe,
+  ParseUUIDPipe,
+  Query,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -106,17 +108,18 @@ export class EstablishmentSubscriptionsController {
   @ApiOperation({
     summary: 'Sesión de pago del período pendiente',
     description:
-      'Reutiliza la sesión viva del período. Tras un rechazo definitivo abre el siguiente intento sobre el mismo período; el proceso diario nunca crea ese reintento.',
+      'Reutiliza la sesión viva del período. Tras un rechazo definitivo abre el siguiente intento sobre el mismo período; el proceso diario respeta la ventana de reintento.',
   })
   @ApiCreatedResponse({ description: 'Sesión de pago creada o reutilizada.' })
   @ApiResponse({ status: 409, description: 'No hay período pendiente o ya está pagado.' })
   startPayment(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('establishmentId') establishmentId: string,
+    @Query('periodId', new ParseUUIDPipe({optional:true})) periodId?:string,
   ) {
     return this.subscriptions.createPaymentSession(
       establishmentId,
-      user.userId,
+      user.userId, undefined, periodId,
     );
   }
 

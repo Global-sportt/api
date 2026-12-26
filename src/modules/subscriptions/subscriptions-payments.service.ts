@@ -11,6 +11,7 @@ import { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { addPeriod } from './billing-cycle';
+import { persistReservedSession } from './checkout-persistence';
 import { isReclaimableReservation } from './subscriptions-daily-attempt';
 import { DEFAULT_CURRENCY, requirePaidPlan, type Periodicity } from './plan-catalog';
 import {
@@ -81,6 +82,7 @@ type ContractOpeningInput = ContractTerms & {
   checkoutSessionId: string;
 };
 type PayablePeriod = {
+  charges?:Array<{id:string}>;
   id: string;
   amountMinor: bigint;
   currency: string;
@@ -92,6 +94,7 @@ type LatestCharge = {
   status: SubscriptionChargeStatus;
   attempt: number;
   checkoutSessionId: string | null;
+  providerTransactionId: string | null;
   /** Versión de la fila: es la que un reclamo manual compara e intercambia. */
   updatedAt: Date;
 };
@@ -232,6 +235,7 @@ export class SubscriptionPaymentsService {
     establishmentId: string,
     actorId: string,
     now: Date = new Date(),
+    expectedPeriodId?: string,
   ): Promise<SubscriptionCheckoutView> {
     const subscription = await requireSubscription(this.prisma, establishmentId);
     const gatewayConfig = requireGateway(this.config);
@@ -245,9 +249,14 @@ export class SubscriptionPaymentsService {
     }
 
     const period = await this.findPayablePeriod(subscription.id);
-    assertPeriodOfCurrentContract(subscription, period);
+    assertPeriodOfCurrentContract(subscription, period, expectedPeriodId);
     const latest = await this.findLatestCharge(period.id);
+    if (period.charges?.some(charge=>charge.id!==latest?.id)) throw paymentInProgress();
 
+    if (latest?.status === SubscriptionChargeStatus.paid_unmatched ||
+        (latest?.status === SubscriptionChargeStatus.pending && latest.providerTransactionId)) {
+      throw paymentInProgress();
+    }
     if (latest?.status === SubscriptionChargeStatus.paid) {
       throw new AppError(
         409,
@@ -281,7 +290,7 @@ export class SubscriptionPaymentsService {
     // abandonado y el socio puede retomarlo a mano con la misma referencia
     // (la petición es suya: el consentimiento automático no interviene).
     if (
-      latest?.status === SubscriptionChargeStatus.pending &&
+      (latest?.status === SubscriptionChargeStatus.pending || latest?.status === SubscriptionChargeStatus.failed) &&
       !latest.checkoutSessionId
     ) {
       if (!isReclaimableReservation(latest, now)) throw paymentInProgress();
@@ -384,8 +393,11 @@ export class SubscriptionPaymentsService {
         amountMinor: true,
         currency: true,
         startsAt: true,
+        charges:{where:{status:{in:['pending','paid','paid_unmatched']}},take:2,select:{id:true}},
+        transferReports: { where: {status:'pending'}, take: 1, select: { id:true } },
       },
     });
+    if (period?.transferReports?.length) throw paymentInProgress();
 
     if (!period) {
       throw new AppError(
@@ -408,20 +420,14 @@ export class SubscriptionPaymentsService {
         status: true,
         attempt: true,
         checkoutSessionId: true,
+        providerTransactionId: true,
         updatedAt: true,
       },
     });
   }
 
-  /**
-   * Next attempt on the same period. The gateway session is opened first
-   * (outside any transaction); the charge row and its `payment_session_created`
-   * event are then written in one transaction, so an audited session cannot
-   * exist without its charge or the other way round.
-   *
-   * `(period, attempt)` is unique, so a concurrent request that wins the insert
-   * hands its session to this one.
-   */
+  // La fila única se confirma antes de la red. El perdedor nunca contacta
+  // a la pasarela. Un timeout deja una referencia recuperable, sin duplicarla.
   private async openNextAttempt(
     subscription: SubscriptionRecord,
     period: PayablePeriod,
@@ -432,76 +438,39 @@ export class SubscriptionPaymentsService {
   ): Promise<SubscriptionCheckoutView> {
     const attempt = (latest?.attempt ?? 0) + 1;
     const reference = `sub_${randomUUID()}`;
-    const session = await openCheckout(
-      this.gateway,
-      this.config,
-      reference,
-      period.amountMinor,
-      period.currency,
-      `Período ${period.startsAt.toISOString().slice(0, 10)}`,
-    );
-
+    let reserved: { id: string; reference: string };
     try {
-      const charge = await this.prisma.$transaction(async (tx) => {
+      reserved = await this.prisma.$transaction(async (tx) => {
         const created = await tx.subscriptionCharge.create({
           data: {
-            subscriptionId: subscription.id,
-            periodId: period.id,
-            attempt,
-            reference,
-            amountMinor: period.amountMinor,
-            currency: period.currency,
-            checkoutSessionId: session.sessionId,
+            subscriptionId: subscription.id, periodId: period.id, attempt, reference,
+            amountMinor: period.amountMinor, currency: period.currency, updatedAt: now,
           },
           select: { id: true, reference: true },
         });
-
-        await logSubscriptionEvent(
-          tx,
-          subscription.id,
-          'payment_session_created',
-          actorId,
-          {
-            periodId: period.id,
-            attempt,
-            reference,
-            now: now.toISOString(),
-          },
-        );
-
+        await logSubscriptionEvent(tx, subscription.id, 'payment_session_reserved', actorId, {
+          periodId: period.id, attempt, reference,
+        });
         return created;
       });
-
-      return checkoutView(
-        subscription.id,
-        charge,
-        session,
-        period.amountMinor,
-        period.currency,
-      );
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
-
-      const raced = await this.prisma.subscriptionCharge.findFirst({
-        where: { periodId: period.id, attempt },
-        select: { id: true, reference: true, checkoutSessionId: true },
-      });
-      if (raced?.checkoutSessionId) {
-        return checkoutView(
-          subscription.id,
-          raced,
-          {
-            sessionId: raced.checkoutSessionId,
-            checkoutScriptUrl: gatewayConfig.checkoutScriptUrl,
-            testMode: gatewayConfig.testMode,
-          },
-          period.amountMinor,
-          period.currency,
-        );
-      }
-      throw error;
+      throw paymentInProgress();
     }
+    return completeManualSession(
+      { prisma: this.prisma, config: this.config, gateway: this.gateway },
+      {
+        subscription, period, actorId, now, gatewayConfig,
+        latest: {
+          ...reserved, attempt, updatedAt: now, checkoutSessionId: null,
+          status: SubscriptionChargeStatus.pending, providerTransactionId: null,
+        },
+      },
+      now,
+      false,
+    );
   }
+
 }
 
 /**
@@ -855,10 +824,19 @@ async function recoverAbandonedAttempt(
   deps: PaymentSessionDeps,
   input: AbandonedAttemptInput,
 ): Promise<SubscriptionCheckoutView> {
-  const { subscription, period, latest, now } = input;
-
+  const { latest, now } = input;
   const acquiredAt = await acquireAbandonedAttempt(deps.prisma, latest, now);
   if (acquiredAt === null) return settledAttempt(deps, input);
+  return completeManualSession(deps, input, acquiredAt, true);
+}
+
+async function completeManualSession(
+  deps: PaymentSessionDeps,
+  input: AbandonedAttemptInput,
+  acquiredAt: Date,
+  recovered: boolean,
+): Promise<SubscriptionCheckoutView> {
+  const { subscription, period, latest, now } = input;
 
   const session = await openCheckout(
     deps.gateway,
@@ -869,13 +847,14 @@ async function recoverAbandonedAttempt(
     `Período ${period.startsAt.toISOString().slice(0, 10)}`,
   );
 
-  const won = await deps.prisma.$transaction(async (tx) => {
+  const won = await persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
     const { count } = await tx.subscriptionCharge.updateMany({
       where: {
         id: latest.id,
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
         updatedAt: acquiredAt,
+        providerTransactionId: null,
       },
       data: {
         status: SubscriptionChargeStatus.pending,
@@ -894,12 +873,12 @@ async function recoverAbandonedAttempt(
         periodId: period.id,
         attempt: latest.attempt,
         reference: latest.reference,
-        recovered: true,
+        recovered,
         now: now.toISOString(),
       },
     );
     return true;
-  });
+  }));
 
   if (won) {
     return checkoutView(
@@ -928,10 +907,11 @@ async function acquireAbandonedAttempt(
     where: {
       id: latest.id,
       checkoutSessionId: null,
-      status: SubscriptionChargeStatus.pending,
+      status: latest.status,
+      providerTransactionId: null,
       updatedAt: latest.updatedAt,
     },
-    data: { updatedAt: now },
+    data: { status: SubscriptionChargeStatus.pending, updatedAt: now },
   });
   return count > 0 ? now : null;
 }
@@ -947,12 +927,12 @@ async function settledAttempt(
 ): Promise<SubscriptionCheckoutView> {
   const current = await deps.prisma.subscriptionCharge.findUnique({
     where: { id: input.latest.id },
-    select: { id: true, reference: true, status: true, checkoutSessionId: true },
+    select: { id: true, reference: true, status: true, checkoutSessionId: true, providerTransactionId: true },
   });
   if (current?.status === SubscriptionChargeStatus.paid) throw periodAlreadyPaid();
   if (
     current?.status === SubscriptionChargeStatus.pending &&
-    current.checkoutSessionId
+    current.checkoutSessionId && !current.providerTransactionId
   ) {
     return checkoutView(
       input.subscription.id,
@@ -985,7 +965,11 @@ function periodAlreadyPaid(): AppError {
 function assertPeriodOfCurrentContract(
   subscription: SubscriptionRecord,
   period: PayablePeriod,
+  expectedPeriodId?: string,
 ): void {
+  if (expectedPeriodId && expectedPeriodId !== period.id) {
+    throw new AppError(409, 'STALE_PAYMENT_LINK', 'Este enlace no corresponde al período pendiente.');
+  }
   const claimedAt = subscription.recontractClaimedAt;
   if (subscription.status !== SubscriptionStatus.pending_payment) return;
   if (claimedAt === null) return;

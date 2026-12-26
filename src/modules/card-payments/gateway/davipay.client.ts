@@ -146,6 +146,16 @@ export class DavipayClient implements PaymentGateway {
    * a URL carried by the webhook is never followed, and redirects are refused
    * so a compromised reference cannot send the credentials to another host.
    */
+  async lookupTransaction(providerRef: string): Promise<GatewayConfirmation | null> {
+    if (!this.config.validationBaseUrl || !providerRef || providerRef === '.' || providerRef === '..') return null;
+    const record = await this.fetchProviderRecord(providerRef);
+    if (!record || record.providerRef !== providerRef || !record.reference ||
+      !record.providerTransactionId || !record.rawStatus || !record.status ||
+      record.amountMinor === null || !record.currency || record.test !== this.config.testMode) return null;
+    const { reference, providerTransactionId, rawStatus, status, amountMinor, currency, test } = record;
+    return { reference, providerRef, providerTransactionId, rawStatus, status, amountMinor, currency, test };
+  }
+
   private async fetchProviderRecord(
     providerRef: string,
   ): Promise<DavipayProviderRecord | null> {
@@ -161,7 +171,7 @@ export class DavipayClient implements PaymentGateway {
       });
     } catch (error) {
       this.logger.error(
-        { event: 'davipay_verification_unreachable', error: `${error}` },
+        { event: 'davipay_verification_unreachable', error: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network' },
         'No se pudo consultar la validación de la pasarela',
       );
       throw verificationUnavailable('la pasarela no respondió');
@@ -245,7 +255,7 @@ export class DavipayClient implements PaymentGateway {
       });
     } catch (error) {
       this.logger.error(
-        { event: 'davipay_unreachable', path, error: `${error}` },
+        { event: 'davipay_unreachable', path, error: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network' },
         'No se pudo contactar la pasarela',
       );
       throw new AppError(

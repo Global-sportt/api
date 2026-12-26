@@ -330,6 +330,18 @@ describe('Sesión de pago — intento diario abandonado', () => {
     expect(harness.prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('recupera el mismo intento tras un fallo técnico sin sesión', async () => {
+    const harness = payableHarness(chargeRow({
+      status: SubscriptionChargeStatus.failed,
+      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 1),
+    }));
+    await session(harness);
+    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({id: CHARGE_ID,status: 'failed',providerTransactionId:null}),
+      data: expect.objectContaining({status:'pending'}),
+    }));
+  });
+
   it('adquiere el intento antes de la red y guarda la sesión sobre la versión adquirida', async () => {
     const abandonedAt = new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000);
     const harness = payableHarness(chargeRow({ updatedAt: abandonedAt }));
@@ -343,9 +355,10 @@ describe('Sesión de pago — intento diario abandonado', () => {
         id: CHARGE_ID,
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
+        providerTransactionId: null,
         updatedAt: abandonedAt,
       },
-      data: { updatedAt: NOW },
+      data: { status: SubscriptionChargeStatus.pending, updatedAt: NOW },
     });
     expect(
       harness.prisma.subscriptionCharge.updateMany.mock.invocationCallOrder[0],
@@ -365,6 +378,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
         checkoutSessionId: null,
         status: SubscriptionChargeStatus.pending,
         updatedAt: NOW,
+        providerTransactionId: null,
       },
       data: {
         status: SubscriptionChargeStatus.pending,
@@ -460,7 +474,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
     // El intento sigue pendiente, sin sesión y con el lease nuevo: no se
     // escribe nada y la siguiente petición espera el margen.
     expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { updatedAt: NOW } }),
+      expect.objectContaining({ data: { status: SubscriptionChargeStatus.pending, updatedAt: NOW } }),
     );
     expect(harness.tx.subscriptionCharge.updateMany).not.toHaveBeenCalled();
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();

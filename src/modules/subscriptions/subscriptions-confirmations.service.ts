@@ -1,3 +1,4 @@
+import { addPeriod, renewalGraceEndsAt } from './billing-cycle';
 import {
   SubscriptionChargeStatus,
   SubscriptionPeriodStatus,
@@ -80,7 +81,28 @@ export class SubscriptionConfirmationsService {
       gatewayConfig.testMode,
     );
 
+    return this.applyVerified(confirmation, now);
+  }
+
+  async reconcilePending(charge: {
+    reference: string; providerRef: string | null; providerTransactionId: string | null;
+    amountMinor: bigint; currency: string;
+  }, now: Date) {
+    if (!charge.providerRef || !this.gateway.lookupTransaction) return 'unavailable';
+    const result = await this.gateway.lookupTransaction(charge.providerRef);
+    if (!result) return 'unavailable';
+    if (result.reference !== charge.reference || result.providerRef !== charge.providerRef ||
+      (charge.providerTransactionId !== null && result.providerTransactionId !== charge.providerTransactionId) ||
+      result.amountMinor !== charge.amountMinor || result.currency !== charge.currency ||
+      result.test !== requireGateway(this.config).testMode) return 'mismatch';
+    if (!canApplyLookup(charge.providerTransactionId,result)) return 'pending';
+    const outcome = await this.applyVerified(result, now);
+    return outcome.chargeStatus === SubscriptionChargeStatus.paid_unmatched ? 'mismatch' : 'processed';
+  }
+
+  private applyVerified(confirmation: GatewayConfirmation, now: Date): Promise<SubscriptionConfirmationResult> {
     return this.prisma.$transaction(async (tx) => {
+      assertGatewayReference(confirmation.reference);
       const charge = await lockCharge(tx, confirmation.reference);
       assertTransactionMatchesCharge(charge, confirmation);
       await assertTransactionNotReplayed(tx, charge, confirmation);
@@ -137,10 +159,8 @@ export class SubscriptionConfirmationsService {
     now: Date,
   ): Promise<SubscriptionConfirmationResult> {
     const amountMatches =
-      confirmation.amountMinor === null ||
-      (confirmation.amountMinor === charge.amount_minor &&
-        (confirmation.currency === null ||
-          confirmation.currency === charge.currency));
+      confirmation.amountMinor === charge.amount_minor &&
+      confirmation.currency === charge.currency;
 
     const touch = touchOf(confirmation);
 
@@ -258,7 +278,7 @@ export class SubscriptionConfirmationsService {
 
     await tx.subscriptionCharge.update({
       where: { id: charge.charge_id },
-      data: { ...touchOf(confirmation), status: rejected },
+      data: { ...touchOf(confirmation), status: rejected, updatedAt: now },
     });
 
     // A rejected *upgrade* is not a payment failure of the subscription: the
@@ -283,6 +303,22 @@ export class SubscriptionConfirmationsService {
         where: { id: charge.period_id },
         data: { status: SubscriptionPeriodStatus.failed },
       });
+    }
+
+    if (locked?.subscription_status === SubscriptionStatus.active &&
+        locked.current_period_end && charge.period_starts_at &&
+        locked.current_period_end.getTime() === charge.period_starts_at.getTime() &&
+        now >= locked.current_period_end && now < renewalGraceEndsAt(locked.current_period_end)) {
+      await tx.subscription.update({
+        where: { id: charge.subscription_id }, data: { lastFailureAt: now },
+      });
+      return {
+        reference: confirmation.reference,
+        chargeStatus: rejected,
+        subscriptionStatus: SubscriptionStatus.active,
+        appliedPlanId: effectivePlanId(SubscriptionStatus.active, charge.plan_id),
+        alreadyProcessed: false,
+      };
     }
 
     const pausedStatus =
@@ -686,11 +722,11 @@ type PeriodApproval =
  * subscription and the venue's plan untouched and goes to reconciliation: the
  * money is real, the contract it would buy is not.
  */
-async function approvePaidPeriod(
+export async function approvePaidPeriod(
   tx: Prisma.TransactionClient,
   charge: WebhookRow,
   now: Date,
-  touch: ChargeTouch,
+  touch: ChargeTouch | { providerStatus: 'verified_transfer' },
 ): Promise<PeriodApproval> {
   const locked = await lockPayablePeriod(
     tx,
@@ -714,9 +750,14 @@ async function approvePaidPeriod(
     return { reason: 'period_plan_unresolved', planId: null };
   }
 
+  const expired = now >= charge.period_ends_at!;
+  const startsAt = expired ? now : charge.period_starts_at!;
+  const endsAt = expired ? addPeriod(now, charge.periodicity as Periodicity) : charge.period_ends_at!;
   await tx.subscriptionPeriod.update({
     where: { id: charge.period_id! },
-    data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
+    data: { status: SubscriptionPeriodStatus.paid, paidAt: now,
+      ...(expired ? { startsAt, endsAt } : {}),
+    },
   });
   await tx.subscriptionCharge.update({
     where: { id: charge.charge_id },
@@ -727,15 +768,13 @@ async function approvePaidPeriod(
     },
   });
 
-  const startsAt = charge.period_starts_at!;
-  const endsAt = charge.period_ends_at!;
   const appliedFree = resolvedPlanId === FREE_PLAN_ID;
   // El cambio agendado se compara con la fila bloqueada: un descenso que la
   // sede programó mientras el webhook esperaba no se borra con la lectura
   // anterior al bloqueo.
   const pendingConsumed = consumesPendingPlan(
     pendingChange(charge, locked),
-    startsAt,
+    charge.period_starts_at!,
     resolvedPlanId,
   );
 
@@ -773,6 +812,11 @@ async function approvePaidPeriod(
         reference: charge.reference,
         periodId: charge.period_id,
         planId: resolvedPlanId,
+        ...(expired ? {
+          originalStart: charge.period_starts_at!.toISOString(),
+          originalEnd: charge.period_ends_at!.toISOString(),
+          newStart: startsAt.toISOString(), newEnd: endsAt.toISOString(),
+        } : {}),
         amountMinor: charge.amount_minor.toString(),
       },
     },
@@ -1008,8 +1052,20 @@ async function assertTransactionNotReplayed(
   }
 }
 
+// Sin un aviso previo solo vinculamos una aprobación confirmada por el proveedor.
+function canApplyLookup(previousId:string|null, result:GatewayConfirmation) {
+  if (!result.providerTransactionId || result.status==='pending') return false;
+  return previousId!==null || result.status==='approved';
+}
+
+function assertGatewayReference(reference: string) {
+  if (reference.startsWith('bank_')) {
+    throw new AppError(409,'EXTERNAL_TRANSFER','Referencia ajena a la pasarela.');
+  }
+}
+
 /** Charge of the reference with its row locked, or 404. */
-async function lockCharge(
+export async function lockCharge(
   tx: Prisma.TransactionClient,
   reference: string,
 ): Promise<WebhookRow> {

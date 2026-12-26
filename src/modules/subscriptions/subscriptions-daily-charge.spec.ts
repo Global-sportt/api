@@ -5,8 +5,8 @@ import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gat
 import type { PrismaService } from '@/prisma/prisma.service';
 import { SubscriptionBillingService } from './subscriptions-billing.service';
 import {
-  DAILY_RESERVATION_LEASE_MS,
   acceptsAutomaticCharge,
+  checkoutFailureKind,
   dailyChargeReference,
   dailyChargeStillAllowed,
   isReclaimableReservation,
@@ -16,12 +16,25 @@ import {
   type DailyChargeSnapshot,
 } from './subscriptions-daily-attempt';
 
+it.each([400,401,403,422])('no reintenta automáticamente el error HTTP %i',async status=>{
+  const reason=checkoutFailureKind({code:'GATEWAY_UNAVAILABLE',details:{status}});
+  expect(reason).toBe('checkout_blocked');
+  const findFirst=jest.fn().mockResolvedValue({status:'failed',providerStatus:reason,checkoutSessionId:null,
+    reference:dailyChargeReference(PERIOD_ID,1),attempt:1,updatedAt:NOW});
+  const result=await loadDailyReservation({subscriptionCharge:{findFirst}} as unknown as PrismaService,PERIOD_ID,LATER);
+  expect(result.blocked).toBe(true);
+});
+
+it.each([408,429,500,503])('distingue el error temporal HTTP %i',status=>{
+  expect(checkoutFailureKind({code:'GATEWAY_UNAVAILABLE',details:{status}})).toBe('gateway_transient');
+});
+
 const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
 const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
 const PERIOD_ID = '3f1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b';
-const NOW = new Date('2026-12-17T00:00:00.000Z');
+const NOW = new Date('2026-12-02T00:00:00.000Z');
 const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
-const LATER = new Date(NOW.getTime() + DAILY_RESERVATION_LEASE_MS + 60_000);
+const LATER = new Date(NOW.getTime() + 86_400_000);
 
 interface StoredCharge {
   id: string;
@@ -175,6 +188,9 @@ function buildStore(
   };
 
   const eventClient = {
+    async count() {
+      return store.events.filter(event => ['daily_charge_opened','daily_charge_failed'].includes(event.type)).length;
+    },
     async create({ data }: { data: StoredEvent }) {
       store.events.push(data);
       return { id: `event-${store.events.length}` };
@@ -270,7 +286,7 @@ function storedCharge(overrides: Partial<StoredCharge> = {}): DailyChargeRow {
     attempt: 1,
     status: SubscriptionChargeStatus.pending,
     checkoutSessionId: null,
-    updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+    updatedAt: new Date(NOW.getTime() - 86_400_000),
     ...overrides,
   };
 }
@@ -693,6 +709,8 @@ describe('cobro diario — apertura del intento', () => {
 
     // La pasada siguiente, ya pasado el margen, reclama el intento muerto en
     // lugar de dejarlo bloqueado y reusa la referencia del primer intento.
+    const sameDay = await loadDailyReservation(prisma, PERIOD_ID, new Date(LATER.getTime() - 1));
+    expect(sameDay.blocked).toBe(true);
     store.clock = LATER;
     const reservation = await loadDailyReservation(prisma, PERIOD_ID, LATER);
     expect(reservation.blocked).toBe(false);

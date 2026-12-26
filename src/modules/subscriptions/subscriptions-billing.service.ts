@@ -3,7 +3,7 @@ import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '@/prisma/prisma.service';
-import { addPeriod } from './billing-cycle';
+import { addPeriod, DEFAULT_RETRIES, renewalGraceEndsAt } from './billing-cycle';
 import { FREE_PLAN_ID, priceFor, type Periodicity } from './plan-catalog';
 import {
   DRY_RUN_PERIOD_ID,
@@ -22,6 +22,7 @@ import {
 import type { DailyBillingOptions, DailyBillingSummary } from './subscriptions.types';
 
 const DUE_SELECT = {
+  coupons:{orderBy:{dueAt:'desc'},take:1,select:{planId:true,amountMinor:true,dueAt:true}},
   id: true,
   establishmentId: true,
   planId: true,
@@ -47,6 +48,8 @@ const PERIOD_FOR_CHARGE_SELECT = {
   amountMinor: true,
   currency: true,
   planId: true,
+  charges: {where:{status:{in:['pending','paid','paid_unmatched']}},take:2,select:{id:true}},
+  transferReports: { where: {status:'pending'},take:1,select:{id:true} },
 } satisfies Prisma.SubscriptionPeriodSelect;
 
 type PeriodForCharge = Prisma.SubscriptionPeriodGetPayload<{
@@ -58,9 +61,8 @@ type DueSubscription = Prisma.SubscriptionGetPayload<{ select: typeof DUE_SELECT
 /**
  * Facturación diaria de suscripciones.
  *
- * El cron externo ejecuta `npm run subscriptions:daily` una vez al día; no hay
- * scheduler interno. Un cobro automático por período, y solo uno: el período es
- * único por fecha de inicio y el cobro es único por `(period, attempt=1)`, así
+ * La API y el comando manual ejecutan el mismo proceso idempotente. Un período por fecha de inicio y un intento por cada
+ * referencia de renovación. Los reintentos esperan al menos 24 horas, así
  * que dos ejecuciones simultáneas no duplican nada. Sin consentimiento de cobro
  * automático no se abre sesión; la sede puede pagar desde el portal.
  *
@@ -96,6 +98,8 @@ export class SubscriptionBillingService {
     const summary: DailyBillingSummary = {
       evaluated: 0,
       charged: 0,
+      paused: 0,
+      errors: 0,
       skipped: 0,
       expired: 0,
       withoutSession: 0,
@@ -135,7 +139,7 @@ export class SubscriptionBillingService {
 
       for (const subscription of due) {
         summary.evaluated += 1;
-        await this.billOne(subscription, summary, dryRun);
+        await this.billOne(subscription, summary, dryRun, now);
       }
 
       if (due.length < DUE_BATCH_SIZE) break;
@@ -151,10 +155,12 @@ export class SubscriptionBillingService {
     subscription: DueSubscription,
     summary: DailyBillingSummary,
     dryRun: boolean,
+    now: Date,
   ): Promise<void> {
     try {
-      await this.billSubscription(subscription, summary, dryRun);
+      await this.billSubscription(subscription, summary, dryRun, now);
     } catch (error) {
+      summary.errors += 1;
       this.logger.raw.warn(
         {
           event: 'subscription_daily_failed',
@@ -167,14 +173,12 @@ export class SubscriptionBillingService {
     }
   }
 
-  /**
-   * One due subscription: end of cycle, period materialisation and the single
-   * automatic charge of that period.
-   */
+  /** Vencimiento, creación del período y recuperación de intentos rechazados. */
   private async billSubscription(
     subscription: DueSubscription,
     summary: DailyBillingSummary,
     dryRun: boolean,
+    now: Date,
   ): Promise<void> {
     if (subscription.cancelAtPeriodEnd) {
       if (dryRun) {
@@ -194,8 +198,10 @@ export class SubscriptionBillingService {
     const periodStart = subscription.currentPeriodEnd;
     const periodicity = subscription.periodicity as Periodicity;
     const planForPeriod = applyPendingPlan(subscription, periodStart);
-    const amountMinor =
-      planForPeriod === FREE_PLAN_ID ? 0n : priceFor(planForPeriod, periodicity);
+    const coupon=subscription.coupons?.[0];
+    const amountMinor = planForPeriod === FREE_PLAN_ID ? 0n :
+      coupon && coupon.planId===planForPeriod && coupon.dueAt.getTime()===periodStart.getTime()
+        ? coupon.amountMinor : priceFor(planForPeriod, periodicity);
 
     const period = await this.ensurePeriod(
       subscription,
@@ -210,11 +216,37 @@ export class SubscriptionBillingService {
       return;
     }
 
-    // Reserva del intento antes del gateway: `(period, attempt)` es único, así
-    // que dos pasadas solapadas no abren dos sesiones. El margen de reclamo se
-    // mide con el reloj real; la hora del lote solo selecciona las vencidas.
+    // El intento puede tener sesión abierta sin haber recibido dinero.
+    // Comprobar el plazo antes de omitir sesiones existentes o sin consentimiento.
+    if (now >= renewalGraceEndsAt(periodStart)) {
+      const paused = dryRun || await this.pauseUnpaid(subscription, period.id, now);
+      summary[paused ? 'paused' : 'skipped'] += 1;
+      return;
+    }
+
+    await this.openRenewal(subscription, period, periodStart, summary, dryRun);
+  }
+
+  private async openRenewal(
+    subscription: DueSubscription,
+    period: PeriodForCharge,
+    periodStart: Date,
+    summary: DailyBillingSummary,
+    dryRun: boolean,
+  ): Promise<void> {
+    if (period.transferReports?.length) {
+      summary.skipped++;
+      return;
+    }
     const reservation = await loadDailyReservation(this.prisma, period.id, this.clock());
-    if (reservation.blocked) {
+    const limit = this.config.env.SUBSCRIPTIONS_MAX_RETRIES ?? DEFAULT_RETRIES;
+    const otherLiveAttempt=period.charges?.some(charge=>charge.id!==reservation.row?.id);
+    if (otherLiveAttempt || reservation.blocked || ((reservation.nextAttempt || reservation.row) &&
+      await this.prisma.subscriptionEvent.count({ where: {
+        subscriptionId: subscription.id,
+        type: { in: ['daily_charge_opened', 'daily_charge_failed'] },
+        metadata: { path: ['periodId'], equals: period.id },
+      } }) >= limit + 1)) {
       summary.skipped += 1;
       return;
     }
@@ -245,6 +277,7 @@ export class SubscriptionBillingService {
         period,
         periodStart,
         reservation: reservation.row,
+        nextAttempt: reservation.nextAttempt,
       },
     );
     summary[outcome] += 1;
@@ -265,6 +298,39 @@ export class SubscriptionBillingService {
    * second one blocks on the row lock, sees the row already expired and writes
    * nothing, so the event and the plan sync happen exactly once.
    */
+  private async pauseUnpaid(
+    subscription: DueSubscription,
+    periodId: string,
+    now: Date,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      // Un webhook que ganó la carrera ya movió currentPeriodEnd. Si gana
+      // la pausa, ese webhook puede reactivar después el mismo período.
+      const { count } = await tx.subscription.updateMany({
+        where: {
+          id: subscription.id,
+          status: SubscriptionStatus.active,
+          currentPeriodEnd: subscription.currentPeriodEnd,
+          nextChargeAt: subscription.nextChargeAt,
+          cancelAtPeriodEnd: false,
+          periods: { some: {
+            id: periodId,
+            startsAt: subscription.currentPeriodEnd!,
+            status: { in: [SubscriptionPeriodStatus.pending, SubscriptionPeriodStatus.failed] },
+            paidAt: null,
+          } },
+        },
+        data: { status: SubscriptionStatus.paused, pausedAt: now },
+      });
+      if (count !== 1) return false;
+      await syncEstablishmentPlan(tx, subscription.establishmentId, FREE_PLAN_ID);
+      await logSubscriptionEvent(tx, subscription.id, 'subscription_paused', null, {
+        reason: 'renewal_overdue', periodId,
+      });
+      return true;
+    });
+  }
+
   private async expireAndFree(
     subscription: DueSubscription,
   ): Promise<boolean> {
@@ -330,6 +396,7 @@ export class SubscriptionBillingService {
     if (dryRun) {
       return {
         id: DRY_RUN_PERIOD_ID,
+        charges: [], transferReports: [],
         amountMinor,
         currency: subscription.currency,
         planId,
@@ -352,6 +419,7 @@ export class SubscriptionBillingService {
       });
       return {
         id: created.id,
+        charges: [], transferReports: [],
         amountMinor,
         currency: subscription.currency,
         planId,

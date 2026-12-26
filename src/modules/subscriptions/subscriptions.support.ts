@@ -5,6 +5,7 @@ import {
   type SubscriptionPeriodStatus,
   type SubscriptionStatus,
 } from '@prisma/client';
+import { renewalGraceEndsAt } from './billing-cycle';
 import { AppError } from '@/common/errors/app-error';
 import type { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
@@ -37,7 +38,9 @@ import type {
 export const QUOTE_TTL_MS = 30 * 60 * 1000;
 
 export const SUBSCRIPTION_INCLUDE = {
-  periods: { orderBy: { startsAt: 'desc' }, take: 6 },
+  coupons:{orderBy:{dueAt:'desc'},take:1,select:{planId:true,amountMinor:true,dueAt:true}},
+  periods: { orderBy: { startsAt: 'desc' }, take: 6,
+    include: { transferReports: { orderBy: { createdAt: 'desc' }, take: 1, select: { status: true } } } },
   charges: { orderBy: { createdAt: 'desc' }, take: 1 },
   consents: { where: { revokedAt: null } },
 } satisfies Prisma.SubscriptionInclude;
@@ -239,6 +242,11 @@ export function subscriptionView(subscription: SubscriptionRecord): Subscription
           }
         : null,
     nextChargeAt: subscription.nextChargeAt?.toISOString() ?? null,
+    graceEndsAt: status === 'active' && subscription.currentPeriodEnd && !subscription.cancelAtPeriodEnd &&
+      subscription.periods.some((period) => period.startsAt.getTime() === subscription.currentPeriodEnd?.getTime()
+        && (period.status === 'pending' || period.status === 'failed') && !period.paidAt)
+      ? renewalGraceEndsAt(subscription.currentPeriodEnd).toISOString()
+      : null,
     autoRenew: subscription.autoRenew,
     cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
     autoChargeConsent: {
@@ -258,7 +266,11 @@ export function subscriptionView(subscription: SubscriptionRecord): Subscription
         }
       : null,
     consents,
+    ...(subscription.coupons?.[0] && subscription.coupons[0].dueAt.getTime()===subscription.currentPeriodEnd?.getTime() &&
+      subscription.coupons[0].planId===(subscription.pendingPlanId??subscription.planId) ?
+      {couponAmountMinor:subscription.coupons[0].amountMinor.toString()}:{}),
     periods: subscription.periods.map((period) => ({
+      transferStatus: period.transferReports?.[0]?.status ?? null,
       id: period.id,
       startsAt: period.startsAt.toISOString(),
       endsAt: period.endsAt.toISOString(),
@@ -273,6 +285,8 @@ export function subscriptionView(subscription: SubscriptionRecord): Subscription
           id: latest.id,
           reference: latest.reference,
           status: latest.status,
+          awaitingVerification: latest.status === 'paid_unmatched' ||
+            (latest.status === 'pending' && !!latest.providerTransactionId),
           amountMinor: latest.amountMinor.toString(),
           currency: latest.currency,
           providerStatus: latest.providerStatus,
@@ -299,6 +313,7 @@ export function emptySubscriptionView(establishmentId: string): SubscriptionView
     currency: DEFAULT_CURRENCY,
     currentPeriod: null,
     nextChargeAt: null,
+    graceEndsAt: null,
     autoRenew: false,
     cancelAtPeriodEnd: false,
     autoChargeConsent: { granted: false, grantedAt: null, revokedAt: null },

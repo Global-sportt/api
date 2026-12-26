@@ -690,17 +690,17 @@ describe('Conciliación importe/moneda', () => {
     expect(tx.establishment.update).not.toHaveBeenCalled();
   });
 
-  it('un importe o una moneda no informados concilian con el cargo', async () => {
-    const { confirmations, tx, gateway } = buildHarness();
-    gateway.parseConfirmation.mockReturnValue(
-      confirmation({ amountMinor: null, currency: null }),
-    );
-    tx.$queryRaw.mockResolvedValue([webhookRow()]);
-
-    const result = await confirmations.handleConfirmation({}, PRICED_AT);
-
-    expect(result).toMatchObject({ chargeStatus: 'paid', appliedPlanId: 'premium' });
-  });
+  it.each([{amountMinor:null},{currency:null},{amountMinor:null,currency:null}])(
+    'si tras verificar faltan datos de pago, exige conciliación (%p)', async missing => {
+      const { confirmations, tx, gateway } = buildHarness();
+      gateway.parseConfirmation.mockReturnValue(confirmation(missing));
+      tx.$queryRaw.mockResolvedValue([webhookRow()]);
+      const result = await confirmations.handleConfirmation({}, PRICED_AT);
+      expect(result).toMatchObject({ chargeStatus:'paid_unmatched' });
+      expect(tx.subscription.update).not.toHaveBeenCalled();
+      expect(tx.establishment.update).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('Consentimiento de cobro automático — uno solo', () => {
@@ -1361,7 +1361,9 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     await lifecycle.scheduleDowngrade(ESTABLISHMENT_ID, ACTOR_ID, 'free', PRICED_AT);
 
     expect(tx.subscription.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: SUBSCRIPTION_ID } }),
+      expect.objectContaining({ where: {
+        id: SUBSCRIPTION_ID, status:'active', currentPeriodEnd:CYCLE_END, planId:'basic',
+      } }),
     );
     expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'downgrade_scheduled' }),

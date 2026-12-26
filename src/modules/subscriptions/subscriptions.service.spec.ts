@@ -935,8 +935,8 @@ describe('SubscriptionsService — sesión de pago', () => {
     );
 
     expect(gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
-    // El cargo del nuevo intento y su evento van en la misma transacción, y la
-    // sesión del gateway se abrió antes de abrirla.
+    expect(tx.subscriptionCharge.create.mock.invocationCallOrder[0])
+      .toBeLessThan(gateway.createCheckoutSession.mock.invocationCallOrder[0]);
     expect(tx.subscriptionCharge.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ attempt: 2 }) }),
     );
@@ -1182,6 +1182,21 @@ describe('SubscriptionsService — webhook', () => {
     });
   });
 
+  it('un rechazo de renovación durante la gracia permite reintentar sin perder el plan', async () => {
+    const { service, gateway, tx } = buildService();
+    gateway.parseConfirmation.mockReturnValue(confirmation({ status: 'declined', rawStatus: 'Rechazada' }));
+    tx.$queryRaw.mockResolvedValue([webhookRow({
+      subscription_status: 'active', current_period_end: PERIOD_END, period_starts_at: PERIOD_END,
+      period_ends_at: new Date('2027-02-01T00:00:00.000Z'),
+    })]);
+    const result = await service.handleConfirmation({}, new Date('2027-01-03T23:59:59Z'));
+    expect(result).toMatchObject({ chargeStatus: 'declined', subscriptionStatus: 'active' });
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionPeriod.update).toHaveBeenCalledWith({
+      where: { id: 'period-1' }, data: { status: 'failed' },
+    });
+  });
+
   it('rechazo definitivo pausa y aplica límites Free', async () => {
     const { service, gateway, tx } = buildService();
     gateway.parseConfirmation.mockReturnValue(
@@ -1354,6 +1369,40 @@ describe('SubscriptionsService — proceso diario', () => {
     };
   }
 
+  it('mantiene el acceso hasta las 168 horas y pausa sin abrir otro checkout', async () => {
+    const { service, prisma, tx, gateway } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([dueRow({ autoChargeConsentAt: null })]);
+    const limit = new Date('2027-01-08T00:00:00.000Z');
+    const before = await service.runDailyBilling(new Date(limit.getTime() - 1));
+    expect(before).toMatchObject({ paused: 0, withoutSession: 1 });
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    const simulation = await service.runDailyBilling(limit, { dryRun: true });
+    expect(simulation.paused).toBe(1);
+    expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    const summary = await service.runDailyBilling(limit);
+    expect(summary).toMatchObject({ paused: 1, charged: 0, errors: 0 });
+    expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        id: SUBSCRIPTION_ID, currentPeriodEnd: PERIOD_END, cancelAtPeriodEnd: false, status: 'active',
+      }),
+      data: { status: 'paused', pausedAt: limit },
+    });
+    expect(tx.establishment.update).toHaveBeenCalledWith({
+      where: { id: ESTABLISHMENT_ID }, data: { planId: 'free' },
+    });
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('si el webhook ya renovó el período, la pausa pierde la carrera', async () => {
+    const { service, prisma, tx } = buildService();
+    prisma.subscription.findMany.mockResolvedValue([dueRow()]);
+    tx.subscription.updateMany.mockResolvedValueOnce({ count: 0 });
+    const summary = await service.runDailyBilling(new Date('2027-01-08T00:00:00Z'));
+    expect(summary).toMatchObject({ paused: 0, skipped: 1 });
+    expect(tx.establishment.update).not.toHaveBeenCalled();
+    expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();
+  });
+
   it('sin consentimiento de cobro automático no abre sesión', async () => {
     const { service, prisma, gateway } = buildService();
     prisma.subscription.findMany.mockResolvedValue([
@@ -1511,7 +1560,7 @@ describe('SubscriptionsService — proceso diario', () => {
     expect(summary).toMatchObject({
       evaluated: 101,
       expired: 1,
-      withoutSession: 100,
+      paused: 100,
     });
     expect(prisma.subscription.findMany.mock.calls[1][0]).toMatchObject({
       where: {

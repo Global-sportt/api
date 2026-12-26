@@ -178,6 +178,10 @@ export const envSchema = z
     // every sale; this switch rejects them instead.
     DAVIPAY_REJECT_INTERNATIONAL: booleanFromEnv.default(false),
 
+    SUBSCRIPTIONS_TRANSFER_DESTINATION: z.string().trim().max(200).optional(),
+    SUBSCRIPTIONS_EMAIL_ENABLED: optionalBooleanFromEnv,
+    SUBSCRIPTIONS_MAX_RETRIES: z.coerce.number().int().min(0).max(6).default(6),
+    SUBSCRIPTIONS_SCHEDULER_ENABLED: optionalBooleanFromEnv,
     DAVIPAY_ENABLED: booleanFromEnv.default(false),
     // Creates sessions locally instead of calling the provider. Used by the e2e
     // suite: the signing and parsing logic is still the real one, only the HTTP

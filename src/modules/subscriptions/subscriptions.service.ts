@@ -201,14 +201,15 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
   /**
    * `POST .../payment-session`: checkout for the outstanding period. It reuses
    * a live session; after a definitive rejection it opens the next attempt on
-   * the same period (the daily job never does this).
+   * the same period after a rejection.
    */
   createPaymentSession(
     establishmentId: string,
     actorId: string,
     now?: Date,
+    expectedPeriodId?: string,
   ): Promise<SubscriptionCheckoutView> {
-    return this.payments.createPaymentSession(establishmentId, actorId, now);
+    return this.payments.createPaymentSession(establishmentId, actorId, now, expectedPeriodId);
   }
 
   /**
@@ -244,7 +245,7 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
     return this.confirmations.handleConfirmation(payload, now);
   }
 
-  /** Daily billing: one automatic charge per period, ever. */
+  /** Renovación con una obligación por ciclo y reintentos espaciados. */
   runDailyBilling(
     now?: Date,
     options?: DailyBillingOptions,

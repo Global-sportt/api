@@ -144,7 +144,7 @@ interface PaymentsMocks {
   tx: {
     subscription: { create: jest.Mock };
     subscriptionPeriod: { create: jest.Mock; updateMany: jest.Mock };
-    subscriptionCharge: { create: jest.Mock };
+    subscriptionCharge: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
   };
   gateway: { createCheckoutSession: jest.Mock };
@@ -163,6 +163,7 @@ function buildPaymentsHarness(row: Row | null = null): {
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     subscriptionCharge: {
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       create: jest
         .fn()
         .mockResolvedValue({ id: 'charge-new', reference: 'sub_ref_new' }),
@@ -538,12 +539,12 @@ describe('Sesión de pago — cargo y evento juntos', () => {
     });
     expect(
       mocks.gateway.createCheckoutSession.mock.invocationCallOrder[0],
-    ).toBeLessThan(mocks.prisma.$transaction.mock.invocationCallOrder[0]);
+     ).toBeGreaterThan(mocks.prisma.$transaction.mock.invocationCallOrder[0]);
     expect(mocks.prisma.subscriptionCharge.create).not.toHaveBeenCalled();
     expect(mocks.prisma.subscriptionEvent.create).not.toHaveBeenCalled();
   });
 
-  it('un intento simultáneo reutiliza la sesión guardada sin duplicar el evento', async () => {
+  it('un intento simultáneo pierde la reserva sin llamar al proveedor ni duplicar el evento', async () => {
     const { service, mocks } = buildPaymentsHarness(activeRow());
     mocks.prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
@@ -565,14 +566,9 @@ describe('Sesión de pago — cargo y evento juntos', () => {
       checkoutSessionId: 'sess-raced',
     });
 
-    const view = await service.createPaymentSession(
-      ESTABLISHMENT_ID,
-      ACTOR_ID,
-      NOW,
-    );
-
-    expect(view.checkout.sessionId).toBe('sess-raced');
-    expect(view.chargeId).toBe('charge-raced');
+    await expect(service.createPaymentSession(ESTABLISHMENT_ID, ACTOR_ID, NOW))
+      .rejects.toMatchObject({ code: 'SUBSCRIPTION_PAYMENT_IN_PROGRESS' });
+    expect(mocks.gateway.createCheckoutSession).not.toHaveBeenCalled();
     expect(mocks.prisma.subscriptionEvent.create).not.toHaveBeenCalled();
     expect(mocks.tx.subscriptionEvent.create).not.toHaveBeenCalled();
   });

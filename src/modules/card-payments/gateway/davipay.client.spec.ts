@@ -240,6 +240,18 @@ function providerRecordBody(overrides: Record<string, unknown> = {}): string {
 }
 
 describe('DavipayClient — verificación del resultado', () => {
+  it('la conciliación exige referencia y entorno correctos', async () => {
+    const client = new DavipayClient(LIVE);
+    fetchMock.mockResolvedValueOnce(raw(providerRecordBody()))
+      .mockResolvedValueOnce(raw(providerRecordBody({x_test_request:'true'})))
+      .mockResolvedValueOnce(raw(providerRecordBody({x_ref_payco:'otro'})));
+    expect(await client.lookupTransaction('ref-1')).toMatchObject({
+      providerTransactionId:'tx-1',reference:'cp_1',status:'approved',test:false,
+    });
+    expect(await client.lookupTransaction('ref-1')).toBeNull();
+    expect(await client.lookupTransaction('ref-1')).toBeNull();
+  });
+
   const LIVE: DavipayConfig = {
     ...CONFIG,
     testMode: false,
