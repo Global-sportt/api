@@ -253,6 +253,8 @@ model User {
   shiftClosesClosed           ShiftClose[]                   @relation("ShiftCloseClosedBy")
   shiftClosesReopened         ShiftClose[]                   @relation("ShiftCloseReopenedBy")
   shiftClosesResponsible      ShiftClose[]                   @relation("ShiftCloseResponsible")
+  shiftWithdrawalsRecorded    ShiftWithdrawal[]              @relation("ShiftWithdrawalRecordedBy")
+  shiftWithdrawalsTaken       ShiftWithdrawal[]              @relation("ShiftWithdrawalTakenBy")
   shiftResponsibleChanges     ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeActor")
   shiftResponsibleAssigned    ShiftResponsibleChange[]       @relation("ShiftResponsibleChangePrevious")
   shiftResponsibleReceived    ShiftResponsibleChange[]       @relation("ShiftResponsibleChangeNew")
@@ -546,6 +548,7 @@ model Establishment {
   notificationPushes   NotificationPush[]
   bookingReminders     BookingReminder[]
   shifts               Shift[]
+  shiftWithdrawals     ShiftWithdrawal[]
   cardPayments         BookingPayment[]
   settlements          Settlement[]
   chatThreads          ChatThread[]
@@ -1084,6 +1087,9 @@ model Promotion {
 /// turnos abiertos de la misma sede y entre turnos abiertos del mismo
 /// responsable, incluso concurrentes. `date` es la fecha local (calendario).
 model Shift {
+  cashCountId        String?   @map("cash_count_id") @db.Uuid
+  declaredCashMinor  BigInt?   @map("declared_cash_minor")
+  declaredAt         DateTime? @map("declared_at") @db.Timestamptz(6)
   id                String      @id @default(uuid()) @db.Uuid
   establishmentId   String      @map("establishment_id") @db.Uuid
   date              DateTime    @db.Date
@@ -1095,6 +1101,8 @@ model Shift {
   openedByUserId    String      @map("opened_by_user_id") @db.Uuid
   closedAt          DateTime?   @map("closed_at") @db.Timestamptz(6)
   closedByUserId    String?     @map("closed_by_user_id") @db.Uuid
+  openingVersion    Int         @default(1) @map("opening_version")
+  openingCashMinor  BigInt      @map("opening_cash_minor")
   createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -1103,6 +1111,7 @@ model Shift {
   openedBy           User                     @relation("ShiftOpenedBy", fields: [openedByUserId], references: [id], onDelete: Restrict)
   closedBy           User?                    @relation("ShiftClosedBy", fields: [closedByUserId], references: [id], onDelete: SetNull)
   closes             ShiftClose[]
+  withdrawals        ShiftWithdrawal[]
   responsibleChanges ShiftResponsibleChange[]
 
   // Clave compuesta usada por la FK de aislamiento de `shift_closes`: una foto
@@ -1117,6 +1126,9 @@ model Shift {
 /// Foto inmutable de un turno al cerrarlo. Reabrir no borra ni reescribe la
 /// foto: la marca con `reopenedAt` y el siguiente cierre inserta una fila nueva.
 model ShiftClose {
+  cashCountId        String?   @map("cash_count_id") @db.Uuid
+  declaredCashMinor  BigInt?   @map("declared_cash_minor")
+  declaredAt         DateTime? @map("declared_at") @db.Timestamptz(6)
   id                    String    @id @default(uuid()) @db.Uuid
   shiftId               String    @map("shift_id") @db.Uuid
   establishmentId       String    @map("establishment_id") @db.Uuid
@@ -1131,6 +1143,21 @@ model ShiftClose {
   totalMinor            BigInt    @map("total_minor")
   adjustmentsTotalMinor BigInt    @map("adjustments_total_minor")
   currency              String
+  /// Base de caja congelada al cerrar. Los cierres anteriores a este campo quedan en 0.
+  openingCashMinor      BigInt    @default(0) @map("opening_cash_minor")
+  /// Ventas en efectivo de las reservas del turno.
+  cashSalesMinor        BigInt    @default(0) @map("cash_sales_minor")
+  withdrawalsTotalMinor BigInt    @default(0) @map("withdrawals_total_minor")
+  refundsTotalMinor     BigInt    @default(0) @map("refunds_total_minor")
+  /// Base + ventas. La ganancia es este total menos la base.
+  shiftTotalMinor       BigInt    @map("shift_total_minor")
+  profitMinor           BigInt    @default(0) @map("profit_minor")
+  expectedCashMinor     BigInt?   @default(0) @map("expected_cash_minor")
+  expectedCashWide      Decimal?  @map("expected_cash_wide") @db.Decimal(20, 0)
+  verifiedOpeningCashMinor BigInt? @map("verified_opening_cash_minor")
+  countedCashMinor      BigInt?    @map("counted_cash_minor")
+  cashDifferenceMinor   BigInt?    @map("cash_difference_minor")
+  cashDifferenceWide    Decimal?   @map("cash_difference_wide") @db.Decimal(20, 0)
 
   shift       Shift @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
   closedBy    User  @relation("ShiftCloseClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
@@ -1172,6 +1199,31 @@ model ShiftCloseAdjustment {
 
   @@index([shiftCloseId])
   @@map("shift_close_adjustments")
+}
+
+/// Retiro de efectivo durante un turno abierto. El total entra en el cierre.
+model ShiftWithdrawal {
+  id                 String   @id @default(uuid()) @db.Uuid
+  shiftId            String   @map("shift_id") @db.Uuid
+  establishmentId    String   @map("establishment_id") @db.Uuid
+  amountMinor        BigInt   @map("amount_minor")
+  withdrawnAt        DateTime @default(now()) @map("withdrawn_at") @db.Timestamptz(6)
+  recordedByUserId   String   @map("recorded_by_user_id") @db.Uuid
+  withdrawnByUserId  String?  @map("withdrawn_by_user_id") @db.Uuid
+  openingVersion     Int      @map("opening_version")
+  withdrawnByName    String?  @map("withdrawn_by_name")
+  idempotencyKey     String   @map("idempotency_key") @db.VarChar(200)
+  requestHash        String   @map("request_hash")
+
+  shift        Shift         @relation(fields: [shiftId, establishmentId], references: [id, establishmentId], onDelete: Cascade)
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  recordedBy   User          @relation("ShiftWithdrawalRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  withdrawnBy  User?         @relation("ShiftWithdrawalTakenBy", fields: [withdrawnByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([shiftId, recordedByUserId, idempotencyKey], map: "shift_withdrawals_retry_key")
+  @@index([shiftId, withdrawnAt])
+  @@index([establishmentId, withdrawnAt])
+  @@map("shift_withdrawals")
 }
 
 /// Rastro persistente de cada reasignación de responsable. La fila es

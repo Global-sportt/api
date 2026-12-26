@@ -11,18 +11,24 @@ import {
 } from '@prisma/client';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
+import { assertShiftGrants } from '@/common/authz/authz-provisioning';
+import { SYSTEM_KEY_STAFF } from '@/common/authz/permissions';
 import { AppModule } from '@/app.module';
 import { configureApp } from '@/app.setup';
 import { AppConfigService } from '@/config/app-config.service';
 import {
   AUTHORIZATION_SERVICE,
+  AUTHZ_PERMISSION_RESOLVER,
   PLAN_KIND,
   type AuthorizationService,
   type QueryPlan,
 } from '@/common/authz/authorization.types';
 import { wallClockToUtc } from '@/common/time/zoned-time';
+import { lockEstablishmentDay } from '@/common/db/advisory-lock';
 import { BookingRemindersService } from '@/modules/bookings/booking-reminders.service';
 import { NotificationOutboxService } from '@/modules/bookings/notification-outbox.service';
+import { ShiftsService } from '@/modules/shifts/shifts.service';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { withE2eEstablishmentOnboarding } from './e2e-establishment-body';
 import { buildE2eRegisterBody } from './e2e-register-body';
@@ -344,7 +350,7 @@ function closeShift(
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/close`)
-      .send(body),
+      .send({ openingVersion: 1, withdrawalsTotalMinor: '500', cashSalesMinor: '25000', countedCashMinor: 0, ...body }),
     token,
   );
 }
@@ -353,11 +359,12 @@ function reopenShift(
   token: string,
   establishmentId: string,
   shiftId: string,
+  body: Record<string, unknown> = {},
 ): request.Test {
   return bearer(
     request(server())
       .post(`/api/v1/establishments/${establishmentId}/shifts/${shiftId}/reopen`)
-      .send({}),
+      .send(body),
     token,
   );
 }
@@ -367,13 +374,14 @@ function reassignShift(
   establishmentId: string,
   shiftId: string,
   responsibleUserId: string,
+  openingVersion: number,
 ): request.Test {
   return bearer(
     request(server())
       .patch(
         `/api/v1/establishments/${establishmentId}/shifts/${shiftId}/responsible`,
       )
-      .send({ responsibleUserId }),
+      .send({ responsibleUserId, openingVersion }),
     token,
   );
 }
@@ -473,6 +481,8 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
   const shiftEnd = slotAt(day, 14).startsAt;
 
   let shift1Id: string;
+  let cashCountId: string;
+  let firstCloseId: string;
   let coveredBookingId: string;
 
   beforeAll(async () => {
@@ -526,6 +536,287 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('detecta una sede pendiente de reconciliación aunque las demás estén completas', async () => {
+    await assertShiftGrants(prisma);
+    await expect(prisma.$transaction(async (tx) => {
+      const deleted = await tx.securityGroupPermission.deleteMany({
+        where: {
+          group: { establishmentId: e2.id, systemKey: SYSTEM_KEY_STAFF },
+          permission: { code: 'shift:close' },
+        },
+      });
+      expect(deleted.count).toBe(1);
+      await assertShiftGrants(tx);
+      throw new Error('La verificación ignoró la sede incompleta');
+    })).rejects.toThrow('Permisos de caja incompletos o excesivos en sede ' + e2.id);
+    await assertShiftGrants(prisma);
+  });
+
+  it.each(['shift:open', 'shift:reopen', 'shift:reassign', 'establishment:update'])(
+    'detecta el permiso excesivo %s del personal',
+    async (code) => {
+      await expect(prisma.$transaction(async (tx) => {
+        const group = await tx.securityGroup.findFirstOrThrow({
+          where: { establishmentId: e2.id, systemKey: SYSTEM_KEY_STAFF },
+        });
+        const permission = await tx.permission.findFirstOrThrow({ where: { code } });
+        await tx.securityGroupPermission.create({
+          data: { groupId: group.id, permissionId: permission.id, scope: 'establishment' },
+        });
+        await assertShiftGrants(tx);
+        throw new Error('No se detectó el permiso excesivo');
+      })).rejects.toThrow('Permisos de caja incompletos o excesivos en sede ' + e2.id);
+    },
+  );
+
+  it('permite corregir el fondo histórico sin reemplazar la foto original', async () => {
+    const opened = await openShift(owner2.token, e2.id, {
+      date: localDate(5), startTime: '08:00', endTime: '09:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const original = await closeShift(owner2.token, e2.id, id, totals).expect(200);
+    const closeId = original.body.closes[0].id as string;
+    await prisma.shiftClose.update({
+      where: { id: closeId },
+      data: { countedCashMinor: null, cashDifferenceMinor: null },
+    });
+    await reopenShift(owner2.token, e2.id, id, { closeId }).expect(409);
+    const reopened = await reopenShift(owner2.token, e2.id, id, {
+      closeId, verifiedOpeningCashMinor: 3000,
+    }).expect(200);
+    expect(reopened.body.openingCashMinor).toBe('3000');
+    expect(reopened.body.closes[0]).toMatchObject({
+      id: closeId, openingCashMinor: '0', countedCashMinor: null,
+      verifiedOpeningCashMinor: '3000', reopenedByUserId: owner2.userId,
+    });
+    const corrected = await closeShift(owner2.token, e2.id, id, {
+      ...totals, openingVersion: reopened.body.openingVersion, countedCashMinor: 3000,
+    }).expect(200);
+    expect(corrected.body.closes[0].cashDifferenceMinor).toBe('0');
+    await reopenShift(owner2.token, e2.id, id, { closeId: corrected.body.closes[0].id, verifiedOpeningCashMinor: 0 }).expect(400);
+  });
+
+  it.each([true, false])('serializa la venta y el cierre (venta primero = %s)', async (saleFirst) => {
+    const date = localDate(saleFirst ? 6 : 7);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const sale = createOwnBooking(playerB.token, s1, slotAt(date, 11));
+    const close = closeShift(owner1.token, e1.id, id, {
+      cashSalesMinor: '0', withdrawalsTotalMinor: '0',
+    });
+    const pending: Promise<request.Response>[] = [];
+    // Retener el día hasta observar las dos peticiones en la cola real de PostgreSQL.
+    await prisma.$transaction(async (tx) => {
+      await lockEstablishmentDay(tx, e1.id, date);
+      for (const req of saleFirst ? [sale, close] : [close, sale]) {
+        pending.push(req.then((response) => response));
+        const deadline = Date.now() + 3000;
+        for (;;) {
+          const [row] = await tx.$queryRaw<Array<{ waiting: number }>>`
+            SELECT count(*)::int AS waiting FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted AND objsubid = 2
+              AND classid = hashtext(${e1.id})::oid AND objid = hashtext(${date})::oid
+          `;
+          if (row.waiting === pending.length) break;
+          if (Date.now() >= deadline) throw new Error('La petición no tomó el bloqueo diario');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+    }, { timeout: 10000 });
+    const [first, second] = await Promise.all(pending);
+    expect(first.status).toBe(saleFirst ? 201 : 200);
+    expect(second.status).toBe(409);
+    expect(second.body.code).toBe(saleFirst ? 'SHIFT_OPENING_CHANGED' : 'SHIFT_ALREADY_CLOSED');
+    if (saleFirst) {
+      const retry = await closeShift(owner1.token, e1.id, id, {
+        openingVersion: 2, withdrawalsTotalMinor: '0', cashSalesMinor: '25000', countedCashMinor: 25000,
+      }).expect(200);
+      expect(retry.body.closes[0].cashSalesMinor).toBe('25000');
+    } else {
+      expect(await prisma.booking.count({
+        where: { spaceId: s1, startsAt: new Date(slotAt(date, 11).startsAt) },
+      })).toBe(0);
+    }
+  });
+
+  it('conserva el conteo exacto por encima del rango seguro de JavaScript', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(13), startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0', countedCashMinor: '9223372036854775807' };
+    const draft = await closeShift(staff1.token, e1.id, id, totals).expect(202);
+    const result = await closeShift(owner1.token, e1.id, id, {
+      ...totals, cashCountId: draft.body.pendingCashCountId,
+      adjustments: [{ paymentMethod: 'cash', amountMinor: -2, reason: 'Ajuste' }],
+    }).expect(200);
+    expect(result.body.closes[0]).toMatchObject({
+      countedCashMinor: totals.countedCashMinor, declaredCashMinor: totals.countedCashMinor,
+      expectedCashMinor: '-2', cashDifferenceMinor: '9223372036854775809',
+    });
+    const detail = await app.get(ShiftsService).get(e1.id, id);
+    const history = await listShifts(owner1.token, e1.id, localDate(13), localDate(13)).expect(200);
+    for (const shift of [detail, history.body[0] as typeof detail]) {
+      expect(shift.expectedCashMinor).toBe('-2');
+      expect(shift.closes[0].cashDifferenceMinor).toBe('9223372036854775809');
+    }
+  });
+
+  it('invalida conteos sin enviar aunque otra venta reponga el mismo efectivo', async () => {
+    const date = localDate(11);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const sale = await createOwnBooking(playerB.token, s1, slotAt(date, 10)).expect(201);
+    const observed = await prisma.shift.findUniqueOrThrow({ where: { id } });
+    const count = {
+      openingVersion: observed.openingVersion, cashSalesMinor: '25000',
+      withdrawalsTotalMinor: '0', countedCashMinor: 25000,
+    };
+    await prisma.booking.update({
+      where: { id: sale.body.id as string }, data: { status: BookingStatus.cancelled },
+    });
+    await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+    for (const actor of [staff1, owner1]) {
+      const stale = await closeShift(actor.token, e1.id, id, count).expect(409);
+      expect(stale.body.code).toBe('SHIFT_OPENING_CHANGED');
+    }
+    const current = await prisma.shift.findUniqueOrThrow({ where: { id } });
+    expect(current).toMatchObject({ status: 'open', cashCountId: null, openingVersion: count.openingVersion + 2 });
+    await closeShift(owner1.token, e1.id, id, { ...count, openingVersion: current.openingVersion }).expect(200);
+  });
+
+  it('invalida la declaración al vender o cancelar, pero no al conservar el mismo efectivo', async () => {
+    const date = localDate(8);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const empty = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const full = { ...empty, openingVersion: 2, cashSalesMinor: '25000', countedCashMinor: 25000 };
+    const draft = await closeShift(staff1.token, e1.id, id, empty).expect(202);
+    const sale = await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+    const stale = await closeShift(owner1.token, e1.id, id, {
+      ...full, cashCountId: draft.body.pendingCashCountId,
+    }).expect(409);
+    expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
+    const fresh = await closeShift(staff1.token, e1.id, id, full).expect(202);
+    const where = { id: sale.body.id as string };
+    const readCount = () => prisma.shift.findUniqueOrThrow({
+      where: { id },
+      select: { cashCountId: true, declaredCashMinor: true, declaredAt: true },
+    });
+    const before = await readCount();
+    expect(before).toEqual({
+      cashCountId: fresh.body.pendingCashCountId, declaredCashMinor: 25000n, declaredAt: expect.any(Date),
+    });
+    await prisma.booking.update({ where, data: { status: BookingStatus.checked_in } });
+    expect(await readCount()).toEqual(before);
+    await prisma.booking.update({ where, data: { status: BookingStatus.cancelled } });
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      cashCountId: null, declaredAt: null, declaredCashMinor: null,
+    });
+    await closeShift(owner1.token, e1.id, id, { ...empty, openingVersion: 3 }).expect(200);
+  });
+
+  it('permite eliminar la cuenta receptora y conserva la identidad registrada al retirar', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(10), startTime: '08:00', endTime: '09:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const shiftId = opened.body.id as string;
+    const recipient = await prisma.user.create({
+      data: {
+        email: randomUUID() + '@example.com',
+        memberships: { create: { establishmentId: e1.id, status: 'active' } },
+      },
+    });
+    const key = randomUUID();
+    const withdrawById = (withdrawnByUserId: string) => bearer(
+      request(server())
+        .post(`/api/v1/establishments/${e1.id}/shifts/${shiftId}/withdrawals`)
+        .set('Idempotency-Key', key)
+        .send({ openingVersion: 1, amountMinor: 10, withdrawnByUserId }),
+      owner1.token,
+    );
+    const result = await withdrawById(recipient.id.toUpperCase()).expect(201);
+    const retry = await withdrawById(recipient.id).expect(201);
+    expect(retry.body.id).toBe(result.body.id);
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId } })).toBe(1);
+    const conflict = await withdrawById(staff1.userId).expect(409);
+    expect(conflict.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    await prisma.user.delete({ where: { id: recipient.id } });
+    expect(await prisma.shiftWithdrawal.findUniqueOrThrow({ where: { id: result.body.id as string } }))
+      .toMatchObject({
+        withdrawnByUserId: null, withdrawnByName: 'Cuenta ' + recipient.id, recordedByUserId: owner1.userId,
+      });
+  });
+
+  it.each(['get', 'list'] as const)('%s no mezcla un retiro posterior con ventas nuevas', async (method) => {
+    const date = localDate(method === 'get' ? 4 : 5);
+    const opened = await openShift(owner1.token, e1.id, {
+      date, startTime: '10:00', endTime: '14:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    // Intercalar dos commits reales entre la lectura del turno y la de reservas.
+    const reader = prisma.$extends({
+      query: {
+        booking: {
+          async findMany({ args, query }) {
+            await bearer(
+              request(server()).post(`/api/v1/establishments/${e1.id}/shifts/${id}/withdrawals`)
+                .set('Idempotency-Key', randomUUID())
+                .send({ openingVersion: 1, amountMinor: 50, withdrawnByName: 'Caja' }),
+              owner1.token,
+            ).expect(201);
+            await createOwnBooking(playerB.token, s1, slotAt(date, 11)).expect(201);
+            return query(args);
+          },
+        },
+      },
+    });
+    const service = new ShiftsService(
+      reader as unknown as PrismaService, app.get(AppLogger),
+      app.get(AUTHZ_PERMISSION_RESOLVER), app.get(AUTHORIZATION_SERVICE),
+    );
+    const snapshot = method === 'get'
+      ? await service.get(e1.id, id)
+      : (await service.list(e1.id, { from: date, to: date })).find((row) => row.id === id);
+    expect(snapshot).toMatchObject({
+      cashSalesMinor: '0', withdrawalsTotalMinor: '0', expectedCashMinor: '0',
+    });
+    expect(await app.get(ShiftsService).get(e1.id, id)).toMatchObject({
+      cashSalesMinor: '25000', withdrawalsTotalMinor: '50', expectedCashMinor: '24950',
+    });
+  });
+
+  it('rechaza un conteo anterior aunque el responsable vuelva a ser el mismo', async () => {
+    const opened = await openShift(owner1.token, e1.id, {
+      date: localDate(12),
+      startTime: '16:00',
+      endTime: '17:00',
+      responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = (opened.body as ShiftBody).id;
+    const first = await reassignShift(owner1.token, e1.id, id, staff2.userId, 1).expect(200);
+    expect(first.body.openingVersion).toBe(2);
+    const back = await reassignShift(owner1.token, e1.id, id, staff1.userId, 2).expect(200);
+    expect(back.body.openingVersion).toBe(3);
+    const totals = { cashSalesMinor: '0', withdrawalsTotalMinor: '0' };
+    const late = await closeShift(staff1.token, e1.id, id, { ...totals, openingVersion: 1 }).expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
+    const current = { ...totals, openingVersion: 3 };
+    const count = await closeShift(staff1.token, e1.id, id, current).expect(202);
+    await closeShift(owner1.token, e1.id, id, {
+      ...current, cashCountId: count.body.pendingCashCountId,
+    }).expect(200);
   });
 
   it('abre un turno con hora local y lo expone en el listado', async () => {
@@ -632,14 +923,129 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
     expect(outsideStored?.responsibleAdminId).toBeNull();
   });
 
+  // La venta de las 10:00 aumentó la versión inicial de este turno.
+  function closeAfterSale(token: string, body: Record<string, unknown> = {}) {
+    return closeShift(token, e1.id, shift1Id, { openingVersion: 2, ...body });
+  }
+
+  function withdraw(token: string, venue: string, key: string, amountMinor = 500) {
+    const req = request(server())
+      .post(`/api/v1/establishments/${venue}/shifts/${shift1Id}/withdrawals`)
+      .send({ openingVersion: 2, amountMinor, withdrawnByName: 'Caja' });
+    if (key) req.set('Idempotency-Key', key);
+    return bearer(req, token);
+  }
+
+  let withdrawalId: string;
+
+  it('impide al personal cerrar un turno ajeno usando cualquiera de las dos sedes', async () => {
+    const opened = await openShift(owner2.token, e2.id, {
+      date: localDate(2), startTime: '16:00', endTime: '17:00', responsibleUserId: staff1.userId,
+    }).expect(201);
+    const id = opened.body.id as string;
+    const totals = { withdrawalsTotalMinor: '0', cashSalesMinor: '0' };
+    const wrongShift = await closeShift(staff2.token, e1.id, id, totals).expect(404);
+    expect(wrongShift.body.code).toBe('SHIFT_NOT_FOUND');
+    await closeShift(staff2.token, e2.id, id, totals).expect(403);
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      status: 'open', cashCountId: null,
+    });
+    expect(await prisma.shiftClose.count({ where: { shiftId: id } })).toBe(0);
+    await closeShift(owner2.token, e2.id, id, totals).expect(200);
+  });
+
+  it('rechaza el turno de otra sede y el acceso a una sede ajena sin registrar retiros', async () => {
+    const wrongShift = await withdraw(owner2.token, e2.id, 'turno-ajeno').expect(404);
+    expect(wrongShift.body.code).toBe('SHIFT_NOT_FOUND');
+    await withdraw(owner2.token, e1.id, 'sede-ajena').expect(403);
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
+  it('el permiso de cierre del personal no autoriza retiros', async () => {
+    const result = await withdraw(staff1.token, e1.id, 'retiro-personal').expect(403);
+    expect(result.body.code).toBe('SHIFT_WITHDRAWAL_FORBIDDEN');
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
+  it('deduplica retiros concurrentes y rechaza claves ausentes o reutilizadas con otro importe', async () => {
+    await withdraw(owner1.token, e1.id, '').expect(400);
+    const [first, retry] = await Promise.all([
+      withdraw(owner1.token, e1.id, 'retiro-1').expect(201),
+      withdraw(owner1.token, e1.id, 'retiro-1').expect(201),
+    ]);
+    withdrawalId = first.body.id as string;
+    expect(retry.body).toEqual(first.body);
+    const conflict = await withdraw(owner1.token, e1.id, 'retiro-1', 501).expect(409);
+    expect(conflict.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expect(await prisma.shiftWithdrawal.count({ where: { shiftId: shift1Id } })).toBe(1);
+  });
+
+  it('impide que el personal incorpore ajustes al cierre', async () => {
+    const result = await closeAfterSale(staff1.token, {
+      adjustments: [{ paymentMethod: 'cash', amountMinor: 100, reason: 'Sobrante' }],
+    }).expect(403);
+    expect(result.body.code).toBe('SHIFT_ADJUSTMENTS_FORBIDDEN');
+    expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
+  it('rechaza el conteo anterior a un retiro o a un cambio en ventas', async () => {
+    for (const stale of [{ withdrawalsTotalMinor: '0' }, { cashSalesMinor: '0' }]) {
+      const result = await closeAfterSale(owner1.token, stale).expect(409);
+      expect(result.body.code).toBe('SHIFT_CASH_CHANGED');
+    }
+    expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
+  });
+
+  it('exige una verificación independiente aunque el responsable declare el saldo esperado', async () => {
+    const other = await closeAfterSale(staff2.token, { countedCashMinor: 24500 }).expect(403);
+    expect(other.body.code).toBe('SHIFT_NOT_RESPONSIBLE');
+    const draft = await closeAfterSale(staff1.token, { countedCashMinor: 24500 }).expect(202);
+    cashCountId = draft.body.pendingCashCountId as string;
+    expect(cashCountId).toBeTruthy();
+    const same = await reassignShift(owner1.token, e1.id, shift1Id, staff1.userId, 2).expect(409);
+    expect(same.body.code).toBe('SHIFT_RESPONSIBLE_UNCHANGED');
+    expect(await prisma.shift.findUniqueOrThrow({ where: { id: shift1Id } })).toMatchObject({
+      cashCountId, declaredCashMinor: 24500n, responsibleUserId: staff1.userId,
+    });
+    expect(await prisma.shiftResponsibleChange.count({ where: { shiftId: shift1Id } })).toBe(0);
+    expect(draft.body).toMatchObject({ status: 'open', closes: [] });
+    expect(draft.body).not.toHaveProperty('declaredCashMinor');
+    const stale = await closeAfterSale(owner1.token).expect(409);
+    expect(stale.body.code).toBe('SHIFT_COUNT_CHANGED');
+    expect(await prisma.shiftClose.count({ where: { shiftId: shift1Id } })).toBe(0);
+    expect(await prisma.shift.findUnique({ where: { id: shift1Id } })).toMatchObject({ status: 'open' });
+  });
+
   it('cierra el turno y congela la foto con totales y método original', async () => {
-    const response = await closeShift(owner1.token, e1.id, shift1Id).expect(200);
+    const [attempt, withdrawal] = await Promise.all([
+      closeAfterSale(owner1.token, { cashCountId, countedCashMinor: 24500 }),
+      withdraw(owner1.token, e1.id, 'retiro-2', 1000),
+    ]);
+    expect([201, 409]).toContain(withdrawal.status);
+    if (withdrawal.status === 409) expect(withdrawal.body.code).toBe('SHIFT_NOT_OPEN');
+    let response = attempt;
+    if (withdrawal.status === 201) {
+      expect(attempt.status).toBe(409);
+      expect(attempt.body.code).toBe('SHIFT_COUNT_CHANGED');
+      response = await closeAfterSale(owner1.token, {
+        withdrawalsTotalMinor: '1500', countedCashMinor: 23500,
+      }).expect(200);
+    }
+    expect(response.status).toBe(200);
+    expect(response.body.closes[0]).toMatchObject({
+      withdrawalsTotalMinor: withdrawal.status === 201 ? '1500' : '500',
+      expectedCashMinor: withdrawal.status === 201 ? '23500' : '24500',
+    });
     const body = response.body as ShiftBody;
 
     expect(body.status).toBe('closed');
     expect(body.closedByUserId).toBe(owner1.userId);
+    expect(body.closes[0]).toMatchObject(withdrawal.status === 201
+      ? { cashCountId: null, declaredCashMinor: null }
+      : { cashCountId, declaredCashMinor: '24500' });
     expect(body.closes).toHaveLength(1);
 
+    firstCloseId = response.body.closes[0].id as string;
     const snapshot = body.closes[0];
     expect(snapshot).toMatchObject({
       responsibleUserId: staff1.userId,
@@ -656,35 +1062,54 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       reopenedAt: null,
     });
 
-    const again = await closeShift(owner1.token, e1.id, shift1Id).expect(409);
+    const retry = await withdraw(owner1.token, e1.id, 'retiro-1').expect(201);
+    expect(retry.body.id).toBe(withdrawalId);
+    const again = await closeAfterSale(owner1.token).expect(409);
     expect(again.body.code).toBe('SHIFT_ALREADY_CLOSED');
   });
 
   it('reabrir conserva la foto anterior y el siguiente cierre inserta otra', async () => {
-    const reopened = await reopenShift(owner1.token, e1.id, shift1Id).expect(200);
+    await reopenShift(owner1.token, e1.id, shift1Id).expect(400);
+    const selected = { closeId: firstCloseId.toUpperCase() };
+    const reopened = await reopenShift(owner1.token, e1.id, shift1Id, selected).expect(200);
     expect((reopened.body as ShiftBody).status).toBe('open');
     expect(
       (reopened.body as ShiftBody).closes[0].reopenedByUserId,
     ).toBe(owner1.userId);
 
-    const closedAgain = await closeShift(owner1.token, e1.id, shift1Id).expect(
-      200,
-    );
+    expect(reopened.body.openingVersion).toBe(3);
+    const late = await withdraw(owner1.token, e1.id, 'retiro-tardio').expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
+    const retry = await withdraw(owner1.token, e1.id, 'retiro-1').expect(201);
+    expect(retry.body).toMatchObject({ id: withdrawalId, openingVersion: 2 });
+    const stale = await closeAfterSale(owner1.token).expect(409);
+    expect(stale.body.code).toBe('SHIFT_OPENING_CHANGED');
+    const closedAgain = await closeAfterSale(owner1.token, {
+      openingVersion: reopened.body.openingVersion,
+      withdrawalsTotalMinor: reopened.body.withdrawalsTotalMinor,
+    }).expect(200);
     const body = closedAgain.body as ShiftBody;
     expect(body.closes).toHaveLength(2);
     expect(body.closes[0].reopenedAt).toBeNull();
     expect(body.closes[1].reopenedAt).not.toBeNull();
 
-    const again = await reopenShift(owner1.token, e1.id, shift1Id);
+    const staleReopen = await reopenShift(owner1.token, e1.id, shift1Id, selected).expect(409);
+    expect(staleReopen.body.code).toBe('SHIFT_CLOSE_CHANGED');
+    const again = await reopenShift(owner1.token, e1.id, shift1Id, {
+      closeId: closedAgain.body.closes[0].id,
+    });
     expect(again.status).toBe(200);
   });
 
   it('reasigna el responsable con auditoría y lo congela en el cierre', async () => {
+    const late = await reassignShift(owner1.token, e1.id, shift1Id, staff2.userId, 3).expect(409);
+    expect(late.body.code).toBe('SHIFT_OPENING_CHANGED');
     const reassigned = await reassignShift(
       owner1.token,
       e1.id,
       shift1Id,
       staff2.userId,
+      4,
     ).expect(200);
     expect((reassigned.body as ShiftBody).responsibleUserId).toBe(staff2.userId);
 
@@ -698,7 +1123,10 @@ describe('Turnos por sede: solape, responsable congelado y cierre (e2e)', () => 
       changedByUserId: owner1.userId,
     });
 
-    const closed = await closeShift(owner1.token, e1.id, shift1Id).expect(200);
+    const closed = await closeAfterSale(owner1.token, {
+      openingVersion: reassigned.body.openingVersion,
+      withdrawalsTotalMinor: reassigned.body.withdrawalsTotalMinor,
+    }).expect(200);
     const body = closed.body as ShiftBody;
     expect(body.responsibleUserId).toBe(staff2.userId);
     expect(body.closes[0].responsibleUserId).toBe(staff2.userId);

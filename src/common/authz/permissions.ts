@@ -332,6 +332,14 @@ export const PERMISSION_CATALOG = [
     allowedScopes: [PermissionScope.establishment, PermissionScope.platform],
     isSensitive: true,
   },
+  // Lectura comercial desde la cuenta del usuario, sin permisos sobre una sede.
+  {
+    code: 'plan:read',
+    resource: 'plan',
+    action: 'read',
+    allowedScopes: [PermissionScope.own, PermissionScope.platform],
+    isSensitive: false,
+  },
   /**
    * Administrar el catálogo de planes y sus beneficios. Es de plataforma
    * (Maestro): un plan no pertenece a una sede, se le asigna a muchas.
@@ -470,6 +478,7 @@ export const SYSTEM_KEY_OWNER = 'establishment:owner';
 export const SYSTEM_KEY_STAFF = 'establishment:staff';
 
 export const PLAYER_GRANT_CODES: PermissionCode[] = [
+  'plan:read',
   'booking:read',
   'booking:create',
   'booking:cancel',
@@ -539,6 +548,7 @@ export const STAFF_GRANT_CODES: PermissionCode[] = [
   'credit:read',
   'credit:manage',
   'shift:read',
+  'shift:close',
   'chat:read',
   'chat:send',
   'news:read',

@@ -50,6 +50,14 @@ const SENSITIVE_PERMISSIONS = new Set<string>(
   ),
 );
 
+function rolePermissionDenied(): AppError {
+  return new AppError(
+    403,
+    'PERMISSION_DENIED',
+    'Tu rol no tiene permiso para realizar esta acción. Si crees que es un error, pide que revisen tus permisos en la sede.',
+  );
+}
+
 @Injectable()
 export class AuthorizationGuard implements CanActivate {
   constructor(
@@ -96,11 +104,7 @@ export class AuthorizationGuard implements CanActivate {
         return true;
       }
 
-      throw new AppError(
-        403,
-        'PERMISSION_DENIED',
-        'No tienes permisos para realizar esta acción.',
-      );
+      throw rolePermissionDenied();
     }
 
     const authenticated = request.principal;
@@ -139,11 +143,7 @@ export class AuthorizationGuard implements CanActivate {
     this.logDecision(request, decision, establishmentId);
 
     if (decision.decision === 'deny') {
-      throw new AppError(
-        403,
-        'PERMISSION_DENIED',
-        'No tienes permisos para realizar esta acción.',
-      );
+      throw rolePermissionDenied();
     }
 
     return true;

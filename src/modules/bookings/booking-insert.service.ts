@@ -16,6 +16,7 @@ import {
   isExclusionViolation,
   isForeignKeyViolation,
   isUniqueViolation,
+  pgSqlState,
   slotTakenError,
   spaceNotFound,
 } from './booking-errors';
@@ -248,6 +249,12 @@ export class BookingInsertService {
     input: InsertBookingInput,
     attempt: number,
   ): Promise<BookingActionResult | null> {
+    if (pgSqlState(error) === '23S01') {
+      const replay = await this.replayOf(input.actorId, input.idempotencyKey, input.requestHash);
+      if (replay) return replay;
+      throw new AppError(409, 'SHIFT_ALREADY_CLOSED', 'El turno ya cerró. No se puede registrar la venta en efectivo.');
+    }
+
     if (isForeignKeyViolation(error)) {
       // La pareja cancha/sede desapareció o nunca fue válida. El FK compuesto
       // es la red de seguridad, pero la API conserva el contrato 404.

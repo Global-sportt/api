@@ -64,8 +64,6 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const response = context.getResponse<Response>();
     const request = context.getRequest<Request>();
 
-    if (response.headersSent) return;
-
     const problem = this.toProblem(exception, request);
     if (problem.status >= 500) {
       this.logger.raw.error(
@@ -80,6 +78,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         'request_failed',
       );
     }
+
+    // Si la respuesta ya salió, el error igual queda registrado arriba.
+    if (response.headersSent) return;
 
     response
       .status(problem.status)
@@ -108,6 +109,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
             : String(record.message);
         }
         details = record.details;
+      }
+      // Un 403 de permiso sin cuerpo describe el rol, no un fallo interno.
+      if (status === HttpStatus.FORBIDDEN && !message && !code) {
+        message = 'Tu rol no tiene permiso para realizar esta acción.';
       }
     } else if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       const mapped = this.mapPrismaError(exception);

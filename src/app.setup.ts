@@ -1,5 +1,7 @@
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import { static as expressStatic } from 'express';
+import { join } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import { AppConfigService } from './config/app-config.service';
 import { setupSwagger } from './docs/swagger';
@@ -25,6 +27,17 @@ export function configureApp(
     }),
   );
   app.use(cookieParser());
+
+  // Portadas propias por deporte: las mismas rutas que publica el catálogo de
+  // sedes (`/static/space-covers/<deporte>.jpg`). Se sirven antes del prefijo
+  // de la API para que funcionen en el mismo dominio sin proxy adicional.
+  express.use(
+    '/static/space-covers',
+    expressStatic(join(__dirname, 'assets', 'space-covers'), {
+      maxAge: '7d',
+    }),
+  );
+
   app.enableCors({
     origin: config.corsOrigins,
     credentials: true,
