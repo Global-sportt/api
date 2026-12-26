@@ -64,8 +64,6 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const response = context.getResponse<Response>();
     const request = context.getRequest<Request>();
 
-    if (response.headersSent) return;
-
     const problem = this.toProblem(exception, request);
     if (problem.status >= 500) {
       this.logger.raw.error(
@@ -80,6 +78,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         'request_failed',
       );
     }
+
+    // Si la respuesta ya salió, el error igual queda registrado arriba.
+    if (response.headersSent) return;
 
     response
       .status(problem.status)
