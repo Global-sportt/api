@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { OWNER_GROUP_SLUG } from '@/common/authz/permissions';
 import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
+import { lockOwnerEstablishments } from '@/common/db/advisory-lock';
 import { AppError } from '@/common/errors/app-error';
 import { assertFreeEstablishmentLimit } from '@/common/plans/plan-limits';
 import { isValidTimeZone } from '@/common/time/zoned-time';
@@ -128,6 +129,12 @@ export async function insertEstablishmentWithOwner(
   if (!owner || owner.status !== UserStatus.active) {
     throw establishmentOwnerUnavailable();
   }
+
+  // La cuota se decide bajo un lock por owner dentro de esta transacción:
+  // dos altas concurrentes del mismo owner no pueden leer el mismo conteo y
+  // confirmar dos sedes gratuitas. El replay idempotente ya retornó antes de
+  // llegar a este escritor, así que no consume ni espera por la cuota.
+  await lockOwnerEstablishments(tx, owner.id);
 
   // Límite por cuenta: un owner no puede acumular sedes gratuitas.
   const freeOwned = await tx.establishment.count({

@@ -304,6 +304,17 @@ describe('EstablishmentsService', () => {
         'PLAN_LIMIT_REACHED',
       );
 
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      const [lockSql, ownerArg] = tx.$queryRaw.mock.calls[0] as [
+        string[],
+        string,
+      ];
+      expect(lockSql.join('?')).toContain('pg_advisory_xact_lock');
+      expect(lockSql.join('?')).toContain('establishment-owner');
+      expect(ownerArg).toBe('u-owner');
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.establishment.count.mock.invocationCallOrder[0],
+      );
       expect(tx.establishment.create).not.toHaveBeenCalled();
       expect(provisionMock).not.toHaveBeenCalled();
       expect(tx.membership.create).not.toHaveBeenCalled();

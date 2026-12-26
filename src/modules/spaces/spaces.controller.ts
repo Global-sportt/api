@@ -94,7 +94,8 @@ export class SpacesController {
   @ApiResponse({ status: 403, description: 'Sin permiso space:create.' })
   @ApiResponse({
     status: 409,
-    description: 'El slug ya existe en el establecimiento.',
+    description:
+      'El slug ya existe en el establecimiento o se alcanzó el límite de canchas del plan (PLAN_LIMIT_REACHED).',
   })
   create(
     @Param('id', new ParseUUIDPipe()) establishmentId: string,

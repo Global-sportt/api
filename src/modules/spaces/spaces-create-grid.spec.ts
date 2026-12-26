@@ -10,6 +10,8 @@ const SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
   space: { findUnique: jest.Mock; create: jest.Mock; count: jest.Mock };
+  $queryRaw: jest.Mock;
+  $transaction: jest.Mock;
 }
 
 function buildService(): { service: SpacesService; prisma: PrismaMock } {
@@ -20,6 +22,12 @@ function buildService(): { service: SpacesService; prisma: PrismaMock } {
       create: jest.fn(),
       count: jest.fn().mockResolvedValue(0),
     },
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([{ id: ESTABLISHMENT_ID, plan_id: 'free' }]),
+    $transaction: jest.fn((callback: (client: PrismaMock) => unknown) =>
+      callback(prisma),
+    ),
   };
   return {
     service: new SpacesService(
@@ -153,10 +161,9 @@ describe('CU-17tj301jmtn — grilla y días al crear la cancha', () => {
 
   it('rechaza una segunda cancha cuando el plan gratuito ya alcanzó su límite', async () => {
     const { service, prisma } = buildService();
-    prisma.establishment.findUnique.mockResolvedValue({
-      id: ESTABLISHMENT_ID,
-      planId: 'free',
-    });
+    prisma.$queryRaw.mockResolvedValue([
+      { id: ESTABLISHMENT_ID, plan_id: 'free' },
+    ]);
     prisma.space.findUnique.mockResolvedValue(null);
     prisma.space.count.mockResolvedValue(1);
 
@@ -169,6 +176,8 @@ describe('CU-17tj301jmtn — grilla y días al crear la cancha', () => {
       'PLAN_LIMIT_REACHED',
     );
 
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalled();
     expect(prisma.space.count).toHaveBeenCalledWith({
       where: { establishmentId: ESTABLISHMENT_ID },
     });
@@ -177,10 +186,9 @@ describe('CU-17tj301jmtn — grilla y días al crear la cancha', () => {
 
   it('permite más canchas cuando el plan contratado incluye el cupo', async () => {
     const { service, prisma } = buildService();
-    prisma.establishment.findUnique.mockResolvedValue({
-      id: ESTABLISHMENT_ID,
-      planId: 'basic',
-    });
+    prisma.$queryRaw.mockResolvedValue([
+      { id: ESTABLISHMENT_ID, plan_id: 'basic' },
+    ]);
     prisma.space.findUnique.mockResolvedValue(null);
     prisma.space.count.mockResolvedValue(1);
     prisma.space.create.mockResolvedValue(createdSpace());
@@ -192,6 +200,54 @@ describe('CU-17tj301jmtn — grilla y días al crear la cancha', () => {
       }),
     ).resolves.toMatchObject({ id: SPACE_ID });
     expect(prisma.space.create).toHaveBeenCalled();
+  });
+
+  it('bloquea la fila de la sede dentro de la transacción antes de contar y crear', async () => {
+    const { service, prisma } = buildService();
+    prisma.$queryRaw.mockResolvedValue([
+      { id: ESTABLISHMENT_ID, plan_id: 'premium' },
+    ]);
+    prisma.space.findUnique.mockResolvedValue(null);
+    prisma.space.count.mockResolvedValue(0);
+    prisma.space.create.mockResolvedValue(createdSpace());
+
+    await expect(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Bloqueada',
+        slug: 'cancha-bloqueada',
+        sport: 'futbol',
+      }),
+    ).resolves.toMatchObject({ id: SPACE_ID });
+
+    const [sqlParts, ...values] = prisma.$queryRaw.mock.calls[0] as [
+      string[],
+      ...unknown[],
+    ];
+    expect(sqlParts.join('?')).toContain('FOR UPDATE');
+    expect(values).toEqual([ESTABLISHMENT_ID]);
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.space.count.mock.invocationCallOrder[0],
+    );
+    expect(prisma.space.count.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.space.create.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('responde 404 ESTABLISHMENT_NOT_FOUND si la fila bloqueada no existe', async () => {
+    const { service, prisma } = buildService();
+    prisma.$queryRaw.mockResolvedValue([]);
+
+    await expectAppError(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Sin Sede',
+        sport: 'futbol',
+      }),
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+    );
+
+    expect(prisma.space.findUnique).not.toHaveBeenCalled();
+    expect(prisma.space.create).not.toHaveBeenCalled();
   });
 
   it('rechaza una franja que termina antes de iniciar', async () => {

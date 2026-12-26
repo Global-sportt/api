@@ -89,6 +89,10 @@ export class AdminEstablishmentsController {
   @ApiCreatedResponse({
     description: 'Establecimiento creado con cancha principal por defecto',
   })
+  @ApiConflictResponse({
+    description:
+      'Slug ocupado o límite de sede gratuita de la cuenta alcanzado (PLAN_LIMIT_REACHED).',
+  })
   async create(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Body() dto: CreateEstablishmentDto,
@@ -185,7 +189,8 @@ export class MyEstablishmentsController {
     description: 'Establecimiento creado con cancha principal o resultado del alta original.',
   })
   @ApiConflictResponse({
-    description: 'La clave ya se usó con otros datos o el slug ya está ocupado.',
+    description:
+      'La clave ya se usó con otros datos, el slug ya está ocupado o la cuenta agotó su sede gratuita (PLAN_LIMIT_REACHED).',
   })
   async createMine(
     @CurrentUser() user: AuthenticatedPrincipal,

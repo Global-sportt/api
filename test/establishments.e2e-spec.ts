@@ -556,9 +556,13 @@ describe('Establishments y membresías (e2e)', () => {
     await submit(player.token, payload, 'x'.repeat(201))
       .expect(400)
       .expect(({ body }) => expect(body.code).toBe('VALIDATION_ERROR'));
-    await submit(player.token, payload, key + '-new-operation').expect(409);
-    await submit(owner2.token).expect(409);
     await markPaid(player.userId);
+    await submit(player.token, payload, key + '-new-operation')
+      .expect(409)
+      .expect(({ body }) => expect(body.code).toBe('CONFLICT'));
+    await submit(owner2.token)
+      .expect(409)
+      .expect(({ body }) => expect(body.code).toBe('CONFLICT'));
 
     // El intento que chocó con el slug de otra cuenta no reserva la clave.
     const other = await submit(owner2.token, { ...payload, slug: `${slug}-other` }).expect(201);
@@ -575,6 +579,70 @@ describe('Establishments y membresías (e2e)', () => {
     });
     expect(receipt.response).toMatchObject({ id: first.body.id });
     expect(receipt.response).not.toHaveProperty('transferKey');
+  });
+
+  it('serializa dos altas gratuitas concurrentes del mismo owner: una 201 y otra 409 PLAN_LIMIT_REACHED', async () => {
+    const racer = await registerUser('limit-race');
+    const suffix = Date.now();
+    const submit = (slug: string, idempotencyKey: string) =>
+      bearer(
+        request(server())
+          .post('/api/v1/me/establishments')
+          .set('Idempotency-Key', idempotencyKey)
+          .send(
+            withE2eEstablishmentOnboarding({
+              name: `E2E Carrera ${slug}`,
+              slug,
+              transferKey: TRANSFER_KEY,
+            }),
+          ),
+        racer.token,
+      );
+
+    const [first, second] = await Promise.all([
+      submit(`e2e-race-a-${suffix}`, `race-a-${suffix}`),
+      submit(`e2e-race-b-${suffix}`, `race-b-${suffix}`),
+    ]);
+
+    expect([first.status, second.status].sort((a, b) => a - b)).toEqual([
+      201, 409,
+    ]);
+    const winner = first.status === 201 ? first : second;
+    const loser = first.status === 409 ? first : second;
+    expect(winner.body.owner.userId).toBe(racer.userId);
+    expect(loser.body.code).toBe('PLAN_LIMIT_REACHED');
+    expect(loser.body.details).toEqual({
+      limit: 'establishments',
+      planId: 'free',
+      max: 1,
+      current: 1,
+    });
+
+    expect(
+      await prisma.establishment.count({
+        where: {
+          planId: 'free',
+          memberships: {
+            some: {
+              userId: racer.userId,
+              status: MembershipStatus.active,
+              groups: { some: { group: { slug: 'owner' } } },
+            },
+          },
+        },
+      }),
+    ).toBe(1);
+    const mine = await bearer(
+      request(server()).get('/api/v1/me/establishments'),
+      racer.token,
+    ).expect(200);
+    expect(mine.body).toHaveLength(1);
+    // El alta perdedora revierte también su recibo de idempotencia.
+    expect(
+      await prisma.establishmentCreationRequest.count({
+        where: { userId: racer.userId },
+      }),
+    ).toBe(1);
   });
 
   it('permite el encabezado Idempotency-Key en el preflight del portal', async () => {
