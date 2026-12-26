@@ -91,7 +91,8 @@ export class PortalController {
   @ApiResponse({ status: 400, description: 'Datos inválidos u ownerUserId enviado.' })
   @ApiResponse({ status: 401, description: 'Sin token válido.' })
   @ApiConflictResponse({
-    description: 'Slug ocupado o clave de idempotencia reutilizada.',
+    description:
+      'Slug ocupado, clave de idempotencia reutilizada o límite de sede gratuita alcanzado (PLAN_LIMIT_REACHED).',
   })
   createEstablishment(
     @CurrentUser() user: AuthenticatedPrincipal,

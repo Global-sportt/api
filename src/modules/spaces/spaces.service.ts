@@ -14,6 +14,7 @@ import {
 } from '@/common/media/media-url';
 import { isValidDateOnly } from '@/common/time/zoned-time';
 import { AppConfigService } from '@/config/app-config.service';
+import { assertSpaceLimit } from '@/common/plans/plan-limits';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { CreateSpaceDto } from './dto/create-space.dto';
 import type { ListSpacesQueryDto } from './dto/list-spaces-query.dto';
@@ -176,83 +177,20 @@ export class SpacesService {
    * Creates a space inside the establishment. The slug is generated from the
    * name when omitted and is unique per establishment; the database unique
    * index is the concurrency authority and a collision is reported as 409.
+   *
+   * El plan, el conteo, la validación de cupo y la escritura corren dentro de
+   * una transacción con la fila de la sede bloqueada: dos altas simultáneas no
+   * pueden leer el mismo conteo y superar `PlanLimits.spaces`.
    */
   async createSpace(
     establishmentId: string,
     dto: CreateSpaceDto,
   ): Promise<SpaceListItem> {
-    await this.requireEstablishment(establishmentId);
-
-    const name = dto.name.trim();
-    if (!name) {
-      throw validationError('name', 'El nombre de la cancha es obligatorio.');
-    }
-
-    const sport = dto.sport.trim();
-    if (!sport) {
-      throw validationError('sport', 'El tipo de deporte es obligatorio.');
-    }
-
-    const slug = dto.slug ?? slugifySpaceName(name);
-    if (!slug) {
-      throw validationError(
-        'slug',
-        'No se pudo generar un slug desde el nombre; indica uno explícitamente.',
-      );
-    }
-
-    const existing = await this.prisma.space.findUnique({
-      where: { establishmentId_slug: { establishmentId, slug } },
-      select: { id: true },
-    });
-    if (existing) {
-      throw spaceSlugConflict(slug);
-    }
-
-    // La grilla inicial se valida con las mismas reglas que el PUT de horarios
-    // (rangos válidos y sin cruces dentro del día) antes de escribir nada.
-    const operatingHours = dto.operatingHours ?? [];
-    assertValidOperatingHours(operatingHours);
-
-    try {
-      const space = await this.prisma.space.create({
-        data: {
-          establishmentId,
-          name,
-          slug,
-          sport,
-          slotMinutes: dto.slotMinutes ?? 60,
-          bufferMinutes: dto.bufferMinutes ?? 0,
-          status: dto.status ?? SpaceStatus.active,
-          ...(dto.basePriceMinor !== undefined
-            ? { basePriceMinor: BigInt(dto.basePriceMinor) }
-            : {}),
-          ...(operatingHours.length > 0
-            ? {
-                operatingHours: {
-                  create: operatingHours.map((hour) => ({
-                    dayOfWeek: hour.dayOfWeek,
-                    opensAtMinutes: hour.opensAtMinutes,
-                    closesAtMinutes: hour.closesAtMinutes,
-                  })),
-                },
-              }
-            : {}),
-        },
-        include: {
-          operatingHours: { orderBy: { dayOfWeek: 'asc' } },
-        },
-      });
-
-      return toSpaceListItem(space);
-    } catch (error) {
-      // Two concurrent creates can pass the pre-check; the composite unique
-      // index decides and the loser gets the same conflict code.
-      if (isUniqueConstraintViolation(error)) {
-        throw spaceSlugConflict(slug);
-      }
-      throw error;
-    }
+    const input = parseCreateSpaceInput(dto);
+    const space = await this.prisma.$transaction((tx) =>
+      createSpaceWithQuota(tx, establishmentId, input, dto),
+    );
+    return toSpaceListItem(space);
   }
 
   /**
@@ -506,18 +444,19 @@ export class SpacesService {
 
   private async requireEstablishment(
     establishmentId: string,
-  ): Promise<{ id: string; timezone: string; currency: string }> {
+  ): Promise<{
+    id: string;
+    timezone: string;
+    currency: string;
+    planId: string;
+  }> {
     const establishment = await this.prisma.establishment.findUnique({
       where: { id: establishmentId },
-      select: { id: true, timezone: true, currency: true },
+      select: { id: true, timezone: true, currency: true, planId: true },
     });
 
     if (!establishment) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe.',
-      );
+      throw establishmentNotFound();
     }
 
     return establishment;
@@ -556,6 +495,97 @@ function toSpaceListItem(space: SpaceWithOperatingHours): SpaceListItem {
   };
 }
 
+type ParsedCreateSpace = ReturnType<typeof parseCreateSpaceInput>;
+
+async function lockEstablishmentForSpaceQuota(
+  tx: Prisma.TransactionClient,
+  establishmentId: string,
+): Promise<{ planId: string }> {
+  // `FOR UPDATE` serializa las altas de canchas de la sede entre sí y con
+  // cambios de plan que actualicen la fila del establecimiento.
+  const rows = await tx.$queryRaw<Array<{ plan_id: string }>>`
+    SELECT id::text AS id, plan_id
+    FROM establishments
+    WHERE id = ${establishmentId}::uuid
+    FOR UPDATE
+  `;
+
+  if (rows.length === 0) throw establishmentNotFound();
+  return { planId: rows[0].plan_id };
+}
+
+async function createSpaceWithQuota(
+  tx: Prisma.TransactionClient,
+  establishmentId: string,
+  input: ParsedCreateSpace,
+  dto: CreateSpaceDto,
+): Promise<SpaceWithOperatingHours> {
+  const establishment = await lockEstablishmentForSpaceQuota(tx, establishmentId);
+  const { name, sport, slug } = input;
+
+  const existing = await tx.space.findUnique({
+    where: { establishmentId_slug: { establishmentId, slug } },
+    select: { id: true },
+  });
+  if (existing) {
+    throw spaceSlugConflict(slug);
+  }
+
+  const currentSpaces = await tx.space.count({ where: { establishmentId } });
+  assertSpaceLimit(establishment.planId, currentSpaces);
+
+  // La grilla inicial se valida con las mismas reglas que el PUT de horarios
+  // (rangos válidos y sin cruces dentro del día) antes de escribir nada.
+  const operatingHours = dto.operatingHours ?? [];
+  assertValidOperatingHours(operatingHours);
+
+  try {
+    return await tx.space.create({
+      data: {
+        establishmentId,
+        name,
+        slug,
+        sport,
+        slotMinutes: dto.slotMinutes ?? 60,
+        bufferMinutes: dto.bufferMinutes ?? 0,
+        status: dto.status ?? SpaceStatus.active,
+        ...(dto.basePriceMinor !== undefined
+          ? { basePriceMinor: BigInt(dto.basePriceMinor) }
+          : {}),
+        ...(operatingHours.length > 0
+          ? {
+              operatingHours: {
+                create: operatingHours.map((hour) => ({
+                  dayOfWeek: hour.dayOfWeek,
+                  opensAtMinutes: hour.opensAtMinutes,
+                  closesAtMinutes: hour.closesAtMinutes,
+                })),
+              },
+            }
+          : {}),
+      },
+      include: {
+        operatingHours: { orderBy: { dayOfWeek: 'asc' } },
+      },
+    });
+  } catch (error) {
+    // El lock serializa las altas de la sede; el índice único sigue siendo el
+    // respaldo si otra vía escribe el mismo slug.
+    if (isUniqueConstraintViolation(error)) {
+      throw spaceSlugConflict(slug);
+    }
+    throw error;
+  }
+}
+
+function establishmentNotFound(): AppError {
+  return new AppError(
+    404,
+    'ESTABLISHMENT_NOT_FOUND',
+    'El establecimiento no existe.',
+  );
+}
+
 /**
  * Lowercase, accent-free, hyphen-separated slug. Shared with the create flow
  * when the client omits `slug`.
@@ -575,6 +605,32 @@ function validationError(field: string, message: string): AppError {
   return new AppError(400, 'VALIDATION_ERROR', message, [
     { field, constraints: ['required'] },
   ]);
+}
+
+function parseCreateSpaceInput(dto: CreateSpaceDto): {
+  name: string;
+  sport: string;
+  slug: string;
+} {
+  const name = dto.name.trim();
+  if (!name) {
+    throw validationError('name', 'El nombre de la cancha es obligatorio.');
+  }
+
+  const sport = dto.sport.trim();
+  if (!sport) {
+    throw validationError('sport', 'El tipo de deporte es obligatorio.');
+  }
+
+  const slug = dto.slug ?? slugifySpaceName(name);
+  if (!slug) {
+    throw validationError(
+      'slug',
+      'No se pudo generar un slug desde el nombre; indica uno explícitamente.',
+    );
+  }
+
+  return { name, sport, slug };
 }
 
 /**
