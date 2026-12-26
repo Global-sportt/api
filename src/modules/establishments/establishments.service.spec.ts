@@ -315,6 +315,20 @@ describe('EstablishmentsService', () => {
       expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
         tx.establishment.count.mock.invocationCallOrder[0],
       );
+      expect(tx.establishment.count).toHaveBeenCalledWith({
+        where: {
+          planId: 'free',
+          memberships: {
+            some: {
+              userId: 'u-owner',
+              status: MembershipStatus.active,
+              groups: {
+                some: { group: { systemKey: 'establishment:owner' } },
+              },
+            },
+          },
+        },
+      });
       expect(tx.establishment.create).not.toHaveBeenCalled();
       expect(provisionMock).not.toHaveBeenCalled();
       expect(tx.membership.create).not.toHaveBeenCalled();

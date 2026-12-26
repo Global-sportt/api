@@ -5,7 +5,10 @@ import {
   UserStatus,
   type Prisma,
 } from '@prisma/client';
-import { OWNER_GROUP_SLUG } from '@/common/authz/permissions';
+import {
+  OWNER_GROUP_SLUG,
+  SYSTEM_KEY_OWNER,
+} from '@/common/authz/permissions';
 import { provisionEstablishmentGroups } from '@/common/authz/establishment-groups';
 import { lockOwnerEstablishments } from '@/common/db/advisory-lock';
 import { AppError } from '@/common/errors/app-error';
@@ -144,7 +147,7 @@ export async function insertEstablishmentWithOwner(
         some: {
           userId: owner.id,
           status: MembershipStatus.active,
-          groups: { some: { group: { slug: OWNER_GROUP_SLUG } } },
+          groups: { some: { group: { systemKey: SYSTEM_KEY_OWNER } } },
         },
       },
     },

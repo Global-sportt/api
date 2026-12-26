@@ -62,6 +62,7 @@ let stateSpaceId: string;
 let date: string;
 let bookedStart: string;
 let bookedEnd: string;
+const quotaVenueIds: string[] = [];
 
 const users: Partial<Record<PrincipalName, FixtureUser>> = {};
 
@@ -177,6 +178,8 @@ async function createQuotaVenue(
     },
     select: { id: true },
   });
+  // Se registra antes de provisionar grupos para limpiarlo aunque falle el resto.
+  quotaVenueIds.push(venue.id);
   await prisma.$transaction((tx) => provisionEstablishmentGroups(tx, venue.id));
   return venue.id;
 }
@@ -309,7 +312,11 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
   afterAll(async () => {
     if (prisma) {
       await prisma.establishment.deleteMany({
-        where: { id: { in: [e1?.id, e2?.id, inactive?.id].filter(Boolean) } },
+        where: {
+          id: {
+            in: [e1?.id, e2?.id, inactive?.id, ...quotaVenueIds].filter(Boolean),
+          },
+        },
       });
       await prisma.user.deleteMany({
         where: {
