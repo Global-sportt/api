@@ -254,6 +254,13 @@ async function createEstablishment(
   return response.body as EstablishmentBody;
 }
 
+async function upgradeVenue(establishmentId: string): Promise<void> {
+  await prisma.establishment.update({
+    where: { id: establishmentId },
+    data: { planId: 'premium' },
+  });
+}
+
 async function addStaff(
   ownerToken: string,
   establishmentId: string,
@@ -462,18 +469,21 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       `e2e-booking-norte-${Date.now()}`,
       owner1.userId,
     );
+    await upgradeVenue(e1.id);
     e2 = await createEstablishment(
       admin.token,
       'E2E Booking Sur',
       `e2e-booking-sur-${Date.now()}`,
       owner2.userId,
     );
+    await upgradeVenue(e2.id);
     e3 = await createEstablishment(
       admin.token,
       'E2E Booking Estado',
       `e2e-booking-estado-${Date.now()}`,
       owner1.userId,
     );
+    await upgradeVenue(e3.id);
     // Sin Administrador y con notifyOwnerOnBooking apagado: el aviso debe
     // quedar como fallo reintentable y no viajar a otra sede.
     e4 = await createEstablishment(
@@ -482,6 +492,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       `e2e-booking-sin-staff-${Date.now()}`,
       owner1.userId,
     );
+    await upgradeVenue(e4.id);
 
     await addStaff(owner1.token, e1.id, staff1.userId);
     await addStaff(owner2.token, e2.id, staff2.userId);
