@@ -145,6 +145,18 @@ jobs:
 
           docker compose build node
 
+          # Comprueba el lector real sin red, secretos ni base de datos. Una
+          # imagen anterior al cambio puede estar sana y rechazar exact$.
+          imagen_nueva=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local)
+          probar_lector() {
+            docker run --rm --network none -i --entrypoint node "$1" - < api/scripts/ci/check-password-reader.cjs
+          }
+          probar_lector "$imagen_nueva"
+          if [ "$rollback_disponible" = "1" ] && ! probar_lector "$imagen_previa"; then
+            rollback_disponible=0
+            echo "::warning::La imagen anterior no superó la prueba de credenciales. Se requiere una imagen compatible para recuperar la API."
+          fi
+
           # Aplica las migraciones pendientes con la imagen nueva antes de
           # tocar el contenedor en servicio. Si falla, la version anterior
           # sigue atendiendo y no se reemplaza nada.
@@ -153,8 +165,7 @@ jobs:
           docker compose run -T --rm --no-deps --entrypoint "" node npm run db:deploy </dev/null
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
 
-          # A partir de aqui se reemplaza el contenedor. Si el reemplazo o el
-          # health check fallan, la reversion ya tiene su imagen registrada.
+          # Solo registrar una imagen comprobada antes de permitir escrituras.
           if [ "$rollback_disponible" = "1" ]; then
             printf '%s\n' "$imagen_previa" > "$marker"
           fi
@@ -164,7 +175,6 @@ jobs:
           # lo recreo. Verifica que el servicio corra la imagen recien armada.
           contenedor_node=$(docker compose ps -q node | head -n1)
           imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node")
-          imagen_nueva=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local)
           if [ "$imagen_actual" != "$imagen_nueva" ]; then
             echo "::error::El contenedor node no quedo con la imagen recien construida"
             exit 1
@@ -205,12 +215,18 @@ jobs:
 
           marker=".deploy-rollback-$run_id"
           if [ ! -f "$marker" ]; then
-            echo "No hay imagen previa registrada por este despliegue; no se revierte."
-            exit 0
+            echo "::error::No hay una imagen compatible registrada para este intento. No se ha revertido la API."
+            exit 1
           fi
 
-          docker tag n7q4d8-node:previous n7q4d8-node:local
+          # El marcador fija el ID comprobado, incluso si cambia el tag.
+          read -r imagen_previa < "$marker"
+          [[ "$imagen_previa" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run --rm --network none -i --entrypoint node "$imagen_previa" - < api/scripts/ci/check-password-reader.cjs
+          docker tag "$imagen_previa" n7q4d8-node:local
           docker compose up -d --no-build --force-recreate node
+          contenedor_node=$(docker compose ps -q node | head -n1)
+          test "$(docker inspect -f '{{.Image}}' "$contenedor_node")" = "$imagen_previa"
           REMOTE
 
           for intento in $(seq 1 24); do

@@ -17,30 +17,42 @@ describe('PasswordService · trabajo constante al verificar', () => {
     await service.onModuleInit();
   });
 
-  it('hace dos verificaciones Argon2 con hashes modernos aunque el fallo sea inmediato', async () => {
-    await expect(
-      service.verify('exact$$argon2id$moderno', 'Clave-fi-2026-segura'),
-    ).resolves.toBe(false);
-    expect(verify).toHaveBeenCalledTimes(2);
-  });
-
-  it('hace dos verificaciones Argon2 con hashes históricos, cambie o no NFKC', async () => {
-    await expect(
-      service.verify('$argon2id$legacy', 'Clave-ﬁ-2026-segura'),
-    ).resolves.toBe(false);
-    expect(verify).toHaveBeenCalledTimes(2);
+  it.each([
+    ['moderna', 'exact$$argon2id$moderno', '$argon2id$moderno'],
+    ['histórica', '$argon2id$legacy', '$argon2id$legacy'],
+    ['inexistente', null, '$argon2id$fake'],
+  ])('verifica los argumentos para la cuenta %s', async (_, hash, encoded) => {
+    const check = (password: string) =>
+      hash ? service.verify(hash, password) : service.verifyDummy(password);
+    await expect(check('frase-segura-2026')).resolves.toBe(false);
+    expect(verify.mock.calls).toEqual([[encoded, 'frase-segura-2026']]);
 
     verify.mockClear();
-    await expect(
-      service.verify('$argon2id$legacy', 'frase-segura-2026'),
-    ).resolves.toBe(false);
+    await expect(check('Clave-ﬁ-2026-segura')).resolves.toBe(false);
+    expect(verify.mock.calls).toEqual([
+      [encoded, 'Clave-ﬁ-2026-segura'],
+      [encoded, 'Clave-fi-2026-segura'],
+    ]);
+  });
+
+  it('no acepta la variante normalizada de un hash moderno', async () => {
+    verify.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(service.verify('exact$$argon2id$moderno', 'Clave-ﬁ-2026-segura')).resolves.toBe(false);
     expect(verify).toHaveBeenCalledTimes(2);
   });
 
-  it('hace dos verificaciones Argon2 para usuarios inexistentes (verifyDummy)', async () => {
-    await expect(service.verifyDummy('Clave-ﬁ-2026-segura')).resolves.toBe(
-      false,
-    );
+  it('no omite la segunda llamada tras un acierto literal', async () => {
+    verify.mockResolvedValueOnce(true);
+    await expect(service.verify('$argon2id$legacy', 'Clave-ﬁ-2026-segura')).resolves.toBe(true);
     expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechaza excepciones sin filtrar el error ni omitir el segundo intento', async () => {
+    verify.mockRejectedValueOnce(new Error('hash inválido')).mockRejectedValueOnce(new Error('error'));
+    await expect(service.verify('exact$inválido', 'Clave-ﬁ-2026-segura')).resolves.toBe(false);
+    expect(verify.mock.calls).toEqual([
+      ['inválido', 'Clave-ﬁ-2026-segura'],
+      ['inválido', 'Clave-fi-2026-segura'],
+    ]);
   });
 });
