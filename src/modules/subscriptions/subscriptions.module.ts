@@ -17,6 +17,7 @@ import { TransferReportsController, MasterTransfersController } from './transfer
 import { TransferReportsService } from './transfer-reports.service';
 import { BillingCampaignsService } from './billing-campaigns.service';
 import { BillingCampaignsController, RedeemController } from './billing-campaigns.controller';
+import { CheckoutValidationService } from './checkout-validation.service';
 import { CheckoutValidationController } from './checkout-validation.controller';
 import { BillingAdminService } from './billing-admin.service';
 import { BillingAdminController } from './billing-admin.controller';
@@ -39,6 +40,7 @@ import { SubscriptionsService } from './subscriptions.service';
     SubscriptionWebhookController,
   ],
   providers: [
+    CheckoutValidationService,
     BillingAdminService,
     BillingCampaignsService,
     TransferReportsService,

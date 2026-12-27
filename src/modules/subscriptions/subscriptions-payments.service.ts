@@ -1,3 +1,4 @@
+import { lockPayablePeriod } from './payment-reservation';
 import { randomUUID } from 'node:crypto';
 import {
   SubscriptionChargeStatus,
@@ -290,7 +291,7 @@ export class SubscriptionPaymentsService {
     // abandonado y el socio puede retomarlo a mano con la misma referencia
     // (la petición es suya: el consentimiento automático no interviene).
     if (
-      (latest?.status === SubscriptionChargeStatus.pending || latest?.status === SubscriptionChargeStatus.failed) &&
+      (latest?.status === SubscriptionChargeStatus.pending || (latest?.status === SubscriptionChargeStatus.failed && !latest.providerTransactionId)) &&
       !latest.checkoutSessionId
     ) {
       if (!isReclaimableReservation(latest, now)) throw paymentInProgress();
@@ -441,6 +442,7 @@ export class SubscriptionPaymentsService {
     let reserved: { id: string; reference: string };
     try {
       reserved = await this.prisma.$transaction(async (tx) => {
+        if (!await lockPayablePeriod(tx, period.id)) throw paymentInProgress();
         const created = await tx.subscriptionCharge.create({
           data: {
             subscriptionId: subscription.id, periodId: period.id, attempt, reference,
@@ -825,7 +827,7 @@ async function recoverAbandonedAttempt(
   input: AbandonedAttemptInput,
 ): Promise<SubscriptionCheckoutView> {
   const { latest, now } = input;
-  const acquiredAt = await acquireAbandonedAttempt(deps.prisma, latest, now);
+  const acquiredAt = await acquireAbandonedAttempt(deps.prisma, latest, now, input.period.id);
   if (acquiredAt === null) return settledAttempt(deps, input);
   return completeManualSession(deps, input, acquiredAt, true);
 }
@@ -902,8 +904,11 @@ async function acquireAbandonedAttempt(
   prisma: PrismaService,
   latest: LatestCharge,
   now: Date,
+  periodId: string,
 ): Promise<Date | null> {
-  const { count } = await prisma.subscriptionCharge.updateMany({
+  return prisma.$transaction(async tx => {
+    if (!await lockPayablePeriod(tx, periodId)) throw paymentInProgress();
+    const { count } = await tx.subscriptionCharge.updateMany({
     where: {
       id: latest.id,
       checkoutSessionId: null,
@@ -913,7 +918,8 @@ async function acquireAbandonedAttempt(
     },
     data: { status: SubscriptionChargeStatus.pending, updatedAt: now },
   });
-  return count > 0 ? now : null;
+    return count > 0 ? now : null;
+  });
 }
 
 /**

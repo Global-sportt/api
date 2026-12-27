@@ -228,11 +228,12 @@ function buildStore(
 
       const period: StoredPeriod = { id: PERIOD_ID, ...data };
       store.periods.push(period);
-      return { id: period.id };
+      return { ...period, charges: [], transferReports: [] };
     },
   };
 
   const prisma = {
+    billingRedemption: { findUnique: async () => null },
     subscription: {
       async findMany(args: { where?: Record<string, unknown> } = {}) {
         store.calls.push('subscription.findMany');
@@ -253,7 +254,12 @@ function buildStore(
     subscriptionEvent: eventClient,
     async $transaction(callback: (client: unknown) => unknown) {
       return callback({
+        $queryRaw: async (query: TemplateStringsArray) =>
+          query[0].includes('subscription_transfer_reports') ? [] : [{ id: PERIOD_ID }],
+        billingRedemption: prisma.billingRedemption,
+        subscriptionPeriod: periodClient,
         subscriptionCharge: {
+          create: chargeClient.create,
           update: chargeClient.update,
           updateMany: chargeClient.updateMany,
         },

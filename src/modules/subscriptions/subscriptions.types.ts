@@ -70,6 +70,7 @@ export interface ConsentStateView {
 }
 
 export interface SubscriptionView {
+  timezone?: string;
   usage?: {spaces:number;monthlyBookings:number};
   hasSuspensionHistory?:boolean;
   transferDestination?:string;

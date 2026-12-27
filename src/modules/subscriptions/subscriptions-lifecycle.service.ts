@@ -65,23 +65,25 @@ export class SubscriptionLifecycleService {
     const month=(offset:number)=>new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth()+offset,1,5));
     const subscription = await this.prisma.subscription.findUnique({
       where: { establishmentId },
-      include: {...SUBSCRIPTION_INCLUDE, events:{where:{type:'subscription_paused'},take:1,select:{id:true}},establishment:{select:{_count:{select:{
+      include: {...SUBSCRIPTION_INCLUDE, events:{where:{type:'subscription_paused'},take:1,select:{id:true}},establishment:{select:{timezone:true,_count:{select:{
         spaces:{where:{status:'active'}},
         bookings:{where:{startsAt:{gte:month(0),lt:month(1)},status:{notIn:['cancelled','expired']}}},
       }}}}},
     });
 
+    const destination = this.config.env?.SUBSCRIPTIONS_TRANSFER_DESTINATION?.trim();
+    const transfer = destination ? { transferDestination: destination } : {};
     if (!subscription) {
-      return emptySubscriptionView(establishmentId);
+      return { ...emptySubscriptionView(establishmentId), ...transfer };
     }
 
     return {
       ...subscriptionView(subscription),
+      timezone: subscription.establishment?.timezone,
       ...(subscription.events?.length?{hasSuspensionHistory:true}:{}),
       ...(subscription.establishment?{usage:{spaces:subscription.establishment._count.spaces,
         monthlyBookings:subscription.establishment._count.bookings}}:{}),
-      ...(this.config.env?.SUBSCRIPTIONS_TRANSFER_DESTINATION ?
-        {transferDestination:this.config.env.SUBSCRIPTIONS_TRANSFER_DESTINATION}:{}),
+      ...transfer,
     };
   }
 

@@ -114,7 +114,8 @@ interface Harness {
 
 function buildHarness(row: Row = expiredRow()): Harness {
   const tx: Harness['tx'] = {
-    $queryRaw: jest.fn().mockResolvedValue([{ id: SUBSCRIPTION_ID }]),
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: SUBSCRIPTION_ID }]),
     subscription: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateManyAndReturn: jest.fn().mockResolvedValue([{ updatedAt: TAKEN_OVER_AT }]),
@@ -336,7 +337,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
       updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 1),
     }));
     await session(harness);
-    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({id: CHARGE_ID,status: 'failed',providerTransactionId:null}),
       data: expect.objectContaining({status:'pending'}),
     }));
@@ -350,7 +351,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
 
     // La adquisición renueva el lease antes de llamar al gateway: es lo que
     // impide que otra petición llegue a DaviPay con el mismo intento.
-    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith({
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
       where: {
         id: CHARGE_ID,
         checkoutSessionId: null,
@@ -361,7 +362,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
       data: { status: SubscriptionChargeStatus.pending, updatedAt: NOW },
     });
     expect(
-      harness.prisma.subscriptionCharge.updateMany.mock.invocationCallOrder[0],
+      harness.tx.subscriptionCharge.updateMany.mock.invocationCallOrder[0],
     ).toBeLessThan(harness.gateway.createCheckoutSession.mock.invocationCallOrder[0]);
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledWith(
@@ -371,7 +372,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
     // adquirida, no la que se leyó antes de renovar el lease.
     expect(
       harness.gateway.createCheckoutSession.mock.invocationCallOrder[0],
-    ).toBeLessThan(harness.prisma.$transaction.mock.invocationCallOrder[0]);
+    ).toBeLessThan(harness.prisma.$transaction.mock.invocationCallOrder[1]);
     expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledWith({
       where: {
         id: CHARGE_ID,
@@ -414,7 +415,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
 
     expect(view.checkout.sessionId).toBe('sess-1');
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
-    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(2);
   });
 
   it('dos recuperaciones simultáneas: una espera en el gateway y la otra recibe 409 sin segunda llamada', async () => {
@@ -423,9 +424,9 @@ describe('Sesión de pago — intento diario abandonado', () => {
     );
     // La primera petición adquiere el intento; la segunda ya no encuentra la
     // versión leída porque el lease se renovó.
-    harness.prisma.subscriptionCharge.updateMany
+    harness.tx.subscriptionCharge.updateMany
       .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValue({ count: 0 });
+      .mockResolvedValueOnce({ count: 0 });
     // La segunda tampoco encuentra sesión guardada: la ganadora sigue dentro
     // de la llamada al gateway.
     harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
@@ -459,7 +460,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
 
     expect(view.checkout.sessionId).toBe('sess-1');
     expect(harness.gateway.createCheckoutSession).toHaveBeenCalledTimes(1);
-    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(3);
     expect(harness.tx.subscriptionEvent.create).toHaveBeenCalledTimes(1);
   });
 
@@ -473,10 +474,10 @@ describe('Sesión de pago — intento diario abandonado', () => {
 
     // El intento sigue pendiente, sin sesión y con el lease nuevo: no se
     // escribe nada y la siguiente petición espera el margen.
-    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith(
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: SubscriptionChargeStatus.pending, updatedAt: NOW } }),
     );
-    expect(harness.tx.subscriptionCharge.updateMany).not.toHaveBeenCalled();
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
 
     harness.prisma.subscriptionCharge.findFirst.mockResolvedValue(
@@ -514,14 +515,14 @@ describe('Sesión de pago — intento diario abandonado', () => {
     });
 
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
-    expect(harness.prisma.subscriptionCharge.updateMany).toHaveBeenCalledTimes(1);
+    expect(harness.tx.subscriptionCharge.updateMany).toHaveBeenCalledTimes(2);
   });
 
   it('la petición que no llega al gateway devuelve la sesión ya guardada si sigue pendiente', async () => {
     const harness = payableHarness(
       chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
     );
-    harness.prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
     harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: CHARGE_ID,
       reference: 'sub_daily',
@@ -541,7 +542,7 @@ describe('Sesión de pago — intento diario abandonado', () => {
     const harness = payableHarness(
       chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
     );
-    harness.prisma.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
     harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: CHARGE_ID,
       reference: 'sub_daily',

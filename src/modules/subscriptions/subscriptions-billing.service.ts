@@ -22,7 +22,6 @@ import {
 import type { DailyBillingOptions, DailyBillingSummary } from './subscriptions.types';
 
 const DUE_SELECT = {
-  coupons:{orderBy:{dueAt:'desc'},take:1,select:{planId:true,amountMinor:true,dueAt:true}},
   id: true,
   establishmentId: true,
   planId: true,
@@ -198,10 +197,7 @@ export class SubscriptionBillingService {
     const periodStart = subscription.currentPeriodEnd;
     const periodicity = subscription.periodicity as Periodicity;
     const planForPeriod = applyPendingPlan(subscription, periodStart);
-    const coupon=subscription.coupons?.[0];
-    const amountMinor = planForPeriod === FREE_PLAN_ID ? 0n :
-      coupon && coupon.planId===planForPeriod && coupon.dueAt.getTime()===periodStart.getTime()
-        ? coupon.amountMinor : priceFor(planForPeriod, periodicity);
+    const amountMinor = planForPeriod === FREE_PLAN_ID ? 0n : priceFor(planForPeriod, periodicity);
 
     const period = await this.ensurePeriod(
       subscription,
@@ -394,36 +390,38 @@ export class SubscriptionBillingService {
     });
     if (existing) return existing;
     if (dryRun) {
+      const price = await renewalPrice(this.prisma, subscription.id, startsAt, planId, amountMinor);
       return {
         id: DRY_RUN_PERIOD_ID,
         charges: [], transferReports: [],
-        amountMinor,
+        amountMinor: price,
         currency: subscription.currency,
         planId,
       };
     }
 
     try {
-      const created = await this.prisma.subscriptionPeriod.create({
-        data: {
-          subscriptionId: subscription.id,
-          startsAt,
-          endsAt,
-          dueAt: startsAt,
-          amountMinor,
-          currency: subscription.currency,
-          planId,
-          status: SubscriptionPeriodStatus.pending,
-        },
-        select: { id: true },
+      return await this.prisma.$transaction(async tx => {
+        // La confirmación tardía puede haber movido el inicio del período ya pagado.
+        const current = await tx.$queryRaw<{id:string}[]>`
+          SELECT id FROM subscriptions WHERE id = ${subscription.id}::uuid
+            AND status = 'active' AND current_period_end = ${startsAt}
+            AND NOT cancel_at_period_end AND plan_id = ${subscription.planId}
+            AND pending_plan_id IS NOT DISTINCT FROM ${subscription.pendingPlanId ?? null}::text
+          FOR UPDATE`;
+        if (!current.length) return null;
+        const price = await renewalPrice(tx, subscription.id, startsAt, planId, amountMinor);
+        const created = await tx.subscriptionPeriod.create({
+          data: {
+            subscriptionId: subscription.id,
+            startsAt, endsAt, dueAt: startsAt, amountMinor: price,
+            currency: subscription.currency, planId, status: SubscriptionPeriodStatus.pending,
+          },
+          select: { id: true },
+        });
+        return { id: created.id, charges: [], transferReports: [], amountMinor: price,
+          currency: subscription.currency, planId };
       });
-      return {
-        id: created.id,
-        charges: [], transferReports: [],
-        amountMinor,
-        currency: subscription.currency,
-        planId,
-      };
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
       return this.prisma.subscriptionPeriod.findUnique({
@@ -432,6 +430,16 @@ export class SubscriptionBillingService {
       });
     }
   }
+}
+
+async function renewalPrice(
+  db: Prisma.TransactionClient, subscriptionId: string, dueAt: Date, planId: string, base: bigint,
+) {
+  const coupon = await db.billingRedemption.findUnique({
+    where: { subscriptionId_dueAt: { subscriptionId, dueAt } },
+    select: { planId: true, amountMinor: true },
+  });
+  return coupon?.planId === planId ? coupon.amountMinor : base;
 }
 
 /** A scheduled change applies only once the new period starts. */

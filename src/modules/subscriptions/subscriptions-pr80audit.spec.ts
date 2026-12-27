@@ -142,6 +142,7 @@ interface PaymentsMocks {
     $transaction: jest.Mock;
   };
   tx: {
+    $queryRaw: jest.Mock;
     subscription: { create: jest.Mock };
     subscriptionPeriod: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionCharge: { create: jest.Mock; updateMany: jest.Mock };
@@ -155,6 +156,8 @@ function buildPaymentsHarness(row: Row | null = null): {
   mocks: PaymentsMocks;
 } {
   const tx: PaymentsMocks['tx'] = {
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
     subscription: {
       create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }),
     },

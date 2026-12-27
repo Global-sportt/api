@@ -93,6 +93,7 @@ export class BillingCampaignsService {
         _count:{select:{periods:{where:{status:'paid'}}}}},
     });
     if(!s || !['active','paused'].includes(s.status) || s.cancelAtPeriodEnd || !s.events.length)return [];
+    if (await hasReservedCoupon(this.prisma, s.id, s.currentPeriodEnd)) return [];
     const rows=await this.prisma.billingCampaign.findMany({
       where:{showOnRecovery:true,recoveredOnly:true,planId:s.pendingPlanId??s.planId,
         OR:[{periodicity:null},{periodicity:s.periodicity}],startsAt:{lte:now},endsAt:{gt:now},
@@ -191,4 +192,12 @@ async function lockCoupon(tx:Prisma.TransactionClient,venue:string,code:string) 
         },
       });
   return {campaign,s};
+}
+
+async function hasReservedCoupon(db: PrismaService, subscriptionId: string, dueAt: Date | null) {
+  if (!dueAt) return false;
+  return db.billingRedemption.findUnique({
+    where: { subscriptionId_dueAt: { subscriptionId, dueAt } },
+    select: { id: true },
+  });
 }

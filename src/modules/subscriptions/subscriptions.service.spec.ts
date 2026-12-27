@@ -79,6 +79,7 @@ function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subscription
 }
 
 interface Mocks {
+  config: { env: { WEB_APP_URL: string; SUBSCRIPTIONS_TRANSFER_DESTINATION?: string } };
   service: SubscriptionsService;
   prisma: {
     subscription: {
@@ -154,7 +155,8 @@ interface Mocks {
 
 function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
   const tx: Mocks['tx'] = {
-    $queryRaw: jest.fn(),
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     subscription: {
       findUnique: jest.fn().mockResolvedValue(row),
@@ -240,6 +242,11 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
   // La reclamación del ascenso y el descenso escriben dentro de la transacción:
   // los dobles se comparten con el cliente Prisma para que cada test configure
   // el estado en un solo sitio.
+  const billingRedemption = { findUnique: jest.fn().mockResolvedValue(null) };
+  Object.assign(tx, { billingRedemption });
+  Object.assign(prisma, { billingRedemption });
+  tx.subscriptionPeriod.create = prisma.subscriptionPeriod.create;
+  prisma.subscriptionCharge.create = tx.subscriptionCharge.create;
   tx.subscription.findUnique = prisma.subscription.findUnique;
   tx.subscription.update = prisma.subscription.update;
   tx.subscriptionQuote.findFirst = prisma.subscriptionQuote.findFirst;
@@ -282,7 +289,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     gateway as unknown as PaymentGateway,
   );
 
-  return { service, prisma, tx, logger, gateway };
+  return { service, prisma, tx, logger, gateway, config };
 }
 
 describe('SubscriptionsService — catálogo y plan vigente', () => {
@@ -312,6 +319,14 @@ describe('SubscriptionsService — catálogo y plan vigente', () => {
     expect(view.status).toBe('none');
     expect(view.effectivePlanId).toBe('free');
     expect(view.nextChargeAt).toBeNull();
+    expect(view.transferDestination).toBeUndefined();
+  });
+
+  it('expone el destino configurado para el primer pago de la sede', async () => {
+    const { service, config } = buildService(null);
+    config.env.SUBSCRIPTIONS_TRANSFER_DESTINATION = ' Llave de prueba ';
+    const view = await service.getCurrent(ESTABLISHMENT_ID);
+    expect(view.transferDestination).toBe('Llave de prueba');
   });
 
   it('pausada vuelve a límites Free y expone el historial corto', async () => {

@@ -137,7 +137,8 @@ function buildHarness(
   // Transacciones cuyo callback terminó (es decir, que hicieron commit).
   const commits = { count: 0 };
   const tx = {
-    $queryRaw: jest.fn(),
+    $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) =>
+      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     subscription: {
       findUnique: jest.fn().mockResolvedValue(row),
@@ -210,6 +211,11 @@ function buildHarness(
   // La reclamación del ascenso lee y escribe dentro de la transacción: los
   // dobles se comparten con el cliente Prisma para que cada test configure el
   // estado de la cotización y del cobro en un solo sitio.
+  const billingRedemption = { findUnique: jest.fn().mockResolvedValue(null) };
+  Object.assign(tx, { billingRedemption });
+  Object.assign(prisma, { billingRedemption });
+  tx.subscriptionPeriod.create = prisma.subscriptionPeriod.create;
+  prisma.subscriptionCharge.create = tx.subscriptionCharge.create;
   tx.subscription.findUnique = prisma.subscription.findUnique;
   tx.subscriptionQuote.findFirst = prisma.subscriptionQuote.findFirst;
   tx.subscriptionQuote.create = prisma.subscriptionQuote.create;

@@ -1,3 +1,4 @@
+import { lockPayablePeriod } from './payment-reservation';
 import {
   SubscriptionChargeStatus,
   SubscriptionStatus,
@@ -180,7 +181,7 @@ export async function loadDailyReservation(
   const elapsed = leaseNow.getTime() - row.updatedAt.getTime();
   // Una sesión viva o un resultado incierto nunca se sustituyen por otro cargo.
   // El plazo se cuenta desde el último fallo, también si hay varias réplicas.
-  if (rejected && row.checkoutSessionId && elapsed >= RETRY_INTERVAL_MS) {
+  if (rejected && (row.checkoutSessionId || row.providerTransactionId) && elapsed >= RETRY_INTERVAL_MS) {
     return { blocked: false, row: null, nextAttempt: row.attempt + 1 };
   }
   const automatic = row.reference === dailyChargeReference(periodId, row.attempt);
@@ -287,10 +288,18 @@ export async function openDailyChargeAttempt(
   // intento: la hora del lote puede ser anterior al margen de reclamo y
   // fechar la reserva con ella la entrega muerta a la pasada siguiente.
   const acquiredAt = deps.clock();
-  const claimed =
-    input.reservation === null
-      ? await reserveAttempt(deps.prisma, input, acquiredAt)
-      : await reclaimAttempt(deps.prisma, input.reservation, acquiredAt, input.period.id);
+  let claimed: ClaimedCharge | null;
+  try {
+    claimed = await deps.prisma.$transaction(async tx => {
+      if (!await lockPayablePeriod(tx, input.period.id)) return null;
+      return input.reservation === null
+        ? reserveAttempt(tx, input, acquiredAt)
+        : reclaimAttempt(tx, input.reservation, acquiredAt, input.period.id);
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return 'skipped';
+    throw error;
+  }
   if (claimed === null) return 'skipped';
 
   const fresh = await deps.prisma.subscription.findUnique({
@@ -360,7 +369,7 @@ interface ClaimedCharge {
  * el INSERT no abre sesión, así que esta pasada no llama al gateway.
  */
 async function reserveAttempt(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   input: DailyChargeInput,
   acquiredAt: Date,
 ): Promise<ClaimedCharge | null> {
@@ -400,7 +409,7 @@ async function reserveAttempt(
  * El diario solo reclama sus referencias deterministas.
  */
 async function reclaimAttempt(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   row: DailyChargeRow,
   acquiredAt: Date,
   periodId: string,
@@ -411,6 +420,7 @@ async function reclaimAttempt(
     where: {
       id: row.id,
       attempt: row.attempt,
+      providerTransactionId: null,
       checkoutSessionId: null,
       status: {
         in: [SubscriptionChargeStatus.pending, SubscriptionChargeStatus.failed],

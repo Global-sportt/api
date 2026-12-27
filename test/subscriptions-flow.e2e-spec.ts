@@ -1,3 +1,8 @@
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { TenantGuard } from '@/common/guards/tenant.guard';
+import { AuthorizationGuard } from '@/common/authz/authorization.guard';
+import { TransferReportsController } from '@/modules/subscriptions/transfer-reports.controller';
 import { randomUUID } from 'node:crypto';
 import {
   SubscriptionChargeStatus,
@@ -19,7 +24,7 @@ import { SubscriptionLifecycleService } from '@/modules/subscriptions/subscripti
 import { BillingCampaignsService } from '@/modules/subscriptions/billing-campaigns.service';
 import { TransferReportsService } from '@/modules/subscriptions/transfer-reports.service';
 import { BillingNoticesService } from '@/modules/subscriptions/billing-notices.service';
-import { CheckoutValidationController } from '@/modules/subscriptions/checkout-validation.controller';
+import { CheckoutValidationService } from '@/modules/subscriptions/checkout-validation.service';
 import { BillingAdminService } from '@/modules/subscriptions/billing-admin.service';
 import { SubscriptionReconciliationService } from '@/modules/subscriptions/subscription-reconciliation.service';
 import { SubscriptionPaymentsService } from '@/modules/subscriptions/subscriptions-payments.service';
@@ -550,16 +555,28 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     await billing.runDailyBilling(new Date('2027-01-08T00:00:00Z'));
     const now = new Date('2027-02-10T03:00:00Z');
     const open = () => payments.createPaymentSession(establishmentId, actorId, now);
+    const stale = await prisma.subscription.findUniqueOrThrow({where:{id:subscriptionId}});
     const results = await Promise.allSettled([open(), open()]);
     expect(results.some(result => result.status === 'fulfilled')).toBe(true);
     expect(sessionCount).toBe(1);
     const charges = await prisma.subscriptionCharge.findMany({ where: { subscriptionId } });
     expect(charges).toHaveLength(1);
+    for (const result of results) {
+      if (result.status === 'fulfilled') expect(result.value.chargeId).toBe(charges[0].id);
+      else expect(result.reason).toMatchObject({status:409,code:'SUBSCRIPTION_PAYMENT_IN_PROGRESS'});
+    }
     (gateway.parseConfirmation as jest.Mock).mockReturnValue(
       confirmationOf({ reference: charges[0].reference, amountMinor: 49_900n }),
     );
     await confirmations.handleConfirmation({}, now);
     await confirmations.handleConfirmation({}, new Date(now.getTime() + 1000));
+    const delayed = Object.create(prisma) as PrismaService;
+    Object.defineProperty(delayed,'subscription',{value:{
+      findMany: async () => [{...stale,status:'active',currentPeriodEnd:due,nextChargeAt:due}],
+    }});
+    const delayedJob = new SubscriptionBillingService(delayed,config,logger as never,gateway);
+    expect(await delayedJob.runDailyBilling(due)).toMatchObject({errors:0,skipped:1});
+    expect(await prisma.subscriptionPeriod.count({where:{subscriptionId,dueAt:due}})).toBe(1);
     const end = new Date('2027-03-10T03:00:00Z');
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } }))
       .toMatchObject({ currentPeriodStart: now, currentPeriodEnd: end, nextChargeAt: end, status: 'active' });
@@ -616,7 +633,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     expect(sessionCount).toBe(1);
     const attempts = await admin.attempts(subscriptionId);
     expect(attempts.rows[0]).not.toHaveProperty('checkoutSessionId');
-    const check=new CheckoutValidationController(prisma);
+    const check=new CheckoutValidationService(prisma);
     const id=attempts.rows[0].id;
     await expect(check.validate(randomUUID(),id)).rejects.toMatchObject({status:409});
     expect(await check.validate(contract.establishmentId,id)).toEqual({chargeId:id,valid:true});
@@ -683,6 +700,54 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     expect(await prisma.subscriptionEvent.count({where:{subscriptionId,type:'payment_session_created'}})).toBe(1);
   });
 
+  it.each(['manual', 'diario'])('detiene el intento %s si llega una transferencia tras leer el período', async kind => {
+    const {subscriptionId,establishmentId} = await createFixture();
+    await billing.runDailyBilling(CYCLE_END);
+    const period = await prisma.subscriptionPeriod.findFirstOrThrow({where:{subscriptionId}});
+    await prisma.subscription.update({where:{id:subscriptionId},data:{autoChargeConsentAt:CYCLE_START}});
+    const delayed = Object.create(prisma) as PrismaService;
+    let inserted = false;
+    Object.defineProperty(delayed,'$transaction',{value:async (callback:Parameters<PrismaService['$transaction']>[0])=>{
+      if(!inserted) {
+        inserted = true;
+        await prisma.subscriptionTransferReport.create({data:{
+          periodId:period.id, amountMinor:period.amountMinor, currency:'COP',bankReference:'TRX100',
+        }});
+      }
+      return prisma.$transaction(callback);
+    }});
+    if(kind==='manual') {
+      const flow = new SubscriptionPaymentsService(delayed,config,gateway);
+      await expect(flow.createPaymentSession(establishmentId,actorId,CYCLE_END))
+        .rejects.toMatchObject({code:'SUBSCRIPTION_PAYMENT_IN_PROGRESS'});
+    } else {
+      const job = new SubscriptionBillingService(delayed,config,logger as never,gateway);
+      expect(await job.runDailyBilling(CYCLE_END)).toMatchObject({skipped:1,errors:0});
+    }
+    expect(inserted).toBe(true);
+    expect(sessionCount).toBe(0);
+    expect(await prisma.subscriptionCharge.count({where:{subscriptionId}})).toBe(0);
+  });
+
+  it.each(['manual', 'diario'])('el intento %s usa otra referencia tras un rechazo confirmado sin sesión', async kind => {
+    const {subscriptionId,establishmentId} = await createFixture({autoChargeConsentAt:CYCLE_START});
+    let now = CYCLE_END;
+    const job = new SubscriptionBillingService(prisma,config,logger as never,gateway,()=>now);
+    await job.runDailyBilling(now);
+    const first = await prisma.subscriptionCharge.findFirstOrThrow({where:{subscriptionId}});
+    await prisma.subscriptionCharge.update({where:{id:first.id},data:{
+      checkoutSessionId:null,providerTransactionId:randomUUID(),status:'failed',updatedAt:now,
+    }});
+    now = new Date(now.getTime()+86400000);
+    if(kind==='manual') await payments.createPaymentSession(establishmentId,actorId,now);
+    else await job.runDailyBilling(now);
+    const rows = await prisma.subscriptionCharge.findMany({where:{subscriptionId},orderBy:{attempt:'asc'}});
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({id:first.id,status:'failed',checkoutSessionId:null});
+    expect(rows[1].reference).not.toBe(first.reference);
+    expect(rows[1].checkoutSessionId).toBeTruthy();
+  });
+
   it('un intento rechazado no oculta una sesión anterior pendiente',async()=>{
     const due=new Date('2027-01-01T00:00:00Z');
     const {subscriptionId,establishmentId}=await createFixture({
@@ -740,6 +805,20 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     const deliverStrict=jest.fn().mockResolvedValue(undefined);
     const reports=new TransferReportsService(prisma,{isConfigured:true,deliverStrict} as never,config,logger as never);
     await expect(reports.report(randomUUID(),actorId,p,'ABC123')).rejects.toMatchObject({status:404});
+    const module = await Test.createTestingModule({
+      controllers: [TransferReportsController],
+      providers: [{provide:TransferReportsService,useValue:reports}],
+    }).overrideGuard(TenantGuard).useValue(new TenantGuard(prisma,
+      {resolve:async()=>({isPlatformAdmin:false})} as never,logger as never))
+      .overrideGuard(AuthorizationGuard).useValue({canActivate:()=>true}).compile();
+    const app=module.createNestApplication();
+    app.use((req:{principal:unknown},_res:unknown,next:()=>void)=>{req.principal={userId:actorId};next();});
+    try {
+      await app.init();
+      await request(app.getHttpServer()).post('/establishments/'+establishmentId+'/subscription/transfers')
+        .send({periodId:p,reference:'ABC123'}).expect(403).expect(({body})=>expect(body.code).toBe('TENANT_FORBIDDEN'));
+      expect(await prisma.subscriptionTransferReport.count({where:{periodId:p}})).toBe(0);
+    } finally { await app.close(); }
     await expect(reports.pending(actorId)).rejects.toMatchObject({status:403});
     const user=await prisma.user.create({data:{email:randomUUID()+'@example.test',emailVerifiedAt:now}});
     const existing=await prisma.securityGroup.findFirst({where:{systemKey:'global:platform-admin'}});
@@ -836,6 +915,14 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       await expect(service.redeem(establishmentId,actorId,code)).rejects.toMatchObject({status:409});
       await prisma.subscription.update({where:{id:subscriptionId},data:{status:'active'}});
       expect((await service.redeem(establishmentId,actorId,code)).amountMinor).toBe('431136');
+      const future=await prisma.billingCampaign.update({where:{code:privateCode},data:{showOnRecovery:true}});
+      await prisma.billingRedemption.create({data:{
+        campaignId:future.id,subscriptionId,dueAt:new Date(due.getTime()+365*86400000),
+        planId:'basic',baseMinor:479040n,amountMinor:400000n,
+      }});
+      await billing.runDailyBilling(due);
+      expect(await prisma.subscriptionPeriod.findFirst({where:{subscriptionId,dueAt:due}}))
+        .toMatchObject({amountMinor:431136n});
       expect(await service.offers(establishmentId)).toEqual([]);
     } finally {
       await prisma.billingRedemption.deleteMany({where:{subscriptionId}});
