@@ -1,5 +1,7 @@
 import { generateSlots } from '@/modules/spaces/slot-generator';
 import type { SlotGeneratorInput } from '@/modules/spaces/slot-generator.types';
+import { CURRENCY } from './mocks/space-fixtures';
+
 
 const MONDAY = '2026-06-15';
 const SATURDAY = '2026-06-20';
@@ -11,7 +13,7 @@ function baseInput(
     space: { id: 'space-1', slotMinutes: 60, bufferMinutes: 0 },
     timezone: 'America/Bogota',
     date: MONDAY,
-    currency: 'COP',
+    currency: CURRENCY,
     operatingHours: [{ dayOfWeek: 1, opensAtMinutes: 9 * 60, closesAtMinutes: 12 * 60 }],
     exception: null,
     priceRules: [],
@@ -28,7 +30,7 @@ describe('generateSlots', () => {
       startsAt: '2026-06-15T14:00:00.000Z',
       endsAt: '2026-06-15T15:00:00.000Z',
       priceMinor: '0',
-      currency: 'COP',
+      currency: CURRENCY,
       available: true,
     });
     expect(slots.map((slot) => slot.startsAt)).toEqual([
@@ -142,7 +144,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 12 * 60,
             amountMinor: 10_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 0,
           },
           {
@@ -151,7 +153,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 10 * 60,
             endsAtMinutes: 11 * 60,
             amountMinor: 18_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 10,
           },
           {
@@ -160,7 +162,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 10 * 60,
             endsAtMinutes: 11 * 60,
             amountMinor: 17_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 10,
           },
         ],
@@ -184,7 +186,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 12 * 60,
             amountMinor: 10_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 5,
           },
           {
@@ -193,7 +195,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 10 * 60,
             amountMinor: 12_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 5,
           },
         ],
@@ -217,7 +219,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 12 * 60,
             amountMinor: 10_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 5,
           },
           {
@@ -226,7 +228,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 12 * 60,
             amountMinor: 14_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 5,
           },
         ],
@@ -256,7 +258,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 10 * 60,
             endsAtMinutes: 11 * 60,
             amountMinor: 18_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 0,
           },
         ],
@@ -301,7 +303,7 @@ describe('generateSlots', () => {
             startsAtMinutes: 9 * 60,
             endsAtMinutes: 12 * 60,
             amountMinor: 20_000n,
-            currency: 'COP',
+            currency: CURRENCY,
             priority: 10,
           },
         ],

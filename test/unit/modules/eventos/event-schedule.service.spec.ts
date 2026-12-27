@@ -5,16 +5,14 @@ import { EventScheduleService } from '@/modules/eventos/event-schedule.service';
 import type {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
+import { AWAY_TEAM_NAME, BLOCK_ID, BOOKING_ID, CONFLICT_BOOKING_ID, CURRENCY, NORTH_VENUE_NAME, NORTH_VENUE_SLUG, SPACE_ID, TEAM_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_4444, UUID_5555, UUID_AAAA } from './mocks/event-fixtures';
 
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
-const ESTABLISHMENT_ID = '22222222-2222-4222-8222-222222222222';
-const VENUE_ID = '33333333-3333-4333-8333-333333333333';
-const COMPETITION_ID = '44444444-4444-4444-8444-444444444444';
-const MATCH_ID = '55555555-5555-4555-8555-555555555555';
-const BLOCK_ID = '66666666-6666-4666-8666-666666666666';
-const BOOKING_ID = '77777777-7777-4777-8777-777777777777';
-const SPACE_ID = '88888888-8888-4888-8888-888888888888';
-const CONFLICT_BOOKING_ID = '99999999-9999-4999-8999-999999999999';
+
+const ACTOR_ID = UUID_1111;
+const ESTABLISHMENT_ID = UUID_2222;
+const VENUE_ID = UUID_3333;
+const COMPETITION_ID = UUID_4444;
+const MATCH_ID = UUID_5555;
 
 const STARTS_AT = new Date('2027-03-10T14:00:00.000Z');
 const ENDS_AT = new Date('2027-03-10T15:30:00.000Z');
@@ -23,7 +21,7 @@ function competition(overrides: Record<string, unknown> = {}) {
   return {
     id: COMPETITION_ID,
     establishmentId: ESTABLISHMENT_ID,
-    currency: 'COP',
+    currency: CURRENCY,
     startsAt: new Date('2027-03-01T00:00:00.000Z'),
     endsAt: new Date('2027-04-01T00:00:00.000Z'),
     venues: [{ establishmentId: ESTABLISHMENT_ID }, { establishmentId: VENUE_ID }],
@@ -46,14 +44,14 @@ function block(overrides: Record<string, unknown> = {}) {
     bookingId: BOOKING_ID,
     startsAt: STARTS_AT,
     endsAt: ENDS_AT,
-    establishment: { id: VENUE_ID, name: 'Sede Norte', slug: 'sede-norte' },
+    establishment: { id: VENUE_ID, name: NORTH_VENUE_NAME, slug: NORTH_VENUE_SLUG },
     space: { id: SPACE_ID, name: 'Cancha 1' },
     match: {
       id: MATCH_ID,
       competitionId: COMPETITION_ID,
       status: MatchStatus.scheduled,
-      homeRegistration: { team: { name: 'Los Cóndores' }, user: null },
-      awayRegistration: { team: { name: 'Atlético Sur' }, user: null },
+      homeRegistration: { team: { name: TEAM_NAME }, user: null },
+      awayRegistration: { team: { name: AWAY_TEAM_NAME }, user: null },
     },
     ...overrides,
   };
@@ -177,7 +175,7 @@ describe('EventScheduleService', () => {
           status: 'confirmed',
           paymentMethod: 'cash',
           totalMinor: 0n,
-          currency: 'COP',
+          currency: CURRENCY,
         }),
         select: { id: true },
       });
@@ -194,7 +192,7 @@ describe('EventScheduleService', () => {
       });
       expect(result.id).toBe(BLOCK_ID);
       expect(result.durationMinutes).toBe(90);
-      expect(result.match.homeName).toBe('Los Cóndores');
+      expect(result.match.homeName).toBe(TEAM_NAME);
     });
 
     it('revalida la participación dentro de la transacción antes de escribir', async () => {
@@ -228,7 +226,7 @@ describe('EventScheduleService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, MATCH_ID, {
-          establishmentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          establishmentId: UUID_AAAA,
           spaceId: SPACE_ID,
           startsAt: STARTS_AT.toISOString(),
           endsAt: ENDS_AT.toISOString(),

@@ -3,12 +3,9 @@ import { BookingStatus, CallStatus, Prisma } from '@prisma/client';
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { CallsService } from '@/modules/calls/calls.service';
+import { BOOKING_ID, CALL_ID, ESTABLISHMENT_ID, OTHER_ID, USER_ID } from './mocks/call-fixtures';
 
-const USER_ID = '1f2e3d4c-5b6a-4978-8f1e-2d3c4b5a6978';
-const OTHER_ID = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
-const BOOKING_ID = '3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e';
-const CALL_ID = '4c5d6e7f-8a9b-4cad-9e2f-3a4b5c6d7e8f';
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+
 
 function callRow(overrides: Record<string, unknown> = {}) {
   return {

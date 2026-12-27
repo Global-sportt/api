@@ -1,14 +1,16 @@
 import {
   buildJoinLeadNotification,
 } from '@/modules/leads/join-lead-notification';
+import { BUSINESS_NAME, CONTACT_EMAIL, CONTACT_PHONE, MALICIOUS_CITY, OTHER_CITY } from './mocks/lead-fixtures';
+
 
 const data = {
-  businessName: 'Canchas El Estadio',
-  city: 'Medellín',
+  businessName: BUSINESS_NAME,
+  city: OTHER_CITY,
   sports: ['futbol', 'padel'] as const,
   contactName: 'Ana Pérez',
-  contactEmail: 'ana@sede.co',
-  contactPhone: '+57 300 111 2233',
+  contactEmail: CONTACT_EMAIL,
+  contactPhone: CONTACT_PHONE,
   consentVersion: '0.1',
   source: 'web:/unete',
 };
@@ -43,7 +45,7 @@ describe('buildJoinLeadNotification', () => {
         ...data,
         sports: [...data.sports],
         businessName: '<script>alert("x")</script>',
-        city: "Río' <b>&</b>",
+        city: MALICIOUS_CITY,
       },
       { receivedAt },
     );

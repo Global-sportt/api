@@ -6,6 +6,8 @@ import {
   parseDavipayProviderRecord,
   verifyDavipaySignature,
 } from '@/modules/card-payments/gateway/davipay.protocol';
+import { CURRENCY } from '../mocks/card-payment-fixtures';
+
 
 const CONFIG = { customerId: 'cust-1', pKey: 'p-key-1' };
 
@@ -40,7 +42,7 @@ function payload(overrides: Record<string, unknown> = {}) {
     x_transaction_id: 'tx-1',
     // COP viaja con dos decimales en el aviso; el importe es 106827 pesos.
     x_amount: '106827.00',
-    x_currency_code: 'COP',
+    x_currency_code: CURRENCY,
     x_response: 'Aceptada',
     x_transaction_state: 'Aceptada',
     x_test_request: 'true',
@@ -72,7 +74,7 @@ describe('verifyDavipaySignature', () => {
           refPayco: 'ref-1',
           transactionId: 'tx-1',
           amount: '106827.18',
-          currency: 'COP',
+          currency: CURRENCY,
         },
         { customerId: 'cust-1', pKey: 'otra-llave' },
       ),
@@ -107,7 +109,7 @@ describe('parseDavipayConfirmation', () => {
       status: 'approved',
       rawStatus: 'Aceptada',
       amountMinor: 106_827n,
-      currency: 'COP',
+      currency: CURRENCY,
       test: true,
     });
   });
@@ -195,7 +197,7 @@ function providerRecord(overrides: Record<string, unknown> = {}) {
       x_id_invoice: 'cp_reference_1',
       x_transaction_id: 'tx-1',
       x_amount: '106827.00',
-      x_currency_code: 'COP',
+      x_currency_code: CURRENCY,
       x_response: 'Aceptada',
       x_test_request: 'true',
       ...overrides,
@@ -225,7 +227,7 @@ describe('parseDavipayProviderRecord', () => {
       rawStatus: 'Aceptada',
       status: 'approved',
       amountMinor: 106_827n,
-      currency: 'COP',
+      currency: CURRENCY,
       test: true,
     });
   });
@@ -337,7 +339,7 @@ describe('assertDavipayRecordMatches', () => {
         }),
         parseDavipayProviderRecord(providerRecord()),
       ),
-    ).toEqual({ amountMinor: 106_827n, currency: 'COP' });
+    ).toEqual({ amountMinor: 106_827n, currency: CURRENCY });
   });
 
   it('rechaza un cobro de pruebas presentado como real', () => {

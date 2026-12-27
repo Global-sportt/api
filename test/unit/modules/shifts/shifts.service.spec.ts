@@ -13,13 +13,9 @@ import {
   ShiftsService,
   type ShiftResponse,
 } from '@/modules/shifts/shifts.service';
+import { ACTOR_ID, CLOSE_ID, CURRENCY, ESTABLISHMENT_ID, MOVEMENT_ID, NEW_RESPONSIBLE_ID, OTHER_PAYMENT_ID, PAYMENT_ID, RESPONSIBLE_DISPLAY_NAME, RESPONSIBLE_ID, SECOND_MOVEMENT_ID, SHIFT_ID } from './mocks/shift-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
-const RESPONSIBLE_ID = '22222222-2222-4222-8222-222222222222';
-const NEW_RESPONSIBLE_ID = '44444444-4444-4444-8444-444444444444';
-const SHIFT_ID = '55555555-5555-4555-8555-555555555555';
-const CLOSE_ID = 'aaaaaaaa-6666-4666-8666-666666666666';
+
 
 const actor: AuthenticatedPrincipal = {
   userId: ACTOR_ID,
@@ -132,7 +128,7 @@ function closedShiftRow(): ShiftRow {
         cancelledCount: 1,
         totalMinor: 100_000n,
         adjustmentsTotalMinor: -2_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         openingCashMinor: 0n,
         cashSalesMinor: 70_000n,
         withdrawalsTotalMinor: 0n,
@@ -144,14 +140,14 @@ function closedShiftRow(): ShiftRow {
         cashDifferenceMinor: 0n,
         paymentTotals: [
           {
-            id: '77777777-7777-4777-8777-777777777777',
+            id: PAYMENT_ID,
             shiftCloseId: CLOSE_ID,
             paymentMethod: PaymentMethod.cash,
             bookingsCount: 2,
             totalMinor: 70_000n,
           },
           {
-            id: '88888888-8888-4888-8888-888888888888',
+            id: OTHER_PAYMENT_ID,
             shiftCloseId: CLOSE_ID,
             paymentMethod: PaymentMethod.transfer,
             bookingsCount: 1,
@@ -160,7 +156,7 @@ function closedShiftRow(): ShiftRow {
         ],
         adjustments: [
           {
-            id: '99999999-9999-4999-8999-999999999999',
+            id: MOVEMENT_ID,
             shiftCloseId: CLOSE_ID,
             paymentMethod: PaymentMethod.cash,
             amountMinor: -2_000n,
@@ -428,7 +424,7 @@ describe('ShiftsService.close', () => {
     const { service, prisma } = buildService();
     const declaredAt = new Date();
     prisma.shift.findFirst.mockResolvedValueOnce({
-      ...shiftRow(), establishment: { currency: 'COP' },
+      ...shiftRow(), establishment: { currency: CURRENCY },
       cashCountId: CLOSE_ID, declaredCashMinor: 123n, declaredAt,
     }).mockResolvedValueOnce(closedShiftRow());
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
@@ -448,7 +444,7 @@ describe('ShiftsService.close', () => {
   it('impide aprobar el conteo propio tras adquirir permisos', async () => {
     const { service, prisma } = buildService();
     prisma.shift.findFirst.mockResolvedValueOnce({
-      ...shiftRow(), establishment: { currency: 'COP' },
+      ...shiftRow(), establishment: { currency: CURRENCY },
       cashCountId: CLOSE_ID, declaredCashMinor: 0n, declaredAt: new Date(),
     });
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
@@ -463,7 +459,7 @@ describe('ShiftsService.close', () => {
   it('conserva un recuento exacto y un ajuste negativo incluso con retiros al límite', async () => {
     const { service, prisma } = buildService();
     prisma.shift.findFirst
-      .mockResolvedValueOnce({ ...shiftRow(), establishment: { currency: 'COP' } })
+      .mockResolvedValueOnce({ ...shiftRow(), establishment: { currency: CURRENCY } })
       .mockResolvedValueOnce(closedShiftRow());
     prisma.shift.updateMany.mockResolvedValue({ count: 1 });
     prisma.shift.findUnique.mockResolvedValue({ responsibleUserId: RESPONSIBLE_ID });
@@ -488,7 +484,7 @@ describe('ShiftsService.close', () => {
     prisma.shift.findFirst
       .mockResolvedValueOnce({
         ...shiftRow(),
-        establishment: { currency: 'COP' },
+        establishment: { currency: CURRENCY },
       })
       .mockResolvedValueOnce(closedShiftRow());
     prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([
@@ -549,7 +545,7 @@ describe('ShiftsService.close', () => {
         cancelledCount: 1,
         totalMinor: 100_000n,
         adjustmentsTotalMinor: -2_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         openingCashMinor: 0n,
         cashSalesMinor: 70_000n,
         withdrawalsTotalMinor: 0n,
@@ -609,7 +605,7 @@ describe('ShiftsService.close', () => {
     prisma.shift.findFirst
       .mockResolvedValueOnce({
         ...shiftRow(),
-        establishment: { currency: 'COP' },
+        establishment: { currency: CURRENCY },
       })
       .mockResolvedValueOnce(closedShiftRow());
     prisma.booking.findMany.mockResolvedValue([]);
@@ -654,7 +650,7 @@ describe('ShiftsService.close', () => {
     prisma.shift.findFirst
       .mockResolvedValueOnce({
         ...shiftRow(),
-        establishment: { currency: 'COP' },
+        establishment: { currency: CURRENCY },
       })
       .mockResolvedValueOnce(closedShiftRow());
     prisma.booking.findMany
@@ -764,7 +760,7 @@ describe('ShiftsService.reopen', () => {
 describe('ShiftsService.reassign', () => {
   it('conserva la declaración al seleccionar al titular con otra capitalización', async () => {
     const { service, prisma } = buildService();
-    const userId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const userId = SECOND_MOVEMENT_ID;
     prisma.shift.findFirst.mockResolvedValue({ ...shiftRow(), responsibleUserId: userId });
     await expectAppError(service.reassign(actor, ESTABLISHMENT_ID, SHIFT_ID, {
       openingVersion: 1, responsibleUserId: userId.toUpperCase(),
@@ -911,14 +907,14 @@ describe('ShiftsService.createWithdrawal', () => {
 
   it.each(['canonical', 'legacy'])('recupera el retiro sin duplicarlo con hash %s', async (format) => {
     const { service, prisma } = buildService();
-    const account = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const account = SECOND_MOVEMENT_ID;
     const original = format === 'legacy' ? account.toUpperCase() : account;
     const requestHash = createHash('sha256')
       .update(JSON.stringify([1, 100, original, null])).digest('hex');
     prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.closed }]);
     prisma.shiftWithdrawal.findUnique.mockResolvedValue({
       id: 'retiro', requestHash, openingVersion: 1, amountMinor: 100n, withdrawnAt: new Date(),
-      recordedByUserId: ACTOR_ID, withdrawnByUserId: account, withdrawnByName: 'Ana',
+      recordedByUserId: ACTOR_ID, withdrawnByUserId: account, withdrawnByName: RESPONSIBLE_DISPLAY_NAME,
     });
     const dto = { openingVersion: 1, amountMinor: 100, withdrawnByUserId: account.toUpperCase() };
     const result = await service.createWithdrawal(actor, ESTABLISHMENT_ID, SHIFT_ID, dto, 'retry');
@@ -933,15 +929,15 @@ describe('ShiftsService.createWithdrawal', () => {
     prisma.$queryRaw.mockResolvedValue([{ status: ShiftStatus.open, openingVersion: 1 }]);
     prisma.membership.findUnique.mockResolvedValue({
       status: MembershipStatus.active,
-      user: { profile: { displayName: 'Ana' } },
+      user: { profile: { displayName: RESPONSIBLE_DISPLAY_NAME } },
     });
     prisma.shiftWithdrawal.create.mockResolvedValue({
-      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      id: SECOND_MOVEMENT_ID,
       amountMinor: 10_000n,
       withdrawnAt: new Date('2026-12-20T16:00:00.000Z'),
       recordedByUserId: ACTOR_ID,
       withdrawnByUserId: RESPONSIBLE_ID,
-      withdrawnByName: 'Ana',
+      withdrawnByName: RESPONSIBLE_DISPLAY_NAME,
     });
 
     const result = await service.createWithdrawal(
@@ -956,7 +952,7 @@ describe('ShiftsService.createWithdrawal', () => {
     const query = prisma.$queryRaw.mock.calls[0][0] as TemplateStringsArray;
     expect(query.join('')).toContain('FOR UPDATE');
     expect(prisma.shiftWithdrawal.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ withdrawnByName: 'Ana' }),
+      data: expect.objectContaining({ withdrawnByName: RESPONSIBLE_DISPLAY_NAME }),
     });
     expect(result).toMatchObject({
       amountMinor: '10000',

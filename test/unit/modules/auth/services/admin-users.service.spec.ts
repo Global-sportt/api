@@ -1,6 +1,8 @@
 import { AuthEventType } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { AdminUsersService } from '@/modules/auth/services/admin-users.service';
+import { FIRST_NAME, USER_EMAIL } from '../mocks/auth-fixtures';
+
 
 describe('AdminUsersService', () => {
   const users = {
@@ -33,9 +35,9 @@ describe('AdminUsersService', () => {
   it('cambia la contraseña, revoca sesiones y registra el evento', async () => {
     users.findById.mockResolvedValue({
       id: 'target',
-      email: 'ana@example.com',
+      email: USER_EMAIL,
       status: 'active',
-      profile: { displayName: 'Ana' },
+      profile: { displayName: FIRST_NAME },
     });
     passwords.hash.mockResolvedValue('hash');
     sessions.revokeAllForUser.mockResolvedValue(2);
@@ -48,8 +50,8 @@ describe('AdminUsersService', () => {
     );
 
     expect(passwords.assertPolicy).toHaveBeenCalledWith('frase-segura-2026', {
-      email: 'ana@example.com',
-      displayName: 'Ana',
+      email: USER_EMAIL,
+      displayName: FIRST_NAME,
     });
     expect(users.setPassword).toHaveBeenCalledWith('target', 'hash');
     expect(sessions.revokeAllForUser).toHaveBeenCalledWith(

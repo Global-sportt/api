@@ -21,15 +21,9 @@ import type {
 import type {
   NotificationOutboxService,
 } from '@/modules/bookings/notification-outbox.service';
+import { BOOKING_ID, COURT_NAME, CURRENCY, EARLY_OWNER_ID, ESTABLISHMENT_ID, NOTICE_ID, OTHER_ESTABLISHMENT_ID, OTHER_PLAYER_DISPLAY_NAME, OWNER_ID, PLAYER_DISPLAY_NAME, PLAYER_ID, SPACE_ID, STAFF_A_ID, STAFF_B_ID, STAFF_ID, TIMEZONE, VENUE_NAME } from './mocks/booking-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const NOTICE_ID = '66666666-6666-4666-8666-666666666666';
-const SPACE_ID = '44444444-4444-4444-8444-444444444444';
-const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
-const STAFF_ID = '22222222-2222-4222-8222-222222222222';
-const OWNER_ID = '77777777-7777-4777-8777-777777777777';
+
 
 type NoticeDelegate = {
   createMany: jest.Mock;
@@ -63,14 +57,14 @@ function booking(overrides: Record<string, unknown> = {}) {
     startsAt: new Date('2030-01-15T14:00:00.000Z'),
     endsAt: new Date('2030-01-15T15:00:00.000Z'),
     totalMinor: 25_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     paymentMethod: PaymentMethod.cash,
-    space: { name: 'Cancha 1' },
-    player: { profile: { displayName: 'Ana' } },
+    space: { name: COURT_NAME },
+    player: { profile: { displayName: PLAYER_DISPLAY_NAME } },
     establishment: {
-      name: 'Sede Norte',
+      name: VENUE_NAME,
       notifyOwnerOnBooking: false,
-      timezone: 'America/Bogota',
+      timezone: TIMEZONE,
     },
     ...overrides,
   };
@@ -156,9 +150,9 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
     prisma.booking.findUnique.mockResolvedValue(
       booking({
         establishment: {
-          name: 'Sede Norte',
+          name: VENUE_NAME,
           notifyOwnerOnBooking: true,
-          timezone: 'America/Bogota',
+          timezone: TIMEZONE,
         },
       }),
     );
@@ -289,12 +283,12 @@ describe('BookingNoticesService — avisos creados y cancelados', () => {
     );
 
     expect(createdPush.message.data).toMatchObject({
-      space: { id: SPACE_ID, name: 'Cancha 1' },
+      space: { id: SPACE_ID, name: COURT_NAME },
       schedule: {
         startsAt: '2030-01-15T14:00:00.000Z',
-        timezone: 'America/Bogota',
+        timezone: TIMEZONE,
       },
-      client: { id: PLAYER_ID, displayName: 'Ana' },
+      client: { id: PLAYER_ID, displayName: PLAYER_DISPLAY_NAME },
       payment: { method: PaymentMethod.cash, totalMinor: '25000' },
       url: `/reservas/${BOOKING_ID}`,
     });
@@ -579,13 +573,13 @@ describe('BookingNoticesService — consulta y marcado leído del destinatario',
     startsAt: new Date('2030-01-15T14:00:00.000Z'),
     endsAt: new Date('2030-01-15T15:00:00.000Z'),
     totalMinor: 25_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     paymentMethod: PaymentMethod.transfer,
     createdAt: new Date('2026-11-28T12:00:00.000Z'),
     booking: {
       publicCode: 'BK0123456789ABCDEF0123',
-      space: { name: 'Cancha 1' },
-      player: { profile: { displayName: 'Jugador Uno' } },
+      space: { name: COURT_NAME },
+      player: { profile: { displayName: OTHER_PLAYER_DISPLAY_NAME } },
     },
     deliveries: [
       {
@@ -717,14 +711,14 @@ describe('BookingNoticesService — consulta y marcado leído del destinatario',
 
 describe('BookingNoticesService — orden de destinatarios', () => {
   it('ordena staff antes que owner y por userId dentro de cada rol', async () => {
-    const staffA = '22222222-2222-4222-8222-22222222222a';
-    const staffB = '22222222-2222-4222-8222-22222222222b';
+    const staffA = STAFF_A_ID;
+    const staffB = STAFF_B_ID;
     const { service, prisma } = buildService();
     prisma.booking.findUnique.mockResolvedValue(
       booking({
         establishment: {
-          name: 'Sede Norte',
-          timezone: 'America/Bogota',
+          name: VENUE_NAME,
+          timezone: TIMEZONE,
           notifyOwnerOnBooking: true,
         },
       }),
@@ -752,14 +746,14 @@ describe('BookingNoticesService — orden de destinatarios', () => {
 
   it('prioriza el rol sobre el orden alfabético de los userId', async () => {
     // Sin la rama por rol, este fixture ordenaría al owner primero por userId.
-    const earlyOwner = '00000000-0000-4000-8000-000000000001';
-    const lateStaff = '99999999-9999-4999-8999-999999999999';
+    const earlyOwner = EARLY_OWNER_ID;
+    const lateStaff = OTHER_ESTABLISHMENT_ID;
     const { service, prisma } = buildService();
     prisma.booking.findUnique.mockResolvedValue(
       booking({
         establishment: {
-          name: 'Sede Norte',
-          timezone: 'America/Bogota',
+          name: VENUE_NAME,
+          timezone: TIMEZONE,
           notifyOwnerOnBooking: true,
         },
       }),

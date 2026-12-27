@@ -9,13 +9,15 @@ import {
 import {
   PlanEventCapabilityAdapter,
 } from '@/modules/eventos/plan-event-capability.adapter';
+import { PLAN_ESTABLISHMENT_ID, PLAN_NAME } from './mocks/event-fixtures';
 
-const ESTABLISHMENT_ID = '3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d';
+
+const ESTABLISHMENT_ID = PLAN_ESTABLISHMENT_ID;
 
 function buildResolver(capabilities: CapabilityCode[]) {
   const resolve = jest.fn().mockResolvedValue({
     establishmentId: ESTABLISHMENT_ID,
-    plan: { id: capabilities.length ? 'basic' : 'free', name: 'Plan' },
+    plan: { id: capabilities.length ? 'basic' : 'free', name: PLAN_NAME },
     capabilities,
   });
   return { resolve, resolver: { resolve } as unknown as CapabilityResolver };

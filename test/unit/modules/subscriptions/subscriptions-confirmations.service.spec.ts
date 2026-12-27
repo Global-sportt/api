@@ -7,6 +7,9 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import {
   SubscriptionConfirmationsService,
 } from '@/modules/subscriptions/subscriptions-confirmations.service';
+import { CHARGE_REFERENCE, CHARGE_ROW_ID, CURRENCY, ESTABLISHMENT_ID, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_WEB_APP_URL, QUOTE_ID, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
+import { RECONCILIATION_REFERENCE } from './mocks/subscription-reconciliation.mock';
+
 
 /**
  * Regresiones de la revisión #80 sobre el ascenso pagado y el rechazo tardío.
@@ -28,9 +31,6 @@ import {
  * recontratación, y se verifica aquí por el SQL que se ejecuta.
  */
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const QUOTE_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
 const CYCLE_START = new Date('2027-01-01T00:00:00.000Z');
 const CYCLE_END = new Date('2027-02-01T00:00:00.000Z');
 const NEXT_CYCLE_END = new Date('2027-03-01T00:00:00.000Z');
@@ -42,16 +42,16 @@ type Row = Record<string, unknown>;
 /** Lectura del cobro, anterior al bloqueo (estado que puede estar viejo). */
 function chargeRow(overrides: Row = {}): Row {
   return {
-    charge_id: 'charge-1',
+    charge_id: CHARGE_ROW_ID,
     subscription_id: SUBSCRIPTION_ID,
     period_id: null,
     quote_id: QUOTE_ID,
     charge_status: 'pending',
     provider_transaction_id: null,
     charge_provider_ref: null,
-    reference: 'sub_ref',
+    reference: CHARGE_REFERENCE,
     amount_minor: QUOTED_MINOR,
-    currency: 'COP',
+    currency: CURRENCY,
     subscription_status: 'active',
     establishment_id: ESTABLISHMENT_ID,
     plan_id: 'basic',
@@ -87,13 +87,13 @@ function lockedSubscription(overrides: Row = {}): Row {
 
 function confirmation(overrides: Row = {}) {
   return {
-    reference: 'sub_ref',
-    providerRef: 'ref-1',
+    reference: CHARGE_REFERENCE,
+    providerRef: RECONCILIATION_REFERENCE,
     providerTransactionId: 'tx-1',
     status: 'approved',
     rawStatus: 'Aceptada',
     amountMinor: QUOTED_MINOR,
-    currency: 'COP',
+    currency: CURRENCY,
     test: false,
     ...overrides,
   };
@@ -162,8 +162,8 @@ function buildHarness(options: {
   };
   const config = {
     davipayConfig: {
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -172,8 +172,8 @@ function buildHarness(options: {
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     },
-    apiPublicUrl: 'http://localhost:3000/api/v1',
-    env: { WEB_APP_URL: 'http://localhost:5173' },
+    apiPublicUrl: LOCAL_API_PUBLIC_URL,
+    env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
   };
 
   return {

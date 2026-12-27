@@ -11,8 +11,9 @@ import {
   summarizePaymentGroups,
 } from '@/modules/payments/payments.service';
 import type { PaymentGroup } from '@/modules/payments/payments.types';
+import { COURT_NAME, CURRENCY, FIRST_BOOKING_ID, PLAYER_DISPLAY_NAME, SECOND_BOOKING_ID, TIMEZONE } from './mocks/payment-fixtures';
 
-const TIMEZONE = 'America/Bogota';
+
 /** 2026-11-28T15:00Z is 10:00 in Bogotá, so the local day is 2026-11-28. */
 const NOW = new Date('2026-11-28T15:00:00.000Z');
 
@@ -47,16 +48,16 @@ function sqlMovement(overrides: Record<string, unknown> = {}) {
     booking_id: 'booking-1',
     public_code: 'BK1',
     space_id: 'space-1',
-    space_name: 'Cancha 1',
+    space_name: COURT_NAME,
     player_id: 'user-1',
-    player_display_name: 'Ana',
+    player_display_name: PLAYER_DISPLAY_NAME,
     starts_at: '2026-11-10T15:00:00.000Z',
     ends_at: '2026-11-10T16:00:00.000Z',
     status: BookingStatus.confirmed,
     payment_method: PaymentMethod.cash,
     total_minor: '25000',
     discount_minor: '0',
-    currency: 'COP',
+    currency: CURRENCY,
     updated_at: '2026-11-08T12:00:00.000Z',
   };
   return { ...base, ...overrides };
@@ -98,7 +99,7 @@ describe('PaymentsService', () => {
     };
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.$queryRaw.mockResolvedValue([
       { result: sqlLedgerPayload([]) },
@@ -274,21 +275,21 @@ describe('PaymentsService', () => {
         {
           bookingId: 'booking-cancelled',
           publicCode: 'BK-CANCELLED',
-          espacio: { id: 'space-1', name: 'Cancha 1' },
-          jugador: { id: 'user-1', displayName: 'Ana' },
+          espacio: { id: 'space-1', name: COURT_NAME },
+          jugador: { id: 'user-1', displayName: PLAYER_DISPLAY_NAME },
           startsAt: '2026-11-10T15:00:00.000Z',
           endsAt: '2026-11-10T16:00:00.000Z',
           status: BookingStatus.cancelled,
           paymentMethod: PaymentMethod.card,
           totalMinor: '30000',
           discountMinor: '5000',
-          currency: 'COP',
+          currency: CURRENCY,
           cancelledAt: '2026-11-09T18:30:00.000Z',
         },
         {
           bookingId: 'booking-confirmed',
           publicCode: 'BK-CONFIRMED',
-          espacio: { id: 'space-1', name: 'Cancha 1' },
+          espacio: { id: 'space-1', name: COURT_NAME },
           jugador: { id: 'user-2', displayName: null },
           startsAt: '2026-11-10T15:00:00.000Z',
           endsAt: '2026-11-10T16:00:00.000Z',
@@ -296,7 +297,7 @@ describe('PaymentsService', () => {
           paymentMethod: PaymentMethod.cash,
           totalMinor: '25000',
           discountMinor: '0',
-          currency: 'COP',
+          currency: CURRENCY,
           cancelledAt: null,
         },
       ]);
@@ -308,10 +309,10 @@ describe('PaymentsService', () => {
         totals_by_payment_method: {},
         movements: [
           sqlMovement({
-            booking_id: '11111111-1111-4111-8111-111111111101',
+            booking_id: FIRST_BOOKING_ID,
           }),
           sqlMovement({
-            booking_id: '11111111-1111-4111-8111-111111111102',
+            booking_id: SECOND_BOOKING_ID,
           }),
         ],
       });
@@ -334,7 +335,7 @@ describe('PaymentsService', () => {
 
       const cursor = encodePaymentMovementCursor({
         startsAt: '2026-11-10T15:00:00.000Z',
-        bookingId: '11111111-1111-4111-8111-111111111101',
+        bookingId: FIRST_BOOKING_ID,
       });
 
       await service.list(
@@ -351,7 +352,7 @@ describe('PaymentsService', () => {
         prisma,
         expect.objectContaining({
           cursorStartsAt: new Date('2026-11-10T15:00:00.000Z'),
-          cursorBookingId: '11111111-1111-4111-8111-111111111101',
+          cursorBookingId: FIRST_BOOKING_ID,
           movementsLimit: 51,
         }),
       );
@@ -405,7 +406,7 @@ describe('PaymentsService', () => {
         from: '2026-11-01',
         to: '2026-11-28',
         timezone: TIMEZONE,
-        currency: 'COP',
+        currency: CURRENCY,
         totalsByPaymentMethod: {
           cash: { count: 2, totalMinor: '50000' },
           transfer: { count: 1, totalMinor: '25000' },
@@ -490,7 +491,7 @@ describe('PaymentsService', () => {
         from: '2026-11-01',
         to: '2026-11-28',
         timezone: TIMEZONE,
-        currency: 'COP',
+        currency: CURRENCY,
         totalBookings: 9,
         collected: {
           byMethod: {
@@ -571,7 +572,7 @@ describe('PaymentsService', () => {
         from: '2026-11-01',
         to: '2026-11-28',
         timezone: TIMEZONE,
-        currency: 'COP',
+        currency: CURRENCY,
         totalsByPaymentMethod: {
           cash: { count: 0, totalMinor: '0' },
           transfer: { count: 0, totalMinor: '0' },
@@ -617,7 +618,7 @@ describe('summarizePaymentGroups', () => {
         flatGroup(BookingStatus.cancelled, PaymentMethod.card, 1, 1n),
       ],
       { from: '2026-11-01', to: '2026-11-28', timezone: TIMEZONE },
-      'COP',
+      CURRENCY,
     );
 
     expect(summary.collected.byMethod.cash.totalMinor).toBe(

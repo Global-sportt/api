@@ -10,6 +10,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DB_CONTAINER } from './mocks/script-fixtures';
+
 
 // Pruebas del entorno efímero con un `docker` falso: no tocan Docker real, ni
 // contenedores, ni volúmenes, ni esquemas compartidos. Cada caso usa su propio
@@ -56,7 +58,7 @@ function toBashPath(value: string): string {
 }
 
 const SCRIPT = toBashPath(resolve(__dirname, '..', '..', '..', 'scripts', 'cu-test-env.sh'));
-const CONTAINER = 'cu-reservas-pg';
+const CONTAINER = DB_CONTAINER;
 const VOLUME = `${CONTAINER}-data`;
 
 const STUB_DOCKER = `#!/usr/bin/env bash
@@ -578,7 +580,9 @@ describe('scripts/cu-test-env.sh', () => {
         '--',
         'bash',
         '-c',
-        `touch ${box.bash.root}/suite-started; sleep 2`,
+        // Margen amplio: con la suite completa cargando la máquina, el `reset`
+        // puede tardar varios segundos en arrancar y el lock debe seguir tomado.
+        `touch ${box.bash.root}/suite-started; sleep 30`,
       ],
       {
         env: bashEnv(box),
@@ -587,7 +591,7 @@ describe('scripts/cu-test-env.sh', () => {
     );
 
     try {
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 30_000;
       while (!existsSync(marker) && Date.now() < deadline) {
         await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
       }

@@ -21,20 +21,22 @@ import {
 import type {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
+import { COMPETITION_NAME, COMPETITION_SHORT_NAME, CURRENCY, GROUP_A_NAME, GROUP_B_NAME, NORTH_VENUE_NAME, NORTH_VENUE_SLUG, PLAYER_DISPLAY_NAME, RENAMED_COMPETITION_NAME, SPORT_NAME, TEAM_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_4444, UUID_5555, UUID_6666, UUID_9999, UUID_AAAA, UUID_BBBB, VENUE_NAME, VENUE_SLUG } from './mocks/event-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
-const SPORT_ID = '33333333-3333-4333-8333-333333333333';
-const GROUP_ID = '44444444-4444-4444-8444-444444444444';
-const TEAM_ID = '55555555-5555-4555-8555-555555555555';
-const REGISTRATION_ID = '66666666-6666-4666-8666-666666666666';
+
+const ESTABLISHMENT_ID = UUID_1111;
+const COMPETITION_ID = UUID_2222;
+const SPORT_ID = UUID_3333;
+const GROUP_ID = UUID_4444;
+const TEAM_ID = UUID_5555;
+const REGISTRATION_ID = UUID_6666;
 
 const NOW = new Date('2026-12-02T12:00:00.000Z');
-const ACTOR_ID = '99999999-9999-4999-8999-999999999999';
-const VENUE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ACTOR_ID = UUID_9999;
+const VENUE_ID = UUID_AAAA;
 
 function sport() {
-  return { id: SPORT_ID, code: 'futbol', name: 'Fútbol' };
+  return { id: SPORT_ID, code: 'futbol', name: SPORT_NAME };
 }
 
 function competition(overrides: Record<string, unknown> = {}) {
@@ -42,12 +44,12 @@ function competition(overrides: Record<string, unknown> = {}) {
     id: COMPETITION_ID,
     establishmentId: ESTABLISHMENT_ID,
     sportId: SPORT_ID,
-    name: 'Copa 2027',
+    name: COMPETITION_NAME,
     modality: CompetitionModality.teams,
     status: CompetitionStatus.draft,
     visibility: CompetitionVisibility.public,
     registrationFeeMinor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     tiebreakCriteria: ['puntos'],
     matchDurationMinutes: 90,
     phases: ['grupos'],
@@ -63,7 +65,7 @@ function competition(overrides: Record<string, unknown> = {}) {
       {
         establishmentId: ESTABLISHMENT_ID,
         isPrimary: true,
-        establishment: { name: 'Sede Centro', slug: 'sede-centro' },
+        establishment: { name: VENUE_NAME, slug: VENUE_SLUG },
       },
     ],
     ...overrides,
@@ -100,7 +102,7 @@ function groupRow(overrides: Record<string, unknown> = {}) {
   return {
     id: GROUP_ID,
     competitionId: COMPETITION_ID,
-    name: 'Grupo A',
+    name: GROUP_A_NAME,
     phase: 'grupos',
     createdAt: NOW,
     teams: [],
@@ -217,7 +219,7 @@ describe('EventCompetitionsService', () => {
       prisma.competition.create.mockResolvedValue(competition());
 
       const result = await service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-        name: 'Copa 2027',
+        name: COMPETITION_NAME,
         sportId: SPORT_ID,
         modality: CompetitionModality.teams,
         registrationFeeMinor: 50000,
@@ -228,7 +230,7 @@ describe('EventCompetitionsService', () => {
           establishmentId: ESTABLISHMENT_ID,
           sportId: SPORT_ID,
           registrationFeeMinor: 50000n,
-          currency: 'COP',
+          currency: CURRENCY,
           tiebreakCriteria: [],
           phases: [],
         }),
@@ -240,8 +242,8 @@ describe('EventCompetitionsService', () => {
       expect(result.venues).toEqual([
         {
           establishmentId: ESTABLISHMENT_ID,
-          name: 'Sede Centro',
-          slug: 'sede-centro',
+          name: VENUE_NAME,
+          slug: VENUE_SLUG,
           isPrimary: true,
         },
       ]);
@@ -253,7 +255,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
         }),
@@ -267,7 +269,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
           startsAt: '2027-03-10T10:00:00.000Z',
@@ -285,7 +287,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
           startsAt: '2027-03-01T10:00:00.000Z',
@@ -304,7 +306,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
         }),
@@ -318,7 +320,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
         }),
@@ -335,19 +337,19 @@ describe('EventCompetitionsService', () => {
             {
               establishmentId: ESTABLISHMENT_ID,
               isPrimary: true,
-              establishment: { name: 'Sede Centro', slug: 'sede-centro' },
+              establishment: { name: VENUE_NAME, slug: VENUE_SLUG },
             },
             {
               establishmentId: VENUE_ID,
               isPrimary: false,
-              establishment: { name: 'Sede Norte', slug: 'sede-norte' },
+              establishment: { name: NORTH_VENUE_NAME, slug: NORTH_VENUE_SLUG },
             },
           ],
         }),
       );
 
       const result = await service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-        name: 'Copa 2027',
+        name: COMPETITION_NAME,
         sportId: SPORT_ID,
         modality: CompetitionModality.teams,
         venueEstablishmentIds: [VENUE_ID],
@@ -379,7 +381,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
           venueEstablishmentIds: [VENUE_ID],
@@ -398,7 +400,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         service.create(ACTOR_ID, ESTABLISHMENT_ID, {
-          name: 'Copa',
+          name: COMPETITION_SHORT_NAME,
           sportId: SPORT_ID,
           modality: CompetitionModality.teams,
           venueEstablishmentIds: [VENUE_ID],
@@ -465,19 +467,19 @@ describe('EventCompetitionsService', () => {
         registrationClosesAt: null,
       });
       prisma.competition.update.mockResolvedValue(
-        competition({ name: 'Copa renombrada' }),
+        competition({ name: RENAMED_COMPETITION_NAME }),
       );
 
       const result = await service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
-        name: 'Copa renombrada',
+        name: RENAMED_COMPETITION_NAME,
       });
 
       expect(prisma.competition.update).toHaveBeenCalledWith({
         where: { id: COMPETITION_ID },
-        data: { name: 'Copa renombrada' },
+        data: { name: RENAMED_COMPETITION_NAME },
         include: COMPETITION_INCLUDE_EXPECTED,
       });
-      expect(result.name).toBe('Copa renombrada');
+      expect(result.name).toBe(RENAMED_COMPETITION_NAME);
     });
 
     it('rechaza un costo de inscripción nulo con 400 antes de BigInt', async () => {
@@ -639,18 +641,18 @@ describe('EventCompetitionsService', () => {
         ],
       });
       prisma.establishment.findMany.mockResolvedValue([
-        { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+        { id: UUID_BBBB },
       ]);
       prisma.matchSchedule.count.mockResolvedValue(0);
       prisma.competition.update.mockResolvedValue(competition());
 
       await service.update(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
-        venueEstablishmentIds: ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'],
+        venueEstablishmentIds: [UUID_BBBB],
       });
 
       expect(venues.assertManages).toHaveBeenCalledWith(
         ACTOR_ID,
-        'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        UUID_BBBB,
       );
       expect(venues.assertManages).toHaveBeenCalledWith(ACTOR_ID, VENUE_ID);
       // La edición de sedes corre bajo el candado de la competencia, el mismo
@@ -677,7 +679,7 @@ describe('EventCompetitionsService', () => {
         data: [
           {
             competitionId: COMPETITION_ID,
-            establishmentId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+            establishmentId: UUID_BBBB,
           },
         ],
       });
@@ -727,7 +729,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
-          name: 'Grupo A',
+          name: GROUP_A_NAME,
           phase: null,
         } as unknown as { name: string }),
       ).rejects.toMatchObject({ code: 'INVALID_GROUP_PHASE', status: 400 });
@@ -763,11 +765,11 @@ describe('EventCompetitionsService', () => {
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
-        { name: 'Grupo A' },
+        { name: GROUP_A_NAME },
       );
 
       expect(prisma.competitionGroup.create).toHaveBeenCalledWith({
-        data: { competitionId: COMPETITION_ID, name: 'Grupo A', phase: 'grupos' },
+        data: { competitionId: COMPETITION_ID, name: GROUP_A_NAME, phase: 'grupos' },
         include: GROUP_INCLUDE_EXPECTED,
       });
       expect(result.phase).toBe('grupos');
@@ -803,13 +805,13 @@ describe('EventCompetitionsService', () => {
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findMany.mockResolvedValue([
         groupRow({
-          teams: [{ id: TEAM_ID, name: 'Los Cóndores' }],
+          teams: [{ id: TEAM_ID, name: TEAM_NAME }],
           registrations: [
             {
               id: REGISTRATION_ID,
               teamId: null,
               team: null,
-              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+              user: { email: 'ana@test', profile: { displayName: PLAYER_DISPLAY_NAME } },
             },
           ],
           matches: [{ status: 'played' }, { status: 'scheduled' }],
@@ -828,8 +830,8 @@ describe('EventCompetitionsService', () => {
       expect(group.teamsCount).toBe(1);
       expect(group.registrationsCount).toBe(1);
       expect(group.participants).toEqual([
-        { type: 'player', id: REGISTRATION_ID, name: 'Ana' },
-        { type: 'team', id: TEAM_ID, name: 'Los Cóndores' },
+        { type: 'player', id: REGISTRATION_ID, name: PLAYER_DISPLAY_NAME },
+        { type: 'team', id: TEAM_ID, name: TEAM_NAME },
       ]);
     });
 
@@ -856,7 +858,7 @@ describe('EventCompetitionsService', () => {
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.competitionGroup.findFirst.mockResolvedValue({ id: GROUP_ID });
       prisma.competitionGroup.update.mockResolvedValue(
-        groupRow({ name: 'Grupo B', phase: 'semifinal' }),
+        groupRow({ name: GROUP_B_NAME, phase: 'semifinal' }),
       );
 
       const result = await groups.updateGroup(
@@ -864,15 +866,15 @@ describe('EventCompetitionsService', () => {
         ESTABLISHMENT_ID,
         COMPETITION_ID,
         GROUP_ID,
-        { name: 'Grupo B', phase: 'semifinal' },
+        { name: GROUP_B_NAME, phase: 'semifinal' },
       );
 
       expect(prisma.competitionGroup.update).toHaveBeenCalledWith({
         where: { id: GROUP_ID },
-        data: { name: 'Grupo B', phase: 'semifinal' },
+        data: { name: GROUP_B_NAME, phase: 'semifinal' },
         include: GROUP_INCLUDE_EXPECTED,
       });
-      expect(result.name).toBe('Grupo B');
+      expect(result.name).toBe(GROUP_B_NAME);
     });
 
     it('rechaza una edición sin campos', async () => {
@@ -963,20 +965,20 @@ describe('EventCompetitionsService', () => {
       });
       prisma.competitionGroup.findMany.mockResolvedValue([]);
       prisma.team.findMany.mockResolvedValue([
-        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+        { id: TEAM_ID, groupId: null, name: TEAM_NAME },
       ]);
       prisma.registration.findMany.mockResolvedValue([
         { id: REGISTRATION_ID, groupId: null, teamId: null },
       ]);
       prisma.competitionGroup.findUniqueOrThrow.mockResolvedValue(
         groupRow({
-          teams: [{ id: TEAM_ID, name: 'Los Cóndores' }],
+          teams: [{ id: TEAM_ID, name: TEAM_NAME }],
           registrations: [
             {
               id: REGISTRATION_ID,
               teamId: null,
               team: null,
-              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+              user: { email: 'ana@test', profile: { displayName: PLAYER_DISPLAY_NAME } },
             },
           ],
         }),
@@ -1012,7 +1014,7 @@ describe('EventCompetitionsService', () => {
       });
       prisma.competitionGroup.findMany.mockResolvedValue([]);
       prisma.team.findMany.mockResolvedValue([
-        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+        { id: TEAM_ID, groupId: null, name: TEAM_NAME },
       ]);
       prisma.registration.findMany.mockResolvedValue([]);
 
@@ -1074,7 +1076,7 @@ describe('EventCompetitionsService', () => {
         { id: 'other-group' },
       ]);
       prisma.team.findMany.mockResolvedValue([
-        { id: TEAM_ID, groupId: 'other-group', name: 'Los Cóndores' },
+        { id: TEAM_ID, groupId: 'other-group', name: TEAM_NAME },
       ]);
 
       await expect(
@@ -1135,7 +1137,7 @@ describe('EventCompetitionsService', () => {
               id: REGISTRATION_ID,
               teamId: null,
               team: null,
-              user: { email: 'ana@test', profile: { displayName: 'Ana' } },
+              user: { email: 'ana@test', profile: { displayName: PLAYER_DISPLAY_NAME } },
             },
           ],
         }),
@@ -1169,7 +1171,7 @@ describe('EventCompetitionsService', () => {
         include: GROUP_INCLUDE_EXPECTED,
       });
       expect(result.participants).toEqual([
-        { type: 'player', id: REGISTRATION_ID, name: 'Ana' },
+        { type: 'player', id: REGISTRATION_ID, name: PLAYER_DISPLAY_NAME },
       ]);
     });
 
@@ -1207,7 +1209,7 @@ describe('EventCompetitionsService', () => {
         { id: 'other-group' },
       ]);
       prisma.team.findMany.mockResolvedValue([
-        { id: TEAM_ID, groupId: null, name: 'Los Cóndores' },
+        { id: TEAM_ID, groupId: null, name: TEAM_NAME },
       ]);
       prisma.registration.findMany.mockResolvedValue([
         { id: REGISTRATION_ID, groupId: 'other-group', teamId: null },
@@ -1322,7 +1324,7 @@ describe('EventCompetitionsService', () => {
 
       await expect(
         groups.createGroup(ACTOR_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
-          name: 'Grupo A',
+          name: GROUP_A_NAME,
         }),
       ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', status: 403 });
 
@@ -1373,14 +1375,14 @@ describe('EventCompetitionsService', () => {
         ACTOR_ID,
         ESTABLISHMENT_ID,
         COMPETITION_ID,
-        { name: 'Grupo A' },
+        { name: GROUP_A_NAME },
       );
 
       expect(venues.assertManages).toHaveBeenCalledWith(
         ACTOR_ID,
         ESTABLISHMENT_ID,
       );
-      expect(result.name).toBe('Grupo A');
+      expect(result.name).toBe(GROUP_A_NAME);
     });
   });
 });

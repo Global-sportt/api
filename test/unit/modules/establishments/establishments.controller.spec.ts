@@ -37,6 +37,8 @@ import {
 import type {
   EstablishmentsService,
 } from '@/modules/establishments/establishments.service';
+import { ADDRESS, CITY, SLUG, SOCCER_SLUG, VENUE_EMAIL, VENUE_NAME } from './mocks/establishment-fixtures';
+
 
 const SUBJECT = EstablishmentsController.prototype as unknown as Record<
   string,
@@ -146,8 +148,8 @@ describe('establishment DTOs with the transfer key and notice fields', () => {
 describe('establishment location enrichment after the write', () => {
   const confirmedUpdate = {
     id: 'e1',
-    name: 'Sede',
-    address: 'Calle 1',
+    name: VENUE_NAME,
+    address: ADDRESS,
     // Coordinates of the previous address still in the row after the update.
     latitude: 4.6533,
     longitude: -74.0836,
@@ -193,7 +195,7 @@ describe('establishment location enrichment after the write', () => {
   });
 
   it('traslada el alta al enriquecimiento tolerante a fallos', async () => {
-    const created = { id: 'e1', name: 'Sede', city: 'Bogotá' };
+    const created = { id: 'e1', name: VENUE_NAME, city: CITY };
     const create = jest.fn().mockResolvedValue(created);
     const trySync = jest.fn().mockResolvedValue(null);
     const controller = new AdminEstablishmentsController(
@@ -214,20 +216,20 @@ describe('establishment location enrichment after the write', () => {
 
 describe('MyEstablishmentsController', () => {
   const dto = {
-    name: 'Sede',
-    slug: 'sede',
-    address: 'Calle 1',
-    city: 'Bogotá',
-    contactEmail: 'sede@example.com',
+    name: VENUE_NAME,
+    slug: SLUG,
+    address: ADDRESS,
+    city: CITY,
+    contactEmail: VENUE_EMAIL,
     contactPhone: '+57 300',
-    sport: 'futbol' as const,
+    sport: SOCCER_SLUG,
     transferKey: 'llave-demo',
   };
 
   it('delega crear sede propia con ownerUserId del actor y completa la ubicación', async () => {
     const create = jest.fn().mockResolvedValue({ id: 'e1' });
     const trySync = jest.fn().mockResolvedValue({
-      city: 'Bogotá',
+      city: CITY,
       latitude: 4.65,
       longitude: -74.05,
       geocodingStatus: GeocodingStatus.ok,
@@ -248,7 +250,7 @@ describe('MyEstablishmentsController', () => {
       ),
     ).resolves.toEqual({
       id: 'e1',
-      city: 'Bogotá',
+      city: CITY,
       latitude: 4.65,
       longitude: -74.05,
       geocodingStatus: GeocodingStatus.ok,
@@ -266,7 +268,7 @@ describe('MyEstablishmentsController', () => {
   });
 
   it('responde el alta guardada cuando el enriquecimiento de ubicación falla', async () => {
-    const create = jest.fn().mockResolvedValue({ id: 'e1', slug: 'sede' });
+    const create = jest.fn().mockResolvedValue({ id: 'e1', slug: SLUG });
     const trySync = jest.fn().mockResolvedValue(null);
     const controller = new MyEstablishmentsController(
       {
@@ -283,7 +285,7 @@ describe('MyEstablishmentsController', () => {
       ),
     ).resolves.toEqual({
       id: 'e1',
-      slug: 'sede',
+      slug: SLUG,
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.pending,

@@ -3,13 +3,14 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import {
   EventNotificationsService,
 } from '@/modules/eventos/event-notifications.service';
+import { NOTIFICATION_ID, TEAM_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_4444, UUID_5555 } from './mocks/event-fixtures';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const LEADER_ID = '22222222-2222-4222-8222-222222222222';
-const TEAM_ID = '33333333-3333-4333-8333-333333333333';
-const COMPETITION_ID = '44444444-4444-4444-8444-444444444444';
-const ESTABLISHMENT_ID = '55555555-5555-4555-8555-555555555555';
-const NOTIFICATION_ID = '66666666-6666-4666-8666-666666666666';
+
+const USER_ID = UUID_1111;
+const LEADER_ID = UUID_2222;
+const TEAM_ID = UUID_3333;
+const COMPETITION_ID = UUID_4444;
+const ESTABLISHMENT_ID = UUID_5555;
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 function notificationRow(overrides: Record<string, unknown> = {}) {
@@ -65,7 +66,7 @@ describe('EventNotificationsService', () => {
       establishmentId: ESTABLISHMENT_ID,
       competitionId: COMPETITION_ID,
       teamId: TEAM_ID,
-      teamName: 'Los Cóndores',
+      teamName: TEAM_NAME,
     });
 
     expect(tx.eventNotification.create).toHaveBeenCalledWith({

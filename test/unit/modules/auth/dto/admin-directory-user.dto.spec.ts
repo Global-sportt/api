@@ -3,18 +3,20 @@ import {
   AdminDirectoryUserDto,
 } from '@/modules/auth/dto/admin-directory-user.dto';
 import type { PublicUser } from '@/modules/users/users.service';
+import { HIDDEN_FIRST_NAME, HIDDEN_LAST_NAME, NATIONAL_ID, OWNER_DISPLAY_NAME, OWNER_EMAIL, RESIDENCE_CITY } from '../mocks/auth-fixtures';
+
 
 const user: PublicUser = {
   id: 'u-1',
-  email: 'owner@example.com',
+  email: OWNER_EMAIL,
   status: UserStatus.active,
   emailVerified: true,
-  displayName: 'Dueño',
-  firstName: 'Secreto',
-  lastName: 'No listar',
-  nationalId: '1234567890',
+  displayName: OWNER_DISPLAY_NAME,
+  firstName: HIDDEN_FIRST_NAME,
+  lastName: HIDDEN_LAST_NAME,
+  nationalId: NATIONAL_ID,
   residenceAddress: 'Oculta',
-  residenceCity: 'Bogotá',
+  residenceCity: RESIDENCE_CITY,
   residenceCountry: 'CO',
   residenceCityCode: '11001',
   birthDate: '1990-01-01',

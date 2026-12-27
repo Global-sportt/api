@@ -11,9 +11,10 @@ import type {
   CardPaymentsService,
   ConfirmationResult,
 } from '@/modules/card-payments/card-payments.service';
+import { CONFIRMATION_BOOKING_ID, REFERENCE } from './mocks/card-payment-fixtures';
 
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const REFERENCE = 'cp-20261213-0001';
+
+const BOOKING_ID = CONFIRMATION_BOOKING_ID;
 const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 function result(overrides: Partial<ConfirmationResult> = {}): ConfirmationResult {

@@ -11,6 +11,8 @@ import {
   transitionAllows,
 } from '@/common/authz/golden-matrix';
 import { UI_ACTIONS } from '@/common/authz/ui-actions';
+import { OWNER_SLUG, STAFF_SLUG } from '../mocks/common-fixtures';
+
 
 const action = (id: string) => {
   const found = UI_ACTIONS.find((candidate) => candidate.id === id);
@@ -89,13 +91,13 @@ describe('golden matrix', () => {
       (cell) =>
         cell.action === 'booking.approve' &&
         cell.state === 'pending_payment' &&
-        cell.role === 'staff',
+        cell.role === STAFF_SLUG,
     );
     const confirmed = matrix.cells.find(
       (cell) =>
         cell.action === 'booking.approve' &&
         cell.state === 'confirmed' &&
-        cell.role === 'staff',
+        cell.role === STAFF_SLUG,
     );
     const player = matrix.cells.find(
       (cell) =>
@@ -142,7 +144,7 @@ describe('golden matrix', () => {
       (cell) =>
         cell.action === 'user.block' &&
         cell.state === 'target-owner' &&
-        cell.role === 'owner',
+        cell.role === OWNER_SLUG,
     );
 
     expect(ownerActor?.policyAllowed).toBe(false);

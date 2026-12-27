@@ -13,6 +13,8 @@ import {
 import { PlansController } from '@/modules/plans/plans.controller';
 import type { PlansService } from '@/modules/plans/plans.service';
 import type { CreatePlanDto } from '@/modules/plans/dto/create-plan.dto';
+import { BASIC_PLAN_NAME, EVENTS_PLAN_NAME, LABEL, PLAN_NAME } from './mocks/plan-fixtures';
+
 
 const SUBJECT = PlansController.prototype as unknown as Record<
   string,
@@ -80,8 +82,8 @@ describe('PlansController', () => {
   it('delega el detalle en PlansService.getById', async () => {
     const plan = {
       id: 'basic',
-      name: 'Básico',
-      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      name: BASIC_PLAN_NAME,
+      benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
     };
     const getById = jest.fn().mockResolvedValue(plan);
     const controller = new PlansController({
@@ -94,7 +96,7 @@ describe('PlansController', () => {
 
   it('delega el catálogo de capacidades en PlansService.listCapabilities', () => {
     const capabilities = [
-      { code: 'eventos.gestionar', name: 'Eventos deportivos', description: '…' },
+      { code: 'eventos.gestionar', name: EVENTS_PLAN_NAME, description: '…' },
     ];
     const listCapabilities = jest.fn().mockReturnValue(capabilities);
     const controller = new PlansController({
@@ -108,16 +110,16 @@ describe('PlansController', () => {
   it('delega la creación en PlansService.create con el DTO', async () => {
     const created = {
       id: 'plan-competencias',
-      name: 'Plan competencias',
-      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      name: PLAN_NAME,
+      benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
     };
     const create = jest.fn().mockResolvedValue(created);
     const controller = new PlansController({
       create,
     } as unknown as PlansService);
     const dto: CreatePlanDto = {
-      name: 'Plan competencias',
-      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+      name: PLAN_NAME,
+      benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
     };
 
     await expect(controller.create(dto)).resolves.toEqual(created);

@@ -5,9 +5,9 @@ import { AppError } from '@/common/errors/app-error';
 import { TenantGuard } from '@/common/guards/tenant.guard';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { PrismaService } from '@/prisma/prisma.service';
+import { ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID } from '../mocks/common-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_ESTABLISHMENT_ID = '22222222-2222-4222-8222-222222222222';
+
 
 interface RequestStub {
   params: Record<string, string>;

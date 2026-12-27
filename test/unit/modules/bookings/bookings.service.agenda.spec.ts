@@ -39,13 +39,10 @@ import {
   BookingInsertService,
 } from '@/modules/bookings/booking-insert.service';
 import { BookingsService } from '@/modules/bookings/bookings.service';
+import { AGENDA_PLAYER_EMAIL, AGENDA_PLAYER_ID, ALPHA_COURT_NAME, ALPHA_COURT_SLUG, BETA_COURT_NAME, BETA_COURT_SLUG, CURRENCY, ESTABLISHMENT_ID, SPACE_A, SPACE_B, TIMEZONE, USER_ID } from './mocks/booking-fixtures';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const SPACE_A = '44444444-4444-4444-8444-444444444444';
-const SPACE_B = '55555555-5555-4555-8555-555555555555';
-const PLAYER_ID = '66666666-6666-4666-8666-666666666666';
-const TIMEZONE = 'America/Bogota';
+
+const PLAYER_ID = AGENDA_PLAYER_ID;
 const DATE = '2030-01-15';
 const NEXT_DATE = '2030-01-16';
 
@@ -136,10 +133,10 @@ function agendaRow(input: AgendaRowInput) {
     endsAt: zoned(input.startsAtMinute + 60),
     status: input.status ?? BookingStatus.confirmed,
     totalMinor: input.totalMinor ?? 10_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     player: {
       id: PLAYER_ID,
-      email: 'player@example.test',
+      email: AGENDA_PLAYER_EMAIL,
       profile: {
         displayName:
           input.displayName === undefined ? 'Jugador Prueba' : input.displayName,
@@ -154,11 +151,11 @@ function agendaRow(input: AgendaRowInput) {
 }
 
 function spaceA() {
-  return { id: SPACE_A, name: 'Cancha Alfa', slug: 'cancha-alfa' };
+  return { id: SPACE_A, name: ALPHA_COURT_NAME, slug: ALPHA_COURT_SLUG };
 }
 
 function spaceB() {
-  return { id: SPACE_B, name: 'Cancha Beta', slug: 'cancha-beta' };
+  return { id: SPACE_B, name: BETA_COURT_NAME, slug: BETA_COURT_SLUG };
 }
 
 async function expectAppError(
@@ -187,7 +184,7 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService();
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findMany.mockResolvedValue([spaceA()]);
     prisma.booking.findMany.mockResolvedValue([]);
@@ -211,7 +208,7 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
       }),
     );
     expect(agenda.timezone).toBe(TIMEZONE);
-    expect(agenda.currency).toBe('COP');
+    expect(agenda.currency).toBe(CURRENCY);
     // 00:00 in Bogota is 05:00 UTC; a UTC boundary would start at 00:00Z.
     expect(zoned(0).toISOString()).toBe('2030-01-15T05:00:00.000Z');
     expect(zoned(0, NEXT_DATE).toISOString()).toBe('2030-01-16T05:00:00.000Z');
@@ -221,11 +218,11 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService();
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findMany.mockResolvedValue([spaceA(), spaceB()]);
     prisma.booking.findMany.mockResolvedValue([
-      agendaRow({ id: 'a1', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 540 }),
+      agendaRow({ id: 'a1', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 540 }),
     ]);
 
     const agenda = await service.getAgenda(USER_ID, ESTABLISHMENT_ID, DATE);
@@ -237,8 +234,8 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
       }),
     );
     expect(agenda.spaces.map((space) => space.name)).toEqual([
-      'Cancha Alfa',
-      'Cancha Beta',
+      ALPHA_COURT_NAME,
+      BETA_COURT_NAME,
     ]);
     expect(agenda.spaces[0].bookings).toHaveLength(1);
     expect(agenda.spaces[1].bookings).toEqual([]);
@@ -249,17 +246,17 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService();
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findMany.mockResolvedValue([spaceA(), spaceB()]);
     prisma.booking.findMany.mockResolvedValue([
-      agendaRow({ id: 'b1', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 480, status: BookingStatus.confirmed, totalMinor: 30_000n }),
-      agendaRow({ id: 'b2', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 540, status: BookingStatus.checked_in, totalMinor: 25_000n }),
-      agendaRow({ id: 'b3', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 600, status: BookingStatus.no_show, totalMinor: 15_000n }),
-      agendaRow({ id: 'b4', spaceId: SPACE_B, spaceName: 'Cancha Beta', spaceSlug: 'cancha-beta', startsAtMinute: 660, status: BookingStatus.completed, totalMinor: 40_000n }),
-      agendaRow({ id: 'b5', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 720, status: BookingStatus.cancelled, totalMinor: 20_000n }),
-      agendaRow({ id: 'b6', spaceId: SPACE_A, spaceName: 'Cancha Alfa', spaceSlug: 'cancha-alfa', startsAtMinute: 780, status: BookingStatus.expired, totalMinor: 5_000n }),
-      agendaRow({ id: 'b7', spaceId: SPACE_B, spaceName: 'Cancha Beta', spaceSlug: 'cancha-beta', startsAtMinute: 840, status: BookingStatus.pending_payment, totalMinor: 6_000n }),
+      agendaRow({ id: 'b1', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 480, status: BookingStatus.confirmed, totalMinor: 30_000n }),
+      agendaRow({ id: 'b2', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 540, status: BookingStatus.checked_in, totalMinor: 25_000n }),
+      agendaRow({ id: 'b3', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 600, status: BookingStatus.no_show, totalMinor: 15_000n }),
+      agendaRow({ id: 'b4', spaceId: SPACE_B, spaceName: BETA_COURT_NAME, spaceSlug: BETA_COURT_SLUG, startsAtMinute: 660, status: BookingStatus.completed, totalMinor: 40_000n }),
+      agendaRow({ id: 'b5', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 720, status: BookingStatus.cancelled, totalMinor: 20_000n }),
+      agendaRow({ id: 'b6', spaceId: SPACE_A, spaceName: ALPHA_COURT_NAME, spaceSlug: ALPHA_COURT_SLUG, startsAtMinute: 780, status: BookingStatus.expired, totalMinor: 5_000n }),
+      agendaRow({ id: 'b7', spaceId: SPACE_B, spaceName: BETA_COURT_NAME, spaceSlug: BETA_COURT_SLUG, startsAtMinute: 840, status: BookingStatus.pending_payment, totalMinor: 6_000n }),
     ]);
 
     const agenda = await service.getAgenda(USER_ID, ESTABLISHMENT_ID, DATE);
@@ -298,15 +295,15 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService();
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findMany.mockResolvedValue([spaceA()]);
     prisma.booking.findMany.mockResolvedValue([
       agendaRow({
         id: 'c1',
         spaceId: SPACE_A,
-        spaceName: 'Cancha Alfa',
-        spaceSlug: 'cancha-alfa',
+        spaceName: ALPHA_COURT_NAME,
+        spaceSlug: ALPHA_COURT_SLUG,
         startsAtMinute: 540,
         totalMinor: 12_345n,
         displayName: null,
@@ -323,13 +320,13 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
       endsAt: zoned(600).toISOString(),
       status: BookingStatus.confirmed,
       totalMinor: '12345',
-      currency: 'COP',
+      currency: CURRENCY,
       player: {
         id: PLAYER_ID,
         displayName: null,
-        email: 'player@example.test',
+        email: AGENDA_PLAYER_EMAIL,
       },
-      space: { id: SPACE_A, name: 'Cancha Alfa', slug: 'cancha-alfa' },
+      space: { id: SPACE_A, name: ALPHA_COURT_NAME, slug: ALPHA_COURT_SLUG },
     });
   });
 
@@ -367,7 +364,7 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService({ kind: PLAN_KIND.ALWAYS_DENIED });
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
 
     const agenda = await service.getAgenda(USER_ID, ESTABLISHMENT_ID, DATE);
@@ -393,7 +390,7 @@ describe('BookingsService — agenda diaria por establecimiento', () => {
     const { service, prisma } = buildService();
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.booking.findMany.mockResolvedValue([]);
 

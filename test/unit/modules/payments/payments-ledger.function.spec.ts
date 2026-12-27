@@ -7,6 +7,8 @@ import {
   queryEstablishmentPaymentMovements,
   type PaymentLedgerMovementJson,
 } from '@/modules/payments/payments-ledger.function';
+import { COURT_NAME, CURRENCY, CURSOR_BOOKING_ID, PLAYER_DISPLAY_NAME } from './mocks/payment-fixtures';
+
 
 describe('payments-ledger.function', () => {
   it('rellena los tres métodos cuando el SQL trae todos', () => {
@@ -57,16 +59,16 @@ describe('payments-ledger.function', () => {
       booking_id: 'b1',
       public_code: 'BK1',
       space_id: 's1',
-      space_name: 'Cancha 1',
+      space_name: COURT_NAME,
       player_id: 'u1',
-      player_display_name: 'Ana',
+      player_display_name: PLAYER_DISPLAY_NAME,
       starts_at: '2026-11-10T15:00:00.000Z',
       ends_at: '2026-11-10T16:00:00.000Z',
       status: BookingStatus.confirmed,
       payment_method: PaymentMethod.transfer,
       total_minor: '25000',
       discount_minor: '0',
-      currency: 'COP',
+      currency: CURRENCY,
       updated_at: '2026-11-08T12:00:00.000Z',
     };
 
@@ -78,8 +80,8 @@ describe('payments-ledger.function', () => {
       paymentMethod: PaymentMethod.transfer,
       totalMinor: 25_000n,
       discountMinor: 0n,
-      space: { id: 's1', name: 'Cancha 1' },
-      player: { id: 'u1', profile: { displayName: 'Ana' } },
+      space: { id: 's1', name: COURT_NAME },
+      player: { id: 'u1', profile: { displayName: PLAYER_DISPLAY_NAME } },
     });
     expect(row.startsAt.toISOString()).toBe('2026-11-10T15:00:00.000Z');
   });
@@ -98,7 +100,7 @@ describe('payments-ledger.function', () => {
       payment_method: PaymentMethod.cash,
       total_minor: '1000',
       discount_minor: '0',
-      currency: 'COP',
+      currency: CURRENCY,
       updated_at: '2026-11-08T12:00:00.000Z',
     };
 
@@ -111,16 +113,16 @@ describe('payments-ledger.function', () => {
       booking_id: 'b3',
       public_code: 'BK3',
       space_id: 's1',
-      space_name: 'Cancha 1',
+      space_name: COURT_NAME,
       player_id: 'u1',
-      player_display_name: 'Ana',
+      player_display_name: PLAYER_DISPLAY_NAME,
       starts_at: '2026-11-10T15:00:00.000Z',
       ends_at: '2026-11-10T16:00:00.000Z',
       status: BookingStatus.confirmed,
       payment_method: PaymentMethod.cash,
       total_minor: '27000',
       discount_minor: '3000',
-      currency: 'COP',
+      currency: CURRENCY,
       updated_at: '2026-11-08T12:00:00.000Z',
     };
 
@@ -190,7 +192,7 @@ describe('queryEstablishmentPaymentMovements', () => {
         fromInstant: new Date('2026-11-01T05:00:00.000Z'),
         toInstant: new Date('2026-11-29T05:00:00.000Z'),
         status: BookingStatus.cancelled,
-        spaceId: '00000000-0000-4000-8000-000000000099',
+        spaceId: CURSOR_BOOKING_ID,
         includeMovements: false,
       }),
     ).resolves.toEqual(payload);

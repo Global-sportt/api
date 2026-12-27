@@ -4,6 +4,8 @@ import {
   assertValidPriceRules,
   findPriceRuleConflicts,
 } from '@/modules/spaces/price-rules.service';
+import { CURRENCY, FOREIGN_CURRENCY } from './mocks/space-fixtures';
+
 
 function rule(overrides: Partial<PriceRuleDto> = {}): PriceRuleDto {
   return {
@@ -11,7 +13,7 @@ function rule(overrides: Partial<PriceRuleDto> = {}): PriceRuleDto {
     startsAtMinutes: 9 * 60,
     endsAtMinutes: 12 * 60,
     amountMinor: 10_000,
-    currency: 'COP',
+    currency: CURRENCY,
     priority: 0,
     ...overrides,
   };
@@ -93,14 +95,14 @@ describe('assertValidPriceRules', () => {
           rule({ currency: undefined }),
           rule({ dayOfWeek: 2, currency: 'cop' }),
         ],
-        'COP',
+        CURRENCY,
       ),
     ).not.toThrow();
   });
 
   it('rechaza una moneda distinta a la del establecimiento con detalle', () => {
     try {
-      assertValidPriceRules([rule({ currency: 'USD' })], 'COP');
+      assertValidPriceRules([rule({ currency: FOREIGN_CURRENCY })], CURRENCY);
       throw new Error('Se esperaba un VALIDATION_ERROR');
     } catch (error) {
       expect(error).toBeInstanceOf(AppError);
@@ -120,6 +122,6 @@ describe('assertValidPriceRules', () => {
       endsAtMinutes: index + 1,
     }));
 
-    expect(() => assertValidPriceRules(rules, 'COP')).toThrow(AppError);
+    expect(() => assertValidPriceRules(rules, CURRENCY)).toThrow(AppError);
   });
 });

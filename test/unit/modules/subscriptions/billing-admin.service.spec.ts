@@ -21,6 +21,8 @@ import {
   SUBSCRIPTION_ID,
   VENUE_NAME,
 } from './mocks/subscription-fixtures';
+import { RECONCILIATION_REFERENCE } from './mocks/subscription-reconciliation.mock';
+
 
 /**
  * Panel del Maestro: cartera, intentos, incidencias, comisiones e indicadores.
@@ -174,7 +176,7 @@ describe('BillingAdminService — intentos', () => {
       adminChargeRow({
         id: 'c-1',
         status: 'declined',
-        providerRef: 'ref-1',
+        providerRef: RECONCILIATION_REFERENCE,
         providerTransactionId: 'tx-1',
         statementFeeMinor: 1_000n,
       }),

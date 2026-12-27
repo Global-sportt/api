@@ -4,6 +4,8 @@ import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
 import {
   EstablishmentsCatalogService,
 } from '@/modules/establishments/establishments-catalog.service';
+import { ADDRESS_123, BOGOTA_SLUG, CITY, COURT_NAME, COURT_SLUG, COURT_TWO_SLUG, CURRENCY, FAR_NAME, FAR_SLUG, LOGO_SLUG, MAIN_COURT_NAME, MAIN_SLUG, MEDELLIN_SLUG, NEAR_NAME, NEAR_SLUG, NO_DOT_NAME, NO_DOT_SLUG, OTHER_CITY, OTHER_SLUG, PADEL_SLUG, PHOTO_SLUG, SECOND_COURT_NAME, SECOND_ESTABLISHMENT_SLUG, SOCCER_SLUG, THIRD_CITY, THIRD_ESTABLISHMENT_SLUG } from './mocks/establishment-fixtures';
+
 
 type SpaceRow = {
   id: string;
@@ -21,9 +23,9 @@ type SpaceRow = {
 function space(overrides: Partial<SpaceRow> = {}): SpaceRow {
   return {
     id: 's1',
-    name: 'Cancha principal',
-    slug: 'principal',
-    sport: 'futbol',
+    name: MAIN_COURT_NAME,
+    slug: MAIN_SLUG,
+    sport: SOCCER_SLUG,
     presentationImageUrl: '/static/space-covers/futbol.jpg',
     operatingHours: [
       { dayOfWeek: 1, opensAtMinutes: 360, closesAtMinutes: 1320 },
@@ -60,12 +62,12 @@ type VenueRow = {
 };
 
 function venue(overrides: Partial<VenueRow> = {}): VenueRow {
-  const city = overrides.city === undefined ? 'Bogotá' : overrides.city;
-  const address = overrides.address === undefined ? 'Calle 123' : overrides.address;
+  const city = overrides.city === undefined ? CITY : overrides.city;
+  const address = overrides.address === undefined ? ADDRESS_123 : overrides.address;
   return {
     id: 'e1',
-    name: 'Cancha Norte',
-    slug: 'cancha-norte',
+    name: COURT_NAME,
+    slug: COURT_SLUG,
     description: 'Sede con dos canchas.',
     address,
     city,
@@ -81,7 +83,7 @@ function venue(overrides: Partial<VenueRow> = {}): VenueRow {
     bannerUrl: null,
     spaces: [space()],
     timezone: 'America/Bogota',
-    currency: 'COP',
+    currency: CURRENCY,
     contactPhone: null,
     contactEmail: null,
     cancellationPolicy: null,
@@ -113,11 +115,11 @@ describe('EstablishmentsCatalogService.listPublic', () => {
       items: [
         {
           id: 'e1',
-          slug: 'cancha-norte',
-          name: 'Cancha Norte',
-          city: 'Bogotá',
-          address: 'Calle 123',
-          sports: ['futbol'],
+          slug: COURT_SLUG,
+          name: COURT_NAME,
+          city: CITY,
+          address: ADDRESS_123,
+          sports: [SOCCER_SLUG],
           distanceKm: null,
           logoUrl: null,
           primaryColor: '#082b55',
@@ -141,18 +143,18 @@ describe('EstablishmentsCatalogService.listPublic', () => {
 
   it('filtra por ciudad en formato nombre o slug y por deporte', async () => {
     const { service } = build([
-      venue({ id: 'bogota', city: 'Bogotá' }),
-      venue({ id: 'medellin', city: 'Medellín', slug: 'medellin' }),
-      venue({ id: 'padel', city: 'Bogotá', spaces: [space({ sport: 'padel' })] }),
+      venue({ id: BOGOTA_SLUG, city: CITY }),
+      venue({ id: MEDELLIN_SLUG, city: OTHER_CITY, slug: MEDELLIN_SLUG }),
+      venue({ id: PADEL_SLUG, city: CITY, spaces: [space({ sport: PADEL_SLUG })] }),
     ]);
 
-    await expect(service.listPublic({ city: 'bogota' })).resolves.toMatchObject({
+    await expect(service.listPublic({ city: BOGOTA_SLUG })).resolves.toMatchObject({
       total: 2,
-      items: [{ id: 'bogota' }, { id: 'padel' }],
+      items: [{ id: BOGOTA_SLUG }, { id: PADEL_SLUG }],
     });
 
-    const bySport = await service.listPublic({ sport: 'padel' });
-    expect(bySport.items.map((item) => item.id)).toEqual(['padel']);
+    const bySport = await service.listPublic({ sport: PADEL_SLUG });
+    expect(bySport.items.map((item) => item.id)).toEqual([PADEL_SLUG]);
   });
 
   it('pagina en el servicio y calcula totalPages', async () => {
@@ -169,18 +171,18 @@ describe('EstablishmentsCatalogService.listPublic', () => {
 
   it('ordena por ciudad y, con coordenadas, del más cercano al más lejano', async () => {
     const { service } = build([
-      venue({ id: 'lejos', slug: 'lejos', name: 'Lejos', latitude: 4.75 }),
-      venue({ id: 'cerca', slug: 'cerca', name: 'Cerca', latitude: 4.65 }),
+      venue({ id: FAR_SLUG, slug: FAR_SLUG, name: FAR_NAME, latitude: 4.75 }),
+      venue({ id: NEAR_SLUG, slug: NEAR_SLUG, name: NEAR_NAME, latitude: 4.65 }),
       venue({
-        id: 'sin-punto',
-        slug: 'sin-punto',
-        name: 'Sin punto',
+        id: NO_DOT_SLUG,
+        slug: NO_DOT_SLUG,
+        name: NO_DOT_NAME,
         latitude: null,
         longitude: null,
         geocodingStatus: GeocodingStatus.pending,
         geocodingQueryHash: null,
       }),
-      venue({ id: 'otra-ciudad', slug: 'otra', city: 'Cali', name: 'Cali' }),
+      venue({ id: 'otra-ciudad', slug: OTHER_SLUG, city: THIRD_CITY, name: THIRD_CITY }),
     ]);
 
     const page = await service.listPublic({
@@ -189,13 +191,13 @@ describe('EstablishmentsCatalogService.listPublic', () => {
     });
 
     expect(page.items.map((item) => item.id)).toEqual([
-      'cerca',
-      'lejos',
-      'sin-punto',
+      NEAR_SLUG,
+      FAR_SLUG,
+      NO_DOT_SLUG,
       'otra-ciudad',
     ]);
-    expect(page.items.find((item) => item.id === 'cerca')?.distanceKm).toBe(0);
-    expect(page.items.find((item) => item.id === 'sin-punto')?.distanceKm).toBeNull();
+    expect(page.items.find((item) => item.id === NEAR_SLUG)?.distanceKm).toBe(0);
+    expect(page.items.find((item) => item.id === NO_DOT_SLUG)?.distanceKm).toBeNull();
   });
 
   it('sin coordenadas del cliente no inventa distancias', async () => {
@@ -219,14 +221,14 @@ describe('EstablishmentsCatalogService.listPublic', () => {
     const sinPortada = [space({ presentationImageUrl: null })];
     const { service } = build([
       venue({
-        id: 'foto',
-        slug: 'foto',
+        id: PHOTO_SLUG,
+        slug: PHOTO_SLUG,
         imageUrl: '/brands/sede.jpg',
         spaces: sinPortada,
       }),
       venue({
-        id: 'logo',
-        slug: 'logo',
+        id: LOGO_SLUG,
+        slug: LOGO_SLUG,
         logoUrl: '/brands/logo.png',
         spaces: sinPortada,
       }),
@@ -236,11 +238,11 @@ describe('EstablishmentsCatalogService.listPublic', () => {
 
     // Con foto de cancha gana la cancha; sin ella, la foto de la sede; sin
     // foto de sede, el logo.
-    expect(page.items.find((item) => item.id === 'foto')).toMatchObject({
+    expect(page.items.find((item) => item.id === PHOTO_SLUG)).toMatchObject({
       imageUrl: '/brands/sede.jpg',
       photoUrl: '/brands/sede.jpg',
     });
-    expect(page.items.find((item) => item.id === 'logo')).toMatchObject({
+    expect(page.items.find((item) => item.id === LOGO_SLUG)).toMatchObject({
       imageUrl: null,
       photoUrl: '/brands/logo.png',
     });
@@ -268,16 +270,16 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
           space(),
           space({
             id: 's2',
-            name: 'Cancha dos',
-            slug: 'cancha-dos',
-            sport: 'padel',
+            name: SECOND_COURT_NAME,
+            slug: COURT_TWO_SLUG,
+            sport: PADEL_SLUG,
             presentationImageUrl: null,
           }),
         ],
       }),
     );
 
-    const detail = await service.getPublicProfile('cancha-norte', {
+    const detail = await service.getPublicProfile(COURT_SLUG, {
       latitude: 4.65,
       longitude: -74.05,
     });
@@ -289,7 +291,7 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
       imageUrl: '/brands/norte-sede.jpg',
       primaryColor: '#082b55',
       description: 'Sede con dos canchas.',
-      sports: ['futbol', 'padel'],
+      sports: [SOCCER_SLUG, PADEL_SLUG],
       photos: ['/static/space-covers/futbol.jpg'],
       distanceKm: 0,
     });
@@ -306,7 +308,7 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
       venue({ status: EstablishmentStatus.suspended }),
     );
 
-    await expect(service.getPublicProfile('cancha-norte')).rejects.toMatchObject({
+    await expect(service.getPublicProfile(COURT_SLUG)).rejects.toMatchObject({
       status: 404,
       code: 'ESTABLISHMENT_NOT_FOUND',
     });
@@ -322,25 +324,25 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
 describe('EstablishmentsCatalogService.listPublicFilters', () => {
   it('agrupa ciudades y deportes de sedes activas con su conteo', async () => {
     const rows = [
-      venue({ id: 'e1', city: 'Bogotá', spaces: [space({ sport: 'futbol' })] }),
+      venue({ id: 'e1', city: CITY, spaces: [space({ sport: SOCCER_SLUG })] }),
       venue({
-        id: 'e2',
-        slug: 'e2',
-        city: 'Medellín',
-        spaces: [space({ sport: 'futbol' }), space({ id: 's2', sport: 'padel' })],
+        id: SECOND_ESTABLISHMENT_SLUG,
+        slug: SECOND_ESTABLISHMENT_SLUG,
+        city: OTHER_CITY,
+        spaces: [space({ sport: SOCCER_SLUG }), space({ id: 's2', sport: PADEL_SLUG })],
       }),
-      venue({ id: 'e3', slug: 'e3', city: null, spaces: [space({ sport: null })] }),
+      venue({ id: THIRD_ESTABLISHMENT_SLUG, slug: THIRD_ESTABLISHMENT_SLUG, city: null, spaces: [space({ sport: null })] }),
     ];
     const { service, prisma } = build(rows);
 
     await expect(service.listPublicFilters()).resolves.toEqual({
       cities: [
-        { slug: 'bogota', name: 'Bogotá', count: 1 },
-        { slug: 'medellin', name: 'Medellín', count: 1 },
+        { slug: BOGOTA_SLUG, name: CITY, count: 1 },
+        { slug: MEDELLIN_SLUG, name: OTHER_CITY, count: 1 },
       ],
       sports: [
-        { slug: 'futbol', name: 'futbol', count: 2 },
-        { slug: 'padel', name: 'padel', count: 1 },
+        { slug: SOCCER_SLUG, name: SOCCER_SLUG, count: 2 },
+        { slug: PADEL_SLUG, name: PADEL_SLUG, count: 1 },
       ],
     });
     expect(prisma.establishment.findMany).toHaveBeenCalledWith(

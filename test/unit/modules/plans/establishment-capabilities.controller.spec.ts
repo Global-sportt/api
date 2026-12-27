@@ -15,13 +15,14 @@ import {
   EstablishmentCapabilitiesController,
 } from '@/modules/plans/establishment-capabilities.controller';
 import type { PlansService } from '@/modules/plans/plans.service';
+import { BASIC_PLAN_NAME, ESTABLISHMENT_ID } from './mocks/plan-fixtures';
+
 
 const SUBJECT = EstablishmentCapabilitiesController.prototype as unknown as Record<
   string,
   (...args: unknown[]) => unknown
 >;
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
 
 describe('EstablishmentCapabilitiesController', () => {
   it('declara el prefijo de la sede', () => {
@@ -53,7 +54,7 @@ describe('EstablishmentCapabilitiesController', () => {
   it('delega en PlansService.contextFor con la sede y el usuario', async () => {
     const payload = {
       establishmentId: ESTABLISHMENT_ID,
-      plan: { id: 'basic', name: 'Básico' },
+      plan: { id: 'basic', name: BASIC_PLAN_NAME },
       permissions: { 'establishment:read': 'establishment' },
       capabilities: ['eventos.gestionar'],
     };

@@ -21,19 +21,20 @@ import type {
 import {
   OwnerOnboardingService,
 } from '@/modules/portal/owner-onboarding.service';
+import { OWNER_DISPLAY_NAME, OWNER_EMAIL, OWNER_EMAIL_LOWERCASE, OWNER_NATIONAL_ID, PADDED_OWNER_DISPLAY_NAME, PLAYER_GROUP_ID, VENUE_NAME, VENUE_SLUG } from './mocks/portal-fixtures';
 
-const PLAYER_GROUP_ID = 'player-group-id';
+
 
 const dto: OwnerOnboardingDto = {
   user: {
-    email: 'Dueno@Example.com',
-    nationalId: '1012345678',
-    displayName: '  Camila Ríos  ',
+    email: OWNER_EMAIL,
+    nationalId: OWNER_NATIONAL_ID,
+    displayName: PADDED_OWNER_DISPLAY_NAME,
     password: 'frase-larga-2026',
   },
   establishment: {
-    name: 'Cancha Norte',
-    slug: 'cancha-norte',
+    name: VENUE_NAME,
+    slug: VENUE_SLUG,
     transferKey: 'llave-transferencia',
   },
 };
@@ -47,8 +48,8 @@ function build(options: {
     options.createForNewOwner ??
     jest.fn().mockResolvedValue({
       id: 'est-1',
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: VENUE_NAME,
+      slug: VENUE_SLUG,
       defaultSpace: { id: 'space-1' },
       owner: {
         membershipId: 'membership-1',
@@ -70,10 +71,10 @@ function build(options: {
         .mockResolvedValue(options.existingAccount ? { id: 'other' } : null),
       create: jest.fn().mockResolvedValue({
         id: 'user-1',
-        email: 'dueno@example.com',
+        email: OWNER_EMAIL_LOWERCASE,
         status: UserStatus.active,
         emailVerifiedAt: null,
-        profile: { displayName: 'Camila Ríos' },
+        profile: { displayName: OWNER_DISPLAY_NAME },
       }),
     },
     securityGroup: {
@@ -125,10 +126,10 @@ describe('OwnerOnboardingService', () => {
 
     expect(tx.user.create).toHaveBeenCalledWith({
       data: {
-        email: 'dueno@example.com',
+        email: OWNER_EMAIL_LOWERCASE,
         passwordHash: 'hash-1',
         profile: {
-          create: { displayName: 'Camila Ríos', nationalId: '1012345678' },
+          create: { displayName: OWNER_DISPLAY_NAME, nationalId: OWNER_NATIONAL_ID },
         },
       },
       include: { profile: true },
@@ -142,11 +143,11 @@ describe('OwnerOnboardingService', () => {
     });
     expect(createForNewOwner).toHaveBeenCalledWith(
       tx,
-      expect.objectContaining({ ownerUserId: 'user-1', slug: 'cancha-norte' }),
+      expect.objectContaining({ ownerUserId: 'user-1', slug: VENUE_SLUG }),
     );
     expect(verification.issue).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
-      user: { id: 'user-1', emailVerified: false, displayName: 'Camila Ríos' },
+      user: { id: 'user-1', emailVerified: false, displayName: OWNER_DISPLAY_NAME },
       owner: { groups: ['owner'], status: 'active' },
       verification: { required: true },
       dev: { verificationToken: 'token-1' },

@@ -12,14 +12,15 @@ import type {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
 import { AppError } from '@/common/errors/app-error';
+import { COMPETITION_NAME, CURRENCY, OTHER_DISPLAY_NAME, PLAYER_EMAIL, STAFF_ID, TEAM_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_4444, UUID_5555, UUID_6666 } from './mocks/event-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
-const REGISTRATION_ID = '33333333-3333-4333-8333-333333333333';
-const TEAM_ID = '44444444-4444-4444-8444-444444444444';
-const USER_ID = '55555555-5555-4555-8555-555555555555';
-const STAFF_ID = '77777777-7777-4777-8777-777777777777';
-const LEADER_ID = '66666666-6666-4666-8666-666666666666';
+
+const ESTABLISHMENT_ID = UUID_1111;
+const COMPETITION_ID = UUID_2222;
+const REGISTRATION_ID = UUID_3333;
+const TEAM_ID = UUID_4444;
+const USER_ID = UUID_5555;
+const LEADER_ID = UUID_6666;
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 function competitionRow(overrides: Record<string, unknown> = {}) {
@@ -28,7 +29,7 @@ function competitionRow(overrides: Record<string, unknown> = {}) {
     modality: CompetitionModality.individual,
     status: CompetitionStatus.published,
     registrationFeeMinor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     registrationClosesAt: null,
     ...overrides,
   };
@@ -43,7 +44,7 @@ function registrationRow(overrides: Record<string, unknown> = {}) {
     status: RegistrationStatus.pending_payment,
     paymentMethod: null,
     amountMinor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     paidAt: null,
     groupId: null,
     createdAt: NOW,
@@ -51,8 +52,8 @@ function registrationRow(overrides: Record<string, unknown> = {}) {
     team: null,
     user: {
       id: USER_ID,
-      email: 'ana@example.test',
-      profile: { displayName: 'Ana Jugadora' },
+      email: PLAYER_EMAIL,
+      profile: { displayName: OTHER_DISPLAY_NAME },
     },
     ...overrides,
   };
@@ -115,7 +116,7 @@ describe('EventRegistrationsService', () => {
           competitionId: COMPETITION_ID,
           userId: USER_ID,
           amountMinor: 50000n,
-          currency: 'COP',
+          currency: CURRENCY,
           status: RegistrationStatus.pending_payment,
         },
         include: expect.any(Object),
@@ -217,7 +218,7 @@ describe('EventRegistrationsService', () => {
         {
           id: COMPETITION_ID,
           registrationFeeMinor: 0n,
-          currency: 'COP',
+          currency: CURRENCY,
           status: CompetitionStatus.published,
           registrationClosesAt: null,
         },
@@ -229,7 +230,7 @@ describe('EventRegistrationsService', () => {
           competitionId: COMPETITION_ID,
           teamId: TEAM_ID,
           amountMinor: 0n,
-          currency: 'COP',
+          currency: CURRENCY,
           status: RegistrationStatus.confirmed,
         },
         include: expect.any(Object),
@@ -243,7 +244,7 @@ describe('EventRegistrationsService', () => {
       prisma.competition.findFirst.mockResolvedValue({ id: COMPETITION_ID });
       prisma.registration.findMany.mockResolvedValue([
         registrationRow({ teamId: TEAM_ID, userId: null, user: null,
-          team: { id: TEAM_ID, name: 'Los Cóndores', leaderId: LEADER_ID } }),
+          team: { id: TEAM_ID, name: TEAM_NAME, leaderId: LEADER_ID } }),
       ]);
 
       const result = await service.list(STAFF_ID, ESTABLISHMENT_ID, COMPETITION_ID, {
@@ -261,7 +262,7 @@ describe('EventRegistrationsService', () => {
         take: 25,
       });
       expect(result[0]).toMatchObject({
-        teamName: 'Los Cóndores',
+        teamName: TEAM_NAME,
         playerName: null,
       });
     });
@@ -301,9 +302,9 @@ describe('EventRegistrationsService', () => {
         registrationRow({
           teamId: TEAM_ID,
           userId: null,
-          team: { id: TEAM_ID, name: 'Los Cóndores' },
+          team: { id: TEAM_ID, name: TEAM_NAME },
           competition: {
-            name: 'Copa 2027',
+            name: COMPETITION_NAME,
             sport: { code: 'futbol' },
           },
         }),
@@ -323,9 +324,9 @@ describe('EventRegistrationsService', () => {
         take: 50,
       });
       expect(result[0]).toMatchObject({
-        competitionName: 'Copa 2027',
+        competitionName: COMPETITION_NAME,
         sportCode: 'futbol',
-        teamName: 'Los Cóndores',
+        teamName: TEAM_NAME,
       });
     });
   });
@@ -662,7 +663,7 @@ describe('EventRegistrationsService', () => {
       prisma.registration.findUnique.mockResolvedValue({
         id: REGISTRATION_ID,
         amountMinor: 50000n,
-        currency: 'COP',
+        currency: CURRENCY,
         status: RegistrationStatus.pending_payment,
         competitionId: COMPETITION_ID,
         userId: USER_ID,
@@ -679,7 +680,7 @@ describe('EventRegistrationsService', () => {
       prisma.registration.findUnique.mockResolvedValue({
         id: REGISTRATION_ID,
         amountMinor: 50000n,
-        currency: 'COP',
+        currency: CURRENCY,
         status: RegistrationStatus.pending_payment,
         competitionId: COMPETITION_ID,
         userId: null,
@@ -696,7 +697,7 @@ describe('EventRegistrationsService', () => {
       prisma.registration.findUnique.mockResolvedValue({
         id: REGISTRATION_ID,
         amountMinor: 50000n,
-        currency: 'COP',
+        currency: CURRENCY,
         status: RegistrationStatus.pending_payment,
         competitionId: COMPETITION_ID,
         userId: USER_ID,

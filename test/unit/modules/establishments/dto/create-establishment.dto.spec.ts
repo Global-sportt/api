@@ -3,17 +3,19 @@ import { validate } from 'class-validator';
 import {
   CreateEstablishmentDto,
 } from '@/modules/establishments/dto/create-establishment.dto';
+import { ADDRESS_123, CITY, COURT_NAME, COURT_SLUG, SOCCER_SLUG, SPORT_INPUT, USER_ID, VENUE_CONTACT_EMAIL } from '../mocks/establishment-fixtures';
+
 
 const validBody = {
-  name: 'Cancha Norte',
-  slug: 'cancha-norte',
-  address: 'Calle 123',
-  city: 'Bogotá',
-  contactEmail: 'contacto@sede.example',
+  name: COURT_NAME,
+  slug: COURT_SLUG,
+  address: ADDRESS_123,
+  city: CITY,
+  contactEmail: VENUE_CONTACT_EMAIL,
   contactPhone: '+57 601',
-  sport: ' FUTBOL ',
+  sport: SPORT_INPUT,
   transferKey: 'llave-demo',
-  ownerUserId: '11111111-1111-4111-8111-111111111111',
+  ownerUserId: USER_ID,
 };
 
 describe('CreateEstablishmentDto', () => {
@@ -22,7 +24,7 @@ describe('CreateEstablishmentDto', () => {
     const errors = await validate(dto);
 
     expect(errors).toEqual([]);
-    expect(dto.sport).toBe('futbol');
+    expect(dto.sport).toBe(SOCCER_SLUG);
   });
 
   it('rechaza deportes fuera del catálogo', async () => {

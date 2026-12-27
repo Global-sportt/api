@@ -5,6 +5,8 @@ import {
   parseIsoInstant,
   parseUuid,
 } from '@/common/pagination/opaque-json-cursor';
+import { CURSOR_ID } from '../mocks/common-fixtures';
+
 
 describe('opaque-json-cursor', () => {
   it('codifica y decodifica con un parser custom', () => {
@@ -68,8 +70,8 @@ describe('opaque-json-cursor', () => {
 
   describe('parseUuid', () => {
     it('normaliza un UUID válido', () => {
-      expect(parseUuid('00000000-0000-4000-8000-000000000099')).toBe(
-        '00000000-0000-4000-8000-000000000099',
+      expect(parseUuid(CURSOR_ID)).toBe(
+        CURSOR_ID,
       );
     });
 

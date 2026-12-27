@@ -4,11 +4,9 @@ import {
   CUSTOMERS_MAX_LIMIT,
 } from '@/modules/customers/customers.constants';
 import { CustomersService } from '@/modules/customers/customers.service';
+import { ANA_AVATAR_URL, ANA_DISPLAY_NAME, ANA_EMAIL, ANA_PHONE, BRUNO_EMAIL, CARLA_DISPLAY_NAME, CARLA_EMAIL, CURRENCY, ESTABLISHMENT_ID, SHORT_DISPLAY_NAME, USER_A, USER_B, USER_C } from './mocks/customer-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const USER_A = '11111111-1111-4111-8111-111111111111';
-const USER_B = '22222222-2222-4222-8222-222222222222';
-const USER_C = '44444444-4444-4444-8444-444444444444';
+
 
 interface PrismaMock {
   booking: { groupBy: jest.Mock };
@@ -20,7 +18,7 @@ function buildService() {
   const prisma: PrismaMock = {
     booking: { groupBy: jest.fn() },
     establishment: {
-      findUnique: jest.fn().mockResolvedValue({ currency: 'COP' }),
+      findUnique: jest.fn().mockResolvedValue({ currency: CURRENCY }),
     },
     user: { findMany: jest.fn() },
   };
@@ -69,8 +67,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     // The users query returns a different order on purpose: the service must
     // keep the aggregate ranking, not the lookup order.
     prisma.user.findMany.mockResolvedValue([
-      user(USER_B, 'bruno@example.test', null),
-      user(USER_A, 'ana@example.test', 'Ana Cliente'),
+      user(USER_B, BRUNO_EMAIL, null),
+      user(USER_A, ANA_EMAIL, ANA_DISPLAY_NAME),
     ]);
 
     const customers = await service.listForEstablishment(
@@ -81,26 +79,26 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     expect(customers).toEqual([
       {
         id: USER_A,
-        displayName: 'Ana Cliente',
-        email: 'ana@example.test',
+        displayName: ANA_DISPLAY_NAME,
+        email: ANA_EMAIL,
         phone: null,
         avatarUrl: null,
         birthDate: null,
         bookingsCount: 3,
         totalSpentMinor: '150000',
-        currency: 'COP',
+        currency: CURRENCY,
         lastBookingAt: lastA.toISOString(),
       },
       {
         id: USER_B,
         displayName: null,
-        email: 'bruno@example.test',
+        email: BRUNO_EMAIL,
         phone: null,
         avatarUrl: null,
         birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '50000',
-        currency: 'COP',
+        currency: CURRENCY,
         lastBookingAt: lastB.toISOString(),
       },
     ]);
@@ -113,8 +111,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       group(USER_C, 1, 25_000n, new Date('2026-11-01T15:00:00.000Z')),
     ]);
     prisma.user.findMany.mockResolvedValue([
-      user(USER_A, 'ana@example.test', 'Ana Cliente'),
-      user(USER_C, 'carla@example.test', 'Carla Cliente'),
+      user(USER_A, ANA_EMAIL, ANA_DISPLAY_NAME),
+      user(USER_C, CARLA_EMAIL, CARLA_DISPLAY_NAME),
     ]);
 
     await service.listForEstablishment(ESTABLISHMENT_ID, { limit: 2 });
@@ -125,7 +123,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
         establishmentId: ESTABLISHMENT_ID,
         status: { not: 'cancelled' },
         // Un acumulado por cliente no puede sumar monedas distintas.
-        currency: 'COP',
+        currency: CURRENCY,
       },
       _count: { _all: true },
       _sum: { totalMinor: true },
@@ -191,8 +189,8 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     ]);
     // USER_A has no user row (defensive) and USER_B has no max date.
     prisma.user.findMany.mockResolvedValue([
-      user(USER_B, 'bruno@example.test', 'Bruno Cliente'),
-      user(USER_C, 'carla@example.test', 'Carla Cliente'),
+      user(USER_B, BRUNO_EMAIL, 'Bruno Cliente'),
+      user(USER_C, CARLA_EMAIL, CARLA_DISPLAY_NAME),
     ]);
 
     const customers = await service.listForEstablishment(
@@ -203,14 +201,14 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     expect(customers).toEqual([
       {
         id: USER_C,
-        displayName: 'Carla Cliente',
-        email: 'carla@example.test',
+        displayName: CARLA_DISPLAY_NAME,
+        email: CARLA_EMAIL,
         phone: null,
         avatarUrl: null,
         birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '25000',
-        currency: 'COP',
+        currency: CURRENCY,
         lastBookingAt: new Date('2026-11-01T15:00:00.000Z').toISOString(),
       },
     ]);
@@ -223,7 +221,7 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
       group(USER_A, 1, 25_000n, lastAt),
     ]);
     prisma.user.findMany.mockResolvedValue([
-      user(USER_A, 'ana@example.test', 'Ana', '3007654321'),
+      user(USER_A, ANA_EMAIL, SHORT_DISPLAY_NAME, ANA_PHONE),
     ]);
 
     const customers = await service.listForEstablishment(ESTABLISHMENT_ID, {});
@@ -231,14 +229,14 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     expect(customers).toEqual([
       {
         id: USER_A,
-        displayName: 'Ana',
-        email: 'ana@example.test',
+        displayName: SHORT_DISPLAY_NAME,
+        email: ANA_EMAIL,
         phone: '****4321',
         avatarUrl: null,
         birthDate: null,
         bookingsCount: 1,
         totalSpentMinor: '25000',
-        currency: 'COP',
+        currency: CURRENCY,
         lastBookingAt: lastAt.toISOString(),
       },
     ]);
@@ -280,13 +278,13 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
   it('la ficha del cliente expone foto y fecha sin datos privados de la cuenta', async () => {
     const { service, prisma } = buildService();
     const lastAt = new Date('2026-11-22T13:00:00.000Z');
-    const avatarUrl = 'https://cdn.example.test/users/ana/avatar/a1.jpg';
+    const avatarUrl = ANA_AVATAR_URL;
     const birthDate = new Date('1995-04-23T00:00:00.000Z');
     prisma.booking.groupBy.mockResolvedValue([
       group(USER_A, 2, 100_000n, lastAt),
     ]);
     prisma.user.findMany.mockResolvedValue([
-      user(USER_A, 'ana@example.test', 'Ana', null, avatarUrl, birthDate),
+      user(USER_A, ANA_EMAIL, SHORT_DISPLAY_NAME, null, avatarUrl, birthDate),
     ]);
 
     const customers = await service.listForEstablishment(ESTABLISHMENT_ID, {});
@@ -294,14 +292,14 @@ describe('CustomersService — clientes fieles por establecimiento', () => {
     expect(customers).toEqual([
       {
         id: USER_A,
-        displayName: 'Ana',
-        email: 'ana@example.test',
+        displayName: SHORT_DISPLAY_NAME,
+        email: ANA_EMAIL,
         phone: null,
         avatarUrl,
         birthDate: '1995-04-23',
         bookingsCount: 2,
         totalSpentMinor: '100000',
-        currency: 'COP',
+        currency: CURRENCY,
         lastBookingAt: lastAt.toISOString(),
       },
     ]);

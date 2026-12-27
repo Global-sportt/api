@@ -1,8 +1,10 @@
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { CapabilityResolver } from '@/common/plans/capability-resolver.service';
+import { BASIC_PLAN_NAME, PLANS_ESTABLISHMENT_ID } from '../mocks/common-fixtures';
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+
+const ESTABLISHMENT_ID = PLANS_ESTABLISHMENT_ID;
 
 type PrismaMock = {
   authorizationVersion: { findUnique: jest.Mock };
@@ -19,7 +21,7 @@ function buildPrisma(): PrismaMock {
         id: ESTABLISHMENT_ID,
         plan: {
           id: 'basic',
-          name: 'Básico',
+          name: BASIC_PLAN_NAME,
           benefits: [
             { capabilityCode: 'eventos.gestionar' },
             { capabilityCode: 'noticias.crear' },
@@ -43,7 +45,7 @@ describe('CapabilityResolver', () => {
 
     expect(resolved).toEqual({
       establishmentId: ESTABLISHMENT_ID,
-      plan: { id: 'basic', name: 'Básico' },
+      plan: { id: 'basic', name: BASIC_PLAN_NAME },
       capabilities: ['eventos.gestionar', 'noticias.crear'],
     });
     expect(prisma.establishment.findUnique).toHaveBeenCalledWith({
@@ -89,7 +91,7 @@ describe('CapabilityResolver', () => {
       'eventos.gestionar',
       'noticias.crear',
     ]);
-    expect(second.plan.name).toBe('Básico');
+    expect(second.plan.name).toBe(BASIC_PLAN_NAME);
   });
 
   it('recarga cuando cambia la versión global de autorización', async () => {

@@ -4,6 +4,8 @@ import {
   sha256Base64Url,
 } from '@/common/utils/crypto.util';
 import { OAuthService } from '@/modules/auth/services/oauth.service';
+import { GOOGLE_AUTH_URL, GOOGLE_REDIRECT_URI, LOCAL_WEB_APP_URL, MALICIOUS_URL } from '../mocks/auth-fixtures';
+
 
 function buildService(googleConfigured = true) {
   const prisma = {
@@ -18,11 +20,11 @@ function buildService(googleConfigured = true) {
           clientId: 'client-id.apps.googleusercontent.com',
           clientSecret: 'client-secret',
           redirectUri:
-            'http://localhost:3000/api/v1/auth/oauth/google/callback',
+            GOOGLE_REDIRECT_URI,
         }
       : null,
     env: {
-      WEB_APP_URL: 'http://localhost:5173',
+      WEB_APP_URL: LOCAL_WEB_APP_URL,
     },
   } as unknown as AppConfigService;
 
@@ -45,7 +47,7 @@ describe('OAuthService', () => {
     const url = new URL(authorization.url);
 
     expect(`${url.origin}${url.pathname}`).toBe(
-      'https://accounts.google.com/o/oauth2/v2/auth',
+      GOOGLE_AUTH_URL,
     );
     expect(url.searchParams.get('client_id')).toBe(
       'client-id.apps.googleusercontent.com',
@@ -73,7 +75,7 @@ describe('OAuthService', () => {
 
   it('descarta return_to absolutos o peligrosos', async () => {
     const { service, prisma } = buildService();
-    await service.buildAuthorizationUrl('https://sitio-malicioso.example');
+    await service.buildAuthorizationUrl(MALICIOUS_URL);
 
     const created = prisma.oAuthState.create.mock.calls[0][0].data;
     expect(created.returnTo).toBe('/auth/callback');

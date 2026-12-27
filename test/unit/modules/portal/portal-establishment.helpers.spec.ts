@@ -8,14 +8,15 @@ import {
   PORTAL_DEFAULT_TIMEZONE,
   parsePortalEstablishment,
 } from '@/modules/portal/portal-establishment.helpers';
+import { ADDRESS, CITY, CONTACT_EMAIL, CONTACT_EMAIL_UPPERCASE, CONTACT_PHONE, CURRENCY, OWNER_EMAIL, OWNER_EMAIL_LOWERCASE, PADDED_VENUE_NAME, PADDED_VENUE_SLUG, TRANSFER_KEY, VENUE_NAME, VENUE_SLUG } from './mocks/portal-fixtures';
 
-const OWNER_EMAIL = 'Dueno@Example.com';
+
 
 function base(overrides: Partial<PortalEstablishmentDto> = {}): PortalEstablishmentDto {
   return {
-    name: '  Cancha Norte  ',
-    slug: '  Cancha-Norte  ',
-    transferKey: '  llave-transferencia  ',
+    name: PADDED_VENUE_NAME,
+    slug: PADDED_VENUE_SLUG,
+    transferKey: TRANSFER_KEY,
     ...overrides,
   };
 }
@@ -25,13 +26,13 @@ describe('parsePortalEstablishment', () => {
     const parsed = parsePortalEstablishment(base(), OWNER_EMAIL);
 
     expect(parsed).toMatchObject({
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: VENUE_NAME,
+      slug: VENUE_SLUG,
       transferKey: 'llave-transferencia',
       timezone: PORTAL_DEFAULT_TIMEZONE,
       currency: PORTAL_DEFAULT_CURRENCY,
       sport: PORTAL_DEFAULT_SPORT,
-      contactEmail: 'dueno@example.com',
+      contactEmail: OWNER_EMAIL_LOWERCASE,
       address: null,
       city: null,
       contactPhone: null,
@@ -44,10 +45,10 @@ describe('parsePortalEstablishment', () => {
       base({
         timezone: 'America/Lima',
         currency: 'pen',
-        address: 'Calle 123',
-        city: 'Lima',
-        contactPhone: '+51 999 999 999',
-        contactEmail: 'Contacto@Cancha.Example',
+        address: ADDRESS,
+        city: CITY,
+        contactPhone: CONTACT_PHONE,
+        contactEmail: CONTACT_EMAIL_UPPERCASE,
         sport: 'padel',
       }),
       OWNER_EMAIL,
@@ -55,11 +56,11 @@ describe('parsePortalEstablishment', () => {
 
     expect(parsed).toMatchObject({
       timezone: 'America/Lima',
-      currency: 'PEN',
-      address: 'Calle 123',
-      city: 'Lima',
-      contactPhone: '+51 999 999 999',
-      contactEmail: 'contacto@cancha.example',
+      currency: CURRENCY,
+      address: ADDRESS,
+      city: CITY,
+      contactPhone: CONTACT_PHONE,
+      contactEmail: CONTACT_EMAIL,
       sport: 'padel',
     });
   });
@@ -75,7 +76,7 @@ describe('parsePortalEstablishment', () => {
 
   it('rechaza slug inválido y zona horaria no IANA', () => {
     expect(() =>
-      parsePortalEstablishment(base({ slug: 'Cancha Norte' }), OWNER_EMAIL),
+      parsePortalEstablishment(base({ slug: VENUE_NAME }), OWNER_EMAIL),
     ).toThrow(AppError);
     expect(() =>
       parsePortalEstablishment(

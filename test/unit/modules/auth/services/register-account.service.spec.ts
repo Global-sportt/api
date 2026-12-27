@@ -4,6 +4,8 @@ import type { RegisterDto } from '@/modules/auth/dto/register.dto';
 import {
   RegisterAccountService,
 } from '@/modules/auth/services/register-account.service';
+import { FIRST_NAME, LAST_NAME, NATIONAL_ID, NEW_USER_EMAIL, RESIDENCE_ADDRESS, RESIDENCE_CITY } from '../mocks/auth-fixtures';
+
 
 const meta = {
   requestId: 'req-1',
@@ -12,13 +14,13 @@ const meta = {
 };
 
 const registerDto: RegisterDto = {
-  email: 'nuevo@example.com',
+  email: NEW_USER_EMAIL,
   password: 'frase-segura-2026',
-  firstName: 'Ana',
-  lastName: 'García',
-  nationalId: '1234567890',
-  residenceAddress: 'Calle 1',
-  residenceCity: 'Bogotá',
+  firstName: FIRST_NAME,
+  lastName: LAST_NAME,
+  nationalId: NATIONAL_ID,
+  residenceAddress: RESIDENCE_ADDRESS,
+  residenceCity: RESIDENCE_CITY,
   residenceCountry: 'CO',
   residenceCityCode: '11001',
   birthDate: '1990-05-20',
@@ -83,7 +85,7 @@ describe('RegisterAccountService', () => {
       expect.objectContaining({ type: 'register', userId: 'u-new' }),
     );
     expect(mailer.sendVerificationEmail).toHaveBeenCalledWith(
-      'nuevo@example.com',
+      NEW_USER_EMAIL,
       'verify-token',
     );
   });

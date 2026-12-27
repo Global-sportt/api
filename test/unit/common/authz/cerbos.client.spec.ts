@@ -6,6 +6,8 @@ import type { AuthorizedPrincipal } from '@/common/authz/authorization.types';
 import { PLAN_KIND } from '@/common/authz/authorization.types';
 import { CerbosClient } from '@/common/authz/cerbos.client';
 import type { CerbosTransport } from '@/common/authz/cerbos.client';
+import { CERBOS_CHECK_URL, CERBOS_HEALTH_URL, CERBOS_PLAN_URL, CERBOS_URL, LOCAL_CERBOS_URL } from '../mocks/common-fixtures';
+
 
 const principal = {
   id: 'user-1',
@@ -249,7 +251,7 @@ describe('FetchCerbosTransport (native fetch)', () => {
     );
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://cerbos.test/api/check/resources',
+      CERBOS_CHECK_URL,
       expect.objectContaining({
         method: 'POST',
         headers: {
@@ -326,7 +328,7 @@ describe('FetchCerbosTransport (native fetch)', () => {
   });
 
   it('mapea el timeout del fetch a AUTHORIZATION_UNAVAILABLE', async () => {
-    client = new CerbosClient({ url: 'http://cerbos.test', timeoutMs: 10 });
+    client = new CerbosClient({ url: CERBOS_URL, timeoutMs: 10 });
     fetchSpy.mockImplementation(() => new Promise(() => {}));
 
     await authorizationUnavailable(client.check(principal, resource, 'read'));
@@ -338,7 +340,7 @@ describe('FetchCerbosTransport (native fetch)', () => {
     await expect(client.isAvailable()).resolves.toBe(true);
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://cerbos.test/_cerbos/health',
+      CERBOS_HEALTH_URL,
       expect.objectContaining({ method: 'GET' }),
     );
   });
@@ -372,7 +374,7 @@ describe('FetchCerbosTransport (native fetch)', () => {
     });
 
     expect(fetchSpy).toHaveBeenCalledWith(
-      'http://cerbos.test/api/plan/resources',
+      CERBOS_PLAN_URL,
       expect.objectContaining({ method: 'POST' }),
     );
 
@@ -430,7 +432,7 @@ const describeSmoke =
   process.env.CERBOS_SMOKE === '1' ? describe : describe.skip;
 
 describeSmoke('real Cerbos smoke (set CERBOS_SMOKE=1)', () => {
-  const url = process.env.CERBOS_URL ?? 'http://127.0.0.1:3592';
+  const url = process.env.CERBOS_URL ?? LOCAL_CERBOS_URL;
   const service = new CerbosAuthorizationService(
     new CerbosClient({ url }),
   );

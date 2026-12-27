@@ -19,16 +19,17 @@ import {
 import type {
   EventRegistrationsService,
 } from '@/modules/eventos/event-registrations.service';
+import { API_PUBLIC_URL, CHECKOUT_SCRIPT_URL, CONFIRMATION_URL, CURRENCY, GATEWAY_BASE_URL, PAYMENT_ID, UUID_1111, UUID_3333, WEB_APP_URL } from './mocks/event-fixtures';
 
-const REGISTRATION_ID = '11111111-1111-4111-8111-111111111111';
-const PAYMENT_ID = '22222222-2222-4222-8222-222222222222';
-const ACTOR_ID = '33333333-3333-4333-8333-333333333333';
+
+const REGISTRATION_ID = UUID_1111;
+const ACTOR_ID = UUID_3333;
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 const DAVIPAY: DavipayConfig = {
-  baseUrl: 'https://gateway.test',
+  baseUrl: GATEWAY_BASE_URL,
   validationBaseUrl: null,
-  checkoutScriptUrl: 'https://checkout.test/script.js',
+  checkoutScriptUrl: CHECKOUT_SCRIPT_URL,
   publicKey: 'pub_test',
   privateKey: 'priv_test',
   customerId: 'comercio-1',
@@ -42,7 +43,7 @@ function registration(overrides: Record<string, unknown> = {}) {
   return {
     id: REGISTRATION_ID,
     amountMinor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     status: RegistrationStatus.pending_payment,
     competitionId: 'competition-1',
     ...overrides,
@@ -58,7 +59,7 @@ function payment(overrides: Record<string, unknown> = {}) {
     providerRef: null,
     providerTransactionId: null,
     amountMinor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     status: 'pending',
     createdAt: NOW,
     updatedAt: NOW,
@@ -76,7 +77,7 @@ function lockedPayment(overrides: Record<string, unknown> = {}) {
     provider_ref: null,
     provider_transaction_id: null,
     amount_minor: 50000n,
-    currency: 'COP',
+    currency: CURRENCY,
     registration_status: RegistrationStatus.pending_payment,
     ...overrides,
   };
@@ -111,7 +112,7 @@ function confirmationPayload(
     x_ref_payco: 'ref-1',
     x_transaction_id: 'tx-1',
     x_amount: '50000.00',
-    x_currency_code: 'COP',
+    x_currency_code: CURRENCY,
     x_response: 'Aceptada',
     x_test_request: 'true',
     ...overrides,
@@ -144,15 +145,15 @@ function buildService(
     .spyOn(gateway, 'createCheckoutSession')
     .mockResolvedValue({
       sessionId: 'session-new',
-      checkoutScriptUrl: 'https://checkout.test/script.js',
+      checkoutScriptUrl: CHECKOUT_SCRIPT_URL,
       testMode: true,
       amountMinor: 50000n,
     });
   const config = {
     davipayConfig: options.withConfig === false ? null : davipay,
     cardPaymentsEnabled: options.withConfig !== false && options.enabled !== false,
-    env: { WEB_APP_URL: 'https://app.test' },
-    apiPublicUrl: 'https://api.test/api/v1',
+    env: { WEB_APP_URL: WEB_APP_URL },
+    apiPublicUrl: API_PUBLIC_URL,
   };
   const registrations = { assertPayer: jest.fn() };
   const logger = { raw: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } };
@@ -308,17 +309,17 @@ describe('EventRegistrationPaymentsService', () => {
       expect(gateway.createCheckoutSession).toHaveBeenCalledWith({
         reference: expect.stringMatching(/^evt_[0-9a-f-]{36}$/),
         amountMinor: 50000n,
-        currency: 'COP',
+        currency: CURRENCY,
         description: `Inscripción ${REGISTRATION_ID}`,
         responseUrl: `https://app.test/eventos/inscripciones/${REGISTRATION_ID}`,
-        confirmationUrl: 'https://api.test/api/v1/webhooks/davipay/eventos',
+        confirmationUrl: CONFIRMATION_URL,
       });
       // La fila nace sin sesión: el reclamo existe antes de llamar al proveedor.
       expect(prisma.registrationPayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           registrationId: REGISTRATION_ID,
           amountMinor: 50000n,
-          currency: 'COP',
+          currency: CURRENCY,
         }),
       });
       const created = prisma.registrationPayment.create.mock.calls[0][0].data;
@@ -445,7 +446,7 @@ describe('EventRegistrationPaymentsService', () => {
           await new Promise((resolve) => setTimeout(resolve, 5));
           return {
             sessionId: `session-${reference}`,
-            checkoutScriptUrl: 'https://checkout.test/script.js',
+            checkoutScriptUrl: CHECKOUT_SCRIPT_URL,
             testMode: true,
             amountMinor: 50000n,
           };
@@ -456,8 +457,8 @@ describe('EventRegistrationPaymentsService', () => {
         {
           davipayConfig: DAVIPAY,
           cardPaymentsEnabled: true,
-          env: { WEB_APP_URL: 'https://app.test' },
-          apiPublicUrl: 'https://api.test/api/v1',
+          env: { WEB_APP_URL: WEB_APP_URL },
+          apiPublicUrl: API_PUBLIC_URL,
         } as unknown as AppConfigService,
         {
           assertPayer: jest.fn().mockResolvedValue(registration()),
@@ -745,8 +746,8 @@ describe('EventRegistrationPaymentsService', () => {
         {
           davipayConfig: DAVIPAY,
           cardPaymentsEnabled: true,
-          env: { WEB_APP_URL: 'https://app.test' },
-          apiPublicUrl: 'https://api.test/api/v1',
+          env: { WEB_APP_URL: WEB_APP_URL },
+          apiPublicUrl: API_PUBLIC_URL,
         } as unknown as AppConfigService,
         { assertPayer: jest.fn() } as unknown as EventRegistrationsService,
         { raw: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } } as unknown as AppLogger,

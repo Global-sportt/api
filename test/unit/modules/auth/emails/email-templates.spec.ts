@@ -2,6 +2,8 @@ import {
   renderPasswordResetEmail,
   renderVerificationEmail,
 } from '@/modules/auth/emails/email-templates';
+import { PORTAL_PUBLIC_URL, PRODUCTION_RESET_URL, PRODUCTION_SECOND_RESET_URL, PRODUCTION_VERIFY_URL, PRODUCTION_WEB_APP_URL } from '../mocks/auth-fixtures';
+
 
 function htmlToText(html: string): string {
   return html
@@ -15,7 +17,7 @@ function htmlToText(html: string): string {
 
 describe('email templates', () => {
   const baseOptions = {
-    webAppUrl: 'https://app.globalsport.com',
+    webAppUrl: PRODUCTION_WEB_APP_URL,
     year: 2026,
   };
 
@@ -26,7 +28,7 @@ describe('email templates', () => {
 
       expect(email.subject).toBe('Verifica tu correo electrónico');
       expect(email.text).toContain(
-        'https://app.globalsport.com/verify-email?token=token-123',
+        PRODUCTION_VERIFY_URL,
       );
       expect(email.text).toContain('24 horas');
       expect(email.text).toContain(
@@ -71,7 +73,7 @@ describe('email templates', () => {
 
       expect(email.subject).toBe('Recupera tu contraseña');
       expect(email.text).toContain(
-        'https://app.globalsport.com/reset-password?token=reset-456',
+        PRODUCTION_RESET_URL,
       );
       expect(email.text).toContain('1 hora');
       expect(email.text).toContain(
@@ -124,8 +126,8 @@ describe('email templates', () => {
 
     it('usa la base del portal para la FAQ y la de la web app para el token', () => {
       const email = renderPasswordResetEmail('reset-8', {
-        webAppUrl: 'https://app.globalsport.com',
-        portalUrl: 'https://globalsport.com',
+        webAppUrl: PRODUCTION_WEB_APP_URL,
+        portalUrl: PORTAL_PUBLIC_URL,
         year: 2026,
       });
 
@@ -134,7 +136,7 @@ describe('email templates', () => {
       );
       expect(email.html).toContain('href="https://globalsport.com/faq"');
       expect(email.text).toContain(
-        'https://app.globalsport.com/reset-password?token=reset-8',
+        PRODUCTION_SECOND_RESET_URL,
       );
     });
   });

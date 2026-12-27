@@ -25,14 +25,15 @@ import {
 import type {
   EstablishmentNoticesService,
 } from '@/modules/bookings/establishment-notices.service';
+import { CURRENCY, DAY_CLOSE_ID, DAY_CLOSE_SPACE_A, DAY_CLOSE_SPACE_B, DAY_CLOSE_SPACE_C, ESTABLISHMENT_ID, PLAYER_ID, SECOND_DAY_CLOSE_ID, THIRD_DAY_CLOSE_ID, TIMEZONE, VENUE_NAME } from './mocks/booking-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+
+const ACTOR_ID = PLAYER_ID;
 const DATE = '2026-11-20';
 const DATE_UTC = new Date('2026-11-20T00:00:00.000Z');
-const SPACE_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const SPACE_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const SPACE_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const SPACE_A = DAY_CLOSE_SPACE_A;
+const SPACE_B = DAY_CLOSE_SPACE_B;
+const SPACE_C = DAY_CLOSE_SPACE_C;
 
 interface DayCloseRow {
   id: string;
@@ -63,7 +64,7 @@ interface DayCloseRow {
 
 function dayCloseRow(overrides: Partial<DayCloseRow> = {}): DayCloseRow {
   return {
-    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    id: DAY_CLOSE_ID,
     establishmentId: ESTABLISHMENT_ID,
     date: DATE_UTC,
     closedAt: new Date('2026-11-21T03:00:00.000Z'),
@@ -78,19 +79,19 @@ function dayCloseRow(overrides: Partial<DayCloseRow> = {}): DayCloseRow {
     shiftsTotalMinor: 0n,
     shiftAdjustmentsMinor: 0n,
     openShiftsCount: 0,
-    currency: 'COP',
+    currency: CURRENCY,
     spaceTotals: [
       {
-        id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
-        dayCloseId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        id: SECOND_DAY_CLOSE_ID,
+        dayCloseId: DAY_CLOSE_ID,
         spaceId: SPACE_A,
         bookingsCount: 2,
         noShowCount: 1,
         totalMinor: 50_000n,
       },
       {
-        id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
-        dayCloseId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        id: THIRD_DAY_CLOSE_ID,
+        dayCloseId: DAY_CLOSE_ID,
         spaceId: SPACE_B,
         bookingsCount: 1,
         noShowCount: 0,
@@ -255,9 +256,9 @@ describe('DayCloseService.closeDay', () => {
     serviceMocks: ReturnType<typeof buildService>,
   ): ReturnType<typeof buildService> {
     serviceMocks.prisma.establishment.findUnique.mockResolvedValue({
-      name: 'Sede Norte',
-      timezone: 'America/Bogota',
-      currency: 'COP',
+      name: VENUE_NAME,
+      timezone: TIMEZONE,
+      currency: CURRENCY,
     });
     serviceMocks.tx.booking.findMany.mockResolvedValue([
       { spaceId: SPACE_A, status: BookingStatus.confirmed, totalMinor: 25_000n },
@@ -284,7 +285,7 @@ describe('DayCloseService.closeDay', () => {
       noShowCount: 1,
       cancelledCount: 1,
       totalMinor: '90000',
-      currency: 'COP',
+      currency: CURRENCY,
       reopenedAt: null,
     });
 
@@ -311,7 +312,7 @@ describe('DayCloseService.closeDay', () => {
           noShowCount: 1,
           cancelledCount: 1,
           totalMinor: 90_000n,
-          currency: 'COP',
+          currency: CURRENCY,
           spaceTotals: {
             create: [
               {
@@ -359,13 +360,13 @@ describe('DayCloseService.closeDay', () => {
       {
         dayCloseId: dayCloseRow().id,
         establishmentId: ESTABLISHMENT_ID,
-        establishmentName: 'Sede Norte',
+        establishmentName: VENUE_NAME,
         date: DATE,
         bookingsCount: 3,
         noShowCount: 1,
         cancelledCount: 1,
         totalMinor: 90_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         spaceTotals: [
           {
             spaceId: SPACE_A,
@@ -405,7 +406,7 @@ describe('DayCloseService.closeDay', () => {
   it('rechaza un segundo cierre del mismo día con 409 DAY_ALREADY_CLOSED', async () => {
     const mocks = primeClose(buildService());
     mocks.tx.dayClose.findUnique.mockResolvedValue({
-      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      id: DAY_CLOSE_ID,
       reopenedAt: null,
     });
 
@@ -421,7 +422,7 @@ describe('DayCloseService.closeDay', () => {
   it('recalcula la foto al volver a cerrar un día reabierto', async () => {
     const mocks = primeClose(buildService());
     mocks.tx.dayClose.findUnique.mockResolvedValue({
-      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      id: DAY_CLOSE_ID,
       reopenedAt: new Date('2026-11-21T10:00:00.000Z'),
     });
     mocks.tx.dayClose.update.mockResolvedValue(
@@ -438,11 +439,11 @@ describe('DayCloseService.closeDay', () => {
 
     expect(result.created).toBe(false);
     expect(mocks.tx.dayCloseSpaceTotal.deleteMany).toHaveBeenCalledWith({
-      where: { dayCloseId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' },
+      where: { dayCloseId: DAY_CLOSE_ID },
     });
     expect(mocks.tx.dayClose.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' },
+        where: { id: DAY_CLOSE_ID },
         data: expect.objectContaining({
           reopenedAt: null,
           reopenedByUserId: null,
@@ -491,7 +492,7 @@ describe('DayCloseService.reopen', () => {
   it('marca reopenedAt y reopenedByUserId con auditoría', async () => {
     const mocks = buildService();
     mocks.prisma.dayClose.findUnique.mockResolvedValue({
-      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      id: DAY_CLOSE_ID,
       reopenedAt: null,
       bookingsCount: 3,
       noShowCount: 1,
@@ -515,7 +516,7 @@ describe('DayCloseService.reopen', () => {
     expect(reopened.reopenedAt).toBe('2026-11-21T12:00:00.000Z');
     expect(reopened.reopenedByUserId).toBe(ACTOR_ID);
     expect(mocks.prisma.dayClose.updateMany).toHaveBeenCalledWith({
-      where: { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', reopenedAt: null },
+      where: { id: DAY_CLOSE_ID, reopenedAt: null },
       data: {
         reopenedAt: expect.any(Date),
         reopenedByUserId: ACTOR_ID,
@@ -536,7 +537,7 @@ describe('DayCloseService.reopen', () => {
   it('rechaza reabrir un día ya reabierto con 409', async () => {
     const mocks = buildService();
     mocks.prisma.dayClose.findUnique.mockResolvedValue({
-      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      id: DAY_CLOSE_ID,
       reopenedAt: new Date('2026-11-21T12:00:00.000Z'),
       bookingsCount: 3,
       noShowCount: 1,
@@ -622,8 +623,8 @@ describe('DayCloseService consultas', () => {
 describe('turnos en el cierre diario', () => {
   function prime(mocks: ReturnType<typeof buildService>) {
     mocks.prisma.establishment.findUnique.mockResolvedValue({
-      timezone: 'America/Bogota',
-      currency: 'COP',
+      timezone: TIMEZONE,
+      currency: CURRENCY,
     });
     mocks.tx.booking.findMany.mockResolvedValue([]);
     return mocks;
@@ -784,7 +785,7 @@ describe('guard de día cerrado', () => {
 
   it('formatLocalDate usa el día de la sede, no UTC', () => {
     expect(
-      formatLocalDate(new Date('2026-11-21T03:00:00.000Z'), 'America/Bogota'),
+      formatLocalDate(new Date('2026-11-21T03:00:00.000Z'), TIMEZONE),
     ).toBe('2026-11-20');
     expect(
       formatLocalDate(new Date('2026-11-21T03:00:00.000Z'), 'UTC'),

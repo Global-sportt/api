@@ -7,21 +7,23 @@ import {
   LiveCheckoutGateway,
   canOpenLiveCheckout,
 } from '@/modules/card-payments/gateway/gateway-checkout.guard';
+import { CURRENCY, GATEWAY_BASE_URL, RESPONSE_URL, TEST_CHECKOUT_SCRIPT_URL, TEST_CONFIRMATION_URL, VALIDATION_BASE_URL, VALIDATION_REFERENCE_URL } from '../mocks/card-payment-fixtures';
+
 
 const INPUT = {
   reference: 'cp_reference_1',
   amountMinor: 50_000n,
-  currency: 'COP',
+  currency: CURRENCY,
   description: 'Reserva',
-  responseUrl: 'https://web.test/reservas/1',
-  confirmationUrl: 'https://api.test/api/v1/webhooks/davipay',
+  responseUrl: RESPONSE_URL,
+  confirmationUrl: TEST_CONFIRMATION_URL,
 };
 
 function gatewaySpy() {
   return {
     createCheckoutSession: jest.fn().mockResolvedValue({
       sessionId: 'session-1',
-      checkoutScriptUrl: 'https://checkout.test/script.js',
+      checkoutScriptUrl: TEST_CHECKOUT_SCRIPT_URL,
       testMode: false,
       amountMinor: 50_000n,
     }),
@@ -58,7 +60,7 @@ describe('LiveCheckoutGateway', () => {
   it('permite el checkout en modo de pruebas y en el doble local', async () => {
     for (const configuration of [
       { testMode: true, validationBaseUrl: null },
-      { testMode: false, validationBaseUrl: 'https://validation.test' },
+      { testMode: false, validationBaseUrl: VALIDATION_BASE_URL },
     ]) {
       const { gateway, inner } = build(configuration);
 
@@ -85,7 +87,7 @@ describe('LiveCheckoutGateway', () => {
       status: 'approved',
       rawStatus: 'Aceptada',
       amountMinor: 50_000n,
-      currency: 'COP',
+      currency: CURRENCY,
       test: false,
     });
 
@@ -96,8 +98,8 @@ describe('LiveCheckoutGateway', () => {
 
 describe('createPaymentGateway', () => {
   const davipay = {
-    baseUrl: 'https://gateway.test',
-    checkoutScriptUrl: 'https://checkout.test/script.js',
+    baseUrl: GATEWAY_BASE_URL,
+    checkoutScriptUrl: TEST_CHECKOUT_SCRIPT_URL,
     validationBaseUrl: null,
     publicKey: 'pub',
     privateKey: 'priv',
@@ -136,7 +138,7 @@ describe('LiveCheckoutGateway — consulta de conciliación', () => {
     const lookupTransaction = jest.fn().mockResolvedValue(null);
     const gateway = new LiveCheckoutGateway(
       { ...gatewaySpy(), lookupTransaction },
-      { testMode: false, validationBaseUrl: 'https://validation.test' },
+      { testMode: false, validationBaseUrl: VALIDATION_BASE_URL },
     );
 
     await expect(gateway.lookupTransaction('ref-1')).resolves.toBeNull();
@@ -152,9 +154,9 @@ describe('LiveCheckoutGateway — consulta de conciliación', () => {
 
 describe('createPaymentGateway — consulta de conciliación', () => {
   const davipay = {
-    baseUrl: 'https://gateway.test',
-    checkoutScriptUrl: 'https://checkout.test/script.js',
-    validationBaseUrl: 'https://validation.test',
+    baseUrl: GATEWAY_BASE_URL,
+    checkoutScriptUrl: TEST_CHECKOUT_SCRIPT_URL,
+    validationBaseUrl: VALIDATION_BASE_URL,
     publicKey: 'pub',
     privateKey: 'priv',
     customerId: 'customer',
@@ -177,7 +179,7 @@ describe('createPaymentGateway — consulta de conciliación', () => {
         x_id_invoice: 'cp_1',
         x_transaction_id: 'tx-1',
         x_amount: '106827.00',
-        x_currency_code: 'COP',
+        x_currency_code: CURRENCY,
         x_response: 'Aceptada',
         x_test_request: 'false',
       },
@@ -200,11 +202,11 @@ describe('createPaymentGateway — consulta de conciliación', () => {
       providerTransactionId: 'tx-1',
       status: 'approved',
       amountMinor: 106_827n,
-      currency: 'COP',
+      currency: CURRENCY,
       test: false,
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://validation.test/validation/v1/reference/ref-1',
+      VALIDATION_REFERENCE_URL,
       expect.objectContaining({ method: 'GET', redirect: 'error' }),
     );
   });
@@ -227,7 +229,7 @@ describe('canOpenLiveCheckout', () => {
     expect(
       canOpenLiveCheckout({
         testMode: false,
-        validationBaseUrl: 'https://validation.test',
+        validationBaseUrl: VALIDATION_BASE_URL,
       }),
     ).toBe(true);
     expect(

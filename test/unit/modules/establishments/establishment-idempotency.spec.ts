@@ -8,16 +8,18 @@ import {
 import type {
   CreatedEstablishment,
 } from '@/modules/establishments/establishments.service';
+import { ADDRESS, CITY, CONTACT_EMAIL, CURRENCY, MAIN_COURT_NAME, MAIN_SLUG, NORTH_SLUG, NORTH_VENUE_NAME, OTHER_TRANSFER_KEY, OWNER_SLUG, SHORT_CONTACT_PHONE, SOCCER_SLUG } from './mocks/establishment-fixtures';
+
 
 const input: ParsedCreateEstablishment = {
   ownerUserId: 'user-1',
-  name: 'Sede Norte',
-  slug: 'sede-norte',
-  address: 'Calle 1',
-  city: 'Bogotá',
-  contactEmail: 'contacto@example.com',
-  contactPhone: '5550101',
-  sport: 'futbol',
+  name: NORTH_VENUE_NAME,
+  slug: NORTH_SLUG,
+  address: ADDRESS,
+  city: CITY,
+  contactEmail: CONTACT_EMAIL,
+  contactPhone: SHORT_CONTACT_PHONE,
+  sport: SOCCER_SLUG,
   presentationImageUrl: '/static/futbol.jpg',
   transferKey: 'referencia-original',
 };
@@ -39,7 +41,7 @@ const created: CreatedEstablishment = {
   contactEmail: input.contactEmail,
   contactPhone: input.contactPhone,
   timezone: 'America/Bogota',
-  currency: 'COP',
+  currency: CURRENCY,
   cancellationPolicy: null,
   usagePolicy: null,
   rules: null,
@@ -51,8 +53,8 @@ const created: CreatedEstablishment = {
   createdAt: new Date('2026-12-10T22:00:00.000Z'),
   defaultSpace: {
     id: 'space-1',
-    name: 'Cancha principal',
-    slug: 'principal',
+    name: MAIN_COURT_NAME,
+    slug: MAIN_SLUG,
     sport: input.sport,
     presentationImageUrl: input.presentationImageUrl,
   },
@@ -60,7 +62,7 @@ const created: CreatedEstablishment = {
     membershipId: 'membership-1',
     userId: input.ownerUserId,
     status: 'active',
-    groups: ['owner'],
+    groups: [OWNER_SLUG],
   },
 };
 
@@ -120,7 +122,7 @@ describe('executeEstablishmentCreation', () => {
 
     await expect(executeEstablishmentCreation({
       ...options,
-      input: { ...input, transferKey: 'otra referencia' },
+      input: { ...input, transferKey: OTHER_TRANSFER_KEY },
     })).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_KEY_REUSED' });
     expect(options.write).toHaveBeenCalledTimes(1);
   });

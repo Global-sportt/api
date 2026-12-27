@@ -6,11 +6,13 @@ import {
   presentationImageForSport,
 } from '@/modules/establishments/sport-catalog';
 import { REPO_ROOT } from '../../repo-root';
+import { SOCCER_SLUG } from './mocks/establishment-fixtures';
+
 
 describe('sport-catalog', () => {
   it('normaliza slugs y devuelve imagen de presentación', () => {
-    expect(normalizeEstablishmentSport(' Fútbol ')).toBe('futbol');
-    expect(presentationImageForSport('futbol')).toMatch(/futbol/);
+    expect(normalizeEstablishmentSport(' Fútbol ')).toBe(SOCCER_SLUG);
+    expect(presentationImageForSport(SOCCER_SLUG)).toMatch(/futbol/);
   });
 
   it('rechaza deportes desconocidos', () => {

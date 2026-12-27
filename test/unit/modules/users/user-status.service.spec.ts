@@ -4,17 +4,15 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { TenantRequestContext } from '@/common/types/express';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { UserStatusService } from '@/modules/users/user-status.service';
+import { ACTOR_ID, ESTABLISHMENT_ID, MEMBERSHIP_ID, STAFF_DISPLAY_NAME, STAFF_EMAIL, USER_ID } from './mocks/user-fixtures';
 
-const ESTABLISHMENT_ID = 'e0000000-0000-4000-8000-000000000001';
-const USER_ID = 'u0000000-0000-4000-8000-000000000001';
-const ACTOR_ID = 'a0000000-0000-4000-8000-000000000001';
-const MEMBERSHIP_ID = 'm0000000-0000-4000-8000-000000000001';
+
 
 const STAFF_USER = {
   id: USER_ID,
-  email: 'staff@example.com',
+  email: STAFF_EMAIL,
   status: UserStatus.active,
-  profile: { displayName: 'Staff Uno' },
+  profile: { displayName: STAFF_DISPLAY_NAME },
 };
 
 interface TxMock {
@@ -146,8 +144,8 @@ describe('UserStatusService', () => {
 
       expect(result).toEqual({
         id: USER_ID,
-        email: 'staff@example.com',
-        displayName: 'Staff Uno',
+        email: STAFF_EMAIL,
+        displayName: STAFF_DISPLAY_NAME,
         status: UserStatus.suspended,
       });
       expect(tx.user.update).toHaveBeenCalledWith(

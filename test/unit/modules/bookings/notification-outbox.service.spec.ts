@@ -16,12 +16,9 @@ import {
   retryDelayMs,
   type PushTransport,
 } from '@/modules/bookings/notification-outbox.service';
+import { ESTABLISHMENT_ID, OTHER_USER_ID, PUSH_ID, REMINDER_ID, USER_ID } from './mocks/booking-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
-const PUSH_ID = '99999999-9999-4999-8999-999999999999';
-const REMINDER_ID = '66666666-6666-4666-8666-666666666666';
+
 const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 interface PrismaMock {

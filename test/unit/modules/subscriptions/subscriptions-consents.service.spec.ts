@@ -15,6 +15,7 @@ import {
   SubscriptionPaymentsService,
 } from '@/modules/subscriptions/subscriptions-payments.service';
 import { lockQuery } from './mocks/payment-reservation.mock';
+import { ACTOR_ID, CURRENCY, ESTABLISHMENT_ID, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_WEB_APP_URL, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
 
 /**
  * Regresiones de la revisión #80: consentimientos y auditoría en la misma
@@ -26,9 +27,6 @@ import { lockQuery } from './mocks/payment-reservation.mock';
  * el contrato observable: qué se escribe, dónde y qué responde cada camino.
  */
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const ACTOR_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
 const NOW = new Date('2027-01-20T00:00:00.000Z');
 const EARLIER = new Date('2027-01-10T00:00:00.000Z');
 const PERIOD_START = new Date('2027-01-01T00:00:00.000Z');
@@ -44,7 +42,7 @@ function subscriptionRow(overrides: Row = {}): Row {
     status: SubscriptionStatus.pending_payment,
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     currentPeriodStart: null,
     currentPeriodEnd: null,
     nextChargeAt: PERIOD_END,
@@ -198,8 +196,8 @@ function buildPaymentsHarness(row: Row | null = null): {
 
   const config = {
     davipayConfig: {
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -208,13 +206,13 @@ function buildPaymentsHarness(row: Row | null = null): {
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     },
-    apiPublicUrl: 'http://localhost:3000/api/v1',
-    env: { WEB_APP_URL: 'http://localhost:5173' },
+    apiPublicUrl: LOCAL_API_PUBLIC_URL,
+    env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
   };
   const gateway = {
     createCheckoutSession: jest.fn().mockResolvedValue({
       sessionId: 'sess-1',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       testMode: true,
     }),
   };
@@ -517,7 +515,7 @@ describe('Sesión de pago — cargo y evento juntos', () => {
     mocks.prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       startsAt: PERIOD_START,
     });
     mocks.prisma.subscriptionCharge.findFirst.mockResolvedValue({
@@ -558,7 +556,7 @@ describe('Sesión de pago — cargo y evento juntos', () => {
     mocks.prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       startsAt: PERIOD_START,
     });
     mocks.prisma.subscriptionCharge.findFirst.mockResolvedValueOnce({

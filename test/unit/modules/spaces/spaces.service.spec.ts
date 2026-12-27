@@ -3,9 +3,8 @@ import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { SlotsService } from '@/modules/spaces/slots.service';
 import { SpacesService } from '@/modules/spaces/spaces.service';
+import { BLOCKED_COURT_NAME, BLOCKED_COURT_SLUG, COURT_NAME, COURT_SLUG, CURRENCY, ESTABLISHMENT_ID, EVIL_IMAGE_URL, FOREIGN_IMAGE_URL, IMAGE_URL, NORTH_COURT_NAME, NORTH_COURT_SLUG, ORPHAN_COURT_NAME, PUBLIC_BASE_URL, SECOND_COURT_NAME, SPACE_ID } from './mocks/space-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const MONDAY = '2026-06-15';
 
 async function expectAppError(
@@ -27,8 +26,8 @@ async function expectAppError(
 function activeSpace() {
   return {
     id: SPACE_ID,
-    name: 'Cancha 1',
-    slug: 'cancha-1',
+    name: COURT_NAME,
+    slug: COURT_SLUG,
     sport: 'futbol',
     slotMinutes: 60,
     bufferMinutes: 0,
@@ -44,8 +43,8 @@ function activeSpace() {
 function createdSpace(overrides: Record<string, unknown> = {}) {
   return {
     id: SPACE_ID,
-    name: 'Cancha Norte',
-    slug: 'cancha-norte',
+    name: NORTH_COURT_NAME,
+    slug: NORTH_COURT_SLUG,
     sport: 'futbol',
     presentationImageUrl: null,
     slotMinutes: 60,
@@ -97,7 +96,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findMany.mockResolvedValue([
       {
@@ -115,7 +114,7 @@ describe('SpacesService', () => {
     expect(spaces).toEqual([
       expect.objectContaining({
         id: SPACE_ID,
-        name: 'Cancha 1',
+        name: COURT_NAME,
         basePriceMinor: '300000',
         operatingHours: [
           { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
@@ -138,7 +137,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findFirst.mockResolvedValue(null);
 
@@ -153,7 +152,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
       status: EstablishmentStatus.suspended,
       spaces: [activeSpace()],
     });
@@ -169,7 +168,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
       status: EstablishmentStatus.active,
       spaces: [activeSpace()],
     });
@@ -194,7 +193,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
     prisma.space.update.mockResolvedValue({
@@ -236,7 +235,7 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
 
@@ -253,25 +252,25 @@ describe('SpacesService', () => {
     const scoped = new SpacesService(
       prisma as unknown as PrismaService,
       new SlotsService(),
-      { r2Config: { publicBaseUrl: 'https://cdn.example.com/media' } } as never,
+      { r2Config: { publicBaseUrl: PUBLIC_BASE_URL } } as never,
     );
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
 
     await expectAppError(
       scoped.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
-        presentationImageUrl: 'https://cdn.example.com.evil.test/a.jpg',
+        presentationImageUrl: EVIL_IMAGE_URL,
       }),
       400,
       'VALIDATION_ERROR',
     );
     await expectAppError(
       scoped.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
-        presentationImageUrl: 'https://cdn.example.com/otra-cosa/a.jpg',
+        presentationImageUrl: FOREIGN_IMAGE_URL,
       }),
       400,
       'VALIDATION_ERROR',
@@ -283,13 +282,13 @@ describe('SpacesService', () => {
     prisma.establishment.findUnique.mockResolvedValue({
       id: ESTABLISHMENT_ID,
       timezone: 'America/Bogota',
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.space.findFirst.mockResolvedValue({ id: SPACE_ID });
 
     for (const presentationImageUrl of [
       '//cdn.example.com/a.jpg',
-      'http://cdn.example.com/a.jpg',
+      IMAGE_URL,
     ]) {
       await expectAppError(
         service.updateSpace(ESTABLISHMENT_ID, SPACE_ID, {
@@ -386,7 +385,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
     );
 
     const response = await service.createSpace(ESTABLISHMENT_ID, {
-      name: 'Cancha Norte',
+      name: NORTH_COURT_NAME,
       sport: 'futbol',
       basePriceMinor: 100000,
       operatingHours: [
@@ -424,7 +423,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expectAppError(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Norte',
+        name: NORTH_COURT_NAME,
         sport: 'futbol',
         operatingHours: [
           { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 780 },
@@ -453,7 +452,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expect(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Norte',
+        name: NORTH_COURT_NAME,
         sport: 'futbol',
         operatingHours: [
           { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
@@ -472,7 +471,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expectAppError(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Dos',
+        name: SECOND_COURT_NAME,
         sport: 'futbol',
       }),
       409,
@@ -497,7 +496,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expect(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Dos',
+        name: SECOND_COURT_NAME,
         sport: 'futbol',
       }),
     ).resolves.toMatchObject({ id: SPACE_ID });
@@ -516,8 +515,8 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expect(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Bloqueada',
-        slug: 'cancha-bloqueada',
+        name: BLOCKED_COURT_NAME,
+        slug: BLOCKED_COURT_SLUG,
         sport: 'futbol',
       }),
     ).resolves.toMatchObject({ id: SPACE_ID });
@@ -543,7 +542,7 @@ describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
 
     await expectAppError(
       service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Sin Sede',
+        name: ORPHAN_COURT_NAME,
         sport: 'futbol',
       }),
       404,

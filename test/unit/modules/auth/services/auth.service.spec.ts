@@ -2,6 +2,8 @@ import { UserStatus } from '@prisma/client';
 import type { AppConfigService } from '@/config/app-config.service';
 import type { RegisterDto } from '@/modules/auth/dto/register.dto';
 import { AuthService } from '@/modules/auth/services/auth.service';
+import { NEW_USER_EMAIL, USER_EMAIL } from '../mocks/auth-fixtures';
+
 
 const meta = {
   requestId: 'req-1',
@@ -10,7 +12,7 @@ const meta = {
 };
 
 const registerDto = {
-  email: 'nuevo@example.com',
+  email: NEW_USER_EMAIL,
   password: 'frase-segura-2026',
 } as RegisterDto;
 
@@ -65,7 +67,7 @@ describe('AuthService', () => {
       status: UserStatus.active,
     });
 
-    const result = await service.forgotPassword('ana@example.com', meta);
+    const result = await service.forgotPassword(USER_EMAIL, meta);
 
     expect(result.message).toMatch(/Si existe una cuenta/);
     expect(result.dev).toEqual({ resetToken: 'reset-token' });

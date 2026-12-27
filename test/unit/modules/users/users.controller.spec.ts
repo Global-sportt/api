@@ -13,6 +13,8 @@ import type {
 } from '@/modules/auth/services/admin-users.service';
 import { AdminUsersController } from '@/modules/users/users.controller';
 import type { UserStatusService } from '@/modules/users/user-status.service';
+import { RESIDENCE_CITY, SECRET_FIRST_NAME, SHORT_EMAIL } from './mocks/user-fixtures';
+
 
 const SUBJECT = AdminUsersController.prototype as unknown as Record<
   string,
@@ -56,15 +58,15 @@ describe('AdminUsersController', () => {
     adminUsers.list.mockResolvedValue([
       {
         id: 'u-1',
-        email: 'a@example.com',
+        email: SHORT_EMAIL,
         status: 'active',
         emailVerified: true,
         displayName: 'A',
-        firstName: 'Secreto',
+        firstName: SECRET_FIRST_NAME,
         nationalId: '123',
         lastName: 'X',
         residenceAddress: 'Oculta',
-        residenceCity: 'Bogotá',
+        residenceCity: RESIDENCE_CITY,
         residenceCountry: 'CO',
         residenceCityCode: '11001',
         birthDate: '1990-01-01',
@@ -78,7 +80,7 @@ describe('AdminUsersController', () => {
     await expect(controller.list()).resolves.toEqual([
       {
         id: 'u-1',
-        email: 'a@example.com',
+        email: SHORT_EMAIL,
         status: 'active',
         emailVerified: true,
         displayName: 'A',

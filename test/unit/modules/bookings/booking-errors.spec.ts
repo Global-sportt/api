@@ -6,6 +6,8 @@ import {
   pgSqlState,
   slotTakenError,
 } from '@/modules/bookings/booking-errors';
+import { CURRENCY } from './mocks/booking-fixtures';
+
 
 describe('booking conflict mapping', () => {
   it('extracts SQLSTATE from a raw pg error', () => {
@@ -66,7 +68,7 @@ describe('booking conflict mapping', () => {
         startsAt: '2026-06-15T16:00:00.000Z',
         endsAt: '2026-06-15T17:00:00.000Z',
         priceMinor: '18000',
-        currency: 'COP',
+        currency: CURRENCY,
       },
     ]);
 
@@ -80,7 +82,7 @@ describe('booking conflict mapping', () => {
           startsAt: '2026-06-15T16:00:00.000Z',
           endsAt: '2026-06-15T17:00:00.000Z',
           priceMinor: '18000',
-          currency: 'COP',
+          currency: CURRENCY,
         },
       ],
     });

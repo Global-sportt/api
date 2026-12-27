@@ -2,11 +2,13 @@ import type { DavipayConfig } from '@/config/app-config.service';
 import {
   MockDavipayGateway,
 } from '@/modules/card-payments/gateway/mock-davipay.gateway';
+import { GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL } from '../mocks/card-payment-fixtures';
+
 
 const CONFIG: DavipayConfig = {
-  baseUrl: 'https://gateway.test',
+  baseUrl: GATEWAY_BASE_URL,
   validationBaseUrl: null,
-  checkoutScriptUrl: 'https://gateway.test/checkout.js',
+  checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
   publicKey: 'pub',
   privateKey: 'priv',
   customerId: 'customer',

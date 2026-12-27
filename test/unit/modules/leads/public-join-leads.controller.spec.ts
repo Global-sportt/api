@@ -10,6 +10,8 @@ import {
   PublicJoinLeadsController,
 } from '@/modules/leads/public-join-leads.controller';
 import { JoinLeadsService } from '@/modules/leads/join-leads.service';
+import { ATTACKER_EMAIL, BUSINESS_NAME, CONTACT_EMAIL, CONTACT_PHONE, OTHER_CITY, SALES_INBOX_EMAIL } from './mocks/lead-fixtures';
+
 
 /**
  * Cuerpo exacto que produce `toJoinLeadPayload` del sitio público
@@ -17,12 +19,12 @@ import { JoinLeadsService } from '@/modules/leads/join-leads.service';
  * literal deja de pasar y el formulario real fallaría en producción.
  */
 const clientPayload = {
-  businessName: 'Canchas El Estadio',
-  city: 'Medellín',
+  businessName: BUSINESS_NAME,
+  city: OTHER_CITY,
   sports: ['futbol', 'padel'],
   contactName: 'Ana Pérez',
-  contactEmail: 'ana@sede.co',
-  contactPhone: '+57 300 111 2233',
+  contactEmail: CONTACT_EMAIL,
+  contactPhone: CONTACT_PHONE,
   consent: true,
   consentVersion: '0.1',
   source: 'web:/unete',
@@ -86,16 +88,16 @@ describe('POST /public/join-leads (HTTP)', () => {
       .send(clientPayload);
 
     const body = JSON.stringify(response.body);
-    expect(body).not.toContain('ana@sede.co');
-    expect(body).not.toContain('+57 300 111 2233');
-    expect(body).not.toContain('Canchas El Estadio');
-    expect(body).not.toContain('sedes@globalsport.co');
+    expect(body).not.toContain(CONTACT_EMAIL);
+    expect(body).not.toContain(CONTACT_PHONE);
+    expect(body).not.toContain(BUSINESS_NAME);
+    expect(body).not.toContain(SALES_INBOX_EMAIL);
   });
 
   it('rechaza un campo extra en vez de ignorarlo', async () => {
     const response = await request(app.getHttpServer())
       .post('/public/join-leads')
-      .send({ ...clientPayload, notifyTo: 'atacante@ejemplo.com' });
+      .send({ ...clientPayload, notifyTo: ATTACKER_EMAIL });
 
     expect(response.status).toBe(400);
     expect(response.body.code).toBe('VALIDATION_ERROR');

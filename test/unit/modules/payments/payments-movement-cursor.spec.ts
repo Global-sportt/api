@@ -3,16 +3,18 @@ import {
   decodePaymentMovementCursor,
   encodePaymentMovementCursor,
 } from '@/modules/payments/payments-movement-cursor';
+import { CURSOR_BOOKING_ID } from './mocks/payment-fixtures';
+
 
 describe('payments-movement-cursor', () => {
   it('codifica y decodifica un cursor estable', () => {
     const encoded = encodePaymentMovementCursor({
       startsAt: '2026-11-10T15:00:00.000Z',
-      bookingId: '00000000-0000-4000-8000-000000000099',
+      bookingId: CURSOR_BOOKING_ID,
     });
     expect(decodePaymentMovementCursor(encoded)).toEqual({
       startsAt: '2026-11-10T15:00:00.000Z',
-      bookingId: '00000000-0000-4000-8000-000000000099',
+      bookingId: CURSOR_BOOKING_ID,
     });
   });
 

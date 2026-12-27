@@ -5,8 +5,9 @@ import {
   EVENTOS_ACCESS_DENIED_CODE,
   EventsAccessMiddleware,
 } from '@/common/middleware/events-access.middleware';
+import { USER_ID } from '../mocks/common-fixtures';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
+
 
 function buildMiddleware(permissions: Record<string, string>) {
   const resolve = jest.fn().mockResolvedValue({

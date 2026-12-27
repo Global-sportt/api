@@ -3,6 +3,8 @@ import { PrismaService } from '@/prisma/prisma.service';
 import {
   CheckoutValidationService,
 } from '@/modules/subscriptions/checkout-validation.service';
+import { CHARGE_ID, CURRENCY, ESTABLISHMENT_ID, FOREIGN_CURRENCY } from './mocks/subscription-fixtures';
+
 
 /**
  * Validación previa al checkout: solo el intento vigente del período que la
@@ -10,8 +12,6 @@ import {
  * que descarta el período del contrato anterior.
  */
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const CHARGE_ID = '2b6c5d4e-3f4a-4b5c-8d6e-7f8a9b0c1d2e';
 const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
 const PERIOD_END = new Date('2027-01-01T00:00:00.000Z');
 const CLAIMED_AT = new Date('2026-12-10T00:00:00.000Z');
@@ -51,7 +51,7 @@ interface Row {
 function baseRow(): Row {
   return {
     amountMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     attempt: 1,
     subscription: {
       status: SubscriptionStatus.active,
@@ -65,7 +65,7 @@ function baseRow(): Row {
       paidAt: null,
       startsAt: PERIOD_START,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       transferReports: [],
       charges: [{ id: CHARGE_ID }],
       _count: { charges: 1 },
@@ -161,7 +161,7 @@ describe('CheckoutValidationService — período del contrato', () => {
       (row) => { row.period._count.charges = 2; },
       (row) => { row.period.transferReports = [{ id: 'report-1' }]; },
       (row) => { row.period.amountMinor = 1n; },
-      (row) => { row.period.currency = 'USD'; },
+      (row) => { row.period.currency = FOREIGN_CURRENCY; },
       (row) => { row.subscription.currentPeriodEnd = new Date('2027-02-01T00:00:00.000Z'); },
     ];
 
@@ -205,7 +205,7 @@ describe('CheckoutValidationService — ascenso confirmado', () => {
       periodStart: PERIOD_START,
       fromPlanId: 'basic',
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
     };
     row.subscription.currentPeriodStart = PERIOD_START;
     row.subscription.currentPeriodEnd = periodEnd;
@@ -232,7 +232,7 @@ describe('CheckoutValidationService — ascenso confirmado', () => {
       (row) => { row.subscription.currentPeriodStart = new Date('2026-11-01T00:00:00.000Z'); },
       (row) => { row.subscription.currentPeriodEnd = new Date('2027-02-01T00:00:00.000Z'); },
       (row) => { row.quote!.amountMinor = 1n; },
-      (row) => { row.quote!.currency = 'USD'; },
+      (row) => { row.quote!.currency = FOREIGN_CURRENCY; },
     ];
 
     for (const mutate of invalid) {

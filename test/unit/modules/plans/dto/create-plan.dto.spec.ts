@@ -1,6 +1,8 @@
 import { plainToInstance } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
 import { CreatePlanDto } from '@/modules/plans/dto/create-plan.dto';
+import { LABEL, LONG_PLAN_NAME, PLAN_NAME, SHORT_PLAN_NAME, WEIRD_PLAN_NAME } from '../mocks/plan-fixtures';
+
 
 function errorPaths(
   errors: ValidationError[],
@@ -23,9 +25,9 @@ async function errorsFor(payload: Record<string, unknown>): Promise<string[]> {
 describe('CreatePlanDto', () => {
   it('acepta un plan con al menos un beneficio', async () => {
     const dto = plainToInstance(CreatePlanDto, {
-      name: 'Plan competencias',
+      name: PLAN_NAME,
       benefits: [
-        { capability: 'eventos.gestionar', label: 'Competencias' },
+        { capability: 'eventos.gestionar', label: LABEL },
         { capability: 'noticias.crear', label: 'Noticias' },
       ],
     });
@@ -44,14 +46,14 @@ describe('CreatePlanDto', () => {
     await expect(
       errorsFor({
         name: 'ab',
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
     ).resolves.toContain('name');
 
     await expect(
       errorsFor({
         name: 'x'.repeat(81),
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
     ).resolves.toContain('name');
   });
@@ -59,7 +61,7 @@ describe('CreatePlanDto', () => {
   it('rechaza una capacidad fuera del catálogo', async () => {
     await expect(
       errorsFor({
-        name: 'Plan raro',
+        name: WEIRD_PLAN_NAME,
         benefits: [{ capability: 'eventos.borrar', label: 'Borrar' }],
       }),
     ).resolves.toContain('benefits.0.capability');
@@ -68,14 +70,14 @@ describe('CreatePlanDto', () => {
   it('rechaza un texto de beneficio vacío o demasiado largo', async () => {
     await expect(
       errorsFor({
-        name: 'Plan corto',
+        name: SHORT_PLAN_NAME,
         benefits: [{ capability: 'eventos.gestionar', label: 'ab' }],
       }),
     ).resolves.toContain('benefits.0.label');
 
     await expect(
       errorsFor({
-        name: 'Plan largo',
+        name: LONG_PLAN_NAME,
         benefits: [
           { capability: 'eventos.gestionar', label: 'x'.repeat(161) },
         ],
@@ -85,7 +87,7 @@ describe('CreatePlanDto', () => {
 
   it('rechaza beneficios que no son objetos', async () => {
     await expect(
-      errorsFor({ name: 'Plan raro', benefits: ['eventos.gestionar'] }),
+      errorsFor({ name: WEIRD_PLAN_NAME, benefits: ['eventos.gestionar'] }),
     ).resolves.toContain('benefits.0');
   });
 });

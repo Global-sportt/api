@@ -1,13 +1,15 @@
 import { AppConfigService } from '@/config/app-config.service';
+import { ADMIN_ORIGIN, ADMIN_ORIGIN_WITH_PORT, APP_ORIGIN, APP_ORIGIN_LOGIN_URL, CORS_NORMALIZED_LIST, GATEWAY_BASE_URL, GATEWAY_BASE_URL_WITH_SLASH, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_URL, LOCAL_WEB_APP_URL, PORTAL_WEB_APP_URL, TEST_API_PUBLIC_URL, TEST_API_URL, VALIDATION_BASE_URL, VALIDATION_BASE_URL_WITH_SLASH } from './mocks/config-fixtures';
+
 
 const BASE_ENV: Record<string, string> = {
   NODE_ENV: 'test',
   DATABASE_URL: 'postgresql://user:pass@127.0.0.1:5432/reservas_test',
   JWT_ACCESS_SECRET: 'x'.repeat(32),
   PII_HASH_SECRET: 'y'.repeat(16),
-  API_PUBLIC_URL: 'http://localhost:3000',
+  API_PUBLIC_URL: LOCAL_API_URL,
   API_PREFIX: 'api/v1',
-  WEB_APP_URL: 'http://localhost:5173',
+  WEB_APP_URL: LOCAL_WEB_APP_URL,
 };
 
 const CARD_KEYS = [
@@ -93,8 +95,8 @@ describe('AppConfigService — pagos con tarjeta', () => {
       DAVIPAY_PRIVATE_KEY: 'priv',
       DAVIPAY_CUSTOMER_ID: 'customer',
       DAVIPAY_P_KEY: 'pkey',
-      DAVIPAY_BASE_URL: 'https://gateway.test/',
-      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://gateway.test/checkout.js',
+      DAVIPAY_BASE_URL: GATEWAY_BASE_URL_WITH_SLASH,
+      DAVIPAY_CHECKOUT_SCRIPT_URL: GATEWAY_CHECKOUT_SCRIPT_URL,
       DAVIPAY_REJECT_INTERNATIONAL: 'true',
       DAVIPAY_INTL_SURCHARGE_RATE: '0.008',
       CARD_HOLD_TTL_MINUTES: '15',
@@ -105,8 +107,8 @@ describe('AppConfigService — pagos con tarjeta', () => {
     expect(config.davipayUseMock).toBe(true);
     expect(config.cardHoldTtlMs).toBe(15 * 60 * 1000);
     expect(config.davipayConfig).toEqual({
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       validationBaseUrl: null,
       publicKey: 'pub',
       privateKey: 'priv',
@@ -125,13 +127,13 @@ describe('AppConfigService — pagos con tarjeta', () => {
       DAVIPAY_PRIVATE_KEY: 'priv',
       DAVIPAY_CUSTOMER_ID: 'customer',
       DAVIPAY_P_KEY: 'pkey',
-      DAVIPAY_BASE_URL: 'https://gateway.test',
-      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://gateway.test/checkout.js',
-      DAVIPAY_VALIDATION_BASE_URL: 'https://validation.test/',
+      DAVIPAY_BASE_URL: GATEWAY_BASE_URL,
+      DAVIPAY_CHECKOUT_SCRIPT_URL: GATEWAY_CHECKOUT_SCRIPT_URL,
+      DAVIPAY_VALIDATION_BASE_URL: VALIDATION_BASE_URL_WITH_SLASH,
     });
 
     expect(new AppConfigService().davipayConfig?.validationBaseUrl).toBe(
-      'https://validation.test',
+      VALIDATION_BASE_URL,
     );
   });
 
@@ -142,8 +144,8 @@ describe('AppConfigService — pagos con tarjeta', () => {
       DAVIPAY_PRIVATE_KEY: 'priv',
       DAVIPAY_CUSTOMER_ID: 'customer',
       DAVIPAY_P_KEY: 'pkey',
-      DAVIPAY_BASE_URL: 'https://gateway.test',
-      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://gateway.test/checkout.js',
+      DAVIPAY_BASE_URL: GATEWAY_BASE_URL,
+      DAVIPAY_CHECKOUT_SCRIPT_URL: GATEWAY_CHECKOUT_SCRIPT_URL,
       DAVIPAY_VALIDATION_BASE_URL: undefined,
     });
 
@@ -151,10 +153,10 @@ describe('AppConfigService — pagos con tarjeta', () => {
   });
 
   it('construye la URL pública de la API sin doble barra', () => {
-    applyEnv({ API_PUBLIC_URL: 'https://api.test/', API_PREFIX: 'api/v1' });
+    applyEnv({ API_PUBLIC_URL: TEST_API_URL, API_PREFIX: 'api/v1' });
     const config = new AppConfigService();
 
-    expect(config.apiPublicUrl).toBe('https://api.test/api/v1');
+    expect(config.apiPublicUrl).toBe(TEST_API_PUBLIC_URL);
   });
 });
 
@@ -162,31 +164,31 @@ describe('AppConfigService — CORS y audiencias', () => {
   it('devuelve solo orígenes exactos, normalizados y sin duplicados', () => {
     applyEnv({
       CORS_ORIGINS:
-        'https://APP.example.com/, http://localhost:5173, https://admin.example.com:8443',
-      WEB_APP_URL: 'http://localhost:5173',
+        CORS_NORMALIZED_LIST,
+      WEB_APP_URL: LOCAL_WEB_APP_URL,
     });
 
     const config = new AppConfigService();
 
     expect(config.corsOrigins).toEqual([
-      'https://app.example.com',
-      'http://localhost:5173',
-      'https://admin.example.com:8443',
+      APP_ORIGIN,
+      LOCAL_WEB_APP_URL,
+      ADMIN_ORIGIN_WITH_PORT,
     ]);
     expect(config.corsOrigins).not.toContain('*');
   });
 
   it('añade el origen del front aunque no esté en CORS_ORIGINS', () => {
     applyEnv({
-      CORS_ORIGINS: 'https://admin.example.com',
-      WEB_APP_URL: 'https://portal.example.com',
+      CORS_ORIGINS: ADMIN_ORIGIN,
+      WEB_APP_URL: PORTAL_WEB_APP_URL,
     });
 
     const config = new AppConfigService();
 
     expect(config.corsOrigins).toEqual([
-      'https://admin.example.com',
-      'https://portal.example.com',
+      ADMIN_ORIGIN,
+      PORTAL_WEB_APP_URL,
     ]);
   });
 
@@ -197,7 +199,7 @@ describe('AppConfigService — CORS y audiencias', () => {
   });
 
   it('falla al arrancar con una ruta como origen', () => {
-    applyEnv({ CORS_ORIGINS: 'https://app.example.com/login' });
+    applyEnv({ CORS_ORIGINS: APP_ORIGIN_LOGIN_URL });
 
     expect(() => new AppConfigService()).toThrow(/CORS_ORIGINS/);
   });

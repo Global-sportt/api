@@ -7,24 +7,26 @@ import {
   normalizeMediaUrlInput,
   parseMediaBase,
 } from '@/common/media/media-url';
+import { CDN_BASE_URL, CDN_CREDENTIALS_MEDIA_URL, CDN_CREDENTIALS_URL, CDN_ESTABLISHMENT_IMAGE_URL, CDN_ESTABLISHMENT_PROFILE_URL, CDN_HTTPS_IMAGE_URL, CDN_HTTP_MEDIA_URL, CDN_IMAGE_URL, CDN_MEDIA_IMAGE_URL, CDN_MEDIA_URL, CDN_OTHER_PATH_URL, ESTABLISHMENT_ID, EVIL_CDN_URL, FOREIGN_IMAGE_URL, FOREIGN_MEDIA_URL, MEDIA_BASE_URL, OTHER_ESTABLISHMENT_ID } from '../mocks/common-fixtures';
 
-const BASE = 'https://cdn.example.com/media/';
+
+const BASE = MEDIA_BASE_URL;
 
 describe('media-url', () => {
   it('comparte la forma y el tope de las imágenes editables', () => {
     expect(MEDIA_URL_MAX_LENGTH).toBe(500);
-    expect(MEDIA_URL_PATTERN.test('https://cdn.example.com/a.jpg')).toBe(true);
+    expect(MEDIA_URL_PATTERN.test(CDN_HTTPS_IMAGE_URL)).toBe(true);
     expect(MEDIA_URL_PATTERN.test('/static/space-covers/padel.jpg')).toBe(true);
     // `//host` es una URL de red, no un asset empaquetado.
     expect(MEDIA_URL_PATTERN.test('//cdn.example.com/a.jpg')).toBe(false);
-    expect(MEDIA_URL_PATTERN.test('http://cdn.example.com/a.jpg')).toBe(false);
+    expect(MEDIA_URL_PATTERN.test(CDN_IMAGE_URL)).toBe(false);
     expect(MEDIA_URL_PATTERN.test('javascript:alert(1)')).toBe(false);
     expect(MEDIA_URL_PATTERN.test('/a.jpg con espacio')).toBe(false);
   });
 
   it('normaliza la entrada de una imagen: recorta y vacío es null', () => {
     expect(normalizeMediaUrlInput('  https://cdn.example.com/a.jpg ')).toBe(
-      'https://cdn.example.com/a.jpg',
+      CDN_HTTPS_IMAGE_URL,
     );
     expect(normalizeMediaUrlInput('')).toBeNull();
     expect(normalizeMediaUrlInput('   ')).toBeNull();
@@ -32,32 +34,32 @@ describe('media-url', () => {
   });
 
   it('normaliza la base https y descarta credenciales o http', () => {
-    expect(parseMediaBase(BASE)).toBe('https://cdn.example.com/media');
-    expect(parseMediaBase('http://cdn.example.com')).toBeNull();
-    expect(parseMediaBase('https://user:pass@cdn.example.com')).toBeNull();
+    expect(parseMediaBase(BASE)).toBe(CDN_MEDIA_URL);
+    expect(parseMediaBase(CDN_BASE_URL)).toBeNull();
+    expect(parseMediaBase(CDN_CREDENTIALS_URL)).toBeNull();
     expect(parseMediaBase('  ')).toBeNull();
     expect(parseMediaBase('no es una url')).toBeNull();
   });
 
   it('acepta sólo URLs del dominio y del prefijo configurados', () => {
     expect(
-      isStoredMediaUrl('https://cdn.example.com/media/a/b.jpg', BASE),
+      isStoredMediaUrl(CDN_MEDIA_IMAGE_URL, BASE),
     ).toBe(true);
     // Mismo host, fuera del prefijo: no es del dominio de imágenes.
-    expect(isStoredMediaUrl('https://cdn.example.com/otros/b.jpg', BASE)).toBe(
+    expect(isStoredMediaUrl(CDN_OTHER_PATH_URL, BASE)).toBe(
       false,
     );
     // Host que sólo empieza igual: no debe colarse.
     expect(
-      isStoredMediaUrl('https://cdn.example.com.evil.test/media/b.jpg', BASE),
+      isStoredMediaUrl(EVIL_CDN_URL, BASE),
     ).toBe(false);
-    expect(isStoredMediaUrl('https://otro.example.com/media/b.jpg', BASE)).toBe(
+    expect(isStoredMediaUrl(FOREIGN_MEDIA_URL, BASE)).toBe(
       false,
     );
-    expect(isStoredMediaUrl('http://cdn.example.com/media/b.jpg', BASE)).toBe(
+    expect(isStoredMediaUrl(CDN_HTTP_MEDIA_URL, BASE)).toBe(
       false,
     );
-    expect(isStoredMediaUrl('https://u:p@cdn.example.com/media/b.jpg', BASE)).toBe(
+    expect(isStoredMediaUrl(CDN_CREDENTIALS_MEDIA_URL, BASE)).toBe(
       false,
     );
     expect(isStoredMediaUrl('', BASE)).toBe(false);
@@ -66,13 +68,13 @@ describe('media-url', () => {
   it('acepta assets empaquetados y cualquier https sin almacenamiento configurado', () => {
     expect(isStoredMediaUrl('/static/space-covers/padel.jpg', BASE)).toBe(true);
     expect(isStoredMediaUrl('//cdn.example.com/media/b.jpg', BASE)).toBe(false);
-    expect(isStoredMediaUrl('https://otro.example.com/b.jpg', null)).toBe(true);
+    expect(isStoredMediaUrl(FOREIGN_IMAGE_URL, null)).toBe(true);
     expect(isStoredMediaUrl('javascript:alert(1)', null)).toBe(false);
   });
 
   it('sólo acepta como avatar la ruta del propio usuario', () => {
-    const own = '11111111-1111-4111-8111-111111111111';
-    const other = '22222222-2222-4222-8222-222222222222';
+    const own = ESTABLISHMENT_ID;
+    const other = OTHER_ESTABLISHMENT_ID;
 
     expect(
       isOwnUserAvatarUrl(
@@ -91,7 +93,7 @@ describe('media-url', () => {
     // Fuera de `users/<id>/avatar` la función no opina.
     expect(
       isOwnUserAvatarUrl(
-        'https://cdn.example.com/media/establishments/e1/profile/a.png',
+        CDN_ESTABLISHMENT_PROFILE_URL,
         BASE,
         own,
       ),
@@ -111,9 +113,9 @@ describe('media-url', () => {
 
   it('construye la URL pública sin dobles barras', () => {
     expect(buildPublicMediaUrl(BASE, '/establishments/e1/a.jpg')).toBe(
-      'https://cdn.example.com/media/establishments/e1/a.jpg',
+      CDN_ESTABLISHMENT_IMAGE_URL,
     );
-    expect(() => buildPublicMediaUrl('http://cdn.example.com', 'a.jpg')).toThrow(
+    expect(() => buildPublicMediaUrl(CDN_BASE_URL, 'a.jpg')).toThrow(
       /https/,
     );
   });

@@ -4,8 +4,9 @@ import {
   localTimeOf,
   resolveCreditsCreatedRange,
 } from '@/modules/credits/credits-range';
+import { TIMEZONE } from './mocks/credit-fixtures';
 
-const TIMEZONE = 'America/Bogota';
+
 
 describe('resolveCreditsCreatedRange', () => {
   it('convierte días locales inclusivos a un rango semiabierto UTC', () => {

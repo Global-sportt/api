@@ -60,6 +60,8 @@ import type {
   EventStandingsService,
 } from '@/modules/eventos/event-standings.service';
 import type { EventTeamsService } from '@/modules/eventos/event-teams.service';
+import { COMPETITION_SHORT_NAME, TEAM_NAME } from './mocks/event-fixtures';
+
 const USER = { userId: 'user-1', sessionId: 'session-1' } as AuthenticatedPrincipal;
 
 type EventosTenantController =
@@ -191,7 +193,7 @@ describe('EstablishmentEventosController', () => {
 
   it('delega la creación con el actor, la sede y el DTO', async () => {
     const { competitionsController, competitions } = buildTenantControllers();
-    const dto = { name: 'Copa', sportId: 'sport-1', modality: 'teams' as const };
+    const dto = { name: COMPETITION_SHORT_NAME, sportId: 'sport-1', modality: 'teams' as const };
     competitions.create.mockResolvedValue({ id: 'c1' });
 
     await expect(
@@ -360,7 +362,7 @@ describe('EventosPlayerController', () => {
 
   it('delega la creación de equipo con el actor', async () => {
     const { controller, teams } = buildPlayerController();
-    const dto = { name: 'Los Cóndores' };
+    const dto = { name: TEAM_NAME };
     teams.create.mockResolvedValue({ team: { id: 't1' } });
 
     await controller.createTeam('c1', dto, USER);

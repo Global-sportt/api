@@ -16,14 +16,14 @@ import {
 } from '@/modules/payments/dto/payments-period-query.dto';
 import { PaymentsController } from '@/modules/payments/payments.controller';
 import type { PaymentsService } from '@/modules/payments/payments.service';
+import { ESTABLISHMENT_ID, SPACE_ID } from './mocks/payment-fixtures';
+
 
 const SUBJECT = PaymentsController.prototype as unknown as Record<
   string,
   (...args: unknown[]) => unknown
 >;
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const SPACE_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
 
 describe('PaymentsController', () => {
   it('declara el prefijo de la sede', () => {

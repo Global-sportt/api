@@ -3,10 +3,12 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AppConfigService, R2Config } from '@/config/app-config.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { MyProfileService } from '@/modules/users/my-profile.service';
+import { AVATAR_URL, ESTABLISHMENT_AVATAR_URL, EVIL_AVATAR_URL, FOREIGN_AVATAR_URL, FOREIGN_HTTPS_AVATAR_URL, OTHER_AVATAR_URL, PROFILE_USER_ID, PUBLIC_BASE_URL, SHORT_DISPLAY_NAME } from './mocks/user-fixtures';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+const USER_ID = PROFILE_USER_ID;
 const STORAGE = {
-  publicBaseUrl: 'https://cdn.example.com',
+  publicBaseUrl: PUBLIC_BASE_URL,
 } as R2Config;
 
 async function expectAppError(
@@ -50,9 +52,9 @@ describe('MyProfileService', () => {
 
   it('guarda fecha de nacimiento y foto del dominio configurado', async () => {
     prisma.profile.upsert.mockResolvedValue({
-      displayName: 'Ana',
+      displayName: SHORT_DISPLAY_NAME,
       birthDate: new Date('1995-04-23T00:00:00.000Z'),
-      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
+      avatarUrl: AVATAR_URL,
       phone: null,
     });
 
@@ -66,11 +68,11 @@ describe('MyProfileService', () => {
       create: {
         user: { connect: { id: USER_ID } },
         birthDate: new Date('1995-04-23T00:00:00.000Z'),
-        avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
+        avatarUrl: AVATAR_URL,
       },
       update: {
         birthDate: new Date('1995-04-23T00:00:00.000Z'),
-        avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
+        avatarUrl: AVATAR_URL,
       },
       select: {
         displayName: true,
@@ -95,7 +97,7 @@ describe('MyProfileService', () => {
   it('rechaza una foto fuera del dominio configurado sin tocar la base', async () => {
     await expectAppError(
       service.update(USER_ID, {
-        avatarUrl: 'https://cdn.example.com.evil.test/a.jpg',
+        avatarUrl: EVIL_AVATAR_URL,
       }),
       400,
       'VALIDATION_ERROR',
@@ -141,14 +143,14 @@ describe('MyProfileService', () => {
 
   it('sólo escribe el perfil del usuario autenticado, nunca la sede del operador', async () => {
     prisma.profile.upsert.mockResolvedValue({
-      displayName: 'Ana',
+      displayName: SHORT_DISPLAY_NAME,
       birthDate: null,
-      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
+      avatarUrl: AVATAR_URL,
       phone: null,
     });
 
     await service.update(USER_ID, {
-      avatarUrl: 'https://cdn.example.com/users/11111111-1111-4111-8111-111111111111/avatar/a.jpg',
+      avatarUrl: AVATAR_URL,
     });
 
     expect(prisma.profile.upsert).toHaveBeenCalledWith(
@@ -163,7 +165,7 @@ describe('MyProfileService', () => {
     await expectAppError(
       service.update(USER_ID, {
         avatarUrl:
-          'https://cdn.example.com/users/22222222-2222-4222-8222-222222222222/avatar/a.jpg',
+          OTHER_AVATAR_URL,
       }),
       400,
       'VALIDATION_ERROR',
@@ -185,7 +187,7 @@ describe('MyProfileService', () => {
     });
 
     await service.update(USER_ID, {
-      avatarUrl: 'https://cdn.example.com/establishments/x/profile/b.jpg',
+      avatarUrl: ESTABLISHMENT_AVATAR_URL,
     });
 
     expect(prisma.profile.upsert).toHaveBeenCalledTimes(2);
@@ -214,16 +216,16 @@ describe('MyProfileService', () => {
     prisma.profile.upsert.mockResolvedValue({
       displayName: null,
       birthDate: null,
-      avatarUrl: 'https://otro.example.com/a.jpg',
+      avatarUrl: FOREIGN_HTTPS_AVATAR_URL,
       phone: null,
     });
 
     await service.update(USER_ID, {
-      avatarUrl: 'https://otro.example.com/a.jpg',
+      avatarUrl: FOREIGN_HTTPS_AVATAR_URL,
     });
 
     await expectAppError(
-      service.update(USER_ID, { avatarUrl: 'http://otro.example.com/a.jpg' }),
+      service.update(USER_ID, { avatarUrl: FOREIGN_AVATAR_URL }),
       400,
       'VALIDATION_ERROR',
     );

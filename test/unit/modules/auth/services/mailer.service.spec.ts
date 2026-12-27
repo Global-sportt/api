@@ -11,12 +11,14 @@ import {
   MailerService,
   type BookingEmailDetails,
 } from '@/modules/auth/services/mailer.service';
+import { BOOKING_ID, ESTABLISHMENT_NAME, LOCAL_RESET_URL, LOCAL_VERIFY_URL, LOCAL_WEB_APP_URL, MAIL_ADDRESS, MAIL_ADDRESS_LINE, MAIL_FROM, MAIL_HERO_URL, MAIL_LOGO_URL, MASKED_EMAIL, PLAYER_EMAIL, PORTAL_PUBLIC_URL } from '../mocks/auth-fixtures';
+
 
 const createTransport = nodemailer.createTransport as unknown as jest.Mock;
 
 const details: BookingEmailDetails = {
   publicCode: 'BK0123456789ABCDEF0123',
-  establishmentName: 'Sede Norte',
+  establishmentName: ESTABLISHMENT_NAME,
   spaceName: 'Cancha 1',
   startsAt: 'martes, 1 de diciembre de 2026, 09:30',
   amount: '$\u00a025.000',
@@ -31,11 +33,11 @@ function buildMailer(envOverrides: Record<string, string | undefined> = {}) {
       host: 'smtp.test',
       port: 587,
       secure: false,
-      from: 'no-reply@example.com',
+      from: MAIL_FROM,
     },
     env: {
-      MAIL_FROM: 'no-reply@example.com',
-      WEB_APP_URL: 'http://localhost:5173',
+      MAIL_FROM: MAIL_FROM,
+      WEB_APP_URL: LOCAL_WEB_APP_URL,
       MAIL_LOGO_URL: undefined,
       MAIL_HERO_URL: undefined,
       ...envOverrides,
@@ -59,8 +61,8 @@ function buildMailerWithoutTransport(isProduction = false) {
   const config = {
     smtp: null,
     env: {
-      MAIL_FROM: 'no-reply@example.com',
-      WEB_APP_URL: 'http://localhost:5173',
+      MAIL_FROM: MAIL_FROM,
+      WEB_APP_URL: LOCAL_WEB_APP_URL,
     },
     isProduction,
   };
@@ -99,10 +101,10 @@ describe('MailerService booking emails', () => {
 
   it('incluye el enlace de pago público en reservas con tarjeta', async () => {
     const { service, sendMail } = buildMailer();
-    const bookingId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const bookingId = BOOKING_ID;
 
     await service.sendBookingPaymentLinkEmail(
-      'jugador@example.com',
+      PLAYER_EMAIL,
       bookingId,
       details,
     );
@@ -127,12 +129,12 @@ describe('MailerService booking emails', () => {
 
   it('usa PORTAL_PUBLIC_URL como base de la FAQ y del pago cuando está configurada', async () => {
     const { service, sendMail } = buildMailer({
-      PORTAL_PUBLIC_URL: 'https://globalsport.com',
+      PORTAL_PUBLIC_URL: PORTAL_PUBLIC_URL,
     });
-    const bookingId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const bookingId = BOOKING_ID;
 
     await service.sendBookingPaymentLinkEmail(
-      'jugador@example.com',
+      PLAYER_EMAIL,
       bookingId,
       details,
     );
@@ -151,7 +153,7 @@ describe('MailerService booking emails', () => {
     const { service, sendMail } = buildMailer();
 
     await service.sendBookingPaymentLinkEmail(
-      'jugador@example.com',
+      PLAYER_EMAIL,
       '../../panel/configuracion',
       details,
     );
@@ -170,20 +172,20 @@ describe('MailerService booking emails', () => {
   it('includes the address and cancellation policy rows when present', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendBookingCreatedEmail('jugador@example.com', {
+    await service.sendBookingCreatedEmail(PLAYER_EMAIL, {
       ...details,
-      address: 'Calle 12 #34-56',
+      address: MAIL_ADDRESS,
       cancellationPolicy: 'Cancelación gratuita hasta 24 horas antes.',
     });
 
     const message = sentMessage(sendMail);
     expect(message.subject).toBe('Reserva confirmada · BK0123456789ABCDEF0123');
-    expect(message.text).toContain('Dirección: Calle 12 #34-56');
+    expect(message.text).toContain(MAIL_ADDRESS_LINE);
     expect(message.text).toContain(
       'Política de cancelación: Cancelación gratuita hasta 24 horas antes.',
     );
     expect(message.html).toContain('Dirección');
-    expect(message.html).toContain('Calle 12 #34-56');
+    expect(message.html).toContain(MAIL_ADDRESS);
     expect(message.html).toContain('Política de cancelación');
     // La reserva sin pago pendiente no lleva enlace de pago, pero sí la FAQ.
     expect(message.text).not.toContain('pagar/reserva');
@@ -194,7 +196,7 @@ describe('MailerService booking emails', () => {
   it('omits both rows when the fields are null, undefined or blank', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendBookingCreatedEmail('jugador@example.com', {
+    await service.sendBookingCreatedEmail(PLAYER_EMAIL, {
       ...details,
       address: null,
       cancellationPolicy: '   ',
@@ -213,7 +215,7 @@ describe('MailerService booking emails', () => {
   it('escapes HTML in the address and policy values', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendBookingCancelledEmail('jugador@example.com', {
+    await service.sendBookingCancelledEmail(PLAYER_EMAIL, {
       ...details,
       address: '<script>alert(1)</script>',
       cancellationPolicy: 'Sin reembolso & sin cambios',
@@ -236,12 +238,12 @@ describe('MailerService transactional views', () => {
   it('envía la vista de verificación con el enlace del token', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendVerificationEmail('jugador@example.com', 'tok-1');
+    await service.sendVerificationEmail(PLAYER_EMAIL, 'tok-1');
 
     const message = sentMessage(sendMail);
     expect(message.subject).toBe('Verifica tu correo electrónico');
     expect(message.text).toContain(
-      'http://localhost:5173/verify-email?token=tok-1',
+      LOCAL_VERIFY_URL,
     );
     expect(message.text).toContain('24 horas');
     expect(message.text).toContain(
@@ -256,12 +258,12 @@ describe('MailerService transactional views', () => {
   it('envía la vista de restablecimiento con el enlace del token', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendPasswordResetEmail('jugador@example.com', 'tok-2');
+    await service.sendPasswordResetEmail(PLAYER_EMAIL, 'tok-2');
 
     const message = sentMessage(sendMail);
     expect(message.subject).toBe('Recupera tu contraseña');
     expect(message.text).toContain(
-      'http://localhost:5173/reset-password?token=tok-2',
+      LOCAL_RESET_URL,
     );
     expect(message.text).toContain('1 hora');
     expect(message.html).toContain('Restablecer mi contraseña');
@@ -269,11 +271,11 @@ describe('MailerService transactional views', () => {
 
   it('usa el logo y el hero configurados por entorno', async () => {
     const { service, sendMail } = buildMailer({
-      MAIL_LOGO_URL: 'https://cdn.globalsport.com/email/logo.png',
-      MAIL_HERO_URL: 'https://cdn.globalsport.com/email/hero.jpg',
+      MAIL_LOGO_URL: MAIL_LOGO_URL,
+      MAIL_HERO_URL: MAIL_HERO_URL,
     });
 
-    await service.sendVerificationEmail('jugador@example.com', 'tok-3');
+    await service.sendVerificationEmail(PLAYER_EMAIL, 'tok-3');
 
     const message = sentMessage(sendMail);
     expect(message.html).toContain(
@@ -291,7 +293,7 @@ describe('MailerService transactional views', () => {
   it('adjunta las imágenes de marca como inline cuando no hay URLs', async () => {
     const { service, sendMail } = buildMailer();
 
-    await service.sendVerificationEmail('jugador@example.com', 'tok-7');
+    await service.sendVerificationEmail(PLAYER_EMAIL, 'tok-7');
 
     const message = sentMessage(sendMail);
     expect(message.html).toContain('src="cid:brand-logo"');
@@ -318,12 +320,12 @@ describe('MailerService transactional views', () => {
   it('registra una vista previa en desarrollo cuando no hay SMTP', async () => {
     const { service, logger } = buildMailerWithoutTransport();
 
-    await service.sendVerificationEmail('jugador@example.com', 'tok-4');
+    await service.sendVerificationEmail(PLAYER_EMAIL, 'tok-4');
 
     expect(logger.raw.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'email_preview',
-        to: 'j***@example.com',
+        to: MASKED_EMAIL,
       }),
       'email_preview',
     );
@@ -333,7 +335,7 @@ describe('MailerService transactional views', () => {
     const { service, logger } = buildMailerWithoutTransport(true);
 
     const error = await service
-      .sendVerificationEmail('jugador@example.com', 'tok-5')
+      .sendVerificationEmail(PLAYER_EMAIL, 'tok-5')
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(AppError);
@@ -347,7 +349,7 @@ describe('MailerService transactional views', () => {
     sendMail.mockRejectedValueOnce(new Error('smtp caído'));
 
     const error = await service
-      .sendPasswordResetEmail('jugador@example.com', 'tok-6')
+      .sendPasswordResetEmail(PLAYER_EMAIL, 'tok-6')
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(AppError);
@@ -355,7 +357,7 @@ describe('MailerService transactional views', () => {
     expect(logger.raw.error).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'email_delivery_failed',
-        to: 'j***@example.com',
+        to: MASKED_EMAIL,
       }),
       'email_delivery_failed',
     );

@@ -8,14 +8,16 @@ import {
   JOIN_LEAD_DUPLICATE_WINDOW_MS,
 } from '@/modules/leads/join-lead.constants';
 import { JoinLeadsService } from '@/modules/leads/join-leads.service';
+import { BUSINESS_AND_CITY, BUSINESS_NAME, CITY, CITY_FILTER, CONTACT_EMAIL, CONTACT_PHONE, MESSY_BUSINESS_NAME, MESSY_CITY, OTHER_BUSINESS_NAME, OTHER_CITY, SALES_INBOX_EMAIL } from './mocks/lead-fixtures';
+
 
 const lead: JoinLeadDto = {
-  businessName: 'Canchas El Estadio',
-  city: 'Medellín',
+  businessName: BUSINESS_NAME,
+  city: OTHER_CITY,
   sports: ['futbol', 'padel'],
   contactName: 'Ana Pérez',
-  contactEmail: 'ana@sede.co',
-  contactPhone: '+57 300 111 2233',
+  contactEmail: CONTACT_EMAIL,
+  contactPhone: CONTACT_PHONE,
   consent: true,
   consentVersion: '0.1',
   source: 'web:/unete',
@@ -35,7 +37,7 @@ function buildHarness(
   const config = {
     env: {
       PII_HASH_SECRET: 'test-pii-secret-0123456789',
-      LEADS_NOTIFY_TO: options.notifyTo ?? 'sedes@globalsport.co',
+      LEADS_NOTIFY_TO: options.notifyTo ?? SALES_INBOX_EMAIL,
       LEADS_CONSENT_VERSION: options.consentVersion ?? '0.1',
     },
   } as unknown as AppConfigService;
@@ -90,7 +92,7 @@ describe('JoinLeadsService', () => {
     expect(transport.deliverStrict).toHaveBeenCalledTimes(1);
     const mail = sentMail(transport);
     expect(mail.to).toBe('sedes@globalsport.co, comercial@globalsport.co');
-    expect(mail.subject).toContain('Canchas El Estadio');
+    expect(mail.subject).toContain(BUSINESS_NAME);
     expect(mail.text).toContain('Consentimiento: Aceptado (versión 0.1)');
     expect(mail.text).toContain('Traza: req-1');
     expect(mail.images).toEqual([]);
@@ -166,7 +168,7 @@ describe('JoinLeadsService', () => {
     const { service, transport } = buildHarness();
 
     await service.submit(lead, meta);
-    await service.submit({ ...lead, city: 'Bogotá' }, meta);
+    await service.submit({ ...lead, city: CITY }, meta);
     await service.submit({ ...lead, sports: ['baloncesto'] }, meta);
     await service.submit({ ...lead, contactName: 'Luis Gómez' }, meta);
 
@@ -180,11 +182,11 @@ describe('JoinLeadsService', () => {
     const { service, transport } = buildHarness();
 
     await service.submit(
-      { ...lead, businessName: 'Club Norte|Bogotá', city: 'Medellín' },
+      { ...lead, businessName: BUSINESS_AND_CITY, city: OTHER_CITY },
       meta,
     );
     await service.submit(
-      { ...lead, businessName: 'Club Norte', city: 'Bogotá|Medellín' },
+      { ...lead, businessName: OTHER_BUSINESS_NAME, city: CITY_FILTER },
       meta,
     );
 
@@ -198,8 +200,8 @@ describe('JoinLeadsService', () => {
     await service.submit(
       {
         ...lead,
-        businessName: '  CANCHAS   EL ESTADIO ',
-        city: '  MEDELLÍN ',
+        businessName: MESSY_BUSINESS_NAME,
+        city: MESSY_CITY,
         contactName: 'ana pérez',
         sports: ['padel', 'futbol'],
       },
@@ -244,8 +246,8 @@ describe('JoinLeadsService', () => {
     await service.submit(lead, meta);
 
     const logged = JSON.stringify(logger.raw.info.mock.calls);
-    expect(logged).not.toContain('ana@sede.co');
-    expect(logged).not.toContain('+57 300 111 2233');
+    expect(logged).not.toContain(CONTACT_EMAIL);
+    expect(logged).not.toContain(CONTACT_PHONE);
     expect(logged).toContain('"event":"join_lead_received"');
     expect(logged).toContain('emailHash');
     expect(logged).toContain('ipHash');

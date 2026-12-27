@@ -6,11 +6,13 @@ import {
   computeBookingRequestHash,
   normalizeIdempotencyKey,
 } from '@/modules/bookings/booking-idempotency';
+import { ESTABLISHMENT_ID, PLAYER_ID, SPACE_ID, STAFF_ID } from './mocks/booking-fixtures';
+
 
 const identity = {
-  establishmentId: '11111111-1111-4111-8111-111111111111',
-  spaceId: '22222222-2222-4222-8222-222222222222',
-  playerId: '33333333-3333-4333-8333-333333333333',
+  establishmentId: PLAYER_ID,
+  spaceId: STAFF_ID,
+  playerId: ESTABLISHMENT_ID,
   startsAt: '2026-06-15T15:00:00.000Z',
   endsAt: '2026-06-15T16:00:00.000Z',
   paymentMethod: PaymentMethod.cash,
@@ -54,7 +56,7 @@ describe('booking idempotency hash', () => {
       }),
     ).toBe(fromStrings);
     expect(
-      computeBookingRequestHash({ ...identity, playerId: '44444444-4444-4444-8444-444444444444' }),
+      computeBookingRequestHash({ ...identity, playerId: SPACE_ID }),
     ).not.toBe(fromStrings);
     expect(
       computeBookingRequestHash({ ...identity, startsAt: '2026-06-15T16:00:00.000Z' }),

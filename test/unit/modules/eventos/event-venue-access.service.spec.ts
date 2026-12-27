@@ -13,9 +13,11 @@ import {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
 import { EVENTOS_MANAGE_PERMISSION } from '@/modules/eventos/event-venue-scope';
+import { UUID_1111, UUID_2222 } from './mocks/event-fixtures';
 
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
-const ESTABLISHMENT_ID = '22222222-2222-4222-8222-222222222222';
+
+const ACTOR_ID = UUID_1111;
+const ESTABLISHMENT_ID = UUID_2222;
 
 function resolved(overrides: Record<string, unknown> = {}) {
   return {

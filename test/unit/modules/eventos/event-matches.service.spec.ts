@@ -5,14 +5,14 @@ import { EventMatchesService } from '@/modules/eventos/event-matches.service';
 import type {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
+import { AWAY_ID, HOME_ID, UUID_1111, UUID_2222, UUID_3333, UUID_6666, UUID_7777 } from './mocks/event-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
-const MATCH_ID = '33333333-3333-4333-8333-333333333333';
-const HOME_ID = '44444444-4444-4444-8444-444444444444';
-const AWAY_ID = '55555555-5555-4555-8555-555555555555';
-const GROUP_ID = '66666666-6666-4666-8666-666666666666';
-const ACTOR_ID = '77777777-7777-4777-8777-777777777777';
+
+const ESTABLISHMENT_ID = UUID_1111;
+const COMPETITION_ID = UUID_2222;
+const MATCH_ID = UUID_3333;
+const GROUP_ID = UUID_6666;
+const ACTOR_ID = UUID_7777;
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 function matchRow(overrides: Record<string, unknown> = {}) {

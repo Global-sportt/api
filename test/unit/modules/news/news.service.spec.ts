@@ -2,13 +2,13 @@ import { BadRequestException } from '@nestjs/common';
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { NewsService } from '@/modules/news/news.service';
+import { AUTHOR_ID, ESTABLISHMENT_ID, NEWS_A_ID, NEWS_B_ID, NEWS_C_ID, OTHER_ID } from './mocks/news-fixtures';
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const AUTHOR_ID = '1f2e3d4c-5b6a-4978-8f1e-2d3c4b5a6978';
+
 
 function newsRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d',
+    id: OTHER_ID,
     establishmentId: null,
     authorId: AUTHOR_ID,
     title: 'Torneo de verano',
@@ -170,12 +170,12 @@ describe('NewsService.list', () => {
     const prisma = buildPrisma();
     prisma.news.findMany.mockResolvedValue([
       newsRow({
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        id: NEWS_A_ID,
         establishmentId: ESTABLISHMENT_ID,
         publishedAt: new Date('2026-12-13T12:00:00.000Z'),
       }),
       newsRow({
-        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        id: NEWS_B_ID,
         establishmentId: ESTABLISHMENT_ID,
         publishedAt: new Date('2026-12-13T11:00:00.000Z'),
       }),
@@ -211,7 +211,7 @@ describe('NewsService.listPublic', () => {
     const prisma = buildPrisma();
     prisma.news.findMany.mockResolvedValue([
       newsRow({
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        id: NEWS_A_ID,
         establishmentId: ESTABLISHMENT_ID,
         endsAt: new Date('2027-01-01T00:00:00.000Z'),
       }),
@@ -239,7 +239,7 @@ describe('NewsService.listPublic', () => {
 
     expect(page.items).toEqual([
       {
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        id: NEWS_A_ID,
         establishmentId: ESTABLISHMENT_ID,
         title: 'Torneo de verano',
         body: 'Inscripciones abiertas hasta el viernes.',
@@ -255,11 +255,11 @@ describe('NewsService.listPublic', () => {
     const prisma = buildPrisma();
     prisma.news.findMany.mockResolvedValue([
       newsRow({
-        id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        id: NEWS_B_ID,
         publishedAt: new Date('2026-12-13T11:00:00.000Z'),
       }),
       newsRow({
-        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        id: NEWS_C_ID,
         publishedAt: new Date('2026-12-13T10:00:00.000Z'),
       }),
     ]);
@@ -281,7 +281,7 @@ describe('NewsService.listPublic', () => {
             { publishedAt: { lt: new Date('2026-12-13T11:00:00.000Z') } },
             {
               publishedAt: new Date('2026-12-13T11:00:00.000Z'),
-              id: { lt: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' },
+              id: { lt: NEWS_B_ID },
             },
           ],
         },
@@ -303,7 +303,7 @@ describe('NewsService.getPublicById', () => {
     const { service } = buildService();
 
     await expectAppError(
-      service.getPublicById('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'),
+      service.getPublicById(NEWS_A_ID),
       'NEWS_NOT_FOUND',
       404,
     );
@@ -313,20 +313,20 @@ describe('NewsService.getPublicById', () => {
     const prisma = buildPrisma();
     prisma.news.findFirst.mockResolvedValue(
       newsRow({
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        id: NEWS_A_ID,
         establishmentId: ESTABLISHMENT_ID,
       }),
     );
     const { service } = buildService(prisma);
 
     const news = await service.getPublicById(
-      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      NEWS_A_ID,
     );
 
     expect(prisma.news.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
-          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          id: NEWS_A_ID,
           AND: expect.any(Array),
         },
       }),

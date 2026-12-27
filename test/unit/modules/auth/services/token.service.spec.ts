@@ -2,6 +2,8 @@ import { JwtService } from '@nestjs/jwt';
 import type { AppConfigService } from '@/config/app-config.service';
 import { AppError } from '@/common/errors/app-error';
 import { TokenService } from '@/modules/auth/services/token.service';
+import { SESSION_ID, USER_ID } from '../mocks/auth-fixtures';
+
 
 describe('TokenService', () => {
   const secret = 'unit-test-secret-0123456789-abcdefghijklmnopqrstuvwxyz';
@@ -36,8 +38,8 @@ describe('TokenService', () => {
   ): Promise<string> {
     return jwt.signAsync(
       {
-        sub: '11111111-1111-4111-8111-111111111111',
-        sid: '22222222-2222-4222-8222-222222222222',
+        sub: USER_ID,
+        sid: SESSION_ID,
         typ: 'access',
         ...extra,
       },
@@ -47,23 +49,23 @@ describe('TokenService', () => {
 
   it('firma y verifica un access token del portal', async () => {
     const signed = await service.signAccessToken({
-      userId: '11111111-1111-4111-8111-111111111111',
-      sessionId: '22222222-2222-4222-8222-222222222222',
+      userId: USER_ID,
+      sessionId: SESSION_ID,
     });
 
     expect(signed.expiresIn).toBe(900);
     const principal = await service.verifyAccessToken(signed.token);
     expect(principal).toEqual({
-      userId: '11111111-1111-4111-8111-111111111111',
-      sessionId: '22222222-2222-4222-8222-222222222222',
+      userId: USER_ID,
+      sessionId: SESSION_ID,
       client: 'web',
     });
   });
 
   it('emite la audiencia móvil cuando la sesión es de la app', async () => {
     const signed = await service.signAccessToken({
-      userId: '11111111-1111-4111-8111-111111111111',
-      sessionId: '22222222-2222-4222-8222-222222222222',
+      userId: USER_ID,
+      sessionId: SESSION_ID,
       client: 'mobile',
     });
 
@@ -77,8 +79,8 @@ describe('TokenService', () => {
 
   it('rechaza tokens manipulados', async () => {
     const signed = await service.signAccessToken({
-      userId: '11111111-1111-4111-8111-111111111111',
-      sessionId: '22222222-2222-4222-8222-222222222222',
+      userId: USER_ID,
+      sessionId: SESSION_ID,
     });
 
     const tampered = `${signed.token.slice(0, -2)}xx`;
@@ -97,8 +99,8 @@ describe('TokenService', () => {
       },
     });
     const token = await other.signAsync({
-      sub: '11111111-1111-4111-8111-111111111111',
-      sid: '22222222-2222-4222-8222-222222222222',
+      sub: USER_ID,
+      sid: SESSION_ID,
       typ: 'access',
     });
 
@@ -145,8 +147,8 @@ describe('TokenService', () => {
       signOptions: { algorithm: 'HS256', issuer: 'reservas-api-test' },
     });
     const unsigned = await bare.signAsync({
-      sub: '11111111-1111-4111-8111-111111111111',
-      sid: '22222222-2222-4222-8222-222222222222',
+      sub: USER_ID,
+      sid: SESSION_ID,
       typ: 'access',
       cli: 'web',
     });

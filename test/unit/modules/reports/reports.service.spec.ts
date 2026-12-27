@@ -5,12 +5,9 @@ import type {
 import { wallClockToUtc } from '@/common/time/zoned-time';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { MonthlyReportService } from '@/modules/reports/reports.service';
+import { ACTOR_ID, COURT_NAME, CURRENCY, CUSTOMER_DISPLAY_NAME, CUSTOMER_EMAIL, ESTABLISHMENT_ID, FOREIGN_CURRENCY, PLAYER_A, SPACE_A, TIMEZONE } from './mocks/report-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const ACTOR_ID = '99999999-9999-4999-8999-999999999999';
-const TIMEZONE = 'America/Bogota';
-const SPACE_A = '55555555-5555-4555-8555-555555555555';
-const PLAYER_A = '11111111-1111-4111-8111-111111111111';
+
 
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
@@ -26,7 +23,7 @@ function buildService() {
     establishment: {
       findUnique: jest.fn().mockResolvedValue({
         timezone: TIMEZONE,
-        currency: 'COP',
+        currency: CURRENCY,
       }),
     },
     booking: { findMany: jest.fn().mockResolvedValue([]) },
@@ -61,12 +58,12 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     paymentMethod: PaymentMethod.cash,
     totalMinor: 30_000n,
     discountMinor: 0n,
-    currency: 'COP',
-    space: { id: SPACE_A, name: 'Cancha Norte' },
+    currency: CURRENCY,
+    space: { id: SPACE_A, name: COURT_NAME },
     player: {
       id: PLAYER_A,
-      email: 'ana@example.test',
-      profile: { displayName: 'Ana Cliente' },
+      email: CUSTOMER_EMAIL,
+      profile: { displayName: CUSTOMER_DISPLAY_NAME },
     },
     ...overrides,
   };
@@ -90,7 +87,7 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       from: '2025-12-01',
       to: '2025-12-31',
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     expect(prisma.booking.findMany).toHaveBeenCalledWith({
       where: {
@@ -222,14 +219,14 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
         id: 'cop-cash',
         paymentMethod: PaymentMethod.cash,
         totalMinor: 30_000n,
-        currency: 'COP',
+        currency: CURRENCY,
       }),
       // Reserva histórica en otra moneda: se lista, no se acumula.
       bookingRow({
         id: 'usd-cash',
         paymentMethod: PaymentMethod.cash,
         totalMinor: 1_250n,
-        currency: 'USD',
+        currency: FOREIGN_CURRENCY,
       }),
     ]);
 
@@ -239,7 +236,7 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       { month: '2026-12' },
     );
 
-    expect(report.period.currency).toBe('COP');
+    expect(report.period.currency).toBe(CURRENCY);
     expect(report.summary.nonCancelled).toEqual({
       count: 1,
       amountMinor: '30000',
@@ -253,7 +250,7 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       'cop-cash',
       'usd-cash',
     ]);
-    expect(report.bookings[1].currency).toBe('USD');
+    expect(report.bookings[1].currency).toBe(FOREIGN_CURRENCY);
   });
 
   it('expone cancha, fecha y horario locales, cliente y original/descuento/final', async () => {
@@ -269,7 +266,7 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
     expect(report.bookings[0]).toEqual({
       id: 'b1',
       publicCode: 'B-001',
-      space: { id: SPACE_A, name: 'Cancha Norte' },
+      space: { id: SPACE_A, name: COURT_NAME },
       date: '2026-12-05',
       startTime: '18:00',
       endTime: '19:00',
@@ -277,15 +274,15 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       endsAt: wallClockToUtc('2026-12-05', 19 * 60, TIMEZONE).instant.toISOString(),
       customer: {
         id: PLAYER_A,
-        displayName: 'Ana Cliente',
-        email: 'ana@example.test',
+        displayName: CUSTOMER_DISPLAY_NAME,
+        email: CUSTOMER_EMAIL,
       },
       originalMinor: '30000',
       discountMinor: '0',
       finalMinor: '30000',
       paymentMethod: PaymentMethod.cash,
       status: BookingStatus.confirmed,
-      currency: 'COP',
+      currency: CURRENCY,
     });
   });
 
@@ -452,7 +449,7 @@ describe('MonthlyReportService — resumen mensual por sede', () => {
       from: '2026-01-01',
       to: '2026-01-31',
       timezone: TIMEZONE,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     expect(prisma.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({

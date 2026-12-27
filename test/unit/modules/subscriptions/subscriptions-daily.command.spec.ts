@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { PrismaService } from '@/prisma/prisma.service';
 import { REPO_ROOT } from '../../repo-root';
+import { CURRENCY, ESTABLISHMENT_ID, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
+
 
 /**
  * Regresión del arranque del comando diario de suscripciones.
@@ -17,8 +19,6 @@ import { REPO_ROOT } from '../../repo-root';
  * escribiendo lo que debe.
  */
 
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
 const NOW = new Date('2026-12-17T00:00:00.000Z');
 
 const SAVED_ENV: Record<string, string | undefined> = {};
@@ -144,7 +144,7 @@ function dueRow(
     planId: 'basic',
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     nextChargeAt: new Date('2026-12-01T00:00:00.000Z'),
     currentPeriodEnd: new Date('2026-12-01T00:00:00.000Z'),
     pendingPlanId: null,

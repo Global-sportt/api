@@ -16,13 +16,9 @@ import {
 import type {
   NotificationOutboxService,
 } from '@/modules/bookings/notification-outbox.service';
+import { BOOKING_ID, COURT_NAME, CURRENCY, ESTABLISHMENT_ID, NOTICE_ID, OTHER_ID, PLAYER_DISPLAY_NAME, PLAYER_ID, SPACE_ID, STAFF_ID, TIMEZONE, VENUE_NAME } from './mocks/booking-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const NOTICE_ID = '66666666-6666-4666-8666-666666666666';
-const SPACE_ID = '44444444-4444-4444-8444-444444444444';
-const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
-const STAFF_ID = '22222222-2222-4222-8222-222222222222';
+
 
 const NOW = new Date('2026-12-13T18:00:00.000Z');
 
@@ -36,14 +32,14 @@ function booking(overrides: Record<string, unknown> = {}) {
     startsAt: new Date('2030-01-15T14:00:00.000Z'),
     endsAt: new Date('2030-01-15T15:00:00.000Z'),
     totalMinor: 25_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     paymentMethod: PaymentMethod.cash,
-    space: { name: 'Cancha 1' },
-    player: { profile: { displayName: 'Ana' } },
+    space: { name: COURT_NAME },
+    player: { profile: { displayName: PLAYER_DISPLAY_NAME } },
     establishment: {
-      name: 'Sede Norte',
+      name: VENUE_NAME,
       notifyOwnerOnBooking: false,
-      timezone: 'America/Bogota',
+      timezone: TIMEZONE,
     },
     ...overrides,
   };
@@ -304,7 +300,7 @@ describe('BookingNoticeRetryService — consumidor de avisos `failed`', () => {
 
   it('un fallo del consumidor no impide procesar el resto de la tanda', async () => {
     const { service, prisma } = buildService();
-    const other = '88888888-8888-4888-8888-888888888888';
+    const other = OTHER_ID;
     prisma.bookingNotice.findMany.mockResolvedValue([
       dueNotice(),
       dueNotice({ id: other }),

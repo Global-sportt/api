@@ -14,6 +14,8 @@ import {
 import type {
   PublicEventsService,
 } from '@/modules/eventos/public-events.service';
+import { CITY } from './mocks/event-fixtures';
+
 
 function buildController() {
   const events = {
@@ -55,7 +57,7 @@ describe('PublicEventosController', () => {
 
   it('delega el listado en el servicio con los filtros recibidos', async () => {
     const { controller, events } = buildController();
-    const query = { city: 'Bogotá', sport: 'futbol', page: 2, pageSize: 12 };
+    const query = { city: CITY, sport: 'futbol', page: 2, pageSize: 12 };
 
     await controller.list(query);
 

@@ -8,6 +8,8 @@ import {
 import type {
   PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
+import { CURRENCY } from '../mocks/card-payment-fixtures';
+
 
 const CONFIRMATION: GatewayConfirmation = {
   reference: 'cp_1',
@@ -16,7 +18,7 @@ const CONFIRMATION: GatewayConfirmation = {
   status: 'approved',
   rawStatus: 'Aceptada',
   amountMinor: 106_827n,
-  currency: 'COP',
+  currency: CURRENCY,
   test: false,
 };
 

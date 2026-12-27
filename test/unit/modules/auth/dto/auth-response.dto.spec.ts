@@ -1,18 +1,20 @@
 import { ProfileSex, UserStatus } from '@prisma/client';
 import type { PublicUser } from '@/modules/users/users.service';
 import { UserResponseDto } from '@/modules/auth/dto/auth-response.dto';
+import { DISPLAY_NAME, FIRST_NAME, LAST_NAME, NATIONAL_ID, RESIDENCE_ADDRESS, RESIDENCE_CITY, USER_EMAIL } from '../mocks/auth-fixtures';
+
 
 const publicUser: PublicUser = {
   id: 'u-1',
-  email: 'ana@example.com',
+  email: USER_EMAIL,
   status: UserStatus.active,
   emailVerified: true,
-  displayName: 'Ana García',
-  firstName: 'Ana',
-  lastName: 'García',
-  nationalId: '1234567890',
-  residenceAddress: 'Calle 1',
-  residenceCity: 'Bogotá',
+  displayName: DISPLAY_NAME,
+  firstName: FIRST_NAME,
+  lastName: LAST_NAME,
+  nationalId: NATIONAL_ID,
+  residenceAddress: RESIDENCE_ADDRESS,
+  residenceCity: RESIDENCE_CITY,
   residenceCountry: 'CO',
   residenceCityCode: '11001',
   birthDate: '1990-05-20',

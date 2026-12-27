@@ -1,5 +1,7 @@
 import * as argon2 from 'argon2';
 import { PasswordService } from '@/modules/auth/services/password.service';
+import { CAMILA_EMAIL, PERSON_EMAIL } from '../mocks/auth-fixtures';
+
 
 describe('PasswordService', () => {
   const service = new PasswordService();
@@ -68,18 +70,18 @@ describe('PasswordService', () => {
 
   it('rechaza contraseñas débiles o que contienen el correo', () => {
     expect(() =>
-      service.assertPolicy('password1234', { email: 'persona@example.com' }),
+      service.assertPolicy('password1234', { email: PERSON_EMAIL }),
     ).toThrow('política de seguridad');
 
     expect(() =>
       service.assertPolicy('mi-correo-camila-2026', {
-        email: 'camila@example.com',
+        email: CAMILA_EMAIL,
       }),
     ).toThrow('política de seguridad');
 
     expect(() =>
       service.assertPolicy('frase-segura-2026', {
-        email: 'camila@example.com',
+        email: CAMILA_EMAIL,
       }),
     ).not.toThrow();
   });

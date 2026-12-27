@@ -9,6 +9,8 @@ import {
   findBookingListPage,
   mapBookingListPage,
 } from '@/modules/bookings/booking-list-page.query';
+import { ANCHOR_BOOKING_ID, CURSOR_BOOKING_ID, PLAYER_ID, STAFF_ID } from './mocks/booking-fixtures';
+
 
 describe('booking-list-page.query', () => {
   it('acota el tamaño de página', () => {
@@ -23,9 +25,9 @@ describe('booking-list-page.query', () => {
   it('arma filtros opcionales del DTO', () => {
     expect(
       bookingListFilterClauses({
-        playerId: '11111111-1111-4111-8111-111111111111',
+        playerId: PLAYER_ID,
         status: BookingStatus.confirmed,
-        spaceId: '22222222-2222-4222-8222-222222222222',
+        spaceId: STAFF_ID,
       }),
     ).toHaveLength(3);
   });
@@ -37,7 +39,7 @@ describe('booking-list-page.query', () => {
   it('arma continuación por cursor opaco', () => {
     const cursor = encodeBookingListCursor({
       startsAt: '2026-11-10T15:00:00.000Z',
-      id: '00000000-0000-4000-8000-000000000099',
+      id: CURSOR_BOOKING_ID,
     });
     expect(bookingListCursorWhere(cursor)).toMatchObject({
       OR: expect.any(Array),
@@ -80,7 +82,7 @@ describe('booking-list-page.query', () => {
   it('consulta con cursor y mapea página completa sin hasMore', async () => {
     const cursor = encodeBookingListCursor({
       startsAt: '2026-11-10T14:00:00.000Z',
-      id: '00000000-0000-4000-8000-000000000088',
+      id: ANCHOR_BOOKING_ID,
     });
     const findMany = jest.fn().mockResolvedValue([
       {

@@ -15,25 +15,23 @@ import {
 import type {
   NotificationOutboxService,
 } from '@/modules/bookings/notification-outbox.service';
+import { CURRENCY, DAY_CLOSE_ID, DAY_CLOSE_SPACE_A, ESTABLISHMENT_ID, OWNER_B_ID, OWNER_ID, SECOND_DAY_CLOSE_ID, VENUE_NAME } from './mocks/booking-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const DAY_CLOSE_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-const OWNER_ID = '77777777-7777-4777-8777-777777777777';
-const OWNER_B_ID = '77777777-7777-4777-8777-77777777777b';
-const SPACE_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+const SPACE_A = DAY_CLOSE_SPACE_A;
 const DATE = '2026-12-12';
 
 function input() {
   return {
     dayCloseId: DAY_CLOSE_ID,
     establishmentId: ESTABLISHMENT_ID,
-    establishmentName: 'Sede Norte',
+    establishmentName: VENUE_NAME,
     date: DATE,
     bookingsCount: 12,
     noShowCount: 1,
     cancelledCount: 2,
     totalMinor: 540_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     spaceTotals: [
       {
         spaceId: SPACE_A,
@@ -133,7 +131,7 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
             noShowCount: 1,
             cancelledCount: 2,
             totalMinor: '540000',
-            currency: 'COP',
+            currency: CURRENCY,
             spaceTotals: [
               {
                 spaceId: SPACE_A,
@@ -251,7 +249,7 @@ describe('EstablishmentNoticesService — cierre.dia_cerrado', () => {
 });
 
 describe('EstablishmentNoticesService — bandeja de cierres', () => {
-  const NOTICE_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const NOTICE_ID = SECOND_DAY_CLOSE_ID;
   const ACTOR_ID = OWNER_ID;
 
   function noticeRow(overrides: Record<string, unknown> = {}) {

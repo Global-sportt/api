@@ -3,8 +3,10 @@ import type { AppConfigService } from '@/config/app-config.service';
 import {
   BrowserRequestMiddleware,
 } from '@/common/middleware/browser-request.middleware';
+import { EVIL_ORIGIN, GATEWAY_ORIGIN, LOCAL_API_URL, LOCAL_WEB_APP_URL } from '../mocks/common-fixtures';
 
-const ORIGIN = 'http://localhost:5173';
+
+const ORIGIN = LOCAL_WEB_APP_URL;
 
 function buildConfig(): AppConfigService {
   return {
@@ -12,7 +14,7 @@ function buildConfig(): AppConfigService {
     jwtAudience: 'reservas-web-test',
     env: {
       API_PREFIX: 'api/v1',
-      API_PUBLIC_URL: 'http://localhost:3000',
+      API_PUBLIC_URL: LOCAL_API_URL,
     },
   } as unknown as AppConfigService;
 }
@@ -87,7 +89,7 @@ describe('BrowserRequestMiddleware', () => {
 
   it('deja pasar el origen público de la API para probar Swagger', () => {
     const res = run(
-      buildRequest({ headers: { origin: 'http://localhost:3000' } }),
+      buildRequest({ headers: { origin: LOCAL_API_URL } }),
     );
 
     expect(next).toHaveBeenCalledTimes(1);
@@ -96,7 +98,7 @@ describe('BrowserRequestMiddleware', () => {
 
   it('rechaza un origen ajeno con problem+json antes del controlador', () => {
     const res = run(
-      buildRequest({ headers: { origin: 'https://evil.example' } }),
+      buildRequest({ headers: { origin: EVIL_ORIGIN } }),
     );
 
     expect(next).not.toHaveBeenCalled();
@@ -116,7 +118,7 @@ describe('BrowserRequestMiddleware', () => {
     const res = run(
       buildRequest({
         method: 'OPTIONS',
-        headers: { origin: 'https://evil.example' },
+        headers: { origin: EVIL_ORIGIN },
       }),
     );
 
@@ -128,7 +130,7 @@ describe('BrowserRequestMiddleware', () => {
     const res = run(
       buildRequest({
         path: '/api/v1/webhooks/davipay',
-        headers: { origin: 'https://pasarela.example' },
+        headers: { origin: GATEWAY_ORIGIN },
       }),
     );
 

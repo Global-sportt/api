@@ -32,6 +32,8 @@ import {
   SUBSCRIPTION_ID,
   VENUE_ID,
 } from './mocks/subscription-fixtures';
+import { CAMPAIGN_CODE } from './mocks/billing-campaigns.mock';
+
 
 /**
  * Campañas del Maestro y cupones de recuperación: reserva única por sede y
@@ -170,7 +172,7 @@ describe('BillingCampaignsService — gestión del Maestro', () => {
     });
     expect(defaults.prisma.billingCampaign.create).toHaveBeenCalledWith({
       data: {
-        code: 'SAVE10',
+        code: CAMPAIGN_CODE,
         startsAt: PAST,
         endsAt: FUTURE,
         planId: 'basic',
@@ -317,14 +319,14 @@ describe('BillingCampaignsService — reserva del cupón por la sede', () => {
       subscription: openSubscription(),
     });
     await expect(
-      wrongPeriodicity.service.redeem(VENUE, ACTOR_ID, 'SAVE10'),
+      wrongPeriodicity.service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE),
     ).rejects.toMatchObject(CONFLICT);
 
     const wrongPlan = build({
       campaign: openCampaign({ planId: 'premium' }),
       subscription: openSubscription(),
     });
-    await expect(wrongPlan.service.redeem(VENUE, ACTOR_ID, 'SAVE10')).rejects.toMatchObject(
+    await expect(wrongPlan.service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE)).rejects.toMatchObject(
       CONFLICT,
     );
   });
@@ -335,7 +337,7 @@ describe('BillingCampaignsService — reserva del cupón por la sede', () => {
       subscription: openSubscription(),
       used: { campaignId: CAMPAIGN_ID, dueAt: OPEN_DUE, amountMinor: BASIC_DISCOUNTED_MINOR },
     });
-    await expect(same.service.redeem(VENUE, ACTOR_ID, 'SAVE10')).resolves.toEqual({
+    await expect(same.service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE)).resolves.toEqual({
       dueAt: OPEN_DUE,
       amountMinor: '44910',
     });
@@ -346,7 +348,7 @@ describe('BillingCampaignsService — reserva del cupón por la sede', () => {
       { campaignId: CAMPAIGN_ID, dueAt: PAST_DUE, amountMinor: 1n },
     ]) {
       const other = build({ campaign: openCampaign(), subscription: openSubscription(), used });
-      await expect(other.service.redeem(VENUE, ACTOR_ID, 'SAVE10')).rejects.toMatchObject(
+      await expect(other.service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE)).rejects.toMatchObject(
         CONFLICT,
       );
     }
@@ -365,7 +367,7 @@ describe('BillingCampaignsService — reserva del cupón por la sede', () => {
         subscription: openSubscription(),
         ...options,
       });
-      await expect(service.redeem(VENUE, ACTOR_ID, 'SAVE10')).rejects.toMatchObject(CONFLICT);
+      await expect(service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE)).rejects.toMatchObject(CONFLICT);
     }
   });
 
@@ -420,7 +422,7 @@ describe('BillingCampaignsService — reserva del cupón por la sede', () => {
       pauseEvent: { id: 'pause-1' },
     });
 
-    await expect(service.redeem(VENUE, ACTOR_ID, 'SAVE10')).resolves.toEqual({
+    await expect(service.redeem(VENUE, ACTOR_ID, CAMPAIGN_CODE)).resolves.toEqual({
       dueAt: OPEN_DUE,
       amountMinor: '44910',
     });

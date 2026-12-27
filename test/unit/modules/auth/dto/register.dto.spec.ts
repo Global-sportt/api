@@ -3,15 +3,17 @@ import { validate } from 'class-validator';
 import { ProfileSex } from '@prisma/client';
 import { residenceCities } from '@/modules/auth/residence-catalog';
 import { RegisterDto } from '@/modules/auth/dto/register.dto';
+import { FIRST_NAME, OTHER_CITY, PADDED_FIRST_NAME, PADDED_LAST_NAME, PADDED_RESIDENCE_ADDRESS, PADDED_RESIDENCE_CITY, SHORT_NATIONAL_ID, USER_EMAIL, USER_EMAIL_PADDED, USER_PASSWORD } from '../mocks/auth-fixtures';
+
 
 const validBody = {
-  email: ' Ana@Example.com ',
+  email: USER_EMAIL_PADDED,
   password: 'frase-segura-2026',
-  firstName: ' Ana ',
-  lastName: ' García ',
+  firstName: PADDED_FIRST_NAME,
+  lastName: PADDED_LAST_NAME,
   nationalId: '10.123.456-7',
-  residenceAddress: ' Calle 1 ',
-  residenceCity: ' Bogotá ',
+  residenceAddress: PADDED_RESIDENCE_ADDRESS,
+  residenceCity: PADDED_RESIDENCE_CITY,
   residenceCountry: 'CO',
   residenceCityCode: '11001',
   birthDate: '1990-05-20',
@@ -31,13 +33,13 @@ describe('RegisterDto', () => {
     const errors = await validate(dto);
 
     expect(errors).toEqual([]);
-    expect(dto.email).toBe('ana@example.com');
-    expect(dto.firstName).toBe('Ana');
-    expect(dto.nationalId).toBe('101234567');
+    expect(dto.email).toBe(USER_EMAIL);
+    expect(dto.firstName).toBe(FIRST_NAME);
+    expect(dto.nationalId).toBe(SHORT_NATIONAL_ID);
   });
 
   it('preserva la contraseña exactamente, incluidos espacios y caracteres especiales', async () => {
-    const password = ' Cl@ve-ñandú#2026!€ ';
+    const password = USER_PASSWORD;
     const dto = plainToInstance(RegisterDto, { ...validBody, password });
 
     expect(await validate(dto)).toEqual([]);
@@ -61,7 +63,7 @@ describe('RegisterDto', () => {
 
   it.each(['05400', '52399'])('acepta La Unión con código %s', async code => {
     const dto = plainToInstance(RegisterDto, {
-      ...validBody, residenceCity: 'La Unión', residenceCityCode: code,
+      ...validBody, residenceCity: OTHER_CITY, residenceCityCode: code,
     });
     expect(await validate(dto)).toEqual([]);
   });

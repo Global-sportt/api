@@ -5,9 +5,11 @@ import {
   type CoordinateSourceRow,
 } from '@/modules/establishments/establishment-coordinates';
 import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
+import { CITY, TEST_ADDRESS } from './mocks/establishment-fixtures';
 
-const address = 'Calle 123 #45-67';
-const city = 'Bogotá';
+
+const address = TEST_ADDRESS;
+const city = CITY;
 const hash = geocodingQueryHash(address, city);
 
 function row(overrides: Partial<CoordinateSourceRow> = {}): CoordinateSourceRow {

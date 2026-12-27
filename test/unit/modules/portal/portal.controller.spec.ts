@@ -23,6 +23,8 @@ import {
 import type {
   OwnerOnboardingDto,
 } from '@/modules/portal/dto/owner-onboarding.dto';
+import { ACTOR_ID, VENUE_NAME, VENUE_SLUG } from './mocks/portal-fixtures';
+
 
 const SUBJECT = PortalController.prototype as unknown as Record<
   string,
@@ -106,8 +108,8 @@ describe('PortalController', () => {
   it('el alta de sede usa el actor como owner y propaga la Idempotency-Key', async () => {
     const { controller, create } = portalController();
     const dto = {
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: VENUE_NAME,
+      slug: VENUE_SLUG,
       transferKey: 'llave-transferencia',
     } as PortalEstablishmentDto;
 
@@ -124,10 +126,10 @@ describe('PortalController', () => {
       transform: true,
     });
     const body = plainToInstance(PortalEstablishmentDto, {
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: VENUE_NAME,
+      slug: VENUE_SLUG,
       transferKey: 'llave-transferencia',
-      ownerUserId: '11111111-1111-4111-8111-111111111111',
+      ownerUserId: ACTOR_ID,
     });
 
     await expect(
@@ -146,8 +148,8 @@ describe('PortalController', () => {
     });
 
     const missingKey = plainToInstance(PortalEstablishmentDto, {
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: VENUE_NAME,
+      slug: VENUE_SLUG,
     });
     await expect(
       pipe.transform(missingKey, {
@@ -157,8 +159,8 @@ describe('PortalController', () => {
     ).rejects.toThrow();
 
     const badSlug = plainToInstance(PortalEstablishmentDto, {
-      name: 'Cancha Norte',
-      slug: 'Cancha Norte',
+      name: VENUE_NAME,
+      slug: VENUE_NAME,
       transferKey: 'llave-transferencia',
     });
     await expect(

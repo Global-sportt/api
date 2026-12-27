@@ -35,11 +35,11 @@ import {
 import {
   MarkSettlementPaidDto,
 } from '@/modules/card-payments/dto/mark-settlement-paid.dto';
+import { ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID, PLAYER_ID, SETTLEMENT_ID } from './mocks/card-payment-fixtures';
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const BOOKING_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SETTLEMENT_ID = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
-const USER_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
+
+const BOOKING_ID = OTHER_ESTABLISHMENT_ID;
+const USER_ID = PLAYER_ID;
 
 const ME = MyCardPaymentsController.prototype as unknown as Record<
   string,

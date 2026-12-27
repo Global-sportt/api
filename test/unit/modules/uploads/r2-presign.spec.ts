@@ -3,12 +3,14 @@ import {
   encodeRfc3986,
   presignR2Request,
 } from '@/modules/uploads/r2-presign';
+import { R2_ENDPOINT, R2_ENDPOINT_WITH_FRAGMENT, R2_ENDPOINT_WITH_PATH, R2_ENDPOINT_WITH_QUERY, R2_ENDPOINT_WITH_SLASH, R2_INSECURE_ENDPOINT } from './mocks/upload-fixtures';
+
 
 // Vector congelado: firma SigV4 con fecha fija. Verificado contra `aws4`
 // (misma canonical request y misma cadena de HMAC), así que un cambio en el
 // algoritmo rompe este test aunque el resto compile.
 const FROZEN = {
-  endpoint: 'https://acct123.r2.cloudflarestorage.com',
+  endpoint: R2_ENDPOINT,
   bucket: 'reservas-media',
   objectKey:
     'establishments/e1/profile/6f1c0f9e-1a2b-4c3d-8e9f-0123456789ab.jpg',
@@ -46,15 +48,15 @@ describe('r2-presign', () => {
 
   it('exige endpoint https', () => {
     expect(() =>
-      presignR2Request({ ...FROZEN, endpoint: 'http://acct123.test' }),
+      presignR2Request({ ...FROZEN, endpoint: R2_INSECURE_ENDPOINT }),
     ).toThrow(/https/);
   });
 
   it('rechaza un endpoint con ruta, query o fragmento', () => {
     for (const endpoint of [
-      'https://acct123.r2.cloudflarestorage.com/bucket',
-      'https://acct123.r2.cloudflarestorage.com?x=1',
-      'https://acct123.r2.cloudflarestorage.com#frag',
+      R2_ENDPOINT_WITH_PATH,
+      R2_ENDPOINT_WITH_QUERY,
+      R2_ENDPOINT_WITH_FRAGMENT,
     ]) {
       expect(() => presignR2Request({ ...FROZEN, endpoint })).toThrow(
         /no puede incluir/,
@@ -65,7 +67,7 @@ describe('r2-presign', () => {
     expect(() =>
       presignR2Request({
         ...FROZEN,
-        endpoint: 'https://acct123.r2.cloudflarestorage.com/',
+        endpoint: R2_ENDPOINT_WITH_SLASH,
       }),
     ).not.toThrow();
   });

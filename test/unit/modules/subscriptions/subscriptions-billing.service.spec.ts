@@ -27,6 +27,7 @@ import {
   lockedSubscriptionRow,
   periodLockRow,
 } from './mocks/payment-reservation.mock';
+import { CURRENCY, ESTABLISHMENT_ID, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_WEB_APP_URL, PERIOD_ID, SECOND_CHARGE_ROW_ID, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
 
 it.each([400,401,403,422])('no reintenta automáticamente el error HTTP %i',async status=>{
   const reason=checkoutFailureKind({code:'GATEWAY_UNAVAILABLE',details:{status}});
@@ -41,9 +42,6 @@ it.each([408,429,500,503])('distingue el error temporal HTTP %i',status=>{
   expect(checkoutFailureKind({code:'GATEWAY_UNAVAILABLE',details:{status}})).toBe('gateway_transient');
 });
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const PERIOD_ID = '3f1d2c3b-4a59-4687-9a0b-1c2d3e4f5a6b';
 const NOW = new Date('2026-12-02T00:00:00.000Z');
 const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
 const LATER = new Date(NOW.getTime() + 86_400_000);
@@ -354,13 +352,13 @@ function storedCharge(overrides: Partial<StoredCharge> = {}): DailyChargeRow {
 
 function portalAttempt(): StoredCharge {
   return {
-    id: 'charge-2',
+    id: SECOND_CHARGE_ROW_ID,
     subscriptionId: SUBSCRIPTION_ID,
     periodId: PERIOD_ID,
     attempt: 2,
     reference: 'sub_portal_a2',
     amountMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     status: SubscriptionChargeStatus.pending,
     checkoutSessionId: 'sess-2',
     updatedAt: NOW,
@@ -374,7 +372,7 @@ function dueRow(overrides: Record<string, unknown> = {}) {
     planId: 'basic',
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     nextChargeAt: PERIOD_START,
     currentPeriodEnd: PERIOD_START,
     pendingPlanId: null,
@@ -388,8 +386,8 @@ function dueRow(overrides: Record<string, unknown> = {}) {
 }
 
 const config = {
-  apiPublicUrl: 'http://localhost:3000/api/v1',
-  env: { WEB_APP_URL: 'http://localhost:5173' },
+  apiPublicUrl: LOCAL_API_PUBLIC_URL,
+  env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
 } as unknown as AppConfigService;
 
 function buildLogger() {
@@ -415,7 +413,7 @@ function buildGateway(failures = 0, onCheckout?: () => void) {
       sessions.push(input);
       return {
         sessionId: `sess-${sessions.length}`,
-        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
         testMode: true,
       };
     },
@@ -515,7 +513,7 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
       attempt: 1,
       reference: dailyChargeReference(PERIOD_ID),
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       status: SubscriptionChargeStatus.pending,
       checkoutSessionId: 'sess-live',
       updatedAt: NOW,
@@ -531,7 +529,7 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
       periodId: PERIOD_ID,
       attempt: 1,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     const reservation = await loadDailyReservation(dead.prisma, PERIOD_ID, NOW);
     expect(reservation.blocked).toBe(false);
@@ -613,7 +611,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -660,7 +658,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -688,7 +686,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -722,7 +720,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -758,7 +756,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -788,7 +786,7 @@ describe('cobro diario — apertura del intento', () => {
     };
     const input = {
       subscriptionId: SUBSCRIPTION_ID,
-      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
       periodStart: PERIOD_START,
       reservation: null,
       now: NOW,
@@ -818,7 +816,7 @@ describe('cobro diario — apertura del intento', () => {
     };
     const input = {
       subscriptionId: SUBSCRIPTION_ID,
-      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
       periodStart: PERIOD_START,
       reservation: null,
       now: NOW,
@@ -878,7 +876,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -917,7 +915,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -959,7 +957,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -990,7 +988,7 @@ describe('cobro diario — apertura del intento', () => {
       periodId: PERIOD_ID,
       attempt: 1,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     const { gateway, sessions } = buildGateway();
     const deps = {
@@ -1004,7 +1002,7 @@ describe('cobro diario — apertura del intento', () => {
     const second = await loadDailyReservation(prisma, PERIOD_ID, NOW);
     const input = {
       subscriptionId: SUBSCRIPTION_ID,
-      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+      period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
       periodStart: PERIOD_START,
       now: NOW,
     };
@@ -1027,7 +1025,7 @@ describe('cobro diario — apertura del intento', () => {
       subscriptionId: SUBSCRIPTION_ID,
       periodId: PERIOD_ID,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     let observed: SubscriptionChargeStatus | null = null;
     const { gateway } = buildGateway(0, () => {
@@ -1046,7 +1044,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: reservation.row,
       },
@@ -1070,7 +1068,7 @@ describe('cobro diario — apertura del intento', () => {
       subscriptionId: SUBSCRIPTION_ID,
       periodId: PERIOD_ID,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     const { gateway, sessions } = buildGateway(0, () => {
       // Otra pasada, ya pasado el margen de la reserva, reclama la fila
@@ -1093,7 +1091,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: reservation.row,
       },
@@ -1132,7 +1130,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -1166,7 +1164,7 @@ describe('cobro diario — apertura del intento', () => {
       },
       {
         subscriptionId: SUBSCRIPTION_ID,
-        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: CURRENCY },
         periodStart: PERIOD_START,
         reservation: null,
       },
@@ -1188,7 +1186,7 @@ describe('cobro diario — apertura del intento', () => {
         subscriptionId: SUBSCRIPTION_ID,
         periodId: PERIOD_ID,
         amountMinor: 49_900n,
-        currency: 'COP',
+        currency: CURRENCY,
       },
       portalAttempt(),
     );
@@ -1198,7 +1196,7 @@ describe('cobro diario — apertura del intento', () => {
     // El intento 1 está muerto, pero el período ya lo gestiona el portal: la
     // pasada diaria se aparta en vez de reabrir la fila vieja.
     expect(reservation.blocked).toBe(true);
-    expect(reservation.row?.id).toBe('charge-2');
+    expect(reservation.row?.id).toBe(SECOND_CHARGE_ROW_ID);
   });
 
   it('el proceso diario no reabre un período que ya tiene un segundo intento', async () => {
@@ -1208,7 +1206,7 @@ describe('cobro diario — apertura del intento', () => {
       subscriptionId: SUBSCRIPTION_ID,
       startsAt: PERIOD_START,
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       planId: 'basic',
     });
     store.charges.push(
@@ -1217,7 +1215,7 @@ describe('cobro diario — apertura del intento', () => {
         subscriptionId: SUBSCRIPTION_ID,
         periodId: PERIOD_ID,
         amountMinor: 49_900n,
-        currency: 'COP',
+        currency: CURRENCY,
       },
       portalAttempt(),
     );

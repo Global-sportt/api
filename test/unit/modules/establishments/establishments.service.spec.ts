@@ -16,6 +16,8 @@ import {
 import type {
   UpdateEstablishmentDto,
 } from '@/modules/establishments/dto/update-establishment.dto';
+import { ADDRESS, ADDRESS_123, ADDRESS_SIMPSONS, BANNER_URL, CITY, CONTACT_PHONE, COURT_NAME, COURT_SLUG, CURRENCY, EVIL_BANNER_URL, EVIL_IMAGE_URL, FOREIGN_CURRENCY, LOCAL_CONTACT_PHONE, MAIN_COURT_NAME, MAIN_SLUG, OTHER_IMAGE_URL, OTHER_LOGO_URL, OTHER_NAME, OWNER_NAME, OWNER_SLUG, PROFILE_BANNER_URL, PROFILE_IMAGE_URL, PROFILE_LOGO_URL, PUBLIC_BASE_URL, RENOVATED_COURT_NAME, RESERVATIONS_EMAIL, SECOND_CONTACT_PHONE, SOCCER_SLUG, STAFF_NAME, STAFF_SLUG, TRANSFER_KEY, VENUE_CONTACT_EMAIL, VENUE_EMAIL } from './mocks/establishment-fixtures';
+
 
 jest.mock('@/common/authz/establishment-groups', () => ({
   provisionEstablishmentGroups: jest.fn(),
@@ -28,23 +30,22 @@ const provisionMock =
 
 const OWNER_GROUP = {
   id: 'group-owner-e1',
-  slug: 'owner',
-  name: 'Dueño de sede',
+  slug: OWNER_SLUG,
+  name: OWNER_NAME,
 };
-const STAFF_GROUP = { id: 'group-staff-e1', slug: 'staff', name: 'Staff' };
-const TRANSFER_KEY = 'llave-transferencia-unitaria';
+const STAFF_GROUP = { id: 'group-staff-e1', slug: STAFF_SLUG, name: STAFF_NAME };
 
 const ESTABLISHMENT = {
   id: 'e1',
-  name: 'Cancha Norte',
+  name: COURT_NAME,
   notifyOwnerOnBooking: false,
-  slug: 'cancha-norte',
+  slug: COURT_SLUG,
   timezone: 'America/Bogota',
-  currency: 'COP',
-  address: 'Calle 1',
-  city: 'Bogotá',
-  contactPhone: '+57 300 000 0000',
-  contactEmail: 'sede@example.com',
+  currency: CURRENCY,
+  address: ADDRESS,
+  city: CITY,
+  contactPhone: SECOND_CONTACT_PHONE,
+  contactEmail: VENUE_EMAIL,
   cancellationPolicy: null,
   usagePolicy: null,
   rules: null,
@@ -115,9 +116,9 @@ function buildTx(): TxMock {
     space: {
       create: jest.fn().mockResolvedValue({
         id: 'space-default',
-        name: 'Cancha principal',
-        slug: 'principal',
-        sport: 'futbol',
+        name: MAIN_COURT_NAME,
+        slug: MAIN_SLUG,
+        sport: SOCCER_SLUG,
         presentationImageUrl: '/static/space-covers/futbol.jpg',
       }),
     },
@@ -215,17 +216,17 @@ describe('EstablishmentsService', () => {
 
   describe('create', () => {
     const dto = {
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
+      name: COURT_NAME,
+      slug: COURT_SLUG,
       ownerUserId: 'u-owner',
       timezone: 'America/Bogota',
       currency: 'cop',
       transferKey: TRANSFER_KEY,
-      address: 'Calle 123',
-      city: 'Bogotá',
-      contactEmail: 'contacto@sede.example',
-      contactPhone: '+57 601 555 0101',
-      sport: 'futbol' as const,
+      address: ADDRESS_123,
+      city: CITY,
+      contactEmail: VENUE_CONTACT_EMAIL,
+      contactPhone: LOCAL_CONTACT_PHONE,
+      sport: SOCCER_SLUG,
     };
 
     it('crea sede, grupos, membresía owner activa y asignación en una transacción', async () => {
@@ -245,10 +246,10 @@ describe('EstablishmentsService', () => {
       expect(tx.establishment.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            name: 'Cancha Norte',
-            slug: 'cancha-norte',
+            name: COURT_NAME,
+            slug: COURT_SLUG,
             status: EstablishmentStatus.active,
-            currency: 'COP',
+            currency: CURRENCY,
             transferKey: TRANSFER_KEY,
           }),
         }),
@@ -273,12 +274,12 @@ describe('EstablishmentsService', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             establishmentId: ESTABLISHMENT.id,
-            slug: 'principal',
-            sport: 'futbol',
+            slug: MAIN_SLUG,
+            sport: SOCCER_SLUG,
           }),
         }),
       );
-      expect(result.defaultSpace.slug).toBe('principal');
+      expect(result.defaultSpace.slug).toBe(MAIN_SLUG);
       expect(result.defaultSpace.presentationImageUrl).toBeTruthy();
       expect(result.owner).toEqual({
         membershipId: 'm-owner',
@@ -388,15 +389,15 @@ describe('EstablishmentsService', () => {
       tx.membership.create.mockResolvedValue({ id: 'm-owner' });
       tx.space.create.mockResolvedValue({
         id: 'space-default',
-        name: 'Cancha principal',
-        slug: 'principal',
+        name: MAIN_COURT_NAME,
+        slug: MAIN_SLUG,
         sport: null,
         presentationImageUrl: null,
       });
 
       const result = await service.create('admin-1', dto);
 
-      expect(result.defaultSpace.sport).toBe('futbol');
+      expect(result.defaultSpace.sport).toBe(SOCCER_SLUG);
       expect(result.defaultSpace.presentationImageUrl).toMatch(/futbol/);
     });
 
@@ -415,7 +416,7 @@ describe('EstablishmentsService', () => {
   });
 
   describe('addMembership', () => {
-    const dto = { userId: 'u-target', groupSlug: 'staff' as const };
+    const dto = { userId: 'u-target', groupSlug: STAFF_SLUG };
 
     beforeEach(() => {
       tx.user.findUnique.mockResolvedValue({
@@ -432,7 +433,7 @@ describe('EstablishmentsService', () => {
           ESTABLISHMENT.id,
           {
             userId: 'u-target',
-            groupSlug: 'owner',
+            groupSlug: OWNER_SLUG,
           },
         ),
         403,
@@ -559,7 +560,7 @@ describe('EstablishmentsService', () => {
         tenant(true),
         'admin-1',
         ESTABLISHMENT.id,
-        { userId: 'u-target', groupSlug: 'owner' },
+        { userId: 'u-target', groupSlug: OWNER_SLUG },
       );
 
       expect(result.groups[0]?.slug).toBe(OWNER_GROUP.slug);
@@ -575,7 +576,7 @@ describe('EstablishmentsService', () => {
           tenant(true),
           'admin-1',
           ESTABLISHMENT.id,
-          { userId: 'u-target', groupSlug: 'owner' },
+          { userId: 'u-target', groupSlug: OWNER_SLUG },
         ),
         422,
         'TRANSFER_KEY_REQUIRED',
@@ -627,7 +628,7 @@ describe('EstablishmentsService', () => {
           'owner-1',
           ESTABLISHMENT.id,
           'm-1',
-          { groupSlug: 'owner' },
+          { groupSlug: OWNER_SLUG },
         ),
         403,
         'PERMISSION_DENIED',
@@ -705,7 +706,7 @@ describe('EstablishmentsService', () => {
           'owner-1',
           ESTABLISHMENT.id,
           'm-owner',
-          { groupSlug: 'staff' },
+          { groupSlug: STAFF_SLUG },
         ),
         409,
         'INVALID_STATE',
@@ -724,7 +725,7 @@ describe('EstablishmentsService', () => {
         'owner-1',
         ESTABLISHMENT.id,
         'm-owner',
-        { groupSlug: 'staff', status: MembershipStatus.active },
+        { groupSlug: STAFF_SLUG, status: MembershipStatus.active },
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
@@ -802,7 +803,7 @@ describe('EstablishmentsService', () => {
           'admin-1',
           ESTABLISHMENT.id,
           'm-staff',
-          { groupSlug: 'owner' },
+          { groupSlug: OWNER_SLUG },
         ),
         422,
         'TRANSFER_KEY_REQUIRED',
@@ -909,12 +910,12 @@ describe('EstablishmentsService', () => {
 
   describe('update', () => {
     const profile = {
-      name: 'Cancha Norte Renovada',
+      name: RENOVATED_COURT_NAME,
       timezone: 'America/Lima',
-      currency: 'PEN',
-      address: 'Av. Siempreviva 742',
-      contactPhone: '+51 999 888 777',
-      contactEmail: 'reservas@cancha.example',
+      currency: FOREIGN_CURRENCY,
+      address: ADDRESS_SIMPSONS,
+      contactPhone: CONTACT_PHONE,
+      contactEmail: RESERVATIONS_EMAIL,
       cancellationPolicy: 'Cancelación sin costo hasta 24 h antes.',
       usagePolicy: 'Uso exclusivo para actividades deportivas.',
       rules: 'Prohibido ingresar con alimentos.',
@@ -990,8 +991,8 @@ describe('EstablishmentsService', () => {
     });
 
     it('guarda la foto de sede sólo si es del dominio configurado', async () => {
-      const imageUrl = 'https://cdn.example.com/establishments/e1/profile/a.jpg';
-      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      const imageUrl = PROFILE_IMAGE_URL;
+      config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
       prisma.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
         imageUrl,
@@ -1008,18 +1009,18 @@ describe('EstablishmentsService', () => {
     });
 
     it('rechaza la foto de sede de un dominio ajeno sin tocar la base', async () => {
-      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
 
       await expectAppError(
         service.update('owner-1', ESTABLISHMENT.id, {
-          imageUrl: 'https://cdn.example.com.evil.test/a.jpg',
+          imageUrl: EVIL_IMAGE_URL,
         }),
         400,
         'VALIDATION_ERROR',
       );
       await expectAppError(
         service.update('owner-1', ESTABLISHMENT.id, {
-          imageUrl: 'https://otro.example.com/a.jpg',
+          imageUrl: OTHER_IMAGE_URL,
         }),
         400,
         'VALIDATION_ERROR',
@@ -1047,11 +1048,11 @@ describe('EstablishmentsService', () => {
     });
 
     it('edita el branding autorizado: logo, banner, colores y descripción', async () => {
-      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
       const branding = {
         description: 'Canchas de fútbol 5 y pádel en el norte de Bogotá.',
-        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
-        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+        logoUrl: PROFILE_LOGO_URL,
+        bannerUrl: PROFILE_BANNER_URL,
         primaryColor: '#082b55',
         secondaryColor: '#087cc1',
       };
@@ -1069,40 +1070,40 @@ describe('EstablishmentsService', () => {
     });
 
     it('aplica la misma regla de imagen a imageUrl, logoUrl, bannerUrl y avatar', async () => {
-      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
       prisma.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
         imageUrl: '/static/sede.jpg',
-        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
-        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+        logoUrl: PROFILE_LOGO_URL,
+        bannerUrl: PROFILE_BANNER_URL,
       });
 
       await service.update('owner-1', ESTABLISHMENT.id, {
         imageUrl: '/static/sede.jpg',
-        logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
-        bannerUrl: 'https://cdn.example.com/establishments/e1/profile/banner.png',
+        logoUrl: PROFILE_LOGO_URL,
+        bannerUrl: PROFILE_BANNER_URL,
       });
 
       expect(prisma.establishment.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
             imageUrl: '/static/sede.jpg',
-            logoUrl: 'https://cdn.example.com/establishments/e1/profile/logo.png',
+            logoUrl: PROFILE_LOGO_URL,
             bannerUrl:
-              'https://cdn.example.com/establishments/e1/profile/banner.png',
+              PROFILE_BANNER_URL,
           },
         }),
       );
     });
 
     it('rechaza branding de un dominio ajeno, con esquema inválido o URL larga', async () => {
-      config.r2Config = { publicBaseUrl: 'https://cdn.example.com' };
+      config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
 
       for (const payload of [
-        { logoUrl: 'https://otro.example.com/logo.png' },
-        { bannerUrl: 'https://cdn.example.com.evil.test/banner.png' },
+        { logoUrl: OTHER_LOGO_URL },
+        { bannerUrl: EVIL_BANNER_URL },
         { logoUrl: '//cdn.example.com/logo.png' },
-        { bannerUrl: 'http://cdn.example.com/banner.png' },
+        { bannerUrl: BANNER_URL },
         { imageUrl: `https://cdn.example.com/${'x'.repeat(500)}.jpg` },
       ]) {
         await expectAppError(
@@ -1194,7 +1195,7 @@ describe('EstablishmentsService', () => {
       prisma.establishment.findUnique.mockResolvedValue(null);
 
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, { name: 'Otra' }),
+        service.update('owner-1', ESTABLISHMENT.id, { name: OTHER_NAME }),
         404,
         'ESTABLISHMENT_NOT_FOUND',
       );

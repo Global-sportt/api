@@ -3,12 +3,9 @@ import type { PrismaService } from '@/prisma/prisma.service';
 import {
   DiscountCodesService,
 } from '@/modules/discounts/discount-codes.service';
+import { ACTOR_ID, BOOKING_ID, CODE_ID, ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID } from './mocks/discount-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
-const CODE_ID = '77777777-7777-4777-8777-777777777777';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+
 
 interface PrismaMock {
   establishment: { findUnique: jest.Mock; findFirst: jest.Mock };

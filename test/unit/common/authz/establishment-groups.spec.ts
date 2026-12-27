@@ -6,8 +6,9 @@ import {
 import {
   provisionEstablishmentGroups,
 } from '@/common/authz/establishment-groups';
+import { ESTABLISHMENT_ID, OWNER_NAME, OWNER_SLUG, STAFF_SLUG } from '../mocks/common-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
+
 const ALL_CODES = [...new Set([...OWNER_GRANT_CODES, ...STAFF_GRANT_CODES])];
 
 type GroupRow = { id: string; slug: string; systemKey?: string | null };
@@ -105,8 +106,8 @@ describe('provisionEstablishmentGroups', () => {
     expect(tx.securityGroup.create).toHaveBeenCalledWith({
       data: {
         establishmentId: ESTABLISHMENT_ID,
-        slug: 'owner',
-        name: 'Dueño de sede',
+        slug: OWNER_SLUG,
+        name: OWNER_NAME,
         scope: GroupScope.establishment,
         isSystem: true,
         systemKey: 'establishment:owner',
@@ -139,8 +140,8 @@ describe('provisionEstablishmentGroups', () => {
     };
     const tx = buildTx({
       existingGroups: [
-        { id: 'existing-owner', slug: 'owner', systemKey: 'establishment:owner' },
-        { id: 'existing-staff', slug: 'staff', systemKey: 'establishment:staff' },
+        { id: 'existing-owner', slug: OWNER_SLUG, systemKey: 'establishment:owner' },
+        { id: 'existing-staff', slug: STAFF_SLUG, systemKey: 'establishment:staff' },
       ],
       grantsByGroup,
     });
@@ -156,7 +157,7 @@ describe('provisionEstablishmentGroups', () => {
   it('elimina concesiones que ya no están en el contrato del grupo', async () => {
     const tx = buildTx({
       existingGroups: [
-        { id: 'existing-staff', slug: 'staff', systemKey: 'establishment:staff' },
+        { id: 'existing-staff', slug: STAFF_SLUG, systemKey: 'establishment:staff' },
       ],
       grantsByGroup: {
         'existing-staff': [

@@ -3,6 +3,8 @@ import {
   MapboxGeocodingProvider,
   parseMapboxForwardResponse,
 } from '@/modules/geocoding/mapbox-geocoding.provider';
+import { ADDRESS, CITY, FULL_ADDRESS, NEIGHBORHOOD, TEST_ADDRESS } from './mocks/geocoding-fixtures';
+
 
 function feature(overrides: {
   confidence?: string;
@@ -25,7 +27,7 @@ function feature(overrides: {
       match_code: { confidence: overrides.confidence ?? 'exact' },
       context: {
         place: {
-          name: overrides.place === undefined ? 'Bogotá' : overrides.place,
+          name: overrides.place === undefined ? CITY : overrides.place,
         },
       },
     },
@@ -36,7 +38,7 @@ describe('parseMapboxForwardResponse', () => {
   it('acepta una dirección exacta y extrae coordenadas y ciudad', () => {
     expect(parseMapboxForwardResponse({ features: [feature()] })).toEqual({
       ok: true,
-      result: { latitude: 4.6533, longitude: -74.0836, city: 'Bogotá' },
+      result: { latitude: 4.6533, longitude: -74.0836, city: CITY },
     });
   });
 
@@ -48,7 +50,7 @@ describe('parseMapboxForwardResponse', () => {
             feature_type: 'street',
             coordinates: { latitude: 6.2, longitude: -75.5, accuracy: 'point' },
             match_code: { confidence: 'high' },
-            context: { locality: { name: 'Envigado' } },
+            context: { locality: { name: NEIGHBORHOOD } },
           },
         },
       ],
@@ -56,7 +58,7 @@ describe('parseMapboxForwardResponse', () => {
 
     expect(parseMapboxForwardResponse(body)).toMatchObject({
       ok: true,
-      result: { city: 'Envigado' },
+      result: { city: NEIGHBORHOOD },
     });
   });
 
@@ -106,13 +108,13 @@ describe('buildMapboxForwardUrl', () => {
   it('usa geocodificación permanente y mantiene la clave en la URL de servidor', () => {
     const url = new URL(
       buildMapboxForwardUrl(
-        { address: 'Calle 123 #45-67', city: 'Bogotá' },
+        { address: TEST_ADDRESS, city: CITY },
         { apiKey: 'sk.test-token', country: 'co', language: 'es' },
       ),
     );
 
     expect(url.pathname).toBe('/search/geocode/v6/forward');
-    expect(url.searchParams.get('q')).toBe('Calle 123 #45-67, Bogotá');
+    expect(url.searchParams.get('q')).toBe(FULL_ADDRESS);
     expect(url.searchParams.get('country')).toBe('co');
     expect(url.searchParams.get('language')).toBe('es');
     expect(url.searchParams.get('permanent')).toBe('true');
@@ -136,7 +138,7 @@ describe('MapboxGeocodingProvider', () => {
     const provider = new MapboxGeocodingProvider({ ...options, fetchImpl });
 
     await expect(
-      provider.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      provider.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toMatchObject({ ok: true });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +150,7 @@ describe('MapboxGeocodingProvider', () => {
     });
 
     await expect(
-      provider.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      provider.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toEqual({ ok: false, reason: 'provider_error' });
   });
 
@@ -160,7 +162,7 @@ describe('MapboxGeocodingProvider', () => {
     });
 
     await expect(
-      provider.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      provider.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toEqual({ ok: false, reason: 'timeout' });
   });
 
@@ -176,7 +178,7 @@ describe('MapboxGeocodingProvider', () => {
     });
 
     await expect(
-      provider.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      provider.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toEqual({ ok: false, reason: 'provider_error' });
   });
 });

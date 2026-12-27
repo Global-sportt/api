@@ -11,8 +11,9 @@ import type {
 import {
   PortalEstablishmentsService,
 } from '@/modules/portal/portal-establishments.service';
+import { ACTOR_ID, OTHER_OWNER_USER_ID, OWNER_EMAIL, OWNER_EMAIL_LOWERCASE, VENUE_NAME, VENUE_SLUG } from './mocks/portal-fixtures';
 
-const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+
 
 function build(overrides: {
   actor?: { email: string } | null;
@@ -23,7 +24,7 @@ function build(overrides: {
   const findUnique = jest
     .fn()
     .mockResolvedValue(
-      overrides.actor === undefined ? { email: 'Dueno@Example.com' } : overrides.actor,
+      overrides.actor === undefined ? { email: OWNER_EMAIL } : overrides.actor,
     );
 
   const service = new PortalEstablishmentsService(
@@ -45,8 +46,8 @@ function preflightOf(createParsed: jest.Mock): Preflight {
 }
 
 const dto: PortalEstablishmentDto = {
-  name: 'Cancha Norte',
-  slug: 'cancha-norte',
+  name: VENUE_NAME,
+  slug: VENUE_SLUG,
   transferKey: 'llave-transferencia',
 };
 
@@ -64,9 +65,9 @@ describe('PortalEstablishmentsService', () => {
       ACTOR_ID,
       expect.objectContaining({
         ownerUserId: ACTOR_ID,
-        name: 'Cancha Norte',
-        slug: 'cancha-norte',
-        contactEmail: 'dueno@example.com',
+        name: VENUE_NAME,
+        slug: VENUE_SLUG,
+        contactEmail: OWNER_EMAIL_LOWERCASE,
       }),
       'clave-123',
       expect.any(Function),
@@ -82,7 +83,7 @@ describe('PortalEstablishmentsService', () => {
         ...dto,
         // Defensa en profundidad: aunque un llamador interno agregue la
         // propiedad, el servicio la sobrescribe con el actor.
-        ownerUserId: '22222222-2222-4222-8222-222222222222',
+        ownerUserId: OTHER_OWNER_USER_ID,
       } as PortalEstablishmentDto,
       undefined,
     );
@@ -122,7 +123,7 @@ describe('PortalEstablishmentsService', () => {
       code: 'ESTABLISHMENT_SLUG_TAKEN',
     });
     expect(tx.establishment.findUnique).toHaveBeenCalledWith({
-      where: { slug: 'cancha-norte' },
+      where: { slug: VENUE_SLUG },
       select: { id: true },
     });
   });

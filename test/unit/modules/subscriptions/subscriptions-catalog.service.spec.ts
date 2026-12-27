@@ -3,6 +3,8 @@ import { PLAN_CATALOG, PLAN_IDS } from '@/modules/subscriptions/plan-catalog';
 import {
   SubscriptionCatalogService,
 } from '@/modules/subscriptions/subscriptions-catalog.service';
+import { BASIC_PLAN_NAME, PREMIUM_PLAN_NAME } from './mocks/subscription-fixtures';
+
 
 function buildService(
   rows: unknown[] = [],
@@ -46,7 +48,7 @@ describe('SubscriptionCatalogService', () => {
     const service = buildService([
       {
         id: 'basic',
-        name: 'Básico',
+        name: BASIC_PLAN_NAME,
         benefits: [
           { capabilityCode: 'eventos.gestionar', label: 'Competencias' },
         ],
@@ -64,7 +66,7 @@ describe('SubscriptionCatalogService', () => {
   it('devuelve el detalle comercial de un plan con sus beneficios', async () => {
     const service = buildService([], {
       id: 'premium',
-      name: 'Premium',
+      name: PREMIUM_PLAN_NAME,
       benefits: [
         { capabilityCode: 'convocatorias.lanzar', label: 'Convocatorias' },
       ],
@@ -72,7 +74,7 @@ describe('SubscriptionCatalogService', () => {
 
     await expect(service.getPlan('premium')).resolves.toMatchObject({
       id: 'premium',
-      name: 'Premium',
+      name: PREMIUM_PLAN_NAME,
       benefits: [{ capability: 'convocatorias.lanzar', label: 'Convocatorias' }],
     });
   });

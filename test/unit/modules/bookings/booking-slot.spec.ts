@@ -8,16 +8,17 @@ import {
   rangesOverlap,
   slotOverlapsBookings,
 } from '@/modules/bookings/booking-slot';
+import { CURRENCY, TIMEZONE } from './mocks/booking-fixtures';
+
 
 const DATE = '2026-06-15'; // Monday
-const TIMEZONE = 'America/Bogota';
 
 function generatedSlots() {
   return generateSlots({
     space: { id: 'space-1', slotMinutes: 60, bufferMinutes: 0 },
     timezone: TIMEZONE,
     date: DATE,
-    currency: 'COP',
+    currency: CURRENCY,
     operatingHours: [
       { dayOfWeek: 1, opensAtMinutes: 9 * 60, closesAtMinutes: 14 * 60 },
     ],
@@ -29,7 +30,7 @@ function generatedSlots() {
         startsAtMinutes: 10 * 60,
         endsAtMinutes: 11 * 60,
         amountMinor: 18_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         priority: 10,
       },
     ],
@@ -50,14 +51,14 @@ describe('booking slot validation', () => {
           startsAt: '2026-06-15T15:00:00.000Z',
           endsAt: '2026-06-15T16:00:00.000Z',
           priceMinor: '18000',
-          currency: 'COP',
+          currency: CURRENCY,
           available: true,
         },
       ],
       startsAt: '2026-06-15T15:00:00.000Z',
       endsAt: '2026-06-15T16:00:00.000Z',
       priceMinor: '18000',
-      currency: 'COP',
+      currency: CURRENCY,
       durationMinutes: 60,
     });
   });
@@ -122,7 +123,7 @@ describe('booking slot validation', () => {
       space: { id: 'space-1', slotMinutes: 60, bufferMinutes: 0 },
       timezone: TIMEZONE,
       date: DATE,
-      currency: 'COP',
+      currency: CURRENCY,
       operatingHours: [
         { dayOfWeek: 1, opensAtMinutes: 9 * 60, closesAtMinutes: 10 * 60 },
         { dayOfWeek: 1, opensAtMinutes: 12 * 60, closesAtMinutes: 14 * 60 },
@@ -145,7 +146,7 @@ describe('booking slot validation', () => {
       space: { id: 'space-1', slotMinutes: 60, bufferMinutes: 10 },
       timezone: TIMEZONE,
       date: DATE,
-      currency: 'COP',
+      currency: CURRENCY,
       operatingHours: [
         { dayOfWeek: 1, opensAtMinutes: 9 * 60, closesAtMinutes: 12 * 60 },
       ],

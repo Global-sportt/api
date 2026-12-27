@@ -1,4 +1,6 @@
 import { readLeadSettings } from '@/modules/leads/lead-settings';
+import { COMMERCIAL_EMAIL, SALES_INBOX_EMAIL } from './mocks/lead-fixtures';
+
 
 function env(overrides: Record<string, string | undefined> = {}) {
   return {
@@ -24,8 +26,8 @@ describe('readLeadSettings', () => {
     );
 
     expect(settings.recipients).toEqual([
-      'sedes@globalsport.co',
-      'comercial@globalsport.co',
+      SALES_INBOX_EMAIL,
+      COMMERCIAL_EMAIL,
     ]);
   });
 

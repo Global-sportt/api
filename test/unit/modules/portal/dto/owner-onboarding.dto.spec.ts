@@ -1,17 +1,19 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { OwnerOnboardingDto } from '@/modules/portal/dto/owner-onboarding.dto';
+import { OWNER_DISPLAY_NAME, OWNER_EMAIL_LOWERCASE, OWNER_NATIONAL_ID, VENUE_NAME, VENUE_SLUG } from '../mocks/portal-fixtures';
+
 
 const user = {
-  email: 'dueno@example.com',
-  nationalId: '1012345678',
-  displayName: 'Camila Ríos',
+  email: OWNER_EMAIL_LOWERCASE,
+  nationalId: OWNER_NATIONAL_ID,
+  displayName: OWNER_DISPLAY_NAME,
   password: 'una-frase-larga-y-fácil-de-recordar',
 };
 
 const establishment = {
-  name: 'Cancha Norte',
-  slug: 'cancha-norte',
+  name: VENUE_NAME,
+  slug: VENUE_SLUG,
   transferKey: 'llave-transferencia-2026',
 };
 

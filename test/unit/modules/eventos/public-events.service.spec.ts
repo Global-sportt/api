@@ -5,6 +5,8 @@ import {
 } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { PublicEventsService } from '@/modules/eventos/public-events.service';
+import { CITY, COURT_NAME, COURT_SLUG, OTHER_CITY, OTHER_SPORT_NAME, PUBLIC_COMPETITION_NAME, SOUTH_VENUE_NAME, SOUTH_VENUE_SLUG, SPORT_NAME } from './mocks/event-fixtures';
+
 
 const STARTS_AT = new Date('2027-03-01T14:00:00.000Z');
 const ENDS_AT = new Date('2027-04-30T22:00:00.000Z');
@@ -14,17 +16,17 @@ const CLOSES_IN_PAST = new Date('2020-02-01T00:00:00.000Z');
 function row(overrides: Record<string, unknown> = {}) {
   return {
     id: 'event-1',
-    name: 'Copa de Fútbol 2027',
+    name: PUBLIC_COMPETITION_NAME,
     status: CompetitionStatus.published,
     startsAt: STARTS_AT,
     endsAt: ENDS_AT,
     registrationClosesAt: CLOSES_IN_FUTURE,
-    sport: { code: 'futbol', name: 'Fútbol' },
+    sport: { code: 'futbol', name: SPORT_NAME },
     establishment: {
       id: 'est-1',
-      name: 'Cancha Norte',
-      slug: 'cancha-norte',
-      city: 'Bogotá',
+      name: COURT_NAME,
+      slug: COURT_SLUG,
+      city: CITY,
     },
     ...overrides,
   };
@@ -70,13 +72,13 @@ describe('PublicEventsService', () => {
     expect(page.items).toEqual([
       {
         id: 'event-1',
-        name: 'Copa de Fútbol 2027',
-        sport: 'Fútbol',
+        name: PUBLIC_COMPETITION_NAME,
+        sport: SPORT_NAME,
         establishment: {
           id: 'est-1',
-          name: 'Cancha Norte',
-          slug: 'cancha-norte',
-          city: 'Bogotá',
+          name: COURT_NAME,
+          slug: COURT_SLUG,
+          city: CITY,
         },
         startsAt: STARTS_AT.toISOString(),
         endsAt: ENDS_AT.toISOString(),
@@ -121,8 +123,8 @@ describe('PublicEventsService', () => {
         endsAt: null,
         establishment: {
           id: 'est-1',
-          name: 'Cancha Norte',
-          slug: 'cancha-norte',
+          name: COURT_NAME,
+          slug: COURT_SLUG,
           city: null,
         },
       }),
@@ -168,12 +170,12 @@ describe('PublicEventsService', () => {
       row(),
       row({
         id: 'event-2',
-        sport: { code: 'padel', name: 'Pádel' },
+        sport: { code: 'padel', name: OTHER_SPORT_NAME },
         establishment: {
           id: 'est-2',
-          name: 'Sede Sur',
-          slug: 'sede-sur',
-          city: 'Medellín',
+          name: SOUTH_VENUE_NAME,
+          slug: SOUTH_VENUE_SLUG,
+          city: OTHER_CITY,
         },
       }),
     ]);
@@ -260,7 +262,7 @@ describe('PublicEventsService', () => {
     });
     expect(item).toMatchObject({
       id: 'event-1',
-      sport: 'Fútbol',
+      sport: SPORT_NAME,
       remainingSlots: null,
       registrationOpen: true,
     });

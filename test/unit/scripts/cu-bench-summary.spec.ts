@@ -9,6 +9,8 @@ import {
   resolveBenchTarget,
   truncateSql,
 } from '../../../scripts/cu-bench-summary';
+import { CITY } from './mocks/script-fixtures';
+
 
 // Pruebas del guard del benchmark sin base de datos: solo la resolución del
 // destino y el SQL calificado que se ejecutaría antes de truncar.
@@ -185,31 +187,31 @@ describe('listado por ciudad', () => {
   it('acepta la paridad con tres canchas y una reserva', () => {
     expect(
       diffCityCounts(
-        [{ city: 'Cali', establishments: 1, spaces: 3, bookings: 1 }],
-        [{ city: 'Cali', establishments: 1, spaces: 3, bookings: 1 }],
+        [{ city: CITY, establishments: 1, spaces: 3, bookings: 1 }],
+        [{ city: CITY, establishments: 1, spaces: 3, bookings: 1 }],
       ),
     ).toEqual([]);
   });
 
   it('detecta el conteo multiplicado por el fan-out', () => {
     const mismatches = diffCityCounts(
-      [{ city: 'Cali', establishments: 1, spaces: 3, bookings: 1 }],
-      [{ city: 'Cali', establishments: 1, spaces: 3, bookings: 3 }],
+      [{ city: CITY, establishments: 1, spaces: 3, bookings: 1 }],
+      [{ city: CITY, establishments: 1, spaces: 3, bookings: 3 }],
     );
     expect(mismatches).toEqual([
-      { city: 'Cali', field: 'bookings', prisma: 1, sql: 3 },
+      { city: CITY, field: 'bookings', prisma: 1, sql: 3 },
     ]);
   });
 
   it('detecta una ciudad presente solo en un lado', () => {
     const mismatches = diffCityCounts(
-      [{ city: 'Cali', establishments: 1, spaces: 3, bookings: 1 }],
+      [{ city: CITY, establishments: 1, spaces: 3, bookings: 1 }],
       [],
     );
     expect(mismatches).toEqual([
-      { city: 'Cali', field: 'establishments', prisma: 1, sql: 0 },
-      { city: 'Cali', field: 'spaces', prisma: 3, sql: 0 },
-      { city: 'Cali', field: 'bookings', prisma: 1, sql: 0 },
+      { city: CITY, field: 'establishments', prisma: 1, sql: 0 },
+      { city: CITY, field: 'spaces', prisma: 3, sql: 0 },
+      { city: CITY, field: 'bookings', prisma: 1, sql: 0 },
     ]);
   });
 });

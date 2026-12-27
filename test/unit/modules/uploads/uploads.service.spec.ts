@@ -8,23 +8,20 @@ import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AppConfigService, R2Config } from '@/config/app-config.service';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { UploadsService } from '@/modules/uploads/uploads.service';
+import { ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID, OTHER_OWNER_ID, OWNER_ID, PUBLIC_BASE_URL, R2_ENDPOINT, SPACE_ID } from './mocks/upload-fixtures';
+
 
 const STORAGE: R2Config = {
-  endpoint: 'https://acct123.r2.cloudflarestorage.com',
+  endpoint: R2_ENDPOINT,
   bucket: 'reservas-media',
   accessKeyId: 'AKIDEXAMPLE',
   secretAccessKey: 'secreto-de-prueba',
-  publicBaseUrl: 'https://cdn.example.com',
+  publicBaseUrl: PUBLIC_BASE_URL,
   uploadTtlSeconds: 300,
   maxImageBytes: 1024,
   allowedContentTypes: ['image/jpeg', 'image/png', 'image/webp'],
 };
 
-const OWNER_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_OWNER_ID = '22222222-2222-4222-8222-222222222222';
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '44444444-4444-4444-8444-444444444444';
-const SPACE_ID = '55555555-5555-4555-8555-555555555555';
 
 async function expectAppError(
   promise: Promise<unknown>,

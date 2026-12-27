@@ -1,6 +1,8 @@
 import { GroupScope, ProfileSex, UserStatus } from '@prisma/client';
 import { SYSTEM_KEY_PLAYER } from '@/common/authz/permissions';
 import { UsersService } from '@/modules/users/users.service';
+import { LAST_NAME, NATIONAL_ID, PROFILE_DISPLAY_NAME, RESIDENCE_ADDRESS, RESIDENCE_CITY, SHORT_DISPLAY_NAME, USER_EMAIL, USER_EMAIL_UPPERCASE } from './mocks/user-fixtures';
+
 
 describe('UsersService.toPublicUser', () => {
   const service = new UsersService({} as never);
@@ -8,7 +10,7 @@ describe('UsersService.toPublicUser', () => {
   it('expone los campos de identidad del perfil', () => {
     const publicUser = service.toPublicUser({
       id: 'u-1',
-      email: 'ana@example.com',
+      email: USER_EMAIL,
       status: UserStatus.active,
       emailVerifiedAt: new Date('2026-01-01'),
       lastLoginAt: null,
@@ -19,12 +21,12 @@ describe('UsersService.toPublicUser', () => {
         id: 'p-1',
         userId: 'u-1',
         phone: null,
-        displayName: 'Ana García',
-        firstName: 'Ana',
-        lastName: 'García',
-        nationalId: '1234567890',
-        residenceAddress: 'Calle 1',
-        residenceCity: 'Bogotá',
+        displayName: PROFILE_DISPLAY_NAME,
+        firstName: SHORT_DISPLAY_NAME,
+        lastName: LAST_NAME,
+        nationalId: NATIONAL_ID,
+        residenceAddress: RESIDENCE_ADDRESS,
+        residenceCity: RESIDENCE_CITY,
         residenceCountry: 'CO',
         residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
@@ -38,10 +40,10 @@ describe('UsersService.toPublicUser', () => {
 
     expect(publicUser).toMatchObject({
       emailVerified: true,
-      displayName: 'Ana García',
-      firstName: 'Ana',
-      nationalId: '1234567890',
-      residenceCity: 'Bogotá',
+      displayName: PROFILE_DISPLAY_NAME,
+      firstName: SHORT_DISPLAY_NAME,
+      nationalId: NATIONAL_ID,
+      residenceCity: RESIDENCE_CITY,
       residenceCountry: 'CO',
       residenceCityCode: '11001',
       birthDate: '1990-05-20',
@@ -54,7 +56,7 @@ describe('UsersService.createLocalUser', () => {
   it('persiste perfil de registro y asigna grupo player', async () => {
     const createdUser = {
       id: 'u-1',
-      email: 'ana@example.com',
+      email: USER_EMAIL,
       status: UserStatus.active,
       emailVerifiedAt: null,
       lastLoginAt: null,
@@ -65,12 +67,12 @@ describe('UsersService.createLocalUser', () => {
         id: 'p-1',
         userId: 'u-1',
         phone: null,
-        displayName: 'Ana García',
-        firstName: 'Ana',
-        lastName: 'García',
-        nationalId: '1234567890',
-        residenceAddress: 'Calle 1',
-        residenceCity: 'Bogotá',
+        displayName: PROFILE_DISPLAY_NAME,
+        firstName: SHORT_DISPLAY_NAME,
+        lastName: LAST_NAME,
+        nationalId: NATIONAL_ID,
+        residenceAddress: RESIDENCE_ADDRESS,
+        residenceCity: RESIDENCE_CITY,
         residenceCountry: 'CO',
         residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
@@ -97,14 +99,14 @@ describe('UsersService.createLocalUser', () => {
 
     const service = new UsersService(prisma as never);
     const user = await service.createLocalUser({
-      email: 'Ana@Example.com',
+      email: USER_EMAIL_UPPERCASE,
       passwordHash: 'hash',
       profile: {
-        firstName: 'Ana',
-        lastName: 'García',
-        nationalId: '1234567890',
-        residenceAddress: 'Calle 1',
-        residenceCity: 'Bogotá',
+        firstName: SHORT_DISPLAY_NAME,
+        lastName: LAST_NAME,
+        nationalId: NATIONAL_ID,
+        residenceAddress: RESIDENCE_ADDRESS,
+        residenceCity: RESIDENCE_CITY,
         residenceCountry: 'CO',
         residenceCityCode: '11001',
         birthDate: new Date('1990-05-20T00:00:00.000Z'),
@@ -115,7 +117,7 @@ describe('UsersService.createLocalUser', () => {
     expect(user.id).toBe('u-1');
     expect(tx.user.create.mock.calls[0][0].data.profile.create).toMatchObject({
       residenceCountry: 'CO',
-      residenceCity: 'Bogotá',
+      residenceCity: RESIDENCE_CITY,
       residenceCityCode: '11001',
     });
     expect(tx.securityGroup.findFirst).toHaveBeenCalledWith({

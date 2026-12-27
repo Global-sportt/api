@@ -51,12 +51,9 @@ import {
   BookingsService,
   assertStartsAtNotInPast,
 } from '@/modules/bookings/bookings.service';
+import { BOOKING_ID, COURT_NAME, CURRENCY, CUSTOMER_EMAIL, ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID, OTHER_USER_ID, OWNER_ID, PLAYER_PHONE_NATIONAL, SHORT_VENUE_NAME, SPACE_ID, TEST_PLAYER_EMAIL, TIMEZONE, USER_ID } from './mocks/booking-fixtures';
 
-const USER_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_USER_ID = '22222222-2222-4222-8222-222222222222';
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const SPACE_ID = '44444444-4444-4444-8444-444444444444';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
+
 
 const playerPrincipal: AuthorizedPrincipal = {
   userId: USER_ID,
@@ -224,8 +221,8 @@ function bookableSpace(
     bufferMinutes: 0,
     status: SpaceStatus.active,
     establishment: {
-      timezone: 'America/Bogota',
-      currency: 'COP',
+      timezone: TIMEZONE,
+      currency: CURRENCY,
       status: establishmentStatus,
     },
     operatingHours: [],
@@ -252,7 +249,7 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     discountCode: null,
     discountPercent: null,
     discountMinor: 0n,
-    currency: 'COP',
+    currency: CURRENCY,
     idempotencyKey: null,
     requestHash: null,
     expiresAt: null,
@@ -520,7 +517,7 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
         status: BookingStatus.pending_payment,
         paymentMethod: PaymentMethod.transfer,
         totalMinor: 25_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         expiresAt: new Date(Date.now() + 900_000),
         transferKeySnapshot: 'llave-congelada',
         ...overrides,
@@ -542,7 +539,7 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
         paymentMethod: PaymentMethod.transfer,
         status: BookingStatus.pending_payment,
         totalMinor: '25000',
-        currency: 'COP',
+        currency: CURRENCY,
         expiresAt: row.expiresAt.toISOString(),
         transferKey: 'llave-congelada',
       });
@@ -651,7 +648,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
       priceMinor: '25000',
-      currency: 'COP',
+      currency: CURRENCY,
       available: true as const,
     };
   }
@@ -751,7 +748,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
           status: expectedStatus,
           paymentMethod,
           totalMinor: '25000',
-          currency: 'COP',
+          currency: CURRENCY,
         }),
       );
 
@@ -990,8 +987,6 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
 });
 
 describe('BookingsService — transiciones de estado, ocupación y soporte', () => {
-  const TIMEZONE = 'America/Bogota';
-
   /** Establishment with its timezone resolved and no day close in force. */
   function openDay(prisma: PrismaMock): void {
     prisma.establishment.findUnique.mockResolvedValue({ timezone: TIMEZONE });
@@ -1583,7 +1578,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         startsAt: startsAt.toISOString(),
         endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
         priceMinor: '25000',
-        currency: 'COP',
+        currency: CURRENCY,
         available: true as const,
       };
     }
@@ -1629,7 +1624,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
         startsAt: slot(9 * 60).startsAt,
         endsAt: slot(9 * 60).endsAt,
         priceMinor: '25000',
-        currency: 'COP',
+        currency: CURRENCY,
       });
     });
 
@@ -1658,7 +1653,7 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
 });
 
 describe('BookingsService — creación, cancelación y resolución de franjas', () => {
-  const TZ = 'America/Bogota';
+  const TZ = TIMEZONE;
 
   function activeSpace(overrides: Record<string, unknown> = {}) {
     return {
@@ -1670,7 +1665,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       status: SpaceStatus.active,
       establishment: {
         timezone: TZ,
-        currency: 'COP',
+        currency: CURRENCY,
         status: EstablishmentStatus.active,
       },
       operatingHours: [],
@@ -1684,7 +1679,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
       priceMinor,
-      currency: 'COP',
+      currency: CURRENCY,
       available: true as const,
     };
   }
@@ -1815,7 +1810,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
         },
         timezone: TZ,
         date: '2027-01-15',
-        currency: 'COP',
+        currency: CURRENCY,
         operatingHours: [],
         exception: null,
         priceRules: [],
@@ -2062,7 +2057,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
             startsAt: alternative.startsAt,
             endsAt: alternative.endsAt,
             priceMinor: '30000',
-            currency: 'COP',
+            currency: CURRENCY,
           },
         ],
       });
@@ -2773,8 +2768,8 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 });
 
 describe('BookingsService — listados con filtros', () => {
-  const TZ = 'America/Bogota';
-  const OTHER_SPACE_ID = '99999999-9999-4999-8999-999999999999';
+  const TZ = TIMEZONE;
+  const OTHER_SPACE_ID = OTHER_ESTABLISHMENT_ID;
 
   function allowPlan(authorization: { plan: jest.Mock }): void {
     authorization.plan.mockResolvedValue({ kind: PLAN_KIND.ALWAYS_ALLOWED });
@@ -2854,7 +2849,7 @@ describe('BookingsService — listados con filtros', () => {
     permissions.resolve.mockResolvedValue(playerPrincipal);
     prisma.establishment.findUnique.mockResolvedValue({
       timezone: TZ,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     prisma.booking.findMany.mockResolvedValue([]);
 
@@ -2924,7 +2919,7 @@ describe('BookingsService — contacto del jugador (SP)', () => {
       last_payment_link_email_at: null,
       created_at: base.createdAt,
       updated_at: base.updatedAt,
-      player_email: 'jugador@example.test',
+      player_email: CUSTOMER_EMAIL,
       player_phone: ' 3001234567 ',
       ...overrides,
     };
@@ -2944,8 +2939,8 @@ describe('BookingsService — contacto del jugador (SP)', () => {
     );
 
     expect(prisma.$queryRaw).toHaveBeenCalled();
-    expect(result.playerEmail).toBe('jugador@example.test');
-    expect(result.playerPhone).toBe('3001234567');
+    expect(result.playerEmail).toBe(CUSTOMER_EMAIL);
+    expect(result.playerPhone).toBe(PLAYER_PHONE_NATIONAL);
     expect(result.publicCode).toBe('BK0123456789ABCDEF0123');
     expect(result.totalMinor).toBe('25000');
   });
@@ -3026,11 +3021,11 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date('2026-12-10T15:00:00.000Z'),
       totalMinor: 50_000n,
-      currency: 'COP',
-      space: { name: 'Cancha 1' },
+      currency: CURRENCY,
+      space: { name: COURT_NAME },
       establishment: {
-        name: 'Sede',
-        timezone: 'America/Bogota',
+        name: SHORT_VENUE_NAME,
+        timezone: TIMEZONE,
         paymentReminderMessageTemplate: null,
       },
     });
@@ -3076,7 +3071,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
-      currency: 'COP',
+      currency: CURRENCY,
       space: { name: 'A' },
       establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
     });
@@ -3103,7 +3098,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
-      currency: 'COP',
+      currency: CURRENCY,
       space: { name: 'A' },
       establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
     });
@@ -3129,7 +3124,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
-      currency: 'COP',
+      currency: CURRENCY,
       space: { name: 'A' },
       establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
     });
@@ -3159,7 +3154,7 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date(),
       totalMinor: 1n,
-      currency: 'COP',
+      currency: CURRENCY,
       space: { name: 'A' },
       establishment: { name: 'S', timezone: 'UTC', paymentReminderMessageTemplate: null },
     });
@@ -3187,11 +3182,11 @@ describe('BookingsService — recordatorio push de cobro', () => {
       expiresAt: null,
       startsAt: new Date('2026-12-10T15:00:00.000Z'),
       totalMinor: 50_000n,
-      currency: 'COP',
-      space: { name: 'Cancha 1' },
+      currency: CURRENCY,
+      space: { name: COURT_NAME },
       establishment: {
-        name: 'Sede',
-        timezone: 'America/Bogota',
+        name: SHORT_VENUE_NAME,
+        timezone: TIMEZONE,
         paymentReminderMessageTemplate: null,
       },
     });
@@ -3222,7 +3217,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: null,
       expiresAt: null,
-      player: { email: 'jugador@example.test' },
+      player: { email: CUSTOMER_EMAIL },
     });
     prisma.booking.updateMany.mockResolvedValue({ count: 1 });
 
@@ -3235,7 +3230,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
     expect(notifications.deliverPaymentLinkEmail).toHaveBeenCalledWith(
       BOOKING_ID,
     );
-    expect(result.sentToEmail).toBe('jugador@example.test');
+    expect(result.sentToEmail).toBe(CUSTOMER_EMAIL);
     expect(result.bookingId).toBe(BOOKING_ID);
     jest.useRealTimers();
   });
@@ -3253,7 +3248,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: sentRecently,
       expiresAt: null,
-      player: { email: 'a@test.com' },
+      player: { email: TEST_PLAYER_EMAIL },
     });
 
     const err = await expectAppError(
@@ -3282,7 +3277,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: previous,
       expiresAt: null,
-      player: { email: 'a@test.com' },
+      player: { email: TEST_PLAYER_EMAIL },
     });
     prisma.booking.updateMany
       .mockResolvedValueOnce({ count: 1 })
@@ -3329,7 +3324,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       paymentMethod: PaymentMethod.card,
       lastPaymentLinkEmailAt: null,
       expiresAt: null,
-      player: { email: 'a@test.com' },
+      player: { email: TEST_PLAYER_EMAIL },
     });
     prisma.booking.updateMany.mockResolvedValue({ count: 0 });
     prisma.booking.findUnique.mockResolvedValue({ lastPaymentLinkEmailAt: last });
@@ -3351,7 +3346,7 @@ describe('BookingsService — reenvío correo enlace de pago', () => {
       paymentMethod: PaymentMethod.cash,
       lastPaymentLinkEmailAt: null,
       expiresAt: null,
-      player: { email: 'jugador@example.test' },
+      player: { email: CUSTOMER_EMAIL },
     });
 
     await expectAppError(
@@ -3370,7 +3365,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
       startsAt: startsAt.toISOString(),
       endsAt: new Date(startsAt.getTime() + 60 * 60_000).toISOString(),
       priceMinor,
-      currency: 'COP',
+      currency: CURRENCY,
       available: true as const,
     };
   }
@@ -3408,7 +3403,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     openAgenda(prisma);
     slots.generate.mockReturnValue([requested]);
     discountCodes.resolveForBooking.mockResolvedValue({
-      id: '77777777-7777-4777-8777-777777777777',
+      id: OWNER_ID,
       code: 'VERANO10',
       percentage: 10,
       amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
@@ -3509,7 +3504,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     openAgenda(prisma);
     slots.generate.mockReturnValue([requested]);
     discountCodes.resolveForBooking.mockResolvedValue({
-      id: '77777777-7777-4777-8777-777777777777',
+      id: OWNER_ID,
       code: 'VERANO10',
       percentage: 10,
       amounts: { baseMinor: 100_000n, discountMinor: 10_000n, totalMinor: 90_000n },
@@ -3554,7 +3549,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     openAgenda(prisma);
     slots.generate.mockReturnValue([requested]);
     discountCodes.resolveForBooking.mockResolvedValue({
-      id: '77777777-7777-4777-8777-777777777777',
+      id: OWNER_ID,
       code: 'GRATIS',
       percentage: 100,
       amounts: {
@@ -3600,7 +3595,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     openAgenda(prisma);
     slots.generate.mockReturnValue([requested]);
     discountCodes.resolveForBooking.mockResolvedValue({
-      id: '77777777-7777-4777-8777-777777777777',
+      id: OWNER_ID,
       code: 'VERANO10',
       percentage: 10,
       amounts: {

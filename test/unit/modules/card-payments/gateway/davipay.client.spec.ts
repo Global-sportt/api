@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { AppError } from '@/common/errors/app-error';
 import type { DavipayConfig } from '@/config/app-config.service';
 import { DavipayClient } from '@/modules/card-payments/gateway/davipay.client';
+import { CURRENCY, EVIL_VALIDATION_URL, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, GATEWAY_LOGIN_URL, GATEWAY_SESSION_URL, RESPONSE_URL, TEST_CONFIRMATION_URL, VALIDATION_BASE_URL, VALIDATION_REFERENCE_URL } from '../mocks/card-payment-fixtures';
 
 const CONFIG: DavipayConfig = {
-  baseUrl: 'https://gateway.test',
+  baseUrl: GATEWAY_BASE_URL,
   validationBaseUrl: null,
-  checkoutScriptUrl: 'https://gateway.test/checkout.js',
+  checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
   publicKey: 'public-key',
   privateKey: 'private-key',
   customerId: 'customer-id',
@@ -19,10 +20,10 @@ const CONFIG: DavipayConfig = {
 const INPUT = {
   reference: 'cp_1',
   amountMinor: 106_827n,
-  currency: 'COP',
+  currency: CURRENCY,
   description: 'Reserva BK1',
-  responseUrl: 'https://web.test/reservas/1',
-  confirmationUrl: 'https://api.test/api/v1/webhooks/davipay',
+  responseUrl: RESPONSE_URL,
+  confirmationUrl: TEST_CONFIRMATION_URL,
 };
 
 function ok(body: unknown): Response {
@@ -77,16 +78,16 @@ describe('DavipayClient', () => {
       amountMinor: 106_827n,
     });
     const login = fetchMock.mock.calls[0];
-    expect(login[0]).toBe('https://gateway.test/login');
+    expect(login[0]).toBe(GATEWAY_LOGIN_URL);
     expect(login[1].headers.Authorization).toBe(
       `Basic ${Buffer.from('public-key:private-key').toString('base64')}`,
     );
     const create = fetchMock.mock.calls[1];
-    expect(create[0]).toBe('https://gateway.test/payment/session/create');
+    expect(create[0]).toBe(GATEWAY_SESSION_URL);
     expect(create[1].headers.Authorization).toBe('Bearer token-1');
     expect(JSON.parse(create[1].body)).toMatchObject({
       checkout_version: '2',
-      currency: 'COP',
+      currency: CURRENCY,
       amount: 106_827,
       invoice: 'cp_1',
       confirmation: INPUT.confirmationUrl,
@@ -151,7 +152,7 @@ describe('DavipayClient', () => {
       ok({ success: true, data: { sessionId: 's2' } }),
     );
     await client.createCheckoutSession(INPUT);
-    expect(fetchMock.mock.calls[2][0]).toBe('https://gateway.test/login');
+    expect(fetchMock.mock.calls[2][0]).toBe(GATEWAY_LOGIN_URL);
   });
 
   it('falla cuando la pasarela no responde', async () => {
@@ -173,7 +174,7 @@ describe('DavipayClient', () => {
         x_ref_payco: '1',
         x_transaction_id: '2',
         x_amount: '106827.00',
-        x_currency_code: 'COP',
+        x_currency_code: CURRENCY,
         x_response: 'Aceptada',
         x_signature: 'invalida',
       }),
@@ -188,7 +189,7 @@ function signedPayload(overrides: Record<string, unknown> = {}) {
     x_id_invoice: 'cp_1',
     x_transaction_id: 'tx-1',
     x_amount: '106827.00',
-    x_currency_code: 'COP',
+    x_currency_code: CURRENCY,
     x_response: 'Aceptada',
     x_test_request: 'false',
     ...overrides,
@@ -231,7 +232,7 @@ function providerRecordBody(overrides: Record<string, unknown> = {}): string {
       x_id_invoice: 'cp_1',
       x_transaction_id: 'tx-1',
       x_amount: '106827.00',
-      x_currency_code: 'COP',
+      x_currency_code: CURRENCY,
       x_response: 'Aceptada',
       x_test_request: 'false',
       ...overrides,
@@ -255,7 +256,7 @@ describe('DavipayClient — verificación del resultado', () => {
   const LIVE: DavipayConfig = {
     ...CONFIG,
     testMode: false,
-    validationBaseUrl: 'https://validation.test',
+    validationBaseUrl: VALIDATION_BASE_URL,
   };
   let fetchMock: jest.Mock;
   const originalFetch = global.fetch;
@@ -278,7 +279,7 @@ describe('DavipayClient — verificación del resultado', () => {
 
     const [url, init] = fetchMock.mock.calls[0];
     // El host sale de la configuración: el payload no puede redirigir la consulta.
-    expect(url).toBe('https://validation.test/validation/v1/reference/ref-1');
+    expect(url).toBe(VALIDATION_REFERENCE_URL);
     expect(init).toMatchObject({ method: 'GET', redirect: 'error' });
     expect(init.headers.Accept).toBe('application/json');
   });
@@ -287,13 +288,13 @@ describe('DavipayClient — verificación del resultado', () => {
     fetchMock.mockResolvedValueOnce(raw(providerRecordBody()));
     const client = new DavipayClient(LIVE);
     const confirmation = client.parseConfirmation(
-      signedPayload({ x_validation_url: 'https://evil.test/validation' }),
+      signedPayload({ x_validation_url: EVIL_VALIDATION_URL }),
     );
 
     await client.verifyConfirmation(confirmation);
 
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'https://validation.test/validation/v1/reference/ref-1',
+      VALIDATION_REFERENCE_URL,
     );
   });
 
@@ -440,7 +441,7 @@ describe('DavipayClient — verificación del resultado', () => {
     // Sin esto, el cobro se asentaba contra cualquier importe: el aviso sin
     // monto se comparaba como «cualquier monto».
     expect(confirmation.amountMinor).toBe(106_827n);
-    expect(confirmation.currency).toBe('COP');
+    expect(confirmation.currency).toBe(CURRENCY);
   });
 
   it('trata como no autenticable un registro sin estado', async () => {

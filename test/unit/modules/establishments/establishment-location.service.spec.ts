@@ -7,10 +7,10 @@ import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
 import {
   EstablishmentLocationService,
 } from '@/modules/establishments/establishment-location.service';
+import { CITY, OTHER_ADDRESS, OTHER_CITY, TEST_ADDRESS } from './mocks/establishment-fixtures';
 
-const ADDRESS = 'Calle 123 #45-67';
-const CITY = 'Bogotá';
-const OTHER_CITY = 'Medellín';
+
+const ADDRESS = TEST_ADDRESS;
 const HASH = geocodingQueryHash(ADDRESS, CITY);
 const STALE_HASH = 'b'.repeat(64);
 
@@ -254,7 +254,7 @@ describe('EstablishmentLocationService.sync', () => {
       .mockResolvedValueOnce(row({ geocodingQueryHash: STALE_HASH }))
       .mockResolvedValueOnce(
         row({
-          address: 'Otra dirección',
+          address: OTHER_ADDRESS,
           city: OTHER_CITY,
           latitude: null,
           longitude: null,
@@ -287,7 +287,7 @@ describe('EstablishmentLocationService.sync', () => {
       )
       .mockResolvedValueOnce(
         row({
-          address: 'Otra dirección',
+          address: OTHER_ADDRESS,
           city: OTHER_CITY,
           latitude: null,
           longitude: null,

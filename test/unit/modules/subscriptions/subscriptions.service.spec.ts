@@ -11,11 +11,9 @@ import type {
   PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
 import { lockQuery, lockedSubscriptionRow } from './mocks/payment-reservation.mock';
+import { ACTOR_ID, BASIC_PLAN_NAME, CHARGE_REFERENCE, CHARGE_ROW_ID, CURRENCY, ENTERPRISE_PLAN_NAME, ESTABLISHMENT_ID, FREE_PLAN_NAME, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_WEBHOOK_URL, LOCAL_WEB_APP_URL, PREMIUM_PLAN_NAME, QUOTE_ID, SECOND_CHARGE_REFERENCE, SECOND_CHARGE_ROW_ID, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
+import { RECONCILIATION_REFERENCE } from './mocks/subscription-reconciliation.mock';
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const ACTOR_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
-const QUOTE_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
 const NOW = new Date('2026-12-17T00:00:00.000Z');
 const PERIOD_START = new Date('2026-12-01T00:00:00.000Z');
 const PERIOD_END = new Date('2027-01-01T00:00:00.000Z');
@@ -63,7 +61,7 @@ function subscriptionRow(overrides: Partial<SubscriptionRow> = {}): Subscription
     status: SubscriptionStatus.active,
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     currentPeriodStart: PERIOD_START,
     currentPeriodEnd: PERIOD_END,
     nextChargeAt: PERIOD_END,
@@ -188,7 +186,7 @@ function buildService(
     },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: {
-      create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: 'sub_ref' }),
+      create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: CHARGE_REFERENCE }),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -235,7 +233,7 @@ function buildService(
       findUnique: jest.fn().mockResolvedValue(null),
       create: jest
         .fn()
-        .mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
+        .mockResolvedValue({ id: CHARGE_ROW_ID, reference: CHARGE_REFERENCE }),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -281,7 +279,7 @@ function buildService(
   const gateway = {
     createCheckoutSession: jest.fn().mockResolvedValue({
       sessionId: 'sess-1',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       testMode: true,
       amountMinor: 49_900n,
     }),
@@ -290,8 +288,8 @@ function buildService(
   };
   const config = {
     davipayConfig: {
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -300,8 +298,8 @@ function buildService(
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     },
-    apiPublicUrl: 'http://localhost:3000/api/v1',
-    env: { WEB_APP_URL: 'http://localhost:5173' },
+    apiPublicUrl: LOCAL_API_PUBLIC_URL,
+    env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
   };
 
   const service = new SubscriptionsService(
@@ -364,7 +362,7 @@ describe('SubscriptionsService — catálogo y plan vigente', () => {
             endsAt: PERIOD_END,
             dueAt: PERIOD_START,
             amountMinor: 49_900n,
-            currency: 'COP',
+            currency: CURRENCY,
             status: 'failed',
             paidAt: null,
           },
@@ -387,23 +385,23 @@ describe('SubscriptionsService — catálogo público', () => {
     prisma.plan.findMany.mockResolvedValue([
       {
         id: 'premium',
-        name: 'Premium',
+        name: PREMIUM_PLAN_NAME,
         benefits: [
           { capabilityCode: 'eventos.gestionar', label: 'Eventos' },
           { capabilityCode: 'noticias.crear', label: 'Noticias' },
         ],
       },
-      { id: 'free', name: 'Gratuito', benefits: [] },
+      { id: 'free', name: FREE_PLAN_NAME, benefits: [] },
     ]);
 
     const catalog = await service.publicCatalog();
 
-    expect(catalog.currency).toBe('COP');
+    expect(catalog.currency).toBe(CURRENCY);
     expect(catalog.periodicities).toEqual(['monthly', 'quarterly', 'yearly']);
     expect(catalog.plans.map((plan) => plan.id)).toEqual(['free', 'premium']);
     expect(catalog.plans[0]).toEqual({
       id: 'free',
-      name: 'Gratuito',
+      name: FREE_PLAN_NAME,
       prices: null,
       benefits: [],
     });
@@ -421,7 +419,7 @@ describe('SubscriptionsService — catálogo público', () => {
   it('mantiene la forma pública de /subscriptions/plans sin datos internos', async () => {
     const { service, prisma } = buildService();
     prisma.plan.findMany.mockResolvedValue([
-      { id: 'basic', name: 'Básico', benefits: [] },
+      { id: 'basic', name: BASIC_PLAN_NAME, benefits: [] },
     ]);
 
     const catalog = await service.publicCatalog();
@@ -462,7 +460,7 @@ describe('SubscriptionsService — catálogo público', () => {
   it('solo publica la oferta del catálogo comercial presente en la base', async () => {
     const { service, prisma } = buildService();
     prisma.plan.findMany.mockResolvedValue([
-      { id: 'enterprise', name: 'Enterprise', benefits: [] },
+      { id: 'enterprise', name: ENTERPRISE_PLAN_NAME, benefits: [] },
     ]);
 
     const catalog = await service.publicCatalog();
@@ -496,7 +494,7 @@ describe('SubscriptionsService — cotización de ascenso', () => {
       fromPlanId: 'basic',
       toPlanId: 'premium',
       amountMinor: 24_193n,
-      currency: 'COP',
+      currency: CURRENCY,
       remainingDays: 15,
       periodStart: PERIOD_START,
       periodEnd: PERIOD_END,
@@ -802,16 +800,16 @@ describe('SubscriptionsService — errores de dominio', () => {
 
 function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    charge_id: 'charge-1',
+    charge_id: CHARGE_ROW_ID,
     subscription_id: SUBSCRIPTION_ID,
     period_id: 'period-1',
     quote_id: null,
     charge_status: 'pending',
     provider_transaction_id: null,
     charge_provider_ref: null,
-    reference: 'sub_ref',
+    reference: CHARGE_REFERENCE,
     amount_minor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     subscription_status: 'pending_payment',
     establishment_id: ESTABLISHMENT_ID,
     plan_id: 'basic',
@@ -834,13 +832,13 @@ function webhookRow(overrides: Record<string, unknown> = {}): Record<string, unk
 
 function confirmation(overrides: Record<string, unknown> = {}) {
   return {
-    reference: 'sub_ref',
-    providerRef: 'ref-1',
+    reference: CHARGE_REFERENCE,
+    providerRef: RECONCILIATION_REFERENCE,
     providerTransactionId: 'tx-1',
     status: 'approved',
     rawStatus: 'Aceptada',
     amountMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     test: false,
     ...overrides,
   };
@@ -854,7 +852,7 @@ describe('SubscriptionsService — alta', () => {
         subscription: { create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }) },
         subscriptionPeriod: { create: jest.fn().mockResolvedValue({ id: 'period-1' }) },
         subscriptionCharge: {
-          create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
+          create: jest.fn().mockResolvedValue({ id: CHARGE_ROW_ID, reference: CHARGE_REFERENCE }),
         },
         subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
       }),
@@ -870,8 +868,8 @@ describe('SubscriptionsService — alta', () => {
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
       expect.objectContaining({
         amountMinor: 49_900n,
-        currency: 'COP',
-        confirmationUrl: 'http://localhost:3000/api/v1/webhooks/davipay/subscriptions',
+        currency: CURRENCY,
+        confirmationUrl: LOCAL_WEBHOOK_URL,
       }),
     );
     expect(view).toMatchObject({
@@ -918,7 +916,7 @@ describe('SubscriptionsService — alta', () => {
         create: jest.fn().mockResolvedValue({ id: 'period-new' }),
       },
       subscriptionCharge: {
-        create: jest.fn().mockResolvedValue({ id: 'charge-new', reference: 'sub_ref' }),
+        create: jest.fn().mockResolvedValue({ id: 'charge-new', reference: CHARGE_REFERENCE }),
       },
       subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     };
@@ -1032,12 +1030,12 @@ describe('SubscriptionsService — sesión de pago', () => {
     prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       startsAt: PERIOD_START,
     });
     prisma.subscriptionCharge.findFirst.mockResolvedValue({
-      id: 'charge-1',
-      reference: 'sub_ref',
+      id: CHARGE_ROW_ID,
+      reference: CHARGE_REFERENCE,
       status: 'pending',
       attempt: 1,
       checkoutSessionId: 'sess-live',
@@ -1058,19 +1056,19 @@ describe('SubscriptionsService — sesión de pago', () => {
     prisma.subscriptionPeriod.findFirst.mockResolvedValue({
       id: 'period-1',
       amountMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       startsAt: PERIOD_START,
     });
     prisma.subscriptionCharge.findFirst.mockResolvedValue({
-      id: 'charge-1',
-      reference: 'sub_ref',
+      id: CHARGE_ROW_ID,
+      reference: CHARGE_REFERENCE,
       status: 'declined',
       attempt: 1,
       checkoutSessionId: 'sess-old',
     });
     tx.subscriptionCharge.create.mockResolvedValue({
-      id: 'charge-2',
-      reference: 'sub_ref_2',
+      id: SECOND_CHARGE_ROW_ID,
+      reference: SECOND_CHARGE_REFERENCE,
     });
 
     const view = await service.createPaymentSession(
@@ -1088,7 +1086,7 @@ describe('SubscriptionsService — sesión de pago', () => {
     expect(tx.subscriptionEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ type: 'payment_session_created' }),
     });
-    expect(view.chargeId).toBe('charge-2');
+    expect(view.chargeId).toBe(SECOND_CHARGE_ROW_ID);
   });
 
   it('409 si no hay período pendiente', async () => {
@@ -1108,7 +1106,7 @@ describe('SubscriptionsService — ascenso: solo tras confirmación', () => {
     fromPlanId: 'basic',
     toPlanId: 'premium',
     amountMinor: 24_193n,
-    currency: 'COP',
+    currency: CURRENCY,
     periodStart: PERIOD_START,
     periodEnd: PERIOD_END,
     remainingDays: 15,
@@ -1501,7 +1499,7 @@ describe('SubscriptionsService — proceso diario', () => {
       planId: 'basic',
       periodicity: 'monthly',
       priceMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       nextChargeAt: PERIOD_END,
       currentPeriodEnd: PERIOD_END,
       pendingPlanId: null,
@@ -1588,7 +1586,7 @@ describe('SubscriptionsService — proceso diario', () => {
     const { service, prisma, gateway } = buildService();
     prisma.subscription.findMany.mockResolvedValue([dueRow()]);
     prisma.subscriptionPeriod.findUnique.mockResolvedValue({ id: 'period-1' });
-    prisma.subscriptionCharge.findFirst.mockResolvedValue({ id: 'charge-1' });
+    prisma.subscriptionCharge.findFirst.mockResolvedValue({ id: CHARGE_ROW_ID });
 
     const summary = await service.runDailyBilling(NOW);
 

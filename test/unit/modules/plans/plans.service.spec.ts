@@ -6,14 +6,15 @@ import type {
 import type { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { PlansService, slugify } from '@/modules/plans/plans.service';
+import { BASIC_PLAN_NAME, DUPLICATE_PLAN_NAME, EMPTY_PLAN_NAME, ESTABLISHMENT_ID, EVENTS_PLAN_NAME, LABEL, PADDED_LABEL, PADDED_PLAN_NAME, PLAN_NAME, PREMIUM_PLAN_NAME, SHORT_PLAN_NAME, WEIRD_PLAN_NAME } from './mocks/plan-fixtures';
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+
 
 const PLAN_ROW = {
   id: 'plan-competencias',
-  name: 'Plan competencias',
+  name: PLAN_NAME,
   benefits: [
-    { capabilityCode: 'eventos.gestionar', label: 'Competencias' },
+    { capabilityCode: 'eventos.gestionar', label: LABEL },
     { capabilityCode: 'noticias.crear', label: 'Noticias' },
   ],
 };
@@ -74,9 +75,9 @@ describe('PlansService.list', () => {
     await expect(service.list()).resolves.toEqual([
       {
         id: 'plan-competencias',
-        name: 'Plan competencias',
+        name: PLAN_NAME,
         benefits: [
-          { capability: 'eventos.gestionar', label: 'Competencias' },
+          { capability: 'eventos.gestionar', label: LABEL },
           { capability: 'noticias.crear', label: 'Noticias' },
         ],
       },
@@ -95,9 +96,9 @@ describe('PlansService.getById', () => {
 
     await expect(service.getById('plan-competencias')).resolves.toEqual({
       id: 'plan-competencias',
-      name: 'Plan competencias',
+      name: PLAN_NAME,
       benefits: [
-        { capability: 'eventos.gestionar', label: 'Competencias' },
+        { capability: 'eventos.gestionar', label: LABEL },
         { capability: 'noticias.crear', label: 'Noticias' },
       ],
     });
@@ -124,7 +125,7 @@ describe('PlansService.listCapabilities', () => {
       expect.arrayContaining([
         expect.objectContaining({
           code: 'eventos.gestionar',
-          name: 'Eventos deportivos',
+          name: EVENTS_PLAN_NAME,
         }),
       ]),
     );
@@ -137,24 +138,24 @@ describe('PlansService.create', () => {
     const { service } = buildService(prisma);
 
     const result = await service.create({
-      name: '  Plan competencias  ',
+      name: PADDED_PLAN_NAME,
       benefits: [
-        { capability: 'eventos.gestionar', label: '  Competencias  ' },
+        { capability: 'eventos.gestionar', label: PADDED_LABEL },
         { capability: 'noticias.crear', label: 'Noticias' },
       ],
     });
 
     expect(prisma.plan.findFirst).toHaveBeenCalledWith({
-      where: { OR: [{ id: 'plan-competencias' }, { name: 'Plan competencias' }] },
+      where: { OR: [{ id: 'plan-competencias' }, { name: PLAN_NAME }] },
       select: { id: true },
     });
     expect(prisma.plan.create).toHaveBeenCalledWith({
       data: {
         id: 'plan-competencias',
-        name: 'Plan competencias',
+        name: PLAN_NAME,
         benefits: {
           create: [
-            { capabilityCode: 'eventos.gestionar', label: 'Competencias' },
+            { capabilityCode: 'eventos.gestionar', label: LABEL },
             { capabilityCode: 'noticias.crear', label: 'Noticias' },
           ],
         },
@@ -163,9 +164,9 @@ describe('PlansService.create', () => {
     });
     expect(result).toEqual({
       id: 'plan-competencias',
-      name: 'Plan competencias',
+      name: PLAN_NAME,
       benefits: [
-        { capability: 'eventos.gestionar', label: 'Competencias' },
+        { capability: 'eventos.gestionar', label: LABEL },
         { capability: 'noticias.crear', label: 'Noticias' },
       ],
     });
@@ -176,7 +177,7 @@ describe('PlansService.create', () => {
     const { service } = buildService(prisma);
 
     await expectAppError(
-      service.create({ name: 'Plan vacío', benefits: [] }),
+      service.create({ name: EMPTY_PLAN_NAME, benefits: [] }),
       'VALIDATION_ERROR',
       400,
       [{ field: 'benefits' }],
@@ -190,7 +191,7 @@ describe('PlansService.create', () => {
 
     await expectAppError(
       service.create({
-        name: 'Plan duplicado',
+        name: DUPLICATE_PLAN_NAME,
         benefits: [
           { capability: 'eventos.gestionar', label: 'Uno' },
           { capability: 'eventos.gestionar', label: 'Dos' },
@@ -208,7 +209,7 @@ describe('PlansService.create', () => {
 
     await expectAppError(
       service.create({
-        name: 'Plan raro',
+        name: WEIRD_PLAN_NAME,
         benefits: [{ capability: 'eventos.borrar', label: 'Borrar' }],
       }),
       'VALIDATION_ERROR',
@@ -225,7 +226,7 @@ describe('PlansService.create', () => {
     await expectAppError(
       service.create({
         name: 'ab',
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
       'VALIDATION_ERROR',
       400,
@@ -238,7 +239,7 @@ describe('PlansService.create', () => {
 
     await expectAppError(
       service.create({
-        name: 'Plan corto',
+        name: SHORT_PLAN_NAME,
         benefits: [{ capability: 'eventos.gestionar', label: 'ab' }],
       }),
       'VALIDATION_ERROR',
@@ -254,7 +255,7 @@ describe('PlansService.create', () => {
     await expectAppError(
       service.create({
         name: '¡¡¡¡',
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
       'VALIDATION_ERROR',
       400,
@@ -268,8 +269,8 @@ describe('PlansService.create', () => {
 
     await expectAppError(
       service.create({
-        name: 'Plan competencias',
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        name: PLAN_NAME,
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
       'PLAN_ALREADY_EXISTS',
       409,
@@ -289,8 +290,8 @@ describe('PlansService.create', () => {
 
     await expectAppError(
       service.create({
-        name: 'Plan competencias',
-        benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+        name: PLAN_NAME,
+        benefits: [{ capability: 'eventos.gestionar', label: LABEL }],
       }),
       'PLAN_ALREADY_EXISTS',
       409,
@@ -303,7 +304,7 @@ describe('PlansService.contextFor', () => {
     const prisma = buildPrisma();
     const resolveCapabilities = jest.fn().mockResolvedValue({
       establishmentId: ESTABLISHMENT_ID,
-      plan: { id: 'premium', name: 'Premium' },
+      plan: { id: 'premium', name: PREMIUM_PLAN_NAME },
       capabilities: ['eventos.gestionar', 'noticias.crear'],
     });
     const resolvePermissions = jest.fn().mockResolvedValue({
@@ -326,7 +327,7 @@ describe('PlansService.contextFor', () => {
 
     expect(result).toEqual({
       establishmentId: ESTABLISHMENT_ID,
-      plan: { id: 'premium', name: 'Premium' },
+      plan: { id: 'premium', name: PREMIUM_PLAN_NAME },
       permissions: {
         'establishment:read': 'establishment',
         'booking:create': 'own',
@@ -343,7 +344,7 @@ describe('PlansService.contextFor', () => {
 
 describe('slugify', () => {
   it('quita acentos y normaliza separadores', () => {
-    expect(slugify('Básico')).toBe('basico');
+    expect(slugify(BASIC_PLAN_NAME)).toBe('basico');
     expect(slugify('  Plan   Premium 2026!! ')).toBe('plan-premium-2026');
   });
 

@@ -8,6 +8,8 @@ import {
   DashboardService,
   resolveDashboardPeriod,
 } from '@/modules/dashboard/dashboard.service';
+import { COURT_NAME, CURRENCY, PLAYER_DISPLAY_NAME, SERIES_ALPHA, SERIES_BETA, SERIES_FIVE, SERIES_SIX, SERIES_ZETA, VENUE_NAME } from './mocks/dashboard-fixtures';
+
 
 /**
  * `2026-06-15T15:00:00Z` is 10:00 in America/Bogota, so the local day is
@@ -50,10 +52,10 @@ function recentBookingRow() {
     startsAt: new Date('2026-06-15T15:00:00.000Z'),
     createdAt: new Date('2026-06-14T12:00:00.000Z'),
     totalMinor: 123000n,
-    currency: 'COP',
-    establishment: { id: 'e1', name: 'Sede Norte' },
-    space: { id: 's1', name: 'Cancha 1' },
-    player: { id: 'u1', profile: { displayName: 'Ana' } },
+    currency: CURRENCY,
+    establishment: { id: 'e1', name: VENUE_NAME },
+    space: { id: 's1', name: COURT_NAME },
+    player: { id: 'u1', profile: { displayName: PLAYER_DISPLAY_NAME } },
   };
 }
 
@@ -103,7 +105,7 @@ describe('DashboardService', () => {
     });
     prisma.booking.findMany.mockResolvedValue([recentBookingRow()]);
     prisma.establishment.findMany.mockResolvedValue([
-      { id: 'e1', name: 'Sede Norte' },
+      { id: 'e1', name: VENUE_NAME },
       { id: 'e2', name: 'Sede Sur' },
     ]);
 
@@ -256,12 +258,12 @@ describe('DashboardService', () => {
         { establishmentId: 'e-six', _sum: { totalMinor: 0n } },
       ]);
     prisma.establishment.findMany.mockResolvedValue([
-      { id: 'e-one', name: 'Zeta' },
-      { id: 'e-two', name: 'Zeta' },
-      { id: 'e-three', name: 'Alfa' },
-      { id: 'e-four', name: 'Beta' },
-      { id: 'e-five', name: 'Cinco' },
-      { id: 'e-six', name: 'Seis' },
+      { id: 'e-one', name: SERIES_ZETA },
+      { id: 'e-two', name: SERIES_ZETA },
+      { id: 'e-three', name: SERIES_ALPHA },
+      { id: 'e-four', name: SERIES_BETA },
+      { id: 'e-five', name: SERIES_FIVE },
+      { id: 'e-six', name: SERIES_SIX },
     ]);
 
     const dashboard = await service.getPlatformDashboard({}, NOW);
@@ -276,7 +278,7 @@ describe('DashboardService', () => {
     ]);
     expect(dashboard.topEstablishments[0]).toEqual({
       id: 'e-three',
-      name: 'Alfa',
+      name: SERIES_ALPHA,
       bookings: 6,
       revenueMinor: '300',
     });
@@ -299,10 +301,10 @@ describe('DashboardService', () => {
         startsAt: '2026-06-15T15:00:00.000Z',
         createdAt: '2026-06-14T12:00:00.000Z',
         totalMinor: '123000',
-        currency: 'COP',
-        establishment: { id: 'e1', name: 'Sede Norte' },
-        space: { id: 's1', name: 'Cancha 1' },
-        player: { id: 'u1', displayName: 'Ana' },
+        currency: CURRENCY,
+        establishment: { id: 'e1', name: VENUE_NAME },
+        space: { id: 's1', name: COURT_NAME },
+        player: { id: 'u1', displayName: PLAYER_DISPLAY_NAME },
       },
     ]);
   });

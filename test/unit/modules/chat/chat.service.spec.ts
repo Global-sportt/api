@@ -20,24 +20,16 @@ import { ChatMessageStore } from '@/modules/chat/chat-message.store';
 import type { ChatNoticesService } from '@/modules/chat/chat-notices.service';
 import { ChatService } from '@/modules/chat/chat.service';
 import { ChatStore } from '@/modules/chat/chat.store';
+import { ADMIN_DISPLAY_NAME, ADMIN_ID, BOOKING_ID, COURT_NAME, CURRENCY, ESTABLISHMENT_ID, MESSAGE_ID, OTHER_ADMIN_ID, OTHER_ESTABLISHMENT_ID, OTHER_MESSAGE_ID, OTHER_THREAD_ID, OWNER_ID, PLAYER_DISPLAY_NAME, PLAYER_ID, THREAD_ID, VENUE_NAME } from './mocks/chat-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
-const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
-const ADMIN_ID = '22222222-2222-4222-8222-222222222222';
-const OTHER_ADMIN_ID = '23232323-2323-4232-8232-232323232323';
-const THREAD_ID = '44444444-4444-4444-8444-444444444444';
-const OTHER_THREAD_ID = '45454545-4545-4545-8545-454545454545';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const MESSAGE_ID = '66666666-6666-4666-8666-666666666666';
-const OTHER_MESSAGE_ID = '67676767-6767-4667-8667-676767676767';
+
 
 const NOW = new Date('2026-12-13T18:00:00.000Z');
 
 function establishment(overrides: Record<string, unknown> = {}) {
   return {
     id: ESTABLISHMENT_ID,
-    name: 'Sede Norte',
+    name: VENUE_NAME,
     timezone: 'America/Bogota',
     status: EstablishmentStatus.active,
     ...overrides,
@@ -47,7 +39,7 @@ function establishment(overrides: Record<string, unknown> = {}) {
 function clientUser(overrides: Record<string, unknown> = {}) {
   return {
     id: PLAYER_ID,
-    profile: { displayName: 'Ana', avatarUrl: null },
+    profile: { displayName: PLAYER_DISPLAY_NAME, avatarUrl: null },
     globalGroups: [],
     ...overrides,
   };
@@ -64,8 +56,8 @@ function booking(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.confirmed,
     paymentMethod: PaymentMethod.cash,
     totalMinor: 25_000n,
-    currency: 'COP',
-    space: { id: '77777777-7777-4777-8777-777777777777', name: 'Cancha 1' },
+    currency: CURRENCY,
+    space: { id: OWNER_ID, name: COURT_NAME },
     cardPayments: [],
     ...overrides,
   };
@@ -80,7 +72,7 @@ function messageRow(overrides: Record<string, unknown> = {}) {
     createdAt: NOW,
     author: {
       id: PLAYER_ID,
-      profile: { displayName: 'Ana', avatarUrl: null },
+      profile: { displayName: PLAYER_DISPLAY_NAME, avatarUrl: null },
     },
     reads: [],
     ...overrides,
@@ -100,7 +92,7 @@ function threadRow(overrides: Record<string, unknown> = {}) {
     establishment: establishment(),
     player: {
       id: PLAYER_ID,
-      profile: { displayName: 'Ana', avatarUrl: null },
+      profile: { displayName: PLAYER_DISPLAY_NAME, avatarUrl: null },
     },
     booking: null,
     messages: [],
@@ -207,8 +199,8 @@ describe('ChatService — hilo general del cliente', () => {
       canReply: true,
       unreadCount: 0,
       messages: [],
-      client: { id: PLAYER_ID, displayName: 'Ana' },
-      establishment: { id: ESTABLISHMENT_ID, name: 'Sede Norte' },
+      client: { id: PLAYER_ID, displayName: PLAYER_DISPLAY_NAME },
+      establishment: { id: ESTABLISHMENT_ID, name: VENUE_NAME },
       context: { bookingId: BOOKING_ID, publicCode: 'ABC123' },
     });
     expect(prisma.chatThread.create).not.toHaveBeenCalled();
@@ -224,7 +216,7 @@ describe('ChatService — hilo general del cliente', () => {
             authorUserId: ADMIN_ID,
             body: 'Buenas',
             createdAt: new Date('2026-12-13T18:05:00.000Z'),
-            author: { id: ADMIN_ID, profile: { displayName: 'Luis' } },
+            author: { id: ADMIN_ID, profile: { displayName: ADMIN_DISPLAY_NAME } },
           }),
         ],
       }),
@@ -241,7 +233,7 @@ describe('ChatService — hilo general del cliente', () => {
             readAt: new Date('2026-12-13T18:06:00.000Z'),
           },
         ],
-        author: { id: ADMIN_ID, profile: { displayName: 'Luis' } },
+        author: { id: ADMIN_ID, profile: { displayName: ADMIN_DISPLAY_NAME } },
       }),
       messageRow({ body: 'Hola' }),
     ]);
@@ -452,7 +444,7 @@ describe('ChatService — bandeja de la sede', () => {
     prisma.chatMessage.create.mockResolvedValue(
       messageRow({
         authorUserId: ADMIN_ID,
-        author: { id: ADMIN_ID, profile: { displayName: 'Luis' } },
+        author: { id: ADMIN_ID, profile: { displayName: ADMIN_DISPLAY_NAME } },
       }),
     );
 
@@ -486,7 +478,7 @@ describe('ChatService — bandeja de la sede', () => {
     prisma.chatMessage.create.mockResolvedValue(
       messageRow({
         authorUserId: ADMIN_ID,
-        author: { id: ADMIN_ID, profile: { displayName: 'Luis' } },
+        author: { id: ADMIN_ID, profile: { displayName: ADMIN_DISPLAY_NAME } },
       }),
     );
 
@@ -549,7 +541,7 @@ describe('ChatService — chat de una reserva', () => {
       viewer: 'client',
       context: {
         bookingId: BOOKING_ID,
-        space: { name: 'Cancha 1' },
+        space: { name: COURT_NAME },
         startsAt: '2026-12-20T14:00:00.000Z',
         totalMinor: '25000',
         paymentStatus: 'pending',

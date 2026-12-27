@@ -4,10 +4,12 @@ import {
   parseBirthDate,
   requireTrimmedText,
 } from '@/modules/users/profile-validation';
+import { PROFILE_PHONE, SHORT_DISPLAY_NAME } from './mocks/user-fixtures';
+
 
 describe('profile-validation', () => {
   it('normaliza y valida la cédula', () => {
-    expect(normalizeNationalId(' 1.012.345.678 ')).toBe('1012345678');
+    expect(normalizeNationalId(' 1.012.345.678 ')).toBe(PROFILE_PHONE);
     expect(() => normalizeNationalId('12345')).toThrow(AppError);
   });
 
@@ -32,7 +34,7 @@ describe('profile-validation', () => {
   });
 
   it('exige texto no vacío en campos de perfil', () => {
-    expect(requireTrimmedText(' Ana ', 'firstName', 80)).toBe('Ana');
+    expect(requireTrimmedText(' Ana ', 'firstName', 80)).toBe(SHORT_DISPLAY_NAME);
     expect(() => requireTrimmedText('   ', 'firstName', 80)).toThrow(AppError);
   });
 });

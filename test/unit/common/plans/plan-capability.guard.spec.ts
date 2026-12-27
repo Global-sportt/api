@@ -11,8 +11,10 @@ import {
   RequiresCapability,
 } from '@/common/plans/requires-capability.decorator';
 import type { PrismaService } from '@/prisma/prisma.service';
+import { BASIC_PLAN_NAME, BOOKING_ID, FREE_PLAN_NAME, OTHER_PLANS_ESTABLISHMENT_ID, PLANS_ESTABLISHMENT_ID, PREMIUM_PLAN_NAME } from '../mocks/common-fixtures';
 
-const ESTABLISHMENT_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
+
+const ESTABLISHMENT_ID = PLANS_ESTABLISHMENT_ID;
 
 class CapabilityController {
   @RequiresCapability('eventos.gestionar')
@@ -155,7 +157,7 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'basic', name: 'Básico' },
+        plan: { id: 'basic', name: BASIC_PLAN_NAME },
         capabilities: ['eventos.gestionar'],
       }),
     };
@@ -185,7 +187,7 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'free', name: 'Gratuito' },
+        plan: { id: 'free', name: FREE_PLAN_NAME },
         capabilities: [],
       }),
     };
@@ -215,7 +217,7 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'free', name: 'Gratuito' },
+        plan: { id: 'free', name: FREE_PLAN_NAME },
         capabilities: [],
       }),
     };
@@ -240,7 +242,7 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'premium', name: 'Premium' },
+        plan: { id: 'premium', name: PREMIUM_PLAN_NAME },
         capabilities: ['eventos.gestionar'],
       }),
     };
@@ -260,7 +262,7 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'premium', name: 'Premium' },
+        plan: { id: 'premium', name: PREMIUM_PLAN_NAME },
         capabilities: ['eventos.gestionar'],
       }),
     };
@@ -274,13 +276,13 @@ describe('PlanCapabilityGuard', () => {
       buildContext(
         CapabilityController.prototype.create,
         requestWith({
-          params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+          params: { bookingId: BOOKING_ID },
         }),
       ),
     );
 
     expect(prisma.booking.findUnique).toHaveBeenCalledWith({
-      where: { id: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+      where: { id: BOOKING_ID },
       select: { establishmentId: true },
     });
     expect(resolver.resolve).toHaveBeenCalledWith(ESTABLISHMENT_ID);
@@ -290,12 +292,12 @@ describe('PlanCapabilityGuard', () => {
     const resolver: ResolverMock = {
       resolve: jest.fn().mockResolvedValue({
         establishmentId: ESTABLISHMENT_ID,
-        plan: { id: 'free', name: 'Gratuito' },
+        plan: { id: 'free', name: FREE_PLAN_NAME },
         capabilities: [],
       }),
     };
     const prisma = buildPrisma();
-    const otherEstablishmentId = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    const otherEstablishmentId = OTHER_PLANS_ESTABLISHMENT_ID;
     prisma.booking.findUnique.mockResolvedValue({
       establishmentId: ESTABLISHMENT_ID,
     });
@@ -306,7 +308,7 @@ describe('PlanCapabilityGuard', () => {
         buildContext(
           CapabilityController.prototype.create,
           requestWith({
-            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+            params: { bookingId: BOOKING_ID },
             query: { establishmentId: otherEstablishmentId },
           }),
         ),
@@ -330,7 +332,7 @@ describe('PlanCapabilityGuard', () => {
         buildContext(
           CapabilityController.prototype.create,
           requestWith({
-            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+            params: { bookingId: BOOKING_ID },
             query: { establishmentId: ESTABLISHMENT_ID },
           }),
         ),
@@ -351,7 +353,7 @@ describe('PlanCapabilityGuard', () => {
         buildContext(
           CapabilityController.prototype.create,
           requestWith({
-            params: { bookingId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f' },
+            params: { bookingId: BOOKING_ID },
           }),
         ),
       ),

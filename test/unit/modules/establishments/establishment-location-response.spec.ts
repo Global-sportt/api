@@ -2,14 +2,16 @@ import { GeocodingStatus } from '@prisma/client';
 import {
   withLocation,
 } from '@/modules/establishments/establishment-location-response';
+import { ADDRESS, CITY, VENUE_NAME } from './mocks/establishment-fixtures';
+
 
 describe('withLocation', () => {
   it('devuelve la edición confirmada con la ubicación resuelta', () => {
     expect(
       withLocation(
-        { id: 'e1', name: 'Sede', geocodingStatus: GeocodingStatus.pending },
+        { id: 'e1', name: VENUE_NAME, geocodingStatus: GeocodingStatus.pending },
         {
-          city: 'Bogotá',
+          city: CITY,
           latitude: 4.65,
           longitude: -74.05,
           geocodingStatus: GeocodingStatus.ok,
@@ -17,8 +19,8 @@ describe('withLocation', () => {
       ),
     ).toEqual({
       id: 'e1',
-      name: 'Sede',
-      city: 'Bogotá',
+      name: VENUE_NAME,
+      city: CITY,
       latitude: 4.65,
       longitude: -74.05,
       geocodingStatus: GeocodingStatus.ok,
@@ -30,8 +32,8 @@ describe('withLocation', () => {
       withLocation(
         {
           id: 'e1',
-          name: 'Sede',
-          address: 'Calle 1',
+          name: VENUE_NAME,
+          address: ADDRESS,
           latitude: 4.6533,
           longitude: -74.0836,
           geocodingStatus: GeocodingStatus.ok,
@@ -40,8 +42,8 @@ describe('withLocation', () => {
       ),
     ).toEqual({
       id: 'e1',
-      name: 'Sede',
-      address: 'Calle 1',
+      name: VENUE_NAME,
+      address: ADDRESS,
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.pending,

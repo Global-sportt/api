@@ -1,4 +1,6 @@
 import { createChecks, type DbCheck } from '../../../scripts/verify-db-constraints';
+import { AUTHZ_SCHEMA, BOOKING_TRIGGER_NAME, PARTIAL_INDEX_NAME, SYSTEM_KEY_TRIGGER_NAME } from './mocks/script-fixtures';
+
 
 // Pruebas del verificador con un doble de base de datos: se comprueba que
 // cada inspección queda acotada al esquema de la suite y que un trigger o una
@@ -37,7 +39,7 @@ function findCheck(checks: DbCheck[], name: string): DbCheck {
   return check;
 }
 
-const SCHEMA = 'cu_authz';
+const SCHEMA = AUTHZ_SCHEMA;
 
 const responsibleTrigger = (schemaName: string) => ({
   trigger_name: 'bookings_set_responsible_admin',
@@ -50,7 +52,7 @@ const responsibleTrigger = (schemaName: string) => ({
 });
 
 describe('createChecks: trigger de responsable en bookings', () => {
-  const name = 'trigger de responsable en bookings';
+  const name = BOOKING_TRIGGER_NAME;
 
   it('consulta pg_trigger acotada al esquema de la suite', async () => {
     const { calls, query } = fakeDb((sql, params) =>
@@ -95,7 +97,7 @@ describe('createChecks: trigger de responsable en bookings', () => {
 });
 
 describe('createChecks: trigger Q8', () => {
-  const name = 'trigger Q8 usa system_key y no slug';
+  const name = SYSTEM_KEY_TRIGGER_NAME;
   const definition = [
     'CREATE FUNCTION enforce_group_grant_scope() RETURNS trigger AS $$',
     'BEGIN',
@@ -141,7 +143,7 @@ describe('createChecks: trigger Q8', () => {
 });
 
 describe('createChecks: índices parciales', () => {
-  const name = 'índices parciales de security_groups';
+  const name = PARTIAL_INDEX_NAME;
 
   const indexdefs = [
     [

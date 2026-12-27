@@ -7,14 +7,9 @@ import {
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { CreditsService } from '@/modules/credits/credits.service';
+import { ACTOR_ID, BOOKING_ID, COURT_NAME, CREDIT_ID, CURRENCY, DEBTOR_DISPLAY_NAME, DEBTOR_EMAIL, DEBTOR_FIRST_NAME, DEBTOR_ID, DEBTOR_LAST_NAME, DEBTOR_NATIONAL_ID, ESTABLISHMENT_ID, OTHER_CREDIT_ID, OTHER_ESTABLISHMENT_ID, TIMEZONE } from './mocks/credit-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const CREDIT_ID = '66666666-6666-4666-8666-666666666666';
-const ACTOR_ID = '77777777-7777-4777-8777-777777777777';
-const DEBTOR_ID = '88888888-8888-4888-8888-888888888888';
-const TIMEZONE = 'America/Bogota';
+
 
 /** 2026-12-10T15:00Z is 10:00 in Bogotá. */
 const NOW = new Date('2026-12-10T15:00:00.000Z');
@@ -42,16 +37,16 @@ function creditRow(overrides: Record<string, unknown> = {}) {
     establishmentId: ESTABLISHMENT_ID,
     bookingId: BOOKING_ID,
     debtorUserId: DEBTOR_ID,
-    debtorName: 'Ana Pérez',
-    debtorNationalId: '1020304050',
+    debtorName: DEBTOR_DISPLAY_NAME,
+    debtorNationalId: DEBTOR_NATIONAL_ID,
     spaceId: 'space-1',
-    spaceName: 'Cancha 1',
+    spaceName: COURT_NAME,
     bookingPublicCode: 'BK-0001',
     startsAt: new Date('2026-12-10T15:00:00.000Z'),
     endsAt: new Date('2026-12-10T16:00:00.000Z'),
     totalMinor: 100_000n,
     paidMinor: 0n,
-    currency: 'COP',
+    currency: CURRENCY,
     status: CreditStatus.open,
     closedAt: null,
     createdAt: CREATED_AT,
@@ -65,19 +60,19 @@ function bookingRow(overrides: Record<string, unknown> = {}) {
     publicCode: 'BK-0001',
     status: BookingStatus.confirmed,
     totalMinor: 100_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     startsAt: new Date('2026-12-10T15:00:00.000Z'),
     endsAt: new Date('2026-12-10T16:00:00.000Z'),
     spaceId: 'space-1',
-    space: { name: 'Cancha 1' },
+    space: { name: COURT_NAME },
     playerId: DEBTOR_ID,
     player: {
-      email: 'ana@example.com',
+      email: DEBTOR_EMAIL,
       profile: {
-        displayName: 'Ana Pérez',
-        firstName: 'Ana',
-        lastName: 'Pérez',
-        nationalId: '1020304050',
+        displayName: DEBTOR_DISPLAY_NAME,
+        firstName: DEBTOR_FIRST_NAME,
+        lastName: DEBTOR_LAST_NAME,
+        nationalId: DEBTOR_NATIONAL_ID,
       },
     },
     ...overrides,
@@ -165,12 +160,12 @@ describe('CreditsService', () => {
             establishmentId: ESTABLISHMENT_ID,
             bookingId: BOOKING_ID,
             debtorUserId: DEBTOR_ID,
-            debtorName: 'Ana Pérez',
-            debtorNationalId: '1020304050',
-            spaceName: 'Cancha 1',
+            debtorName: DEBTOR_DISPLAY_NAME,
+            debtorNationalId: DEBTOR_NATIONAL_ID,
+            spaceName: COURT_NAME,
             bookingPublicCode: 'BK-0001',
             totalMinor: 100_000n,
-            currency: 'COP',
+            currency: CURRENCY,
           }),
         }),
       );
@@ -182,7 +177,7 @@ describe('CreditsService', () => {
         status: CreditStatus.open,
         payments: [],
       });
-      expect(result.debtor.nationalId).toBe('1020304050');
+      expect(result.debtor.nationalId).toBe(DEBTOR_NATIONAL_ID);
     });
 
     it('responde 404 si la reserva no existe en la sede', async () => {
@@ -279,7 +274,7 @@ describe('CreditsService', () => {
       expect(args.where.AND).toEqual(
         expect.arrayContaining([
           { establishmentId: ESTABLISHMENT_ID },
-          { debtorNationalId: '1020304050' },
+          { debtorNationalId: DEBTOR_NATIONAL_ID },
           { status: CreditStatus.open },
           {
             createdAt: {
@@ -301,7 +296,7 @@ describe('CreditsService', () => {
       });
       prisma.bookingCredit.findMany.mockResolvedValue([
         creditRow(),
-        creditRow({ id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }),
+        creditRow({ id: OTHER_CREDIT_ID }),
       ]);
 
       const result = await service.list(ESTABLISHMENT_ID, { limit: 1 });
@@ -745,7 +740,7 @@ describe('CreditsService', () => {
       };
       expect(args.take).toBeUndefined();
       expect(JSON.stringify(args.where)).not.toContain(
-        'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        OTHER_CREDIT_ID,
       );
       expect(args.where.AND).toEqual(
         expect.arrayContaining([

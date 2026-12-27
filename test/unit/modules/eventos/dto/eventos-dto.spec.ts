@@ -31,9 +31,11 @@ import {
   UpdateRegistrationStatusDto,
 } from '@/modules/eventos/dto/registration.dto';
 import { StandingsQueryDto } from '@/modules/eventos/dto/standings.dto';
+import { COMPETITION_NAME, GROUP_B_NAME, TEAM_NAME, UUID_1111, UUID_2222 } from '../mocks/event-fixtures';
 
-const SPORT_ID = '11111111-1111-4111-8111-111111111111';
-const UUID = '22222222-2222-4222-8222-222222222222';
+
+const SPORT_ID = UUID_1111;
+const UUID = UUID_2222;
 
 async function errorsFor<T extends object>(
   type: new () => T,
@@ -52,7 +54,7 @@ describe('DTOs de eventos', () => {
   it('acepta una competencia mínima válida', async () => {
     expect(
       await errorsFor(CreateCompetitionDto, {
-        name: 'Copa 2027',
+        name: COMPETITION_NAME,
         sportId: SPORT_ID,
         modality: CompetitionModality.teams,
       }),
@@ -61,7 +63,7 @@ describe('DTOs de eventos', () => {
 
   it('rechaza UUID inválido, costo negativo, moneda y date mal formados', async () => {
     const errors = await errorsFor(CreateCompetitionDto, {
-      name: 'Copa 2027',
+      name: COMPETITION_NAME,
       sportId: 'no-uuid',
       modality: CompetitionModality.teams,
       registrationFeeMinor: -1,
@@ -76,7 +78,7 @@ describe('DTOs de eventos', () => {
 
   it('rechaza más de 5 criterios de desempate y más de 10 fases', async () => {
     const errors = await errorsFor(CreateCompetitionDto, {
-      name: 'Copa 2027',
+      name: COMPETITION_NAME,
       sportId: SPORT_ID,
       modality: CompetitionModality.teams,
       tiebreakCriteria: ['a', 'b', 'c', 'd', 'e', 'f'],
@@ -105,7 +107,7 @@ describe('DTOs de eventos', () => {
     ]);
     expect(await errorsFor(UpdateCompetitionGroupDto, {})).toEqual([]);
     expect(
-      await errorsFor(UpdateCompetitionGroupDto, { name: 'Grupo B' }),
+      await errorsFor(UpdateCompetitionGroupDto, { name: GROUP_B_NAME }),
     ).toEqual([]);
     expect(
       await errorsFor(UpdateCompetitionGroupDto, { phase: '' }),
@@ -132,7 +134,7 @@ describe('DTOs de eventos', () => {
 
   it('valida el equipo y la resolución de solicitud', async () => {
     expect(
-      await errorsFor(CreateTeamDto, { name: 'Los Cóndores' }),
+      await errorsFor(CreateTeamDto, { name: TEAM_NAME }),
     ).toEqual([]);
     expect(
       await errorsFor(CreateTeamDto, {

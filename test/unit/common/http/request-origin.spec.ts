@@ -5,28 +5,30 @@ import {
   readHeaderValue,
   readSecFetchMetadata,
 } from '@/common/http/request-origin';
+import { ADMIN_LOGIN_URL, APP_ORIGIN, APP_ORIGIN_NORMALIZED, APP_ORIGIN_WITH_FRAGMENT, APP_ORIGIN_WITH_PATH, APP_ORIGIN_WITH_PORT, APP_ORIGIN_WITH_QUERY, APP_TEST_ORIGIN, GENERIC_CREDENTIALS_URL, LOCAL_WEB_APP_URL, ORIGIN_LIST, TEST_ORIGIN_A, TEST_ORIGIN_B, WILDCARD_ORIGIN } from '../mocks/common-fixtures';
+
 
 describe('request-origin', () => {
   describe('normalizeOrigin', () => {
     it('acepta orígenes exactos y los normaliza', () => {
-      expect(normalizeOrigin('http://localhost:5173')).toBe(
-        'http://localhost:5173',
+      expect(normalizeOrigin(LOCAL_WEB_APP_URL)).toBe(
+        LOCAL_WEB_APP_URL,
       );
-      expect(normalizeOrigin('https://APP.Example.com/')).toBe(
-        'https://app.example.com',
+      expect(normalizeOrigin(APP_ORIGIN_NORMALIZED)).toBe(
+        APP_ORIGIN,
       );
       expect(normalizeOrigin('  https://app.example.com:8443  ')).toBe(
-        'https://app.example.com:8443',
+        APP_ORIGIN_WITH_PORT,
       );
     });
 
     it('rechaza comodines, rutas, consultas, fragmentos y credenciales', () => {
       expect(normalizeOrigin('*')).toBeNull();
-      expect(normalizeOrigin('https://*.example.com')).toBeNull();
-      expect(normalizeOrigin('https://app.example.com/app')).toBeNull();
-      expect(normalizeOrigin('https://app.example.com/?x=1')).toBeNull();
-      expect(normalizeOrigin('https://app.example.com/#x')).toBeNull();
-      expect(normalizeOrigin('https://user:pass@example.com')).toBeNull();
+      expect(normalizeOrigin(WILDCARD_ORIGIN)).toBeNull();
+      expect(normalizeOrigin(APP_ORIGIN_WITH_PATH)).toBeNull();
+      expect(normalizeOrigin(APP_ORIGIN_WITH_QUERY)).toBeNull();
+      expect(normalizeOrigin(APP_ORIGIN_WITH_FRAGMENT)).toBeNull();
+      expect(normalizeOrigin(GENERIC_CREDENTIALS_URL)).toBeNull();
       expect(normalizeOrigin('null')).toBeNull();
       expect(normalizeOrigin('file:///tmp/index.html')).toBeNull();
       expect(normalizeOrigin('ftp://example.com')).toBeNull();
@@ -37,15 +39,15 @@ describe('request-origin', () => {
   describe('parseOriginList', () => {
     it('separa válidos, inválidos y deduplica', () => {
       const parsed = parseOriginList(
-        'https://app.test, https://app.test/ , *, https://admin.test/login',
+        ORIGIN_LIST,
       );
-      expect(parsed.origins).toEqual(['https://app.test']);
-      expect(parsed.invalid).toEqual(['*', 'https://admin.test/login']);
+      expect(parsed.origins).toEqual([APP_TEST_ORIGIN]);
+      expect(parsed.invalid).toEqual(['*', ADMIN_LOGIN_URL]);
     });
 
     it('ignora entradas vacías', () => {
       expect(parseOriginList(' , ,https://app.test, ')).toEqual({
-        origins: ['https://app.test'],
+        origins: [APP_TEST_ORIGIN],
         invalid: [],
       });
     });
@@ -53,12 +55,12 @@ describe('request-origin', () => {
 
   describe('readHeaderValue', () => {
     it('lee cabeceras string, array y ausentes', () => {
-      expect(readHeaderValue({ origin: 'https://a.test' }, 'origin')).toBe(
-        'https://a.test',
+      expect(readHeaderValue({ origin: TEST_ORIGIN_A }, 'origin')).toBe(
+        TEST_ORIGIN_A,
       );
       expect(
-        readHeaderValue({ origin: ['https://a.test', 'https://b.test'] }, 'origin'),
-      ).toBe('https://a.test');
+        readHeaderValue({ origin: [TEST_ORIGIN_A, TEST_ORIGIN_B] }, 'origin'),
+      ).toBe(TEST_ORIGIN_A);
       expect(readHeaderValue({}, 'origin')).toBeUndefined();
       expect(readHeaderValue(undefined, 'origin')).toBeUndefined();
       expect(readHeaderValue({ origin: [] }, 'origin')).toBeUndefined();

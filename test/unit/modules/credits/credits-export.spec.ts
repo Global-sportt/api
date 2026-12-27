@@ -8,27 +8,28 @@ import {
   moneyCell,
 } from '@/modules/credits/credits-export';
 import type { CreditListItemDto } from '@/modules/credits/credits.types';
+import { BOOKING_ID, COURT_NAME, CREDIT_ID, CURRENCY, DEBTOR_DISPLAY_NAME, DEBTOR_ID, DEBTOR_NATIONAL_ID, ESTABLISHMENT_ID, FOREIGN_CURRENCY, TIMEZONE } from './mocks/credit-fixtures';
 
-const TIMEZONE = 'America/Bogota';
+
 
 function credit(overrides: Partial<CreditListItemDto> = {}): CreditListItemDto {
   return {
-    id: '66666666-6666-4666-8666-666666666666',
-    establishmentId: '33333333-3333-4333-8333-333333333333',
-    bookingId: '55555555-5555-4555-8555-555555555555',
+    id: CREDIT_ID,
+    establishmentId: ESTABLISHMENT_ID,
+    bookingId: BOOKING_ID,
     bookingPublicCode: 'BK-0001',
     debtor: {
-      userId: '88888888-8888-4888-8888-888888888888',
-      name: 'Ana Pérez',
-      nationalId: '1020304050',
+      userId: DEBTOR_ID,
+      name: DEBTOR_DISPLAY_NAME,
+      nationalId: DEBTOR_NATIONAL_ID,
     },
-    space: { id: 'space-1', name: 'Cancha 1' },
+    space: { id: 'space-1', name: COURT_NAME },
     startsAt: '2026-12-10T15:00:00.000Z',
     endsAt: '2026-12-10T16:00:00.000Z',
     totalMinor: '125050',
     paidMinor: '50000',
     balanceMinor: '75050',
-    currency: 'COP',
+    currency: CURRENCY,
     status: CreditStatus.open,
     createdAt: '2026-12-02T18:30:00.000Z',
     closedAt: null,
@@ -43,8 +44,8 @@ describe('credits export', () => {
 
     expect(rows).toEqual([
       [
-        'Ana Pérez',
-        '1020304050',
+        DEBTOR_DISPLAY_NAME,
+        DEBTOR_NATIONAL_ID,
         'BK-0001',
         { date: '2026-12-10' },
         '10:00–11:00',
@@ -75,7 +76,7 @@ describe('credits export', () => {
         [
           credit({
             debtor: {
-              userId: '88888888-8888-4888-8888-888888888888',
+              userId: DEBTOR_ID,
               name: '=HYPERLINK("http://evil.example")',
               nationalId: '00123',
             },
@@ -99,7 +100,7 @@ describe('credits export', () => {
       sheetName: 'Créditos',
       columns: creditExportColumns,
       rows: buildCreditExportRows(
-        [credit({ currency: 'USD', totalMinor: '125050', paidMinor: '50000', balanceMinor: '75050' })],
+        [credit({ currency: FOREIGN_CURRENCY, totalMinor: '125050', paidMinor: '50000', balanceMinor: '75050' })],
         TIMEZONE,
       ),
     });
@@ -111,11 +112,11 @@ describe('credits export', () => {
   });
 
   it('convierte unidades menores según los decimales de la moneda', () => {
-    expect(minorToMajor('125050', 'COP')).toBe(125050);
-    expect(minorToMajor('125050', 'USD')).toBe(1250.5);
-    expect(minorToMajor('0', 'COP')).toBe(0);
-    expect(moneyCell('125050', 'COP')).toEqual({ amount: 125050, decimals: 0 });
-    expect(moneyCell('125050', 'USD')).toEqual({ amount: 1250.5, decimals: 2 });
+    expect(minorToMajor('125050', CURRENCY)).toBe(125050);
+    expect(minorToMajor('125050', FOREIGN_CURRENCY)).toBe(1250.5);
+    expect(minorToMajor('0', CURRENCY)).toBe(0);
+    expect(moneyCell('125050', CURRENCY)).toEqual({ amount: 125050, decimals: 0 });
+    expect(moneyCell('125050', FOREIGN_CURRENCY)).toEqual({ amount: 1250.5, decimals: 2 });
   });
 });
 

@@ -21,6 +21,8 @@ import {
   SYSTEM_KEY_STAFF,
   type PermissionCode,
 } from '@/common/authz/permissions';
+import { OWNER_SLUG, REAL_DISPLAY_NAME, STAFF_EMAIL, STAFF_PHONE, STAFF_SLUG } from '../mocks/common-fixtures';
+
 
 interface GrantRecord {
   scope: PermissionScope;
@@ -260,7 +262,7 @@ describe('PermissionResolver', () => {
       permissions: { ...playerOwn, ...staffAtEstablishment },
       establishmentId: 'E1',
       membershipStatus: MembershipStatus.active,
-      role: 'staff',
+      role: STAFF_SLUG,
       isPlatformAdmin: false,
     });
     // own en el grupo global queda elevado a establishment por el grupo staff.
@@ -286,7 +288,7 @@ describe('PermissionResolver', () => {
       permissions: playerOwn,
       establishmentId: 'E1',
       membershipStatus: MembershipStatus.suspended,
-      role: 'staff',
+      role: STAFF_SLUG,
       isPlatformAdmin: false,
     });
   });
@@ -318,7 +320,7 @@ describe('PermissionResolver', () => {
       ...ownerAtEstablishment,
     });
     expect(result.membershipStatus).toBe(MembershipStatus.active);
-    expect(result.role).toBe('owner');
+    expect(result.role).toBe(OWNER_SLUG);
     expect(result.permissions['membership:read']).toBe(
       PermissionScope.establishment,
     );
@@ -540,9 +542,9 @@ describe('PermissionResolver', () => {
   it('no expone datos personales en el principal resuelto', async () => {
     const { resolver, fake } = setup();
     fake.addUser('pii-1', [playerGroup()], {
-      email: 'staff@example.com',
+      email: STAFF_EMAIL,
       passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$secret',
-      profile: { displayName: 'Nombre Real', phone: '+57 300 000 0000' },
+      profile: { displayName: REAL_DISPLAY_NAME, phone: STAFF_PHONE },
     });
     fake.addMembership(
       'pii-1',
@@ -571,9 +573,9 @@ describe('PermissionResolver', () => {
     for (const principal of [global, tenant]) {
       const serialized = JSON.stringify(principal);
 
-      expect(serialized).not.toContain('staff@example.com');
+      expect(serialized).not.toContain(STAFF_EMAIL);
       expect(serialized).not.toContain('argon2id');
-      expect(serialized).not.toContain('Nombre Real');
+      expect(serialized).not.toContain(REAL_DISPLAY_NAME);
       expect(serialized).not.toContain('+57');
     }
   });

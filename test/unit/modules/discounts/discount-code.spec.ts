@@ -4,9 +4,9 @@ import {
   isValidDiscountPercentage,
   normalizeDiscountCode,
 } from '@/modules/discounts/discount-code';
+import { ESTABLISHMENT_ID, OTHER_ESTABLISHMENT_ID } from './mocks/discount-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const OTHER_ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
+
 const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 function code(overrides: Record<string, unknown> = {}) {

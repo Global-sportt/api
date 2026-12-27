@@ -1,12 +1,9 @@
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { PromotionsService } from '@/modules/discounts/promotions.service';
+import { CODE_ID, ESTABLISHMENT_ID, FOREIGN_PROMOTION_NAME, OTHER_CODE_ID, PROMOTION_ID, PROMOTION_NAME, SHORT_PROMOTION_NAME, SPACE_ID } from './mocks/discount-fixtures';
 
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const PROMOTION_ID = '88888888-8888-4888-8888-888888888888';
-const CODE_ID = '77777777-7777-4777-8777-777777777777';
-const OTHER_CODE_ID = '66666666-6666-4666-8666-666666666666';
-const SPACE_ID = '44444444-4444-4444-8444-444444444444';
+
 
 interface PrismaMock {
   establishment: { findUnique: jest.Mock };
@@ -44,7 +41,7 @@ function promotionRow(overrides: Record<string, unknown> = {}) {
     establishmentId: ESTABLISHMENT_ID,
     spaceId: null,
     discountCodeId: CODE_ID,
-    name: 'Noche de fútbol',
+    name: PROMOTION_NAME,
     description: null,
     active: true,
     startsAt: null,
@@ -86,7 +83,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
     prisma.promotion.create.mockResolvedValue(promotionRow());
 
     const response = await service.create(ESTABLISHMENT_ID, {
-      name: 'Noche de fútbol',
+      name: PROMOTION_NAME,
       discountCodeId: CODE_ID,
     });
 
@@ -114,7 +111,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
 
     await expectAppError(
       service.create(ESTABLISHMENT_ID, {
-        name: 'Promo ajena',
+        name: FOREIGN_PROMOTION_NAME,
         discountCodeId: OTHER_CODE_ID,
       }),
       400,
@@ -130,7 +127,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
 
     await expectAppError(
       service.create(ESTABLISHMENT_ID, {
-        name: 'Promo',
+        name: SHORT_PROMOTION_NAME,
         spaceId: SPACE_ID,
       }),
       400,
@@ -143,7 +140,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
     prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
     prisma.promotion.findFirst.mockResolvedValue({
       id: PROMOTION_ID,
-      name: 'Noche de fútbol',
+      name: PROMOTION_NAME,
       description: null,
       active: true,
       startsAt: null,
@@ -174,7 +171,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
     prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
     prisma.promotion.findFirst.mockResolvedValue({
       id: PROMOTION_ID,
-      name: 'Promo',
+      name: SHORT_PROMOTION_NAME,
       description: null,
       active: true,
       startsAt: null,
@@ -197,7 +194,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
     prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
     prisma.promotion.findFirst.mockResolvedValue({
       id: PROMOTION_ID,
-      name: 'Promo',
+      name: SHORT_PROMOTION_NAME,
       description: null,
       active: true,
       startsAt: null,
@@ -224,7 +221,7 @@ describe('CU-17tj301jmtp — asociar un código existente de la misma sede', () 
     prisma.promotion.create.mockRejectedValue({ code: 'P2002' });
 
     await expectAppError(
-      service.create(ESTABLISHMENT_ID, { name: 'Noche de fútbol' }),
+      service.create(ESTABLISHMENT_ID, { name: PROMOTION_NAME }),
       409,
       'PROMOTION_NAME_EXISTS',
     );

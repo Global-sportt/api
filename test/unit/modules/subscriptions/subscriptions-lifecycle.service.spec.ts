@@ -22,6 +22,8 @@ import {
   saveUpgradeSession,
 } from '@/modules/subscriptions/subscriptions-upgrade-claim';
 import { lockQuery, lockedSubscriptionRow } from './mocks/payment-reservation.mock';
+import { ACTOR_ID, CHARGE_REFERENCE, CHARGE_ROW_ID, CURRENCY, ESTABLISHMENT_ID, FOREIGN_CURRENCY, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_WEB_APP_URL, QUOTE_ID, SUBSCRIPTION_ID } from './mocks/subscription-fixtures';
+import { RECONCILIATION_REFERENCE } from './mocks/subscription-reconciliation.mock';
 
 /**
  * Pruebas focales del contrato de cotización y de la conciliación del webhook.
@@ -31,10 +33,6 @@ import { lockQuery, lockedSubscriptionRow } from './mocks/payment-reservation.mo
  * prorrateo son 19.354 COP; confirmarlo diez minutos después no puede moverlo.
  */
 
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const ACTOR_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
-const QUOTE_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
 const CYCLE_START = new Date('2027-01-01T00:00:00.000Z');
 const CYCLE_END = new Date('2027-02-01T00:00:00.000Z');
 const PRICED_AT = new Date('2027-01-20T00:00:00.000Z');
@@ -53,7 +51,7 @@ function subscriptionRow(overrides: Row = {}): Row {
     status: 'active',
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     currentPeriodStart: CYCLE_START,
     currentPeriodEnd: CYCLE_END,
     nextChargeAt: CYCLE_END,
@@ -83,7 +81,7 @@ function quoteRow(overrides: Row = {}): Row {
     fromPlanId: 'basic',
     toPlanId: 'premium',
     amountMinor: QUOTED_MINOR,
-    currency: 'COP',
+    currency: CURRENCY,
     periodStart: CYCLE_START,
     periodEnd: CYCLE_END,
     remainingDays: 12,
@@ -97,16 +95,16 @@ function quoteRow(overrides: Row = {}): Row {
 
 function webhookRow(overrides: Row = {}): Row {
   return {
-    charge_id: 'charge-1',
+    charge_id: CHARGE_ROW_ID,
     subscription_id: SUBSCRIPTION_ID,
     period_id: null,
     quote_id: QUOTE_ID,
     charge_status: 'pending',
     provider_transaction_id: null,
     charge_provider_ref: null,
-    reference: 'sub_ref',
+    reference: CHARGE_REFERENCE,
     amount_minor: QUOTED_MINOR,
-    currency: 'COP',
+    currency: CURRENCY,
     subscription_status: 'active',
     establishment_id: ESTABLISHMENT_ID,
     plan_id: 'basic',
@@ -129,13 +127,13 @@ function webhookRow(overrides: Row = {}): Row {
 
 function confirmation(overrides: Row = {}) {
   return {
-    reference: 'sub_ref',
-    providerRef: 'ref-1',
+    reference: CHARGE_REFERENCE,
+    providerRef: RECONCILIATION_REFERENCE,
     providerTransactionId: 'tx-1',
     status: 'approved',
     rawStatus: 'Aceptada',
     amountMinor: QUOTED_MINOR,
-    currency: 'COP',
+    currency: CURRENCY,
     test: false,
     ...overrides,
   };
@@ -172,7 +170,7 @@ function buildHarness(
     },
     subscriptionPeriod: { create: jest.fn(), update: jest.fn() },
     subscriptionCharge: {
-      create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: 'sub_ref' }),
+      create: jest.fn().mockResolvedValue({ id: 'charge-q', reference: CHARGE_REFERENCE }),
       update: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -207,7 +205,7 @@ function buildHarness(
       findFirst: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([]),
       findUnique: jest.fn().mockResolvedValue(null),
-      create: jest.fn().mockResolvedValue({ id: 'charge-1', reference: 'sub_ref' }),
+      create: jest.fn().mockResolvedValue({ id: CHARGE_ROW_ID, reference: CHARGE_REFERENCE }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     subscriptionQuote: {
@@ -251,7 +249,7 @@ function buildHarness(
   const gateway = {
     createCheckoutSession: jest.fn().mockResolvedValue({
       sessionId: 'sess-1',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       testMode: true,
     }),
     parseConfirmation: jest.fn(),
@@ -259,8 +257,8 @@ function buildHarness(
   };
   const config = {
     davipayConfig: {
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -269,8 +267,8 @@ function buildHarness(
       rejectInternational: true,
       internationalSurchargeRate: 0.008,
     },
-    apiPublicUrl: 'http://localhost:3000/api/v1',
-    env: { WEB_APP_URL: 'http://localhost:5173' },
+    apiPublicUrl: LOCAL_API_PUBLIC_URL,
+    env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
   };
 
   return {
@@ -463,10 +461,10 @@ describe('Cotización de ascenso — importe y vigencia', () => {
 
   it('la vista de checkout informa la moneda del cobro, no una fija', async () => {
     const { lifecycle, prisma } = buildHarness(
-      subscriptionRow({ currency: 'USD', priceMinor: 49_900n }),
+      subscriptionRow({ currency: FOREIGN_CURRENCY, priceMinor: 49_900n }),
     );
     prisma.subscriptionQuote.findFirst.mockResolvedValue(
-      quoteRow({ currency: 'USD' }),
+      quoteRow({ currency: FOREIGN_CURRENCY }),
     );
 
     const checkout = await lifecycle.confirmUpgrade(
@@ -477,7 +475,7 @@ describe('Cotización de ascenso — importe y vigencia', () => {
       new Date(PRICED_AT.getTime() + 60 * 1000),
     );
 
-    expect(checkout.currency).toBe('USD');
+    expect(checkout.currency).toBe(FOREIGN_CURRENCY);
   });
 });
 
@@ -492,7 +490,7 @@ describe('Webhook — ascenso rechazado o tardío', () => {
     const result = await confirmations.handleConfirmation({}, PRICED_AT);
 
     expect(tx.subscriptionCharge.update).toHaveBeenCalledWith({
-      where: { id: 'charge-1' },
+      where: { id: CHARGE_ROW_ID },
       data: expect.objectContaining({ status: 'declined' }),
     });
     // La cotización no puede reutilizarse. La suscripción no se toca: un
@@ -709,7 +707,7 @@ describe('Conciliación importe/moneda', () => {
   it('mismo importe con otra moneda queda sin conciliar', async () => {
     const { confirmations, tx, gateway } = buildHarness();
     gateway.parseConfirmation.mockReturnValue(
-      confirmation({ currency: 'USD' }),
+      confirmation({ currency: FOREIGN_CURRENCY }),
     );
     tx.$queryRaw.mockResolvedValue([webhookRow()]);
 
@@ -796,7 +794,7 @@ describe('Vencimiento — atómico e idempotente', () => {
         planId: 'basic',
         periodicity: 'monthly',
         priceMinor: 49_900n,
-        currency: 'COP',
+        currency: CURRENCY,
         currentPeriodEnd: CYCLE_END,
         pendingPlanId: 'free',
         pendingPlanEffectiveAt: CYCLE_END,
@@ -826,7 +824,7 @@ describe('Vencimiento — atómico e idempotente', () => {
         planId: 'basic',
         periodicity: 'monthly',
         priceMinor: 49_900n,
-        currency: 'COP',
+        currency: CURRENCY,
         currentPeriodEnd: CYCLE_END,
         pendingPlanId: 'free',
         pendingPlanEffectiveAt: CYCLE_END,
@@ -867,7 +865,7 @@ describe('Cobro automático — consentimiento revocado', () => {
     planId: 'basic',
     periodicity: 'monthly',
     priceMinor: 49_900n,
-    currency: 'COP',
+    currency: CURRENCY,
     currentPeriodEnd: CYCLE_END,
     pendingPlanId: null,
     pendingPlanEffectiveAt: null,
@@ -914,7 +912,7 @@ describe('Cola diaria — más de un lote', () => {
       planId: 'basic',
       periodicity: 'monthly',
       priceMinor: 49_900n,
-      currency: 'COP',
+      currency: CURRENCY,
       currentPeriodEnd: CYCLE_END,
       nextChargeAt: CYCLE_END,
       pendingPlanId: null,
@@ -1036,7 +1034,7 @@ describe('Cobro automático — importe y moneda persistidos', () => {
         planId: 'premium',
         periodicity: 'monthly',
         priceMinor: 99_900n,
-        currency: 'COP',
+        currency: CURRENCY,
         currentPeriodEnd: CYCLE_END,
         pendingPlanId: null,
         pendingPlanEffectiveAt: null,
@@ -1049,21 +1047,21 @@ describe('Cobro automático — importe y moneda persistidos', () => {
     prisma.subscriptionPeriod.findUnique.mockResolvedValue({
       id: 'period-1',
       amountMinor: 12_345n,
-      currency: 'USD',
+      currency: FOREIGN_CURRENCY,
       planId: 'basic',
     });
 
     await billing.runDailyBilling(CYCLE_END);
 
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ amountMinor: 12_345n, currency: 'USD' }),
+      expect.objectContaining({ amountMinor: 12_345n, currency: FOREIGN_CURRENCY }),
     );
     expect(prisma.subscriptionCharge.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           periodId: 'period-1',
           amountMinor: 12_345n,
-          currency: 'USD',
+          currency: FOREIGN_CURRENCY,
         }),
       }),
     );
@@ -1200,8 +1198,8 @@ describe('Ascenso — un solo intento vivo', () => {
       quoteRow({ status: 'confirmed', confirmedAt: PRICED_AT }),
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
-      id: 'charge-1',
-      reference: 'sub_ref',
+      id: CHARGE_ROW_ID,
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: 'sess-old',
       status: 'declined',
     });
@@ -1260,7 +1258,7 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
       subscriptionId: SUBSCRIPTION_ID,
       quoteId: QUOTE_ID,
       amountMinor: QUOTED_MINOR,
-      currency: 'COP',
+      currency: CURRENCY,
     });
     expect(claimed.checkoutSessionId).toBeUndefined();
     expect(prisma.subscriptionCharge.updateMany).toHaveBeenCalledWith({
@@ -1283,7 +1281,7 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: null,
       status: 'pending',
       updatedAt: new Date(PRICED_AT.getTime() - 5_000),
@@ -1303,7 +1301,7 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: null,
       status: 'pending',
       // Vencida la ventana del reclamo, la petición que lo tomó ya no está.
@@ -1314,7 +1312,7 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
 
     // La factura que el proveedor ya conoce no cambia.
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
-      expect.objectContaining({ reference: 'sub_ref' }),
+      expect.objectContaining({ reference: CHARGE_REFERENCE }),
     );
     expect(tx.subscriptionCharge.create).not.toHaveBeenCalled();
     expect(tx.subscriptionCharge.update).toHaveBeenCalledWith({
@@ -1330,7 +1328,7 @@ describe('Ascenso — reclamación serializada antes de la pasarela', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: 'sess-live',
       status: 'pending',
       updatedAt: PRICED_AT,
@@ -1433,7 +1431,7 @@ describe('Ascenso — la salida de dominio persiste antes del 409', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: null,
       status: 'pending',
       // Fuera de la ventana del reclamo: la petición que lo tomó ya no está.
@@ -1530,7 +1528,7 @@ describe('Ascenso — respuestas tardías tras retomar el mismo intento', () => 
 
     await releaseUpgradeClaim(prisma as unknown as PrismaService, {
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       claimedAt: PRICED_AT,
       quoteId: QUOTE_ID,
       subscriptionId: SUBSCRIPTION_ID,
@@ -1604,7 +1602,7 @@ describe('Ascenso — replay de una sesión ya abierta', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: 'sess-live',
       status: 'pending',
       updatedAt: STALE_CLAIMED_AT,
@@ -1635,7 +1633,7 @@ describe('Ascenso — replay de una sesión ya abierta', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: 'sess-live',
       status: 'pending',
       updatedAt: PRICED_AT,
@@ -1666,7 +1664,7 @@ describe('Ascenso — replay de una sesión ya abierta', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: 'sess-live',
       status: 'pending',
       updatedAt: STALE_CLAIMED_AT,
@@ -1689,7 +1687,7 @@ describe('Ascenso — replay de una sesión ya abierta', () => {
     );
     prisma.subscriptionCharge.findUnique.mockResolvedValue({
       id: 'charge-q',
-      reference: 'sub_ref',
+      reference: CHARGE_REFERENCE,
       checkoutSessionId: null,
       status: 'pending',
       // Reclamo abandonado: habría que abrir un checkout nuevo.

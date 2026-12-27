@@ -5,9 +5,9 @@ import {
   findOperatingHourConflicts,
   ScheduleService,
 } from '@/modules/spaces/schedule.service';
+import { ESTABLISHMENT_ID, SPACE_ID } from './mocks/space-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
 
 function hour(
   dayOfWeek: number,

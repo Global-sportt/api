@@ -22,6 +22,10 @@ import {
   EstablishmentSubscriptionsController,
   SubscriptionPlansController,
 } from '@/modules/subscriptions/subscriptions.controller';
+import { CHARGE_ID, CHARGE_ROW_ID } from './mocks/subscription-fixtures';
+import { RECONCILIATION_REFERENCE } from './mocks/subscription-reconciliation.mock';
+import { CAMPAIGN_CODE } from './mocks/billing-campaigns.mock';
+import { BANK_REFERENCE } from './mocks/transfer-reports.mock';
 
 /**
  * Permission surface of the module. The route registry e2e covers the same
@@ -114,7 +118,7 @@ describe('EstablishmentSubscriptionsController', () => {
 
 describe('Controladores de facturación — delegación', () => {
   const actor = { userId: 'u-1' } as AuthenticatedPrincipal;
-  const ID = '2b6c5d4e-3f4a-4b5c-8d6e-7f8a9b0c1d2e';
+  const ID = CHARGE_ID;
 
   it('BillingAdminController delega cartera, intentos, incidencias y comisiones', async () => {
     const billing = {
@@ -131,10 +135,10 @@ describe('Controladores de facturación — delegación', () => {
       reconciliation as never,
     );
 
-    await expect(controller.check(ID, actor, { providerRef: 'ref-1' })).resolves.toEqual({
+    await expect(controller.check(ID, actor, { providerRef: RECONCILIATION_REFERENCE })).resolves.toEqual({
       result: 'pending',
     });
-    expect(reconciliation.checkMissing).toHaveBeenCalledWith(ID, 'u-1', 'ref-1');
+    expect(reconciliation.checkMissing).toHaveBeenCalledWith(ID, 'u-1', RECONCILIATION_REFERENCE);
     await expect(controller.list({ after: ID })).resolves.toBe('list');
     expect(billing.list).toHaveBeenCalledWith(ID);
     await expect(controller.reportCharge(ID, actor, { category: 'refund' })).resolves.toBe(
@@ -166,14 +170,14 @@ describe('Controladores de facturación — delegación', () => {
 
     await expect(redeem.offers(ID)).resolves.toEqual(['offer']);
     expect(campaigns.offers).toHaveBeenCalledWith(ID);
-    await expect(redeem.redeem(ID, actor, { code: 'SAVE10' })).resolves.toEqual({
+    await expect(redeem.redeem(ID, actor, { code: CAMPAIGN_CODE })).resolves.toEqual({
       amountMinor: '44910',
     });
-    expect(campaigns.redeem).toHaveBeenCalledWith(ID, 'u-1', 'SAVE10');
+    expect(campaigns.redeem).toHaveBeenCalledWith(ID, 'u-1', CAMPAIGN_CODE);
     await expect(admin.list(actor)).resolves.toEqual(['campaign']);
     expect(campaigns.list).toHaveBeenCalledWith('u-1');
     const dto = {
-      code: 'SAVE10',
+      code: CAMPAIGN_CODE,
       planId: 'basic',
       percent: 10,
       maxUses: 10,
@@ -196,9 +200,9 @@ describe('Controladores de facturación — delegación', () => {
     const master = new MasterTransfersController(reports as never);
 
     await expect(
-      venue.report(ID, actor, { periodId: 'period-1', reference: 'TRF001' }),
+      venue.report(ID, actor, { periodId: 'period-1', reference: BANK_REFERENCE }),
     ).resolves.toMatchObject({ status: 'pending' });
-    expect(reports.report).toHaveBeenCalledWith(ID, 'u-1', 'period-1', 'TRF001');
+    expect(reports.report).toHaveBeenCalledWith(ID, 'u-1', 'period-1', BANK_REFERENCE);
     await expect(master.pending(actor)).resolves.toEqual([]);
     expect(reports.pending).toHaveBeenCalledWith('u-1');
     await expect(master.decide(ID, actor, { approve: true })).resolves.toEqual({
@@ -213,10 +217,10 @@ describe('Controladores de facturación — delegación', () => {
     };
     const controller = new CheckoutValidationController(validation as never);
 
-    await expect(controller.validate(ID, 'charge-1')).resolves.toEqual({
+    await expect(controller.validate(ID, CHARGE_ROW_ID)).resolves.toEqual({
       chargeId: ID,
       valid: true,
     });
-    expect(validation.validate).toHaveBeenCalledWith(ID, 'charge-1');
+    expect(validation.validate).toHaveBeenCalledWith(ID, CHARGE_ROW_ID);
   });
 });

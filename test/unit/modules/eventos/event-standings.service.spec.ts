@@ -5,14 +5,16 @@ import {
 import type {
   EventVenueAccessService,
 } from '@/modules/eventos/event-venue-access.service';
+import { OTHER_SPORT_NAME, SPORT_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_7777, UUID_AAAA, UUID_BBBB, UUID_CCCC } from './mocks/event-fixtures';
 
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const COMPETITION_ID = '22222222-2222-4222-8222-222222222222';
-const ACTOR_ID = '77777777-7777-4777-8777-777777777777';
-const GROUP_ID = '33333333-3333-4333-8333-333333333333';
-const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+const ESTABLISHMENT_ID = UUID_1111;
+const COMPETITION_ID = UUID_2222;
+const ACTOR_ID = UUID_7777;
+const GROUP_ID = UUID_3333;
+const A = UUID_AAAA;
+const B = UUID_BBBB;
+const C = UUID_CCCC;
 
 function registration(id: string, name: string) {
   return {
@@ -85,7 +87,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([
       registration(A, 'Alfa'),
@@ -136,7 +138,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([
       registration(A, 'Alfa'),
@@ -161,7 +163,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([
       registration(A, 'Alfa'),
@@ -201,7 +203,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([
       registration(A, 'Alfa'),
@@ -233,7 +235,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'individual',
-      sport: { code: 'padel', name: 'Pádel' },
+      sport: { code: 'padel', name: OTHER_SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([
       registration(A, 'Alfa'),
@@ -288,7 +290,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([registration(A, 'Alfa')]);
     prisma.match.findMany.mockResolvedValue([]);
@@ -323,7 +325,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     // El filtro por el grupo de la fase anterior ya no devuelve las
     // inscripciones: ambas avanzaron a un grupo de la fase siguiente.
@@ -355,7 +357,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([]);
     prisma.match.findMany.mockResolvedValue([]);
@@ -383,7 +385,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
 
     await expect(
@@ -402,7 +404,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([registration(A, 'Alfa')]);
     prisma.match.findMany.mockResolvedValue([
@@ -420,7 +422,7 @@ describe('EventStandingsService', () => {
     prisma.competition.findFirst.mockResolvedValue({
       id: COMPETITION_ID,
       modality: 'teams',
-      sport: { code: 'futbol', name: 'Fútbol' },
+      sport: { code: 'futbol', name: SPORT_NAME },
     });
     prisma.registration.findMany.mockResolvedValue([]);
     prisma.match.findMany.mockResolvedValue([]);

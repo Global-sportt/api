@@ -8,22 +8,22 @@ import {
   formatBookingDateTime,
   maskPhoneSuffix,
 } from '@/modules/bookings/booking-notifications.service';
+import { BOOKING_ID, COURT_NAME, CURRENCY, ESTABLISHMENT_ID, PLAYER_EMAIL, PLAYER_ID, PLAYER_PHONE, PLAYER_PHONE_DISPLAY, TIMEZONE, VENUE_NAME } from './mocks/booking-fixtures';
 
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const PLAYER_EMAIL = 'jugador@example.com';
+
 
 function bookingRow(overrides: Record<string, unknown> = {}) {
   return {
     id: BOOKING_ID,
-    establishmentId: '33333333-3333-4333-8333-333333333333',
+    establishmentId: ESTABLISHMENT_ID,
     publicCode: 'BK0123456789ABCDEF0123',
     paymentMethod: PaymentMethod.cash,
     startsAt: new Date('2026-12-01T14:30:00.000Z'),
     totalMinor: 25_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     player: { email: PLAYER_EMAIL, profile: { phone: null } },
-    space: { name: 'Cancha 1' },
-    establishment: { name: 'Sede Norte', timezone: 'America/Bogota' },
+    space: { name: COURT_NAME },
+    establishment: { name: VENUE_NAME, timezone: TIMEZONE },
     ...overrides,
   };
 }
@@ -61,7 +61,7 @@ describe('BookingNotificationsService', () => {
     it('renders the start in the establishment timezone, not UTC', () => {
       const startsAt = new Date('2026-12-01T14:30:00.000Z');
 
-      expect(formatBookingDateTime(startsAt, 'America/Bogota')).toBe(
+      expect(formatBookingDateTime(startsAt, TIMEZONE)).toBe(
         'martes, 1 de diciembre de 2026, 09:30',
       );
       expect(formatBookingDateTime(startsAt, 'UTC')).toBe(
@@ -70,13 +70,13 @@ describe('BookingNotificationsService', () => {
     });
 
     it('enmascara el sufijo del teléfono para WhatsApp diferido', () => {
-      expect(maskPhoneSuffix('+57 300 123 4567')).toBe('****4567');
+      expect(maskPhoneSuffix(PLAYER_PHONE_DISPLAY)).toBe('****4567');
       expect(maskPhoneSuffix('12')).toBe('****');
     });
 
     it('renders the amount using the currency minor units', () => {
       // COP has no minor unit in this locale: the stored 25_000 is $ 25.000.
-      expect(formatBookingAmount(25_000n, 'COP')).toBe('$\u00a025.000');
+      expect(formatBookingAmount(25_000n, CURRENCY)).toBe('$\u00a025.000');
       // USD has two digits: 123_456 minor units are US$ 1.234,56.
       expect(formatBookingAmount(123_456n, 'USD')).toBe('US$\u00a01.234,56');
     });
@@ -100,8 +100,8 @@ describe('BookingNotificationsService', () => {
       });
       expect(mailer.sendBookingCreatedEmail).toHaveBeenCalledWith(PLAYER_EMAIL, {
         publicCode: 'BK0123456789ABCDEF0123',
-        establishmentName: 'Sede Norte',
-        spaceName: 'Cancha 1',
+        establishmentName: VENUE_NAME,
+        spaceName: COURT_NAME,
         startsAt: 'martes, 1 de diciembre de 2026, 09:30',
         amount: '$\u00a025.000',
         address: null,
@@ -133,7 +133,7 @@ describe('BookingNotificationsService', () => {
         paymentMethod: PaymentMethod.card,
         player: {
           email: PLAYER_EMAIL,
-          profile: { phone: '+573001234567' },
+          profile: { phone: PLAYER_PHONE },
         },
       });
       prisma.booking.findUnique
@@ -207,20 +207,20 @@ describe('BookingNotificationsService', () => {
   });
 
   describe('notifyPaymentReminder', () => {
-    const EST_ID = '33333333-3333-4333-8333-333333333333';
+    const EST_ID = ESTABLISHMENT_ID;
 
     it('registra el payload con aislamiento por sede', async () => {
       const { service, prisma, logger } = buildService();
       prisma.booking.findFirst.mockResolvedValue({
         id: BOOKING_ID,
         publicCode: 'BK0123456789ABCDEF0123',
-        playerId: '11111111-1111-4111-8111-111111111111',
+        playerId: PLAYER_ID,
         status: 'pending_payment',
         startsAt: new Date('2026-12-01T14:30:00.000Z'),
         totalMinor: 25_000n,
-        currency: 'COP',
-        space: { name: 'Cancha 1' },
-        establishment: { name: 'Sede Norte', timezone: 'America/Bogota' },
+        currency: CURRENCY,
+        space: { name: COURT_NAME },
+        establishment: { name: VENUE_NAME, timezone: TIMEZONE },
       });
 
       await service.notifyPaymentReminder(EST_ID, BOOKING_ID, 'Paga ya');

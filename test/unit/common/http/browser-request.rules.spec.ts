@@ -2,15 +2,17 @@ import {
   evaluateBrowserRequest,
   type BrowserRequestInput,
 } from '@/common/http/browser-request.rules';
+import { APP_ORIGIN, EVIL_ORIGIN, GATEWAY_ORIGIN, LOCAL_WEB_APP_URL } from '../mocks/common-fixtures';
 
-const ALLOWED = new Set(['http://localhost:5173', 'https://app.example.com']);
+
+const ALLOWED = new Set([LOCAL_WEB_APP_URL, APP_ORIGIN]);
 
 function input(overrides: Partial<BrowserRequestInput> = {}): BrowserRequestInput {
   return {
     method: 'POST',
-    origin: 'http://localhost:5173',
+    origin: LOCAL_WEB_APP_URL,
     headers: {
-      origin: 'http://localhost:5173',
+      origin: LOCAL_WEB_APP_URL,
       'sec-fetch-site': 'same-site',
       'sec-fetch-mode': 'cors',
       'sec-fetch-dest': 'empty',
@@ -29,8 +31,8 @@ describe('evaluateBrowserRequest', () => {
       evaluateBrowserRequest(
         input({
           method: 'OPTIONS',
-          origin: 'https://evil.example',
-          headers: { origin: 'https://evil.example' },
+          origin: EVIL_ORIGIN,
+          headers: { origin: EVIL_ORIGIN },
         }),
       ),
     ).toEqual({ allow: true });
@@ -43,7 +45,7 @@ describe('evaluateBrowserRequest', () => {
   it('rechaza un origen ajeno', () => {
     expect(
       evaluateBrowserRequest(
-        input({ origin: 'https://evil.example', headers: {} }),
+        input({ origin: EVIL_ORIGIN, headers: {} }),
       ),
     ).toMatchObject({
       allow: false,
@@ -168,7 +170,7 @@ describe('evaluateBrowserRequest', () => {
       evaluateBrowserRequest(
         input({
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'cross-site',
             'sec-fetch-mode': 'cors',
             'sec-fetch-dest': 'empty',
@@ -189,7 +191,7 @@ describe('evaluateBrowserRequest', () => {
           method: 'GET',
           hasSessionCookie: true,
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'cross-site',
             'sec-fetch-mode': 'navigate',
             'sec-fetch-dest': 'document',
@@ -220,7 +222,7 @@ describe('evaluateBrowserRequest', () => {
       evaluateBrowserRequest(
         input({
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'same-site',
             'sec-fetch-mode': 'no-cors',
             'sec-fetch-dest': 'empty',
@@ -235,7 +237,7 @@ describe('evaluateBrowserRequest', () => {
       evaluateBrowserRequest(
         input({
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'same-site',
             'sec-fetch-mode': 'websocket',
             'sec-fetch-dest': 'empty',
@@ -251,7 +253,7 @@ describe('evaluateBrowserRequest', () => {
         input({
           method: 'GET',
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'same-site',
             'sec-fetch-mode': 'cors',
             'sec-fetch-dest': 'image',
@@ -266,7 +268,7 @@ describe('evaluateBrowserRequest', () => {
       evaluateBrowserRequest(
         input({
           headers: {
-            origin: 'http://localhost:5173',
+            origin: LOCAL_WEB_APP_URL,
             'sec-fetch-site': 'intranet',
           },
         }),
@@ -282,7 +284,7 @@ describe('evaluateBrowserRequest', () => {
     expect(
       evaluateBrowserRequest(
         input({
-          origin: 'https://pasarela.example',
+          origin: GATEWAY_ORIGIN,
           headers: {},
           exempt: true,
           method: 'POST',

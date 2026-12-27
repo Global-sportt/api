@@ -1,6 +1,8 @@
 import type { AppConfigService } from '@/config/app-config.service';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import { GeocodingService } from '@/modules/geocoding/geocoding.service';
+import { ADDRESS, CITY, SECRET_ADDRESS } from './mocks/geocoding-fixtures';
+
 
 function config(overrides: Record<string, unknown> = {}): AppConfigService {
   return {
@@ -32,7 +34,7 @@ function mapboxBody() {
             accuracy: 'rooftop',
           },
           match_code: { confidence: 'exact' },
-          context: { place: { name: 'Bogotá' } },
+          context: { place: { name: CITY } },
         },
       },
     ],
@@ -53,7 +55,7 @@ describe('GeocodingService', () => {
 
     expect(service.enabled).toBe(false);
     await expect(
-      service.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      service.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toEqual({
       status: 'unavailable',
       latitude: null,
@@ -82,12 +84,12 @@ describe('GeocodingService', () => {
     const service = new GeocodingService(config(), logger());
 
     await expect(
-      service.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      service.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toEqual({
       status: 'ok',
       latitude: 4.6533,
       longitude: -74.0836,
-      city: 'Bogotá',
+      city: CITY,
       reason: null,
     });
     expect(service.providerName).toBe('mapbox');
@@ -102,7 +104,7 @@ describe('GeocodingService', () => {
     const service = new GeocodingService(config(), log);
 
     await expect(
-      service.geocode({ address: 'Calle Secreta 123', city: 'Bogotá' }),
+      service.geocode({ address: SECRET_ADDRESS, city: CITY }),
     ).resolves.toMatchObject({ status: 'failed', reason: 'provider_error' });
 
     const [payload] = (log.raw.warn as jest.Mock).mock.calls[0] as [
@@ -126,7 +128,7 @@ describe('GeocodingService', () => {
     const service = new GeocodingService(config(), logger());
 
     await expect(
-      service.geocode({ address: 'Calle 1', city: 'Bogotá' }),
+      service.geocode({ address: ADDRESS, city: CITY }),
     ).resolves.toMatchObject({ status: 'failed', reason: 'timeout' });
   });
 
@@ -135,10 +137,10 @@ describe('GeocodingService', () => {
     const service = new GeocodingService(config(), logger());
 
     await expect(
-      service.geocode({ address: '   ', city: 'Bogotá' }),
+      service.geocode({ address: '   ', city: CITY }),
     ).resolves.toMatchObject({ status: 'failed', reason: 'no_result' });
     await expect(
-      service.geocode({ address: 'x'.repeat(500), city: 'Bogotá' }),
+      service.geocode({ address: 'x'.repeat(500), city: CITY }),
     ).resolves.toMatchObject({ status: 'failed', reason: 'no_result' });
     expect(fetchSpy).not.toHaveBeenCalled();
   });

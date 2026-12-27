@@ -1,4 +1,6 @@
 import { envSchema } from '@/config/env';
+import { APP_TEST_HASH_URL, CDN_IMAGE_URL, CDN_INSECURE_IMAGE_URL, CDN_INSECURE_URL, CDN_PUBLIC_BASE_URL, CORS_ORIGINS_LIST, EPAYCO_BASE_URL, EPAYCO_CHECKOUT_SCRIPT_URL, EPAYCO_INSECURE_BASE_URL, EPAYCO_INSECURE_CHECKOUT_SCRIPT_URL, EPAYCO_INSECURE_VALIDATION_URL, EPAYCO_VALIDATION_EMPTY_QUERY_HASH_URL, EPAYCO_VALIDATION_EMPTY_QUERY_URL, EPAYCO_VALIDATION_FRAGMENT_URL, EPAYCO_VALIDATION_HASH_URL, EPAYCO_VALIDATION_PATH_URL, EPAYCO_VALIDATION_QUERY_URL, EPAYCO_VALIDATION_SLASH_HASH_URL, EPAYCO_VALIDATION_URL, LOCAL_GATEWAY_DEBUG_URL, LOCAL_R2_URL, MAIL_FROM, PORTAL_PUBLIC_URL, R2_ENDPOINT, R2_ENDPOINT_WITH_FRAGMENT, R2_ENDPOINT_WITH_PATH, R2_ENDPOINT_WITH_QUERY, WILDCARD_ORIGIN } from './mocks/config-fixtures';
+
 
 const base = {
   NODE_ENV: 'test',
@@ -27,7 +29,7 @@ describe('envSchema', () => {
 
     const insecureBase = parse({
       ...credentials,
-      DAVIPAY_BASE_URL: 'http://apify.epayco.co',
+      DAVIPAY_BASE_URL: EPAYCO_INSECURE_BASE_URL,
     });
     expect(insecureBase.success).toBe(false);
     if (!insecureBase.success) {
@@ -40,7 +42,7 @@ describe('envSchema', () => {
 
     const insecureScript = parse({
       ...credentials,
-      DAVIPAY_CHECKOUT_SCRIPT_URL: 'http://checkout.epayco.co/checkout-v2.js',
+      DAVIPAY_CHECKOUT_SCRIPT_URL: EPAYCO_INSECURE_CHECKOUT_SCRIPT_URL,
     });
     expect(insecureScript.success).toBe(false);
     if (!insecureScript.success) {
@@ -52,29 +54,29 @@ describe('envSchema', () => {
     }
 
     // Sin credenciales no se envía nada: la URL por defecto es válida.
-    expect(parse({ DAVIPAY_BASE_URL: 'http://127.0.0.1:9999' }).success).toBe(true);
+    expect(parse({ DAVIPAY_BASE_URL: LOCAL_GATEWAY_DEBUG_URL }).success).toBe(true);
     expect(
       parse({
         ...credentials,
-        DAVIPAY_BASE_URL: 'https://apify.epayco.co',
-        DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://checkout.epayco.co/checkout-v2.js',
+        DAVIPAY_BASE_URL: EPAYCO_BASE_URL,
+        DAVIPAY_CHECKOUT_SCRIPT_URL: EPAYCO_CHECKOUT_SCRIPT_URL,
       }).success,
     ).toBe(true);
   });
 
   it('exige un origen https puro para la validación de la pasarela', () => {
     for (const DAVIPAY_VALIDATION_BASE_URL of [
-      'http://secure.epayco.co',
-      'https://secure.epayco.co/validation',
-      'https://secure.epayco.co?ref=1',
-      'https://secure.epayco.co#frag',
+      EPAYCO_INSECURE_VALIDATION_URL,
+      EPAYCO_VALIDATION_PATH_URL,
+      EPAYCO_VALIDATION_QUERY_URL,
+      EPAYCO_VALIDATION_FRAGMENT_URL,
       'secure.epayco.co',
       // Delimitadores vacíos: `new URL` los deja en `search`/`hash` vacíos y
       // el valor crudo los arrastra al path de la petición de validación.
-      'https://secure.epayco.co?',
-      'https://secure.epayco.co/#',
-      'https://secure.epayco.co#',
-      'https://secure.epayco.co?#',
+      EPAYCO_VALIDATION_EMPTY_QUERY_URL,
+      EPAYCO_VALIDATION_SLASH_HASH_URL,
+      EPAYCO_VALIDATION_HASH_URL,
+      EPAYCO_VALIDATION_EMPTY_QUERY_HASH_URL,
     ]) {
       expect(parse({ DAVIPAY_VALIDATION_BASE_URL }).success).toBe(false);
     }
@@ -83,7 +85,7 @@ describe('envSchema', () => {
     // la pasarela en modo real el arranque la exige (ver la prueba siguiente).
     expect(parse({ DAVIPAY_VALIDATION_BASE_URL: '' }).success).toBe(true);
     expect(
-      parse({ DAVIPAY_VALIDATION_BASE_URL: 'https://secure.epayco.co' }).success,
+      parse({ DAVIPAY_VALIDATION_BASE_URL: EPAYCO_VALIDATION_URL }).success,
     ).toBe(true);
   });
 
@@ -96,8 +98,8 @@ describe('envSchema', () => {
       DAVIPAY_PRIVATE_KEY: 'priv',
       DAVIPAY_CUSTOMER_ID: 'customer',
       DAVIPAY_P_KEY: 'pkey',
-      DAVIPAY_BASE_URL: 'https://apify.epayco.co',
-      DAVIPAY_CHECKOUT_SCRIPT_URL: 'https://checkout.epayco.co/checkout-v2.js',
+      DAVIPAY_BASE_URL: EPAYCO_BASE_URL,
+      DAVIPAY_CHECKOUT_SCRIPT_URL: EPAYCO_CHECKOUT_SCRIPT_URL,
     };
 
     const missing = parse(live);
@@ -116,7 +118,7 @@ describe('envSchema', () => {
     expect(
       parse({
         ...live,
-        DAVIPAY_VALIDATION_BASE_URL: 'https://secure.epayco.co',
+        DAVIPAY_VALIDATION_BASE_URL: EPAYCO_VALIDATION_URL,
       }).success,
     ).toBe(true);
   });
@@ -139,7 +141,7 @@ describe('envSchema', () => {
       NODE_ENV: 'production',
       COOKIE_SECURE: 'false',
       SMTP_HOST: 'smtp.example.com',
-      MAIL_FROM: 'no-reply@example.com',
+      MAIL_FROM: MAIL_FROM,
     });
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -179,7 +181,7 @@ describe('envSchema', () => {
 
   it('exige https en las imágenes de marca de los correos', () => {
     for (const key of ['MAIL_LOGO_URL', 'MAIL_HERO_URL'] as const) {
-      const insecure = parse({ [key]: 'http://cdn.example.com/imagen.png' });
+      const insecure = parse({ [key]: CDN_INSECURE_IMAGE_URL });
       expect(insecure.success).toBe(false);
       if (!insecure.success) {
         expect(
@@ -187,7 +189,7 @@ describe('envSchema', () => {
         ).toBe(true);
       }
 
-      const secure = parse({ [key]: 'https://cdn.example.com/imagen.png' });
+      const secure = parse({ [key]: CDN_IMAGE_URL });
       expect(secure.success).toBe(true);
     }
   });
@@ -195,13 +197,13 @@ describe('envSchema', () => {
   it('acepta varios orígenes exactos del front', () => {
     expect(
       parse({
-        CORS_ORIGINS: 'https://app.example.com, https://admin.example.com:8443',
+        CORS_ORIGINS: CORS_ORIGINS_LIST,
       }).success,
     ).toBe(true);
   });
 
   it('rechaza comodines en CORS_ORIGINS', () => {
-    for (const value of ['*', 'https://*.example.com', 'https://app.test/#x']) {
+    for (const value of ['*', WILDCARD_ORIGIN, APP_TEST_HASH_URL]) {
       const result = parse({ CORS_ORIGINS: value });
       expect(result.success).toBe(false);
       if (!result.success) {
@@ -251,7 +253,7 @@ describe('envSchema', () => {
       R2_ACCOUNT_ID: 'acct',
       R2_BUCKET: 'media',
       R2_ACCESS_KEY_ID: 'key',
-      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+      R2_PUBLIC_BASE_URL: CDN_PUBLIC_BASE_URL,
     });
     expect(partial.success).toBe(false);
     if (!partial.success) {
@@ -267,7 +269,7 @@ describe('envSchema', () => {
       R2_BUCKET: 'media',
       R2_ACCESS_KEY_ID: 'key',
       R2_SECRET_ACCESS_KEY: 'secret',
-      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+      R2_PUBLIC_BASE_URL: CDN_PUBLIC_BASE_URL,
     });
     expect(complete.success).toBe(true);
   });
@@ -278,14 +280,14 @@ describe('envSchema', () => {
       R2_BUCKET: 'media',
       R2_ACCESS_KEY_ID: 'key',
       R2_SECRET_ACCESS_KEY: 'secret',
-      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+      R2_PUBLIC_BASE_URL: CDN_PUBLIC_BASE_URL,
     };
 
     for (const R2_ENDPOINT of [
-      'https://acct.r2.cloudflarestorage.com/bucket',
-      'https://acct.r2.cloudflarestorage.com?x=1',
-      'https://acct.r2.cloudflarestorage.com#frag',
-      'http://acct.r2.cloudflarestorage.com',
+      R2_ENDPOINT_WITH_PATH,
+      R2_ENDPOINT_WITH_QUERY,
+      R2_ENDPOINT_WITH_FRAGMENT,
+      LOCAL_R2_URL,
     ]) {
       expect(parse({ ...storage, R2_ENDPOINT }).success).toBe(false);
     }
@@ -293,7 +295,7 @@ describe('envSchema', () => {
     expect(
       parse({
         ...storage,
-        R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+        R2_ENDPOINT: R2_ENDPOINT,
       }).success,
     ).toBe(true);
   });
@@ -304,7 +306,7 @@ describe('envSchema', () => {
       R2_BUCKET: 'media',
       R2_ACCESS_KEY_ID: 'key',
       R2_SECRET_ACCESS_KEY: 'secret',
-      R2_PUBLIC_BASE_URL: 'https://cdn.example.com',
+      R2_PUBLIC_BASE_URL: CDN_PUBLIC_BASE_URL,
     };
 
     expect(parse({ ...storage, R2_UPLOAD_URL_TTL_SECONDS: '30' }).success).toBe(
@@ -318,17 +320,17 @@ describe('envSchema', () => {
     );
     expect(parse({ ...storage, R2_MAX_IMAGE_BYTES: '99' }).success).toBe(false);
     expect(
-      parse({ ...storage, R2_PUBLIC_BASE_URL: 'http://cdn.example.com' })
+      parse({ ...storage, R2_PUBLIC_BASE_URL: CDN_INSECURE_URL })
         .success,
     ).toBe(false);
   });
 
   it('valida la base del portal y trata la cadena vacía como no configurada', () => {
-    const configured = parse({ PORTAL_PUBLIC_URL: 'https://globalsport.com' });
+    const configured = parse({ PORTAL_PUBLIC_URL: PORTAL_PUBLIC_URL });
     expect(configured.success).toBe(true);
     if (configured.success) {
       expect(configured.data.PORTAL_PUBLIC_URL).toBe(
-        'https://globalsport.com',
+        PORTAL_PUBLIC_URL,
       );
     }
 

@@ -2,20 +2,21 @@ import {
   portalBookingPaymentUrl,
   portalFaqUrl,
 } from '@/modules/auth/emails/email-links';
+import { BOOKING_ID, LOCAL_FAQ_URL, LOCAL_WEB_APP_ROOT_URL, PRODUCTION_FAQ_URL, PRODUCTION_WEB_APP_URL } from '../mocks/auth-fixtures';
 
-const BOOKING_ID = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
 
 describe('enlaces del portal en los correos', () => {
   describe('portalFaqUrl', () => {
     it('apunta a la FAQ pública del portal', () => {
-      expect(portalFaqUrl('https://app.globalsport.com')).toBe(
-        'https://app.globalsport.com/faq',
+      expect(portalFaqUrl(PRODUCTION_WEB_APP_URL)).toBe(
+        PRODUCTION_FAQ_URL,
       );
     });
 
     it('tolera una barra final en la base configurada', () => {
-      expect(portalFaqUrl('http://localhost:5173/')).toBe(
-        'http://localhost:5173/faq',
+      expect(portalFaqUrl(LOCAL_WEB_APP_ROOT_URL)).toBe(
+        LOCAL_FAQ_URL,
       );
     });
   });
@@ -23,13 +24,13 @@ describe('enlaces del portal en los correos', () => {
   describe('portalBookingPaymentUrl', () => {
     it('publica el id opaco en la ruta de pago del portal', () => {
       expect(
-        portalBookingPaymentUrl('https://app.globalsport.com', BOOKING_ID),
+        portalBookingPaymentUrl(PRODUCTION_WEB_APP_URL, BOOKING_ID),
       ).toBe(`https://app.globalsport.com/pagar/reserva/${BOOKING_ID}`);
     });
 
     it('no agrega parámetros ni datos de la reserva a la URL', () => {
       const url = new URL(
-        portalBookingPaymentUrl('https://app.globalsport.com', BOOKING_ID)!,
+        portalBookingPaymentUrl(PRODUCTION_WEB_APP_URL, BOOKING_ID)!,
       );
 
       expect(url.search).toBe('');
@@ -40,7 +41,7 @@ describe('enlaces del portal en los correos', () => {
     it('recorta los espacios alrededor del id', () => {
       expect(
         portalBookingPaymentUrl(
-          'https://app.globalsport.com',
+          PRODUCTION_WEB_APP_URL,
           ` ${BOOKING_ID} `,
         ),
       ).toBe(`https://app.globalsport.com/pagar/reserva/${BOOKING_ID}`);
@@ -59,15 +60,15 @@ describe('enlaces del portal en los correos', () => {
 
       for (const id of invalid) {
         expect(
-          portalBookingPaymentUrl('https://app.globalsport.com', id),
+          portalBookingPaymentUrl(PRODUCTION_WEB_APP_URL, id),
         ).toBeNull();
       }
 
       expect(
-        portalBookingPaymentUrl('https://app.globalsport.com', null),
+        portalBookingPaymentUrl(PRODUCTION_WEB_APP_URL, null),
       ).toBeNull();
       expect(
-        portalBookingPaymentUrl('https://app.globalsport.com', undefined),
+        portalBookingPaymentUrl(PRODUCTION_WEB_APP_URL, undefined),
       ).toBeNull();
     });
   });

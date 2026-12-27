@@ -15,12 +15,9 @@ import {
   retryDelayMs,
   type NotificationOutboxService,
 } from '@/modules/bookings/notification-outbox.service';
+import { BOOKING_ID, COURT_NAME, CURRENCY, ESTABLISHMENT_ID, PLAYER_DISPLAY_NAME, PLAYER_ID, REMINDER_ID, SPACE_ID, TIMEZONE, VENUE_NAME } from './mocks/booking-fixtures';
 
-const BOOKING_ID = '55555555-5555-4555-8555-555555555555';
-const REMINDER_ID = '66666666-6666-4666-8666-666666666666';
-const ESTABLISHMENT_ID = '33333333-3333-4333-8333-333333333333';
-const SPACE_ID = '44444444-4444-4444-8444-444444444444';
-const PLAYER_ID = '11111111-1111-4111-8111-111111111111';
+
 const NOW = new Date('2026-12-13T12:00:00.000Z');
 
 interface PrismaMock {
@@ -59,11 +56,11 @@ function dueBookingRow(overrides: Record<string, unknown> = {}) {
     startsAt: new Date('2026-12-13T17:00:00.000Z'),
     endsAt: new Date('2026-12-13T18:00:00.000Z'),
     totalMinor: 25_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     paymentMethod: PaymentMethod.cash,
-    space: { name: 'Cancha 1' },
-    player: { profile: { displayName: 'Ana' } },
-    establishment: { name: 'Sede Norte', timezone: 'America/Bogota' },
+    space: { name: COURT_NAME },
+    player: { profile: { displayName: PLAYER_DISPLAY_NAME } },
+    establishment: { name: VENUE_NAME, timezone: TIMEZONE },
     ...overrides,
   };
 }
@@ -239,7 +236,7 @@ describe('BookingRemindersService — despacho', () => {
           data: expect.objectContaining({
             event: 'reserva.recordatorio',
             reminder: BookingReminderKind.h3,
-            space: { id: SPACE_ID, name: 'Cancha 1' },
+            space: { id: SPACE_ID, name: COURT_NAME },
             url: `/reservas/${BOOKING_ID}`,
           }),
         }),

@@ -14,12 +14,10 @@ import {
 import type {
   PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
+import { BOOKING_ID, COURT_NAME, CURRENCY, FOREIGN_CURRENCY, GATEWAY_BASE_URL, GATEWAY_CHECKOUT_SCRIPT_URL, LOCAL_API_PUBLIC_URL, LOCAL_CONFIRMATION_URL, LOCAL_WEB_APP_URL, OTHER_ESTABLISHMENT_ID, PAYMENT_ID, PLAYER_DISPLAY_NAME, PLAYER_ID, SETTLEMENT_ID } from './mocks/card-payment-fixtures';
 
-const BOOKING_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
-const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
-const PLAYER_ID = '9d1c3b2a-5e4f-4a6b-8c7d-1e2f3a4b5c6d';
-const PAYMENT_ID = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
-const SETTLEMENT_ID = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
+
+const ESTABLISHMENT_ID = OTHER_ESTABLISHMENT_ID;
 const NOW = new Date('2026-12-01T15:00:00.000Z');
 
 interface Mocks {
@@ -85,7 +83,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
       groupBy: jest.fn().mockResolvedValue([]),
     },
     establishment: {
-      findUnique: jest.fn().mockResolvedValue({ currency: 'COP' }),
+      findUnique: jest.fn().mockResolvedValue({ currency: CURRENCY }),
     },
     $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
       callback(tx),
@@ -108,8 +106,8 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
       ivaRate: 0.19,
     },
     davipayConfig: {
-      baseUrl: 'https://gateway.test',
-      checkoutScriptUrl: 'https://gateway.test/checkout.js',
+      baseUrl: GATEWAY_BASE_URL,
+      checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
       publicKey: 'pub',
       privateKey: 'priv',
       customerId: 'customer',
@@ -119,8 +117,8 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
       internationalSurchargeRate: 0.008,
     },
     cardPaymentsEnabled: true,
-    env: { WEB_APP_URL: 'http://localhost:5173' },
-    apiPublicUrl: 'http://localhost:3000/api/v1',
+    env: { WEB_APP_URL: LOCAL_WEB_APP_URL },
+    apiPublicUrl: LOCAL_API_PUBLIC_URL,
     ...overrides,
   };
 
@@ -143,7 +141,7 @@ function booking(overrides: Record<string, unknown> = {}) {
     status: BookingStatus.pending_payment,
     paymentMethod: PaymentMethod.card,
     totalMinor: 100_000n,
-    currency: 'COP',
+    currency: CURRENCY,
     expiresAt: new Date(NOW.getTime() + 10 * 60_000),
     ...overrides,
   };
@@ -156,7 +154,7 @@ function paymentRow(overrides: Record<string, unknown> = {}) {
     status: CardPaymentStatus.pending,
     provider_transaction_id: null,
     total_minor: 106_827n,
-    currency: 'COP',
+    currency: CURRENCY,
     ...overrides,
   };
 }
@@ -169,7 +167,7 @@ function confirmation(overrides: Record<string, unknown> = {}) {
     status: 'approved',
     rawStatus: 'Aceptada',
     amountMinor: 106_827n,
-    currency: 'COP',
+    currency: CURRENCY,
     test: false,
     ...overrides,
   };
@@ -308,8 +306,8 @@ describe('CardPaymentsService — inicio del pago', () => {
     expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
       expect.objectContaining({
         amountMinor: 106_827n,
-        currency: 'COP',
-        confirmationUrl: 'http://localhost:3000/api/v1/webhooks/davipay',
+        currency: CURRENCY,
+        confirmationUrl: LOCAL_CONFIRMATION_URL,
         responseUrl: `http://localhost:5173/reservas/${BOOKING_ID}`,
       }),
     );
@@ -317,7 +315,7 @@ describe('CardPaymentsService — inicio del pago', () => {
       data: expect.objectContaining({
         bookingId: BOOKING_ID,
         establishmentId: ESTABLISHMENT_ID,
-        currency: 'COP',
+        currency: CURRENCY,
         bookingAmountMinor: 100_000n,
         platformFeeMinor: 2_650n,
         gatewayFeeEstimatedMinor: 4_177n,
@@ -334,8 +332,8 @@ describe('CardPaymentsService — confirmación del gateway', () => {
   it('rechaza una transacción de pruebas en un entorno real', async () => {
     const { service, gateway } = buildMocks({
       davipayConfig: {
-        baseUrl: 'https://gateway.test',
-        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        baseUrl: GATEWAY_BASE_URL,
+        checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,
         publicKey: 'pub',
         privateKey: 'priv',
         customerId: 'customer',
@@ -621,7 +619,7 @@ describe('CardPaymentsService — confirmación del gateway', () => {
 
   it('no concilia el importe correcto en otra moneda', async () => {
     const { service, gateway, tx } = buildMocks();
-    gateway.parseConfirmation.mockReturnValue(confirmation({ currency: 'USD' }));
+    gateway.parseConfirmation.mockReturnValue(confirmation({ currency: FOREIGN_CURRENCY }));
     tx.$queryRaw.mockResolvedValue([paymentRow()]);
 
     const result = await service.handleConfirmation({}, NOW);
@@ -633,7 +631,7 @@ describe('CardPaymentsService — confirmación del gateway', () => {
   it('marca paid_unmatched un cobro de 50 000 COP contra un pago de 49 000 COP', async () => {
     const { service, gateway, tx } = buildMocks();
     gateway.parseConfirmation.mockReturnValue(
-      confirmation({ amountMinor: 50_000n, currency: 'COP' }),
+      confirmation({ amountMinor: 50_000n, currency: CURRENCY }),
     );
     tx.$queryRaw.mockResolvedValue([paymentRow({ total_minor: 49_000n })]);
 
@@ -670,7 +668,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         reference: 'cp_reference',
         status: CardPaymentStatus.paid,
         providerStatus: 'Aceptada',
-        currency: 'COP',
+        currency: CURRENCY,
         bookingAmountMinor: 100_000n,
         platformFeeMinor: 2_650n,
         gatewayFeeEstimatedMinor: 4_177n,
@@ -684,8 +682,8 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
           startsAt: NOW,
           endsAt: NOW,
           status: BookingStatus.confirmed,
-          space: { name: 'Cancha 1' },
-          player: { profile: { displayName: 'Ana' } },
+          space: { name: COURT_NAME },
+          player: { profile: { displayName: PLAYER_DISPLAY_NAME } },
         },
         settlement: {
           id: SETTLEMENT_ID,
@@ -713,14 +711,14 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
     expect(ledger.entries[0]).toMatchObject({
       totalMinor: '106827',
       gatewayFeeReportedMinor: '410000',
-      booking: { spaceName: 'Cancha 1', playerName: 'Ana' },
+      booking: { spaceName: COURT_NAME, playerName: PLAYER_DISPLAY_NAME },
     });
     expect(ledger.totals).toEqual({
       pendingMinor: '0',
       unmatchedMinor: '0',
       settledMinor: '0',
       paidOutMinor: '0',
-      currency: 'COP',
+      currency: CURRENCY,
     });
   });
 
@@ -756,8 +754,8 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
   it('rechaza mezclar monedas en una liquidación', async () => {
     const { service, tx } = buildMocks();
     tx.bookingPayment.findMany.mockResolvedValue([
-      { id: 'p1', bookingAmountMinor: 100n, currency: 'COP' },
-      { id: 'p2', bookingAmountMinor: 200n, currency: 'USD' },
+      { id: 'p1', bookingAmountMinor: 100n, currency: CURRENCY },
+      { id: 'p2', bookingAmountMinor: 200n, currency: FOREIGN_CURRENCY },
     ]);
 
     await expectAppError(
@@ -770,15 +768,15 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
   it('agrupa los pagos por el valor de las reservas y los marca liquidados', async () => {
     const { service, tx } = buildMocks();
     tx.bookingPayment.findMany.mockResolvedValue([
-      { id: 'p1', bookingAmountMinor: 100_000n, currency: 'COP' },
-      { id: 'p2', bookingAmountMinor: 50_000n, currency: 'COP' },
+      { id: 'p1', bookingAmountMinor: 100_000n, currency: CURRENCY },
+      { id: 'p2', bookingAmountMinor: 50_000n, currency: CURRENCY },
     ]);
     tx.settlement.create.mockResolvedValue({
       id: SETTLEMENT_ID,
       status: SettlementStatus.pending,
       reference: null,
       amountMinor: 150_000n,
-      currency: 'COP',
+      currency: CURRENCY,
       paidAt: null,
       createdAt: NOW,
     });
@@ -823,7 +821,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       status: SettlementStatus.paid,
       reference: 'TRF-1',
       amountMinor: 150_000n,
-      currency: 'COP',
+      currency: CURRENCY,
       paidAt: NOW,
       createdAt: NOW,
       _count: { payments: 2 },
@@ -848,7 +846,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       status: SettlementStatus.pending,
       reference: null,
       amountMinor: 150_000n,
-      currency: 'COP',
+      currency: CURRENCY,
       paidAt: null,
       createdAt: NOW,
       _count: { payments: 2 },
@@ -858,7 +856,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
       status: SettlementStatus.paid,
       reference: 'TRF-1',
       amountMinor: 150_000n,
-      currency: 'COP',
+      currency: CURRENCY,
       paidAt: NOW,
       createdAt: NOW,
       _count: { payments: 2 },
@@ -893,7 +891,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         status: SettlementStatus.pending,
         reference: null,
         amountMinor: 150_000n,
-        currency: 'COP',
+        currency: CURRENCY,
         paidAt: null,
         createdAt: NOW,
         _count: { payments: 2 },
@@ -908,7 +906,7 @@ describe('CardPaymentsService — libro y liquidaciones', () => {
         status: SettlementStatus.pending,
         reference: null,
         amountMinor: '150000',
-        currency: 'COP',
+        currency: CURRENCY,
         paidAt: null,
         createdAt: NOW.toISOString(),
         paymentCount: 2,

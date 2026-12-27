@@ -12,20 +12,21 @@ import {
   EventRegistrationsService,
 } from '@/modules/eventos/event-registrations.service';
 import { EventTeamsService } from '@/modules/eventos/event-teams.service';
+import { CURRENCY, REQUEST_ID, TEAM_NAME, TEAM_SAMPLE_NAME, UUID_1111, UUID_2222, UUID_3333, UUID_4444, UUID_9999 } from './mocks/event-fixtures';
 
-const COMPETITION_ID = '11111111-1111-4111-8111-111111111111';
-const ESTABLISHMENT_ID = '99999999-9999-4999-8999-999999999999';
-const TEAM_ID = '22222222-2222-4222-8222-222222222222';
-const LEADER_ID = '33333333-3333-4333-8333-333333333333';
-const ACTOR_ID = '44444444-4444-4444-8444-444444444444';
-const REQUEST_ID = '55555555-5555-4555-8555-555555555555';
+
+const COMPETITION_ID = UUID_1111;
+const ESTABLISHMENT_ID = UUID_9999;
+const TEAM_ID = UUID_2222;
+const LEADER_ID = UUID_3333;
+const ACTOR_ID = UUID_4444;
 const NOW = new Date('2026-12-02T12:00:00.000Z');
 
 function teamRow(overrides: Record<string, unknown> = {}) {
   return {
     id: TEAM_ID,
     competitionId: COMPETITION_ID,
-    name: 'Los Cóndores',
+    name: TEAM_NAME,
     leaderId: LEADER_ID,
     visibility: TeamVisibility.public,
     groupId: null,
@@ -119,7 +120,7 @@ describe('EventTeamsService', () => {
       });
 
       await expect(
-        service.create(ACTOR_ID, COMPETITION_ID, { name: 'Equipo' }),
+        service.create(ACTOR_ID, COMPETITION_ID, { name: TEAM_SAMPLE_NAME }),
       ).rejects.toMatchObject({
         code: 'TEAM_COMPETITION_REQUIRED',
         status: 409,
@@ -135,7 +136,7 @@ describe('EventTeamsService', () => {
       prisma.team.findFirst.mockResolvedValue({ id: TEAM_ID });
 
       await expect(
-        service.create(ACTOR_ID, COMPETITION_ID, { name: 'Los Cóndores' }),
+        service.create(ACTOR_ID, COMPETITION_ID, { name: TEAM_NAME }),
       ).rejects.toMatchObject({ code: 'TEAM_NAME_TAKEN', status: 409 });
     });
 
@@ -145,7 +146,7 @@ describe('EventTeamsService', () => {
         id: COMPETITION_ID,
         modality: 'teams',
         registrationFeeMinor: 50000n,
-        currency: 'COP',
+        currency: CURRENCY,
         status: 'published',
         registrationClosesAt: null,
       };
@@ -159,13 +160,13 @@ describe('EventTeamsService', () => {
       });
 
       const result = await service.create(ACTOR_ID, COMPETITION_ID, {
-        name: 'Los Cóndores',
+        name: TEAM_NAME,
       });
 
       expect(prisma.team.create).toHaveBeenCalledWith({
         data: {
           competitionId: COMPETITION_ID,
-          name: 'Los Cóndores',
+          name: TEAM_NAME,
           leaderId: ACTOR_ID,
           visibility: TeamVisibility.public,
         },
@@ -195,7 +196,7 @@ describe('EventTeamsService', () => {
     function joinableTeam(overrides: Record<string, unknown> = {}) {
       return {
         id: TEAM_ID,
-        name: 'Los Cóndores',
+        name: TEAM_NAME,
         leaderId: LEADER_ID,
         competitionId: COMPETITION_ID,
         visibility: TeamVisibility.public,
@@ -323,7 +324,7 @@ describe('EventTeamsService', () => {
           establishmentId: ESTABLISHMENT_ID,
           competitionId: COMPETITION_ID,
           teamId: TEAM_ID,
-          teamName: 'Los Cóndores',
+          teamName: TEAM_NAME,
         },
       );
       expect(result).toEqual({
