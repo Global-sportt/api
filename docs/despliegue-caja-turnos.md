@@ -57,8 +57,16 @@ bash api/scripts/ops/shift-recovery-pair.sh pin "$API_VERIFICADA" "$PORTAL_VERIF
 bash api/scripts/ops/shift-recovery-pair.sh check "$API_CANDIDATA"
 ```
 
-En la primera instalación se puede copiar el script fuera del árbol api antes
-de fusionar. Las variables identifican imágenes Docker locales. El comando
+En la primera instalación se pueden copiar los archivos antes de fusionar.
+Conservar las rutas relativas de `scripts/ops/shift-recovery-pair.sh` y
+`scripts/ci/check-password-reader.cjs` de esta versión. En ambos modos, cada
+fijación, comprobación y restauración prueba que la API de reserva, por su ID,
+lee credenciales históricas y `exact$` sin aceptar variantes normalizadas de las
+nuevas. La comprobación previa también prueba la imagen candidata. La prueba
+usa datos sintéticos en un contenedor aislado sin red ni secretos. Si falla
+o falta el lector, conservar la pausa y construir otra imagen compatible.
+Una versión antigua solo sirve si incorpora el lector compatible y supera el
+ensayo. Las variables identifican imágenes Docker locales. El comando
 `pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
 `.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
 comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.
@@ -127,12 +135,19 @@ procedimiento de cierre individual del paso 4.
    de este commit fuera del directorio que se va a revertir. Registrar las sedes
    con turnos abiertos y mantenerlas fuera del tráfico general hasta terminar
    el paso 4. No reabrir ni reasignar turnos preexistentes.
-   Desde la raíz de la versión nueva, guardar los tres scripts y registrar la
+   Desde la raíz de la versión nueva, guardar los tres scripts SQL, el verificador
+   y su prueba. Seleccionar una imagen que mantenga el contrato de caja anterior
+   e incluya el lector actual de contraseñas. Exportar su referencia local como
+   `API_ANTERIOR`. Verificarla antes de cambiar la base y registrar la
    ruta absoluta impresa para volver a exportar `RECOVERY_DIR` si cambia la sesión.
 
    ```bash
    RECOVERY_DIR=$(mktemp -d "$HOME/shift-recovery.XXXXXXXX") || exit 1
    export RECOVERY_DIR
+   mkdir -p "$RECOVERY_DIR"/{ops,ci} || exit 1
+   cp scripts/ops/shift-recovery-pair.sh "$RECOVERY_DIR/ops/" || exit 1
+   cp scripts/ci/check-password-reader.cjs "$RECOVERY_DIR/ci/" || exit 1
+   bash "$RECOVERY_DIR/ops/shift-recovery-pair.sh" check-reader "${API_ANTERIOR:?}" > "$RECOVERY_DIR/api.id" || exit 1
    cp scripts/ops/{enable-legacy-shifts,disable-legacy-shifts,approve-legacy-close}.sql "$RECOVERY_DIR/" || exit 1
    printf '%s\n' "$RECOVERY_DIR"
    ```
@@ -157,8 +172,22 @@ procedimiento de cierre individual del paso 4.
    `legacy_recovery`. Los cierres suman las ventas y los ajustes de efectivo
    al confirmar la transacción. El conteo y la diferencia permanecen nulos.
 3. Restaurar las imágenes anteriores verificadas de API y portal junto con
-   sus políticas Cerbos, sin ejecutar migraciones ni cambiar de base. Usar
-   la entrada directa `node dist/main.js`. Antes de abrir tráfico ejecutar
+   sus políticas Cerbos, sin ejecutar migraciones ni cambiar de base. Fijar la
+   API por el ID guardado en `$RECOVERY_DIR/api.id` con la entrada directa
+   `node dist/main.js`. Desde el proyecto de Compose, antes de abrir tráfico,
+   comprobar tanto el ID como el lector de la imagen realmente iniciada.
+
+   ```bash
+   node_id=$(docker compose ps -q node) || exit 1
+   running=$(docker inspect -f '{{.Image}}' "${node_id:?}") || exit 1
+   test "$running" = "$(cat "${RECOVERY_DIR:?}/api.id")" || exit 1
+   bash "$RECOVERY_DIR/ops/shift-recovery-pair.sh" check-reader "$running" || exit 1
+   ```
+
+   Si el lector falla o el ID difiere, mantener detenidos el tráfico y las
+   escrituras. No sustituir las contraseñas ni volver a una copia que pierda
+   operaciones. Preparar una imagen compatible y repetir el control. Una vez
+   confirmada, ejecutar
    `npm run authz:reconcile` y `npm run authz:check` de esa versión. Comprobar
    que el personal no pueda cerrar, que el dueño pueda abrir y cerrar un
    turno de prueba y que se conserven los movimientos previos. Si alguna

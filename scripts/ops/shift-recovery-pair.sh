@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 manifest=.shift-recovery-pair
-command=${1:?Uso: pin API PORTAL | check API | restore | pin-api API | check-api API | restore-api}
+command=${1:?Uso: pin API PORTAL | check API | restore | pin-api API | check-api API | restore-api | check-reader API}
 api_only=false
 case "$command" in
   pin-api|check-api|restore-api)
@@ -15,6 +15,27 @@ esac
 image_id() {
   docker image inspect --format '{{.Id}}' "$1"
 }
+
+# Probar el lector del ID exacto incluso si el manifiesto se creó antes
+# de introducir el formato exact$. El proceso no recibe red ni credenciales.
+verify_reader() {
+  local reader
+  reader=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../ci" && pwd)/check-password-reader.cjs
+  if [[ ! $1 =~ ^sha256:[a-f0-9]{64}$ || ! -s $reader ]] ||
+     ! docker run --rm --network none --pull never -i --entrypoint node "$1" - < "$reader" >&2; then
+    echo 'Lector de contraseñas incompatible o sin verificar. Mantén el tráfico detenido.' >&2
+    return 1
+  fi
+}
+
+# El contrato manual de caja anterior usa otro esquema y no admite pin.
+# Devuelve únicamente el ID de imagen verificado para fijarlo en ese flujo.
+if [[ $command == check-reader ]]; then
+  api=$(image_id "${2:?Falta la imagen de API}")
+  verify_reader "$api"
+  printf '%s\n' "$api"
+  exit 0
+fi
 
 # Usar las migraciones de la imagen, no el árbol mutable del servidor.
 schema_id() {
@@ -31,6 +52,7 @@ schema_id() {
 
 if [[ $command == pin ]]; then
   api=$(image_id "${2:?Falta la imagen de API validada}")
+  verify_reader "$api"
   site=-
   if ! "$api_only"; then
     site=$(image_id "${3:?Falta la imagen del portal validado}")
@@ -59,6 +81,7 @@ if "$api_only"; then
 else
   [[ $site =~ ^sha256:[a-f0-9]{64}$ && $(image_id "$site_tag") == "$site" ]]
 fi
+verify_reader "$api"
 actual=$(schema_id "$api")
 [[ $actual == "$schema" ]]
 
@@ -225,6 +248,7 @@ case "$command" in
       fi
     fi
     candidate=$(image_id "${2:?Falta la imagen candidata}")
+    verify_reader "$candidate"
     candidate_schema=$(schema_id "$candidate")
     if [[ $candidate_schema != "$schema" || $candidate == "$api" ]]; then
       echo 'Se necesita otra imagen de recuperación probada con el mismo esquema.' >&2
