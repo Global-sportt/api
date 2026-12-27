@@ -9,7 +9,7 @@
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   },
-  "setupFiles": ["<rootDir>/test/setup-env.ts"],
+  "setupFiles": ["<rootDir>/test/e2e/support/setup-env.ts"],
   "testTimeout": 30000,
   "maxWorkers": 1,
   "detectOpenHandles": true

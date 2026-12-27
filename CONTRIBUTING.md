@@ -77,7 +77,7 @@ En el repositorio de la API los comandos se ejecutan desde la raíz del reposito
 
 `E2E_REAL_CERBOS=1` no arranca el PDP: exige uno escuchando en `CERBOS_URL`
 (por defecto `http://127.0.0.1:3592`). Sin él, la suite local usa los dobles
-en proceso de `test/e2e-authz-double.ts`, que replican los mismos `scope`
+en proceso de `test/e2e/support/e2e-authz-double.ts`, que replican los mismos `scope`
 (`platform` / `establishment` / `own`) que las políticas de `cerbos/policies`.
 
 ```bash

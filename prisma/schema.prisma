@@ -2083,6 +2083,7 @@ model Subscription {
   quotes   SubscriptionQuote[]
   consents SubscriptionConsent[]
   events   SubscriptionEvent[]
+  coupons  BillingRedemption[]
 
   @@index([status, nextChargeAt])
   @@map("subscriptions")
@@ -2110,6 +2111,7 @@ model SubscriptionPeriod {
 
   subscription Subscription         @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
   charges      SubscriptionCharge[]
+  transferReports SubscriptionTransferReport[]
 
   @@unique([subscriptionId, startsAt])
   @@index([status, dueAt])
@@ -2134,6 +2136,7 @@ model SubscriptionCharge {
   status                SubscriptionChargeStatus @default(pending)
   /// `x_response` crudo del proveedor, para soporte.
   providerStatus        String?                  @map("provider_status")
+  statementFeeMinor     BigInt?                  @map("statement_fee_minor")
   amountMinor           BigInt                   @map("amount_minor")
   currency              String
   checkoutSessionId     String?                  @map("checkout_session_id")
@@ -2210,4 +2213,54 @@ model SubscriptionEvent {
 
   @@index([subscriptionId, createdAt])
   @@map("subscription_events")
+}
+
+model SubscriptionTransferReport {
+  id             String @id @default(uuid()) @db.Uuid
+  periodId       String @map("period_id") @db.Uuid
+  bankReference  String @map("bank_reference") @db.VarChar(48)
+  amountMinor    BigInt @map("amount_minor")
+  currency       String
+  status         String @default("pending")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  period         SubscriptionPeriod @relation(fields:[periodId], references:[id], onDelete:Cascade)
+
+  @@unique([periodId,bankReference])
+  @@index([status,createdAt])
+  @@map("subscription_transfer_reports")
+}
+
+model BillingCampaign {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique @db.VarChar(32)
+  planId String @map("plan_id")
+  percent Int
+  maxUses Int @map("max_uses")
+  minimumPaid Int @map("minimum_paid")
+  recoveredOnly Boolean @map("recovered_only")
+  periodicity BillingPeriodicity?
+  showOnRecovery Boolean @default(false) @map("show_on_recovery")
+  startsAt DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt DateTime @map("ends_at") @db.Timestamptz(6)
+  createdBy String @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  redemptions BillingRedemption[]
+  @@map("billing_campaigns")
+}
+
+model BillingRedemption {
+  id String @id @default(uuid()) @db.Uuid
+  subscriptionId String @map("subscription_id") @db.Uuid
+  campaignId String @map("campaign_id") @db.Uuid
+  dueAt DateTime @map("due_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  planId String @map("plan_id")
+  baseMinor BigInt @map("base_minor")
+  amountMinor BigInt @map("amount_minor")
+  subscription Subscription @relation(fields:[subscriptionId],references:[id],onDelete:Cascade)
+  campaign BillingCampaign @relation(fields:[campaignId],references:[id])
+  @@unique([subscriptionId,dueAt])
+  @@unique([campaignId,subscriptionId])
+  @@map("billing_redemptions")
 }

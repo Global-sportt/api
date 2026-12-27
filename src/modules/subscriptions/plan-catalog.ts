@@ -1,17 +1,13 @@
 import { AppError } from '@/common/errors/app-error';
+import { subscriptionSettings } from './subscription-settings';
 
 /**
  * Catálogo comercial de suscripciones.
  *
- * El *plan* (identidad y capacidades) es autoridad del CU de planes
- * (`establishments.plan_id` → `plans`). Este catálogo solo aporta lo que aquel
- * no define: el precio por periodicidad y los límites comerciales de cada
- * nivel. Los identificadores son los mismos (`free`, `basic`, `premium`) para
- * que ambos CU se enlacen sin traducir nada.
- *
- * Precios y límites son valores iniciales de producto, en la unidad mínima de
- * la moneda (pesos enteros para COP: `49_900` son 49.900 COP). Negocio los
- * ajusta en este único punto; no hay endpoint de administración en este CU.
+ * Identidad, nombre y nivel de cada plan viven aquí; precios, límites y moneda
+ * salen de `.env` (`subscription-settings`) para que negocio los cambie sin
+ * tocar código. Los identificadores (`free`, `basic`, `premium`) son los mismos
+ * que usa el CU de planes (`establishments.plan_id` → `plans`).
  */
 
 export const PLAN_IDS = ['free', 'basic', 'premium'] as const;
@@ -39,42 +35,41 @@ export interface PlanDefinition {
 }
 
 export const FREE_PLAN_ID: PlanId = 'free';
-export const DEFAULT_CURRENCY = 'COP';
 
-/** Valor no consumido: se redondea a la baja para no cobrar de más. */
-const BASIC_PRICES: Record<Periodicity, bigint> = {
-  monthly: 49_900n,
-  quarterly: 134_730n,
-  yearly: 479_040n,
-};
+const settings = subscriptionSettings();
 
-const PREMIUM_PRICES: Record<Periodicity, bigint> = {
-  monthly: 99_900n,
-  quarterly: 269_730n,
-  yearly: 959_040n,
-};
+export const DEFAULT_CURRENCY = settings.currency;
 
 export const PLAN_CATALOG: readonly PlanDefinition[] = [
   {
     id: 'free',
     name: 'Gratuito',
     tier: 0,
-    limits: { spaces: 1, monthlyBookings: 50 },
+    limits: {
+      spaces: settings.plans.free.maxSpaces,
+      monthlyBookings: settings.plans.free.monthlyBookings,
+    },
     prices: null,
   },
   {
     id: 'basic',
     name: 'Básico',
     tier: 1,
-    limits: { spaces: 3, monthlyBookings: 500 },
-    prices: BASIC_PRICES,
+    limits: {
+      spaces: settings.plans.basic.maxSpaces,
+      monthlyBookings: settings.plans.basic.monthlyBookings,
+    },
+    prices: settings.plans.basic.prices,
   },
   {
     id: 'premium',
     name: 'Premium',
     tier: 2,
-    limits: { spaces: 10, monthlyBookings: 5_000 },
-    prices: PREMIUM_PRICES,
+    limits: {
+      spaces: settings.plans.premium.maxSpaces,
+      monthlyBookings: settings.plans.premium.monthlyBookings,
+    },
+    prices: settings.plans.premium.prices,
   },
 ];
 

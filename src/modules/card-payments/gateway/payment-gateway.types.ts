@@ -55,5 +55,6 @@ export interface PaymentGateway {
    * `confirmation` (la pasarela los escribe en ella): el aviso puede omitirlos
    * y el consumidor concilia con los del registro del proveedor.
    */
+  lookupTransaction?(providerRef: string): Promise<GatewayConfirmation | null>;
   verifyConfirmation(confirmation: GatewayConfirmation): Promise<void>;
 }

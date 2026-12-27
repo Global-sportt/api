@@ -1,3 +1,4 @@
+import { addPeriod, renewalGraceEndsAt } from './billing-cycle';
 import {
   SubscriptionChargeStatus,
   SubscriptionPeriodStatus,
@@ -22,6 +23,12 @@ import {
   type Periodicity,
   type PlanId,
 } from './plan-catalog';
+import {
+  lockPeriod,
+  lockSubscription,
+  type LockedPeriod,
+  type LockedSubscription,
+} from './payment-reservation';
 import {
   requireGateway,
   syncEstablishmentPlan,
@@ -80,7 +87,28 @@ export class SubscriptionConfirmationsService {
       gatewayConfig.testMode,
     );
 
+    return this.applyVerified(confirmation, now);
+  }
+
+  async reconcilePending(charge: {
+    reference: string; providerRef: string | null; providerTransactionId: string | null;
+    amountMinor: bigint; currency: string;
+  }, now: Date) {
+    if (!charge.providerRef || !this.gateway.lookupTransaction) return 'unavailable';
+    const result = await this.gateway.lookupTransaction(charge.providerRef);
+    if (!result) return 'unavailable';
+    if (result.reference !== charge.reference || result.providerRef !== charge.providerRef ||
+      (charge.providerTransactionId !== null && result.providerTransactionId !== charge.providerTransactionId) ||
+      result.amountMinor !== charge.amountMinor || result.currency !== charge.currency ||
+      result.test !== requireGateway(this.config).testMode) return 'mismatch';
+    if (!canApplyLookup(charge.providerTransactionId,result)) return 'pending';
+    const outcome = await this.applyVerified(result, now);
+    return outcome.chargeStatus === SubscriptionChargeStatus.paid_unmatched ? 'mismatch' : 'processed';
+  }
+
+  private applyVerified(confirmation: GatewayConfirmation, now: Date): Promise<SubscriptionConfirmationResult> {
     return this.prisma.$transaction(async (tx) => {
+      assertGatewayReference(confirmation.reference);
       const charge = await lockCharge(tx, confirmation.reference);
       assertTransactionMatchesCharge(charge, confirmation);
       await assertTransactionNotReplayed(tx, charge, confirmation);
@@ -137,10 +165,8 @@ export class SubscriptionConfirmationsService {
     now: Date,
   ): Promise<SubscriptionConfirmationResult> {
     const amountMatches =
-      confirmation.amountMinor === null ||
-      (confirmation.amountMinor === charge.amount_minor &&
-        (confirmation.currency === null ||
-          confirmation.currency === charge.currency));
+      confirmation.amountMinor === charge.amount_minor &&
+      confirmation.currency === charge.currency;
 
     const touch = touchOf(confirmation);
 
@@ -258,7 +284,7 @@ export class SubscriptionConfirmationsService {
 
     await tx.subscriptionCharge.update({
       where: { id: charge.charge_id },
-      data: { ...touchOf(confirmation), status: rejected },
+      data: { ...touchOf(confirmation), status: rejected, updatedAt: now },
     });
 
     // A rejected *upgrade* is not a payment failure of the subscription: the
@@ -283,6 +309,22 @@ export class SubscriptionConfirmationsService {
         where: { id: charge.period_id },
         data: { status: SubscriptionPeriodStatus.failed },
       });
+    }
+
+    if (locked?.subscription_status === SubscriptionStatus.active &&
+        locked.current_period_end && charge.period_starts_at &&
+        locked.current_period_end.getTime() === charge.period_starts_at.getTime() &&
+        now >= locked.current_period_end && now < renewalGraceEndsAt(locked.current_period_end)) {
+      await tx.subscription.update({
+        where: { id: charge.subscription_id }, data: { lastFailureAt: now },
+      });
+      return {
+        reference: confirmation.reference,
+        chargeStatus: rejected,
+        subscriptionStatus: SubscriptionStatus.active,
+        appliedPlanId: effectivePlanId(SubscriptionStatus.active, charge.plan_id),
+        alreadyProcessed: false,
+      };
     }
 
     const pausedStatus =
@@ -402,27 +444,6 @@ function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
   return planForPersistedPrice(charge.amount_minor, charge.periodicity as Periodicity);
 }
 
-/**
- * Estado del contrato releído con su fila bloqueada. Es la única fuente para
- * decidir un ascenso: la lectura del cobro (`lockCharge`) es anterior al
- * bloqueo y una renovación, un vencimiento o un alta pueden haberla dejado
- * vieja mientras el webhook esperaba.
- */
-interface LockedSubscription {
-  subscription_status: SubscriptionStatus;
-  current_period_start: Date | null;
-  current_period_end: Date | null;
-  pending_plan_id: string | null;
-  pending_plan_effective_at: Date | null;
-  /// Sello de la recontratación en vuelo (`subscriptions.recontract_claimed_at`).
-  recontract_claimed_at: Date | null;
-}
-
-/** Estado del período y del contrato, releídos con la fila bloqueada. */
-interface LockedPeriod extends LockedSubscription {
-  period_status: SubscriptionPeriodStatus;
-}
-
 /** Cambio de plan agendado que la confirmación puede consumir. */
 interface PendingChange {
   pending_plan_id: string | null;
@@ -430,68 +451,17 @@ interface PendingChange {
 }
 
 /**
- * Locks the subscription row. Every confirmation takes the contract first and
- * its period afterwards, the same order as the recontract
- * (`createReopenedContract` claims the subscription and only then closes its
- * periods): the reverse order would deadlock a webhook against a contract start.
+ * Bloqueo del período que va a cerrar un rechazo (`null` si el cobro no tiene).
+ * La confirmación toma siempre cargo → suscripción → período: es el orden común
+ * del módulo (ver `payment-reservation.ts`), el mismo con el que el cobro
+ * diario relee la baja programada antes de escribir la sesión.
  */
-async function lockSubscription(
-  tx: Prisma.TransactionClient,
-  subscriptionId: string,
-): Promise<LockedSubscription | null> {
-  const rows = await tx.$queryRaw<LockedSubscription[]>`
-    SELECT
-      s.status AS subscription_status,
-      s.current_period_start,
-      s.current_period_end,
-      s.pending_plan_id,
-      s.pending_plan_effective_at,
-      s.recontract_claimed_at
-    FROM "subscriptions" s
-    WHERE s.id = ${subscriptionId}::uuid
-    FOR UPDATE
-  `;
-
-  return rows[0] ?? null;
-}
-
-/**
- * Locks the period and its subscription — subscription first, then period —
- * before deciding anything about them, and returns both states as they are
- * when the payment is written.
- *
- * The recontract marks the periods of the superseded contract `skipped` inside
- * its own transaction, and the confirmation is the other writer of those rows:
- * without a shared lock both read the same `pending` period, one writes `paid`
- * and the other `skipped`, and whichever commits last wins. With `FOR UPDATE`
- * the two serialize, and the re-read state is what the decision uses.
- */
-async function lockPayablePeriod(
-  tx: Prisma.TransactionClient,
-  subscriptionId: string,
-  periodId: string,
-): Promise<LockedPeriod | null> {
-  const subscription = await lockSubscription(tx, subscriptionId);
-  const rows = await tx.$queryRaw<{ period_status: SubscriptionPeriodStatus }[]>`
-    SELECT p.status AS period_status
-    FROM "subscription_periods" p
-    WHERE p.id = ${periodId}::uuid
-      AND p."subscription_id" = ${subscriptionId}::uuid
-    FOR UPDATE
-  `;
-
-  const period = rows[0];
-  if (subscription === null || period === undefined) return null;
-  return { ...subscription, period_status: period.period_status };
-}
-
-/** Bloqueo del período que va a cerrar un rechazo (`null` si el cobro no tiene). */
 async function lockRejectionTarget(
   tx: Prisma.TransactionClient,
   charge: WebhookRow,
 ): Promise<LockedPeriod | null> {
   if (charge.period_id === null) return null;
-  return lockPayablePeriod(tx, charge.subscription_id, charge.period_id);
+  return lockPeriod(tx, charge.subscription_id, charge.period_id);
 }
 
 /** Los campos del cambio agendado: la fila bloqueada manda sobre la lectura previa. */
@@ -686,13 +656,13 @@ type PeriodApproval =
  * subscription and the venue's plan untouched and goes to reconciliation: the
  * money is real, the contract it would buy is not.
  */
-async function approvePaidPeriod(
+export async function approvePaidPeriod(
   tx: Prisma.TransactionClient,
   charge: WebhookRow,
   now: Date,
-  touch: ChargeTouch,
+  touch: ChargeTouch | { providerStatus: 'verified_transfer' },
 ): Promise<PeriodApproval> {
-  const locked = await lockPayablePeriod(
+  const locked = await lockPeriod(
     tx,
     charge.subscription_id,
     charge.period_id!,
@@ -714,9 +684,14 @@ async function approvePaidPeriod(
     return { reason: 'period_plan_unresolved', planId: null };
   }
 
+  const expired = now >= charge.period_ends_at!;
+  const startsAt = expired ? now : charge.period_starts_at!;
+  const endsAt = expired ? addPeriod(now, charge.periodicity as Periodicity) : charge.period_ends_at!;
   await tx.subscriptionPeriod.update({
     where: { id: charge.period_id! },
-    data: { status: SubscriptionPeriodStatus.paid, paidAt: now },
+    data: { status: SubscriptionPeriodStatus.paid, paidAt: now,
+      ...(expired ? { startsAt, endsAt } : {}),
+    },
   });
   await tx.subscriptionCharge.update({
     where: { id: charge.charge_id },
@@ -727,15 +702,13 @@ async function approvePaidPeriod(
     },
   });
 
-  const startsAt = charge.period_starts_at!;
-  const endsAt = charge.period_ends_at!;
   const appliedFree = resolvedPlanId === FREE_PLAN_ID;
   // El cambio agendado se compara con la fila bloqueada: un descenso que la
   // sede programó mientras el webhook esperaba no se borra con la lectura
   // anterior al bloqueo.
   const pendingConsumed = consumesPendingPlan(
     pendingChange(charge, locked),
-    startsAt,
+    charge.period_starts_at!,
     resolvedPlanId,
   );
 
@@ -773,6 +746,11 @@ async function approvePaidPeriod(
         reference: charge.reference,
         periodId: charge.period_id,
         planId: resolvedPlanId,
+        ...(expired ? {
+          originalStart: charge.period_starts_at!.toISOString(),
+          originalEnd: charge.period_ends_at!.toISOString(),
+          newStart: startsAt.toISOString(), newEnd: endsAt.toISOString(),
+        } : {}),
         amountMinor: charge.amount_minor.toString(),
       },
     },
@@ -1008,8 +986,20 @@ async function assertTransactionNotReplayed(
   }
 }
 
+// Sin un aviso previo solo vinculamos una aprobación confirmada por el proveedor.
+function canApplyLookup(previousId:string|null, result:GatewayConfirmation) {
+  if (!result.providerTransactionId || result.status==='pending') return false;
+  return previousId!==null || result.status==='approved';
+}
+
+function assertGatewayReference(reference: string) {
+  if (reference.startsWith('bank_')) {
+    throw new AppError(409,'EXTERNAL_TRANSFER','Referencia ajena a la pasarela.');
+  }
+}
+
 /** Charge of the reference with its row locked, or 404. */
-async function lockCharge(
+export async function lockCharge(
   tx: Prisma.TransactionClient,
   reference: string,
 ): Promise<WebhookRow> {

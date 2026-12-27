@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { SubscriptionConsentType } from '@prisma/client';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
@@ -14,6 +14,10 @@ import { SubscriptionConfirmationsService } from './subscriptions-confirmations.
 import { SubscriptionConsentService } from './subscriptions-consents.service';
 import { SubscriptionLifecycleService } from './subscriptions-lifecycle.service';
 import { SubscriptionPaymentsService } from './subscriptions-payments.service';
+import {
+  systemClock,
+  type ChargeClock,
+} from './subscriptions-daily-attempt';
 import type {
   ConsentStateView,
   DailyBillingOptions,
@@ -125,6 +129,8 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
     config: AppConfigService,
     logger: AppLogger,
     @Inject(PAYMENT_GATEWAY) gateway: PaymentGateway,
+    /** Reloj real e inyectable del intento diario (gracia, reserva y lease). */
+    @Optional() clock: ChargeClock = systemClock,
   ) {
     super(new SubscriptionConsentService(prisma, logger));
     this.catalog = new SubscriptionCatalogService(prisma);
@@ -136,7 +142,7 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
       logger,
       gateway,
     );
-    this.billing = new SubscriptionBillingService(prisma, config, logger, gateway);
+    this.billing = new SubscriptionBillingService(prisma, config, logger, gateway, clock);
   }
 
   /** `GET /subscriptions/plans`: commercial catalogue with prices, limits and benefits. */
@@ -201,14 +207,15 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
   /**
    * `POST .../payment-session`: checkout for the outstanding period. It reuses
    * a live session; after a definitive rejection it opens the next attempt on
-   * the same period (the daily job never does this).
+   * the same period after a rejection.
    */
   createPaymentSession(
     establishmentId: string,
     actorId: string,
     now?: Date,
+    expectedPeriodId?: string,
   ): Promise<SubscriptionCheckoutView> {
-    return this.payments.createPaymentSession(establishmentId, actorId, now);
+    return this.payments.createPaymentSession(establishmentId, actorId, now, expectedPeriodId);
   }
 
   /**
@@ -244,7 +251,7 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
     return this.confirmations.handleConfirmation(payload, now);
   }
 
-  /** Daily billing: one automatic charge per period, ever. */
+  /** Renovación con una obligación por ciclo y reintentos espaciados. */
   runDailyBilling(
     now?: Date,
     options?: DailyBillingOptions,

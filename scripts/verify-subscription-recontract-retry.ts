@@ -1,29 +1,29 @@
 /**
- * Verificación contra PostgreSQL real de la recontratación de una suscripción
- * vencida (hilos de la revisión #80 sobre `subscriptions-payments.service.ts`).
+ * VerificaciÃ³n contra PostgreSQL real de la recontrataciÃ³n de una suscripciÃ³n
+ * vencida (hilos de la revisiÃ³n #80 sobre `subscriptions-payments.service.ts`).
  *
  * Comprueba lo que un mock no puede probar:
  *
- *  1. Si el gateway abre la sesión pero falla la transacción local (el evento no
- *     se puede insertar), la reclamación se devuelve y el error original sigue
+ *  1. Si el gateway abre la sesiÃ³n pero falla la transacciÃ³n local (el evento no
+ *     se puede insertar), la reclamaciÃ³n se devuelve y el error original sigue
  *     siendo el que ve el llamador.
- *  2. La devolución restaura *todos* los campos que la reclamación modifica:
+ *  2. La devoluciÃ³n restaura *todos* los campos que la reclamaciÃ³n modifica:
  *     plan, periodicidad, precio, moneda, fechas del ciclo, `nextChargeAt`,
  *     `autoRenew`, `cancelAtPeriodEnd`, plan pendiente, `pausedAt` y
  *     `lastFailureAt`.
- *  3. La devolución no pisa un cambio concurrente sobre la fila reclamada ni un
- *     pago ya confirmado (estado fuera de `pending_payment` o versión distinta).
- *  4. Después de la devolución la sede puede reintentar el alta y completarla.
- *  5. Un fallo del gateway también devuelve la reclamación con la instantánea
+ *  3. La devoluciÃ³n no pisa un cambio concurrente sobre la fila reclamada ni un
+ *     pago ya confirmado (estado fuera de `pending_payment` o versiÃ³n distinta).
+ *  4. DespuÃ©s de la devoluciÃ³n la sede puede reintentar el alta y completarla.
+ *  5. Un fallo del gateway tambiÃ©n devuelve la reclamaciÃ³n con la instantÃ¡nea
  *     completa.
  *
- * Uso (base efímera propia, nunca la de producción; sin red de pagos):
+ * Uso (base efÃ­mera propia, nunca la de producciÃ³n; sin red de pagos):
  *
- *   CU_TEST_CONTAINER=pr80restart-pg CU_TEST_PORT=55447 \
+ *   CU_TEST_CONTAINER=cu-recontract-pg CU_TEST_PORT=55447 \
  *     scripts/cu-test-env.sh suite recontract
- *   CU_TEST_CONTAINER=pr80restart-pg CU_TEST_PORT=55447 \
+ *   CU_TEST_CONTAINER=cu-recontract-pg CU_TEST_PORT=55447 \
  *     scripts/cu-test-env.sh run recontract -- npx prisma migrate deploy
- *   CU_TEST_CONTAINER=pr80restart-pg CU_TEST_PORT=55447 \
+ *   CU_TEST_CONTAINER=cu-recontract-pg CU_TEST_PORT=55447 \
  *     scripts/cu-test-env.sh run recontract -- \
  *       npx ts-node scripts/verify-subscription-recontract-retry.ts
  */
@@ -61,7 +61,7 @@ function assertTestDatabase(url: string | undefined): void {
   if (!url) throw new Error('DATABASE_URL es obligatoria');
   // Mismo guard que los e2e, sin escape: el nombre de base se parsea de la URL
   // y `ALLOW_NON_TEST_DATABASE` no aplica a este guion (borra datos y llama a
-  // la pasarela), así que se pasa un entorno vacío a propósito.
+  // la pasarela), asÃ­ que se pasa un entorno vacÃ­o a propÃ³sito.
   const { databaseName } = inspectTestDatabaseUrl(url, {});
   if (databaseName !== TEST_DATABASE_NAME) {
     throw new Error(
@@ -134,7 +134,7 @@ async function seedFixture(): Promise<Fixture> {
   const suffix = randomUUID().slice(0, 8);
   const establishment = await prisma.establishment.create({
     data: {
-      name: `Sede recontratación ${suffix}`,
+      name: `Sede recontrataciÃ³n ${suffix}`,
       slug: `sede-recontrata-${suffix}`,
     },
     select: { id: true },
@@ -163,8 +163,8 @@ async function seedFixture(): Promise<Fixture> {
     },
     select: { id: true },
   });
-  // Período que dejó abierto el contrato vencido: la reclamación lo omite
-  // dentro de su transacción, pero un rollback debe dejarlo intacto.
+  // PerÃ­odo que dejÃ³ abierto el contrato vencido: la reclamaciÃ³n lo omite
+  // dentro de su transacciÃ³n, pero un rollback debe dejarlo intacto.
   await prisma.subscriptionPeriod.create({
     data: {
       subscriptionId: subscription.id,
@@ -300,17 +300,17 @@ async function scenarioGatewayFailure(): Promise<void> {
     error,
   );
   check(
-    'fallo del gateway: no queda sesión abierta',
+    'fallo del gateway: no queda sesiÃ³n abierta',
     gateway.sessions.length === 0,
     gateway.sessions.length,
   );
   check(
-    'fallo del gateway: la instantánea restaura todos los campos',
+    'fallo del gateway: la instantÃ¡nea restaura todos los campos',
     contractMatches(restored),
     restored,
   );
   check(
-    'fallo del gateway: no se escribió período, cargo ni evento',
+    'fallo del gateway: no se escribiÃ³ perÃ­odo, cargo ni evento',
     rows.periods === 1 && rows.charges === 0 && rows.events === 0,
     rows,
   );
@@ -319,8 +319,8 @@ async function scenarioGatewayFailure(): Promise<void> {
 async function scenarioLocalTransactionFailure(): Promise<void> {
   const fixture = await seedFixture();
   const gateway = buildGateway();
-  // Actor inexistente: el alta del evento viola la clave foránea y revierte
-  // toda la transacción, después de que el gateway ya abrió la sesión.
+  // Actor inexistente: el alta del evento viola la clave forÃ¡nea y revierte
+  // toda la transacciÃ³n, despuÃ©s de que el gateway ya abriÃ³ la sesiÃ³n.
   const missingActor = randomUUID();
 
   let error: unknown;
@@ -342,29 +342,29 @@ async function scenarioLocalTransactionFailure(): Promise<void> {
   });
 
   check(
-    'fallo local: el gateway sí abrió una sesión',
+    'fallo local: el gateway sÃ­ abriÃ³ una sesiÃ³n',
     gateway.sessions.length === 1,
     gateway.sessions.length,
   );
   check(
-    'fallo local: se preserva el error de la transacción, no un 409',
+    'fallo local: se preserva el error de la transacciÃ³n, no un 409',
     error instanceof Error &&
       (error as { code?: string }).code === 'P2003' &&
       !(error as { code?: string }).code?.startsWith('SUBSCRIPTION'),
     { code: (error as { code?: string })?.code, message: (error as Error)?.message },
   );
   check(
-    'fallo local: la instantánea restaura todos los campos',
+    'fallo local: la instantÃ¡nea restaura todos los campos',
     contractMatches(restored),
     restored,
   );
   check(
-    'fallo local: el período anterior sigue pendiente (rollback)',
+    'fallo local: el perÃ­odo anterior sigue pendiente (rollback)',
     oldPeriod.status === SubscriptionPeriodStatus.pending,
     oldPeriod,
   );
   check(
-    'fallo local: no quedó período nuevo, cargo ni evento',
+    'fallo local: no quedÃ³ perÃ­odo nuevo, cargo ni evento',
     rows.periods === 1 && rows.charges === 0 && rows.events === 0,
     rows,
   );
@@ -375,7 +375,7 @@ async function scenarioConcurrentChange(): Promise<void> {
   const concurrentAt = new Date('2027-01-20T00:00:30.000Z');
   const gateway = buildGateway({
     beforeAnswer: async () => {
-      // Otro cambio sobre la fila reclamada, todavía en `pending_payment`.
+      // Otro cambio sobre la fila reclamada, todavÃ­a en `pending_payment`.
       await prisma.subscription.update({
         where: { id: fixture.subscriptionId },
         data: { pausedAt: concurrentAt },
@@ -400,7 +400,7 @@ async function scenarioConcurrentChange(): Promise<void> {
   });
 
   check(
-    'cambio concurrente: la liberación no lo sobrescribe',
+    'cambio concurrente: la liberaciÃ³n no lo sobrescribe',
     row.planId === 'premium' &&
       row.status === SubscriptionStatus.pending_payment &&
       row.pausedAt?.getTime() === concurrentAt.getTime() &&
@@ -415,7 +415,7 @@ async function scenarioConfirmedPayment(): Promise<void> {
   const paidEnd = new Date('2028-01-20T00:00:30.000Z');
   const gateway = buildGateway({
     beforeAnswer: async () => {
-      // El pago se confirma antes de que la transacción local falle.
+      // El pago se confirma antes de que la transacciÃ³n local falle.
       await prisma.subscription.update({
         where: { id: fixture.subscriptionId },
         data: {
@@ -447,7 +447,7 @@ async function scenarioConfirmedPayment(): Promise<void> {
   });
 
   check(
-    'pago confirmado: la liberación no lo revierte',
+    'pago confirmado: la liberaciÃ³n no lo revierte',
     row.planId === 'premium' &&
       row.status === SubscriptionStatus.active &&
       row.currentPeriodStart?.getTime() === paidStart.getTime() &&
@@ -501,19 +501,19 @@ async function scenarioRetry(): Promise<void> {
   });
 
   check(
-    'reintento: la fila se había devuelto tras el primer fallo',
+    'reintento: la fila se habÃ­a devuelto tras el primer fallo',
     contractMatches(afterFailure),
     afterFailure,
   );
   check(
-    'reintento: la segunda alta abre una sola sesión y responde',
+    'reintento: la segunda alta abre una sola sesiÃ³n y responde',
     retryGateway.sessions.length === 1 &&
       view.subscriptionId === fixture.subscriptionId &&
       view.amountMinor === '959040',
     { sessions: retryGateway.sessions.length, view },
   );
   check(
-    'reintento: la suscripción queda pendiente del contrato nuevo',
+    'reintento: la suscripciÃ³n queda pendiente del contrato nuevo',
     claimed.planId === 'premium' &&
       claimed.status === SubscriptionStatus.pending_payment &&
       claimed.periodicity === BillingPeriodicity.yearly &&
@@ -523,7 +523,7 @@ async function scenarioRetry(): Promise<void> {
     claimed,
   );
   check(
-    'reintento: el período anterior queda omitido y nace el nuevo',
+    'reintento: el perÃ­odo anterior queda omitido y nace el nuevo',
     periods.length === 2 &&
       periods[0].status === SubscriptionPeriodStatus.skipped &&
       periods[1].status === SubscriptionPeriodStatus.pending &&
@@ -532,7 +532,7 @@ async function scenarioRetry(): Promise<void> {
     periods,
   );
   check(
-    'reintento: un solo cargo con la sesión del segundo intento',
+    'reintento: un solo cargo con la sesiÃ³n del segundo intento',
     charge.reference === view.reference &&
       charge.checkoutSessionId === 'sess-1' &&
       charge.attempt === 1 &&

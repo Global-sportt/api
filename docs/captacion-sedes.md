@@ -128,7 +128,7 @@ debe mostrar el error, no la pantalla de agradecimiento.
 ## Pruebas
 
 ```bash
-npx jest modules/leads --runInBand
+npx jest test/unit/modules/leads --runInBand
 ```
 
 - `join-lead-notification.spec.ts`: contenido, escape de HTML y asunto en una

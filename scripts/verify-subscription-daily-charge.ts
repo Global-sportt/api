@@ -556,7 +556,7 @@ async function main(): Promise<void> {
       amountMinor: 49_900n,
       currency: 'COP',
       status: SubscriptionChargeStatus.pending,
-      updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000),
+      updatedAt: new Date(NOW.getTime() - 86_400_000),
     },
     select: { id: true },
   });
@@ -623,7 +623,7 @@ async function main(): Promise<void> {
   );
 
   // La pasada siguiente, ya pasado el margen, lo recupera.
-  const later = new Date(NOW.getTime() + DAILY_RESERVATION_LEASE_MS + 60_000);
+  const later = new Date(NOW.getTime() + 86_400_000);
   const retrySummary = await billingService(
     failingGateway.gateway,
     () => later,

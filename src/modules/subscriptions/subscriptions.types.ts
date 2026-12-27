@@ -40,6 +40,7 @@ export interface PlanCatalogView {
 }
 
 export interface SubscriptionPeriodView {
+  transferStatus?: string | null;
   id: string;
   startsAt: string;
   endsAt: string;
@@ -51,6 +52,7 @@ export interface SubscriptionPeriodView {
 }
 
 export interface SubscriptionChargeView {
+  awaitingVerification: boolean;
   id: string;
   reference: string;
   status: SubscriptionChargeStatus;
@@ -68,6 +70,11 @@ export interface ConsentStateView {
 }
 
 export interface SubscriptionView {
+  timezone?: string;
+  usage?: {spaces:number;monthlyBookings:number};
+  hasSuspensionHistory?:boolean;
+  transferDestination?:string;
+  couponAmountMinor?:string;
   establishmentId: string;
   /** `none` when the venue never subscribed. */
   status: SubscriptionViewStatus;
@@ -82,6 +89,7 @@ export interface SubscriptionView {
   currency: string;
   currentPeriod: { startsAt: string; endsAt: string } | null;
   nextChargeAt: string | null;
+  graceEndsAt: string | null;
   autoRenew: boolean;
   cancelAtPeriodEnd: boolean;
   autoChargeConsent: ConsentStateView;
@@ -108,7 +116,10 @@ export interface UpgradeQuoteView {
 
 export interface DailyBillingSummary {
   evaluated: number;
+  /** Sesiones creadas, nunca pagos confirmados. */
   charged: number;
+  paused: number;
+  errors: number;
   skipped: number;
   expired: number;
   withoutSession: number;

@@ -1,4 +1,13 @@
 import type { Periodicity } from './plan-catalog';
+import { subscriptionSettings } from './subscription-settings';
+
+export const GRACE_DAYS = subscriptionSettings().graceDays;
+export const DEFAULT_RETRIES = GRACE_DAYS - 1;
+
+/** Días de 24 horas desde el fin exclusivo del ciclo pagado. */
+export function renewalGraceEndsAt(end: Date): Date {
+  return new Date(end.getTime() + subscriptionSettings().graceMs);
+}
 
 /**
  * Aritmética del ciclo de cobro, pura y en UTC.

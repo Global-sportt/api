@@ -21,6 +21,7 @@ import {
   requireSubscription,
   SUBSCRIPTION_INCLUDE,
   subscriptionView,
+  syncEstablishmentPlan,
   type SubscriptionRecord,
 } from './subscriptions.support';
 import {
@@ -60,16 +61,30 @@ export class SubscriptionLifecycleService {
 
   /** `GET /establishments/:id/subscription`: current plan and short history. */
   async getCurrent(establishmentId: string): Promise<SubscriptionView> {
+    const local=new Date(Date.now()-5*3600000);
+    const month=(offset:number)=>new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth()+offset,1,5));
     const subscription = await this.prisma.subscription.findUnique({
       where: { establishmentId },
-      include: SUBSCRIPTION_INCLUDE,
+      include: {...SUBSCRIPTION_INCLUDE, events:{where:{type:'subscription_paused'},take:1,select:{id:true}},establishment:{select:{timezone:true,_count:{select:{
+        spaces:{where:{status:'active'}},
+        bookings:{where:{startsAt:{gte:month(0),lt:month(1)},status:{notIn:['cancelled','expired']}}},
+      }}}}},
     });
 
+    const destination = this.config.env?.SUBSCRIPTIONS_TRANSFER_DESTINATION?.trim();
+    const transfer = destination ? { transferDestination: destination } : {};
     if (!subscription) {
-      return emptySubscriptionView(establishmentId);
+      return { ...emptySubscriptionView(establishmentId), ...transfer };
     }
 
-    return subscriptionView(subscription);
+    return {
+      ...subscriptionView(subscription),
+      timezone: subscription.establishment?.timezone,
+      ...(subscription.events?.length?{hasSuspensionHistory:true}:{}),
+      ...(subscription.establishment?{usage:{spaces:subscription.establishment._count.spaces,
+        monthlyBookings:subscription.establishment._count.bookings}}:{}),
+      ...transfer,
+    };
   }
 
   /**
@@ -172,11 +187,22 @@ export class SubscriptionLifecycleService {
       );
     }
 
+    const end=subscription.currentPeriodEnd;
+    if(target.id===FREE_PLAN_ID && end<=now){
+      return this.cancelInGrace(subscription,actorId,end,now);
+    }
+    if(target.id!==FREE_PLAN_ID){
+      if(end<=now)throw new AppError(409,'PERIOD_ALREADY_DUE','Resuelve la renovación antes de cambiar de plan.');
+      const {usage}=await this.getCurrent(establishmentId);
+      if(!usage || usage.spaces>target.limits.spaces || usage.monthlyBookings>target.limits.monthlyBookings)
+        throw new AppError(409,'PLAN_LIMIT_EXCEEDED','Ajusta los espacios activos y las reservas del mes antes del descenso.');
+    }
+
     // El cambio y su evento comparten transacción: no queda programado un
     // descenso sin el rastro de quién lo pidió.
     const updated = await this.prisma.$transaction(async (tx) => {
       const changed = await tx.subscription.update({
-        where: { id: subscription.id },
+        where: { id: subscription.id, status:'active', currentPeriodEnd:end, planId:subscription.planId },
         data: {
           pendingPlanId: target.id,
           pendingPlanEffectiveAt: subscription.currentPeriodEnd,
@@ -195,6 +221,26 @@ export class SubscriptionLifecycleService {
     });
 
     return subscriptionView(updated);
+  }
+
+  private async cancelInGrace(s:SubscriptionRecord,actorUserId:string,end:Date,now:Date) {
+    return this.prisma.$transaction(async tx=>{
+      const result=await tx.subscription.updateMany({
+        where:{id:s.id,status:'active',currentPeriodEnd:end},
+        data:{status:'expired',autoRenew:false,nextChargeAt:null,cancelAtPeriodEnd:false,
+          pendingPlanId:null,pendingPlanEffectiveAt:null,recontractClaimedAt:null},
+      });
+      if(!result.count)throw new AppError(409,'CYCLE_CHANGED','El ciclo cambió. Consulta el estado actualizado.');
+      await tx.subscriptionPeriod.updateMany({
+        where:{subscriptionId:s.id,startsAt:end,paidAt:null,status:{in:['pending','failed']}},
+        data:{status:'skipped'},
+      });
+      await logSubscriptionEvent(tx,s.id,'subscription_expired',actorUserId,{
+        reason:'cancelled_during_grace',end:end.toISOString(),cancelledAt:now.toISOString(),
+      });
+      await syncEstablishmentPlan(tx,s.establishmentId,FREE_PLAN_ID);
+      return subscriptionView(await tx.subscription.findUniqueOrThrow({where:{id:s.id},include:SUBSCRIPTION_INCLUDE}));
+    });
   }
 
   /**

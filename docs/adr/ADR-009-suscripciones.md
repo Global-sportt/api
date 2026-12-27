@@ -26,10 +26,11 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
    método de pago responde 501 en lugar de inventar una llamada.
 4. **Idempotencia por construcción.** Período único por `(suscripción,
    inicio)`, cargo automático único por `(período, intento)` y transacción
-   única por cargo. El proceso diario solo crea el intento 1; un reintento
-   manual es un intento nuevo y explícito.
-5. **Estados honestos.** `pending` no pausa; un rechazo definitivo pausa y
-   aplica los límites Free; un pago confirmado restaura el plan contratado.
+   única por cargo. La API reserva cada intento antes de abrir un checkout de renovación.
+   Un rechazo permite reintentar después de 24 horas, dentro de la gracia.
+5. **Estados.** El propietario conserva los beneficios durante 168 horas tras el
+   vencimiento. Un pago verificado reactiva el plan. Cancelar en gracia cierra
+   el período sin cobrarlo.
 6. **Consentimientos separados.** El cobro automático es revocable y se guarda
    en la suscripción; almacenar referencia tokenizada o dígitos enmascarados
    exige otro consentimiento, y revocarlo borra el dato.
@@ -44,8 +45,8 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
   esquema las modela (`Subscription.establishment`, consentimientos y bitácora
   con `User`) y `check-migration-drift.sh` queda sin deriva.
 - La activación sincroniza `establishments.plan_id` en la misma transacción que
-  el webhook: un pago confirmado enciende el plan contratado, un rechazo
-  definitivo o el fin de ciclo sin renovación dejan la sede en `free`, y un
+  el webhook. Un pago confirmado enciende el plan contratado. Al vencer la
+  gracia o cancelar pasa a `free`. Un
   cobro `pending`/`paid_unmatched` no lo toca. El trigger de `plans` invalida la
   caché de capacidades, así que `eventos.gestionar` se enciende o apaga en la
   siguiente petición.
@@ -55,7 +56,8 @@ firmado. No hay cargo recurrente ni tokenización en ese contrato.
   `revoked_by_user_id` en `NULL`. Un cierre automático no es una revocación
   hecha por una persona y no se le atribuye; ese campo solo lo rellena el
   servicio cuando revoca un usuario.
-- No hay scheduler interno: el cron externo ejecuta
-  `npm run subscriptions:daily`, idempotente por diseño.
+- El proceso interno comprueba vencimientos al arrancar y cada hora.
+  Consultar [Operación de facturación](../operacion-facturacion.md) para la configuración,
+  los controles financieros y la recuperación.
 - Los precios y límites del catálogo son valores iniciales en código; Negocio
   debe confirmarlos.
