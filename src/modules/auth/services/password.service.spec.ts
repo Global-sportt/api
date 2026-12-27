@@ -35,8 +35,14 @@ describe('PasswordService', () => {
     });
 
     await expect(service.verify(legacyHash, original)).resolves.toBe(true);
+    await expect(
+      service.verify(legacyHash, original.normalize('NFKC')),
+    ).resolves.toBe(true);
     const rawSeed = await argon2.hash(original, { type: argon2.argon2id });
     await expect(service.verify(rawSeed, original)).resolves.toBe(true);
+    await expect(
+      service.verify(rawSeed, original.normalize('NFKC')),
+    ).resolves.toBe(false);
     const normalized = await service.hash(original.normalize('NFKC'));
     await expect(service.verify(normalized, original)).resolves.toBe(false);
     // El hash nuevo ya no normaliza: un carácter distinto no coincide.

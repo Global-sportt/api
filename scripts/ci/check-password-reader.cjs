@@ -10,9 +10,11 @@ async function checkReader() {
   const options = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
   const modern = 'exact$' + await argon2.hash(exact, options);
   const old = await argon2.hash(legacy, options);
+  const seed = await argon2.hash(exact, options);
   if (!(await service.verify(modern, exact)) ||
       await service.verify(modern, legacy) ||
-      !(await service.verify(old, exact))) {
+      !(await service.verify(old, exact)) ||
+      !(await service.verify(seed, exact))) {
     throw new Error('Lector incompatible');
   }
 }
