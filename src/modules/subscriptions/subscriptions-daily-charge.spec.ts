@@ -103,6 +103,10 @@ function buildStore(
     periods: [] as StoredPeriod[],
     freshSelects: [] as Record<string, unknown>[],
     dueWheres: [] as Record<string, unknown>[],
+    /** El período sigue abierto al bloquearlo (pendiente, sin pago). */
+    lockOpen: true,
+    /** Hay una transferencia pendiente sobre el período. */
+    pendingReport: false,
   };
   const subscription =
     options.subscription === undefined ? freshSnapshot() : options.subscription;
@@ -255,7 +259,9 @@ function buildStore(
     async $transaction(callback: (client: unknown) => unknown) {
       return callback({
         $queryRaw: async (query: TemplateStringsArray) =>
-          query[0].includes('subscription_transfer_reports') ? [] : [{ id: PERIOD_ID }],
+          query[0].includes('subscription_transfer_reports')
+            ? (store.pendingReport ? [{ id: 'report-1' }] : [])
+            : (store.lockOpen ? [{ id: PERIOD_ID }] : []),
         billingRedemption: prisma.billingRedemption,
         subscriptionPeriod: periodClient,
         subscriptionCharge: {
@@ -586,6 +592,62 @@ describe('cobro diario — apertura del intento', () => {
         }),
       }),
     ]);
+  });
+
+  it('no publica la sesión si el período se cierra mientras el checkout está en vuelo', async () => {
+    const { prisma, store } = buildStore();
+    // La transferencia aprobada cierra el período durante la llamada al gateway.
+    const { gateway, sessions } = buildGateway(0, () => {
+      store.lockOpen = false;
+    });
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+      },
+    );
+
+    expect(sessions).toHaveLength(1);
+    expect(outcome).toBe('skipped');
+    expect(store.charges[0].checkoutSessionId).toBeNull();
+    expect(store.events).toEqual([]);
+  });
+
+  it('no publica la sesión si llega una transferencia pendiente durante el checkout', async () => {
+    const { prisma, store } = buildStore();
+    const { gateway } = buildGateway(0, () => {
+      store.pendingReport = true;
+    });
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+      },
+    );
+
+    expect(outcome).toBe('skipped');
+    expect(store.charges[0].checkoutSessionId).toBeNull();
+    expect(store.events).toEqual([]);
   });
 
   it('fecha la reserva con el reloj real, no con la hora congelada del lote', async () => {

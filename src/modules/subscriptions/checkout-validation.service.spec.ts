@@ -163,8 +163,18 @@ describe('CheckoutValidationService — período del contrato', () => {
       (row) => { row.subscription.currentPeriodEnd = new Date('2027-02-01T00:00:00.000Z'); },
     ];
 
+    // La renovación válida (el período empieza donde termina el ciclo vigente)
+    // se acepta; así cada mutación rompe solo el control que prueba y no las
+    // fechas, que ya rechazarían de entrada.
+    const valid = baseRow();
+    valid.period.startsAt = PERIOD_END;
+    await expect(build(valid).service.validate(ESTABLISHMENT_ID, CHARGE_ID)).resolves.toMatchObject(
+      { valid: true },
+    );
+
     for (const mutate of invalid) {
       const row = baseRow();
+      row.period.startsAt = PERIOD_END;
       mutate(row);
       const { service } = build(row);
       await expect(service.validate(ESTABLISHMENT_ID, CHARGE_ID)).rejects.toMatchObject(INVALID);

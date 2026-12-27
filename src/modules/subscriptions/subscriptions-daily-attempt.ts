@@ -453,6 +453,10 @@ async function recordSession(
   // mide el margen de reclamo de la pasada siguiente.
   const completedAt = deps.clock();
   return persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
+    // El período pudo pagarse mientras el checkout estaba en vuelo (una
+    // transferencia aprobada): se bloquea y revalida antes del CAS para no
+    // publicar la sesión del diario contra una obligación ya cerrada.
+    if (!(await lockPayablePeriod(tx, input.period.id))) return false;
     const written = await tx.subscriptionCharge.updateMany({
       where: {
         id: claimed.id,

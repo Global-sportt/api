@@ -138,6 +138,17 @@ function build(options: Options = {}) {
 const CONFLICT = { status: 409, code: 'COUPON_UNAVAILABLE' };
 
 describe('BillingCampaignsService — gestión del Maestro', () => {
+  // `create()` compara la vigencia con el reloj real: se fija en `NOW` para que
+  // las fechas del DTO sigan siendo futuras sin depender de la fecha de quien
+  // ejecuta la suite. Las pruebas de reserva usan `Date.now()` y no se tocan.
+  beforeAll(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(NOW);
+  });
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
   it('solo el Maestro lista y crea campañas', async () => {
     await expect(build({ master: null }).service.list(ACTOR_ID)).rejects.toMatchObject({
       status: 403,
