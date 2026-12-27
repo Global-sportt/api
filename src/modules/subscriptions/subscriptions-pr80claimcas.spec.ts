@@ -94,7 +94,7 @@ interface Harness {
   service: SubscriptionPaymentsService;
   prisma: {
     subscription: { findUnique: jest.Mock; updateMany: jest.Mock; updateManyAndReturn: jest.Mock };
-    subscriptionPeriod: { findFirst: jest.Mock };
+    subscriptionPeriod: { findFirst: jest.Mock; findUnique: jest.Mock };
     subscriptionCharge: {
       findFirst: jest.Mock;
       findUnique: jest.Mock;
@@ -105,7 +105,12 @@ interface Harness {
   tx: {
     $queryRaw: jest.Mock;
     subscription: { updateMany: jest.Mock; updateManyAndReturn: jest.Mock };
-    subscriptionPeriod: { findFirst: jest.Mock; create: jest.Mock; updateMany: jest.Mock };
+    subscriptionPeriod: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      create: jest.Mock;
+      updateMany: jest.Mock;
+    };
     subscriptionCharge: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
   };
@@ -122,6 +127,7 @@ function buildHarness(row: Row = expiredRow()): Harness {
     },
     subscriptionPeriod: {
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue({ status: 'pending', paidAt: null }),
       create: jest.fn().mockResolvedValue({ id: 'period-new' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
@@ -138,7 +144,10 @@ function buildHarness(row: Row = expiredRow()): Harness {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateManyAndReturn: jest.fn().mockResolvedValue([{ updatedAt: CLAIMED_UPDATED_AT }]),
     },
-    subscriptionPeriod: { findFirst: jest.fn().mockResolvedValue(null) },
+    subscriptionPeriod: {
+      findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue({ status: 'pending', paidAt: null }),
+    },
     subscriptionCharge: {
       findFirst: jest.fn().mockResolvedValue(null),
       findUnique: jest.fn().mockResolvedValue(null),
@@ -556,5 +565,78 @@ describe('Sesión de pago — intento diario abandonado', () => {
     });
     expect(harness.gateway.createCheckoutSession).not.toHaveBeenCalled();
     expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('revalida el período al publicar la sesión: cerrado durante el checkout responde PERIOD_ALREADY_PAID', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.gateway.createCheckoutSession.mockImplementation(async () => {
+      // Mientras la sesión estaba en vuelo el período se cerró (por ejemplo, al
+      // aprobarse una transferencia): el bloqueo ya no lo encuentra abierto.
+      harness.tx.$queryRaw.mockResolvedValue([]);
+      harness.tx.subscriptionPeriod.findUnique.mockResolvedValue({
+        status: 'paid',
+        paidAt: NOW,
+      });
+      return {
+        sessionId: 'sess-1',
+        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        testMode: true,
+      };
+    });
+
+    await expect(session(harness)).rejects.toMatchObject({
+      status: 409,
+      code: 'PERIOD_ALREADY_PAID',
+    });
+    expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('un reporte de transferencia pendiente impide publicar la sesión del intento manual', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.gateway.createCheckoutSession.mockImplementation(async () => {
+      harness.tx.$queryRaw.mockImplementation((sql: TemplateStringsArray) =>
+        sql[0].includes('subscription_transfer_reports')
+          ? [{ id: 'report-1' }]
+          : [{ id: SUBSCRIPTION_ID }],
+      );
+      return {
+        sessionId: 'sess-1',
+        checkoutScriptUrl: 'https://gateway.test/checkout.js',
+        testMode: true,
+      };
+    });
+
+    await expect(session(harness)).rejects.toMatchObject({
+      status: 409,
+      code: 'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
+    });
+    expect(harness.tx.subscriptionEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('un período cerrado no devuelve una sesión guardada de un intento anterior', async () => {
+    const harness = payableHarness(
+      chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
+    );
+    harness.tx.subscriptionCharge.updateMany.mockResolvedValue({ count: 0 });
+    harness.prisma.subscriptionCharge.findUnique.mockResolvedValue({
+      id: CHARGE_ID,
+      reference: 'sub_daily',
+      status: SubscriptionChargeStatus.pending,
+      checkoutSessionId: 'sess-winner',
+    });
+    harness.prisma.subscriptionPeriod.findUnique.mockResolvedValue({
+      status: 'paid',
+      paidAt: NOW,
+    });
+
+    await expect(session(harness)).rejects.toMatchObject({
+      status: 409,
+      code: 'PERIOD_ALREADY_PAID',
+    });
+    expect(harness.gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 });

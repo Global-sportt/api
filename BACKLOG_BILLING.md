@@ -101,6 +101,16 @@ Trabajo local en feature/facturacion-planes, creada desde develop en ambos repos
 - Se probó el rechazo HTTP de acceso sin membresía. El panel utiliza la zona horaria de la sede para el vencimiento. La verificación del Maestro y la aplicación del cupón vuelven a consultar los datos del servidor.
 - Continúan pendientes la comprobación en el entorno del comercio y la validación entre dispositivos. El débito automático sigue desactivado.
 
+### Correcciones de la revisión del PR #89
+
+- `LiveCheckoutGateway` delega `lookupTransaction`: la conciliación del Maestro y la programada consultan al proveedor a través del mismo adaptador que abre las sesiones, no solo del cliente instanciado directo.
+- Las cohortes del panel usan el fin exclusivo del período (`p.starts_at<=start_at AND p.ends_at>start_at AND p.paid_at<=start_at`), alineadas con `docs/operacion-facturacion.md`.
+- La validación previa al checkout (`POST .../attempts/:chargeId/validate`) selecciona `recontractClaimedAt` y rechaza el período del contrato anterior durante una recontratación en vuelo, con la misma frontera temporal que `assertPeriodOfCurrentContract`.
+- La gracia de la renovación diaria se mide con el reloj real e inyectable del intento, no con la hora congelada del lote; la revalidación previa al checkout también rechaza abrir una sesión pasadas las 168 horas.
+- La sesión manual revalida el período bajo bloqueo antes de publicarse: un período cerrado responde `PERIOD_ALREADY_PAID` y un reporte de transferencia pendiente responde `SUBSCRIPTION_PAYMENT_IN_PROGRESS`, sin derivar el rechazo a `settledAttempt`.
+- La aprobación de una transferencia sobre un período cerrado registra el ingreso verificado como cargo `paid_unmatched` con evento `payment_requires_reconciliation`, sin reactivar la suscripción ni conceder otro período; un período pagable conserva la aplicación normal.
+- Se añadieron pruebas unitarias para los servicios y controladores de facturación que solo tenían cobertura e2e (avisos, campañas, cartera, transferencias, conciliación y validación de checkout); la cobertura local de código nuevo quedó sobre el 80 % de líneas y el 70 % de ramas de la política.
+
 ### Requisitos para las 12 bloqueadas
 
 - FAC-11 requiere documentación y entorno de prueba para consultar, vencer y revocar sesiones por referencia.

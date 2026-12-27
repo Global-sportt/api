@@ -264,7 +264,7 @@ export class BillingAdminService {
             AND y.ends_at-y.starts_at>=interval '360 days' AND y.paid_at>=start_at AND y.paid_at<end_at AND y.paid_at<=${now}
           ))::int AS converted
         FROM months LEFT JOIN subscription_periods p ON p.status='paid' AND p.currency='COP' AND p.amount_minor>0
-          AND p.starts_at<start_at AND p.ends_at>=start_at AND p.paid_at<start_at
+          AND p.starts_at<=start_at AND p.ends_at>start_at AND p.paid_at<=start_at
         GROUP BY m ORDER BY m DESC`;
   }
 }

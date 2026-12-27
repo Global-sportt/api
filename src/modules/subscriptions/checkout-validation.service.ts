@@ -15,7 +15,7 @@ export class CheckoutValidationService {
       },
       select:{
         amountMinor:true,currency:true,attempt:true,
-        subscription:{select:{status:true,currentPeriodEnd:true,currentPeriodStart:true,planId:true}},
+        subscription:{select:{status:true,currentPeriodEnd:true,currentPeriodStart:true,planId:true,recontractClaimedAt:true}},
         period:{select:{
           status:true, paidAt:true, startsAt:true, amountMinor:true, currency:true,
           transferReports:{where:{status:'pending'},take:1,select:{id:true}},
@@ -30,10 +30,17 @@ export class CheckoutValidationService {
     const q=row?.quote;
     const s=row?.subscription;
     const now=new Date();
+    // Mientras una recontratación está en vuelo el contrato sigue en
+    // `pending_payment` y el período que sigue en pie es el del contrato
+    // anterior: cobrarlo dejaría a la sede pagando dos contratos. La misma
+    // frontera temporal que aplica `assertPeriodOfCurrentContract` decide aquí.
+    const claimedAt=s?.recontractClaimedAt ?? null;
     const validPeriod=p && row && s && !p.paidAt && ['pending','failed'].includes(p.status)
       && p.charges[0]?.id===id && p._count.charges===1 && !p.transferReports.length
       && p.amountMinor===row.amountMinor && p.currency===row.currency
-      && (s.status==='pending_payment' || !s.currentPeriodEnd || s.currentPeriodEnd.getTime()===p.startsAt.getTime());
+      && (s.status==='pending_payment'
+        ? claimedAt===null || p.startsAt.getTime()>=claimedAt.getTime()
+        : !s.currentPeriodEnd || s.currentPeriodEnd.getTime()===p.startsAt.getTime());
     const validUpgrade=q && row && s && q.status==='confirmed' && q.periodEnd>now
       && s.status==='active' && s.planId===q.fromPlanId && q.amountMinor===row.amountMinor && q.currency===row.currency
       && s.currentPeriodStart?.getTime()===q.periodStart.getTime()

@@ -6,7 +6,7 @@ import {
 } from '@prisma/client';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import { persistReservedSession } from './checkout-persistence';
-import { DEFAULT_RETRIES, GRACE_DAYS } from './billing-cycle';
+import { DEFAULT_RETRIES, GRACE_DAYS, renewalGraceEndsAt } from './billing-cycle';
 import type { AppConfigService } from '@/config/app-config.service';
 import type { PaymentGateway } from '@/modules/card-payments/gateway/payment-gateway.types';
 import type { PrismaService } from '@/prisma/prisma.service';
@@ -224,12 +224,14 @@ const FRESH_SELECT = {
 export function dailyChargeStillAllowed(
   fresh: DailyChargeSnapshot | null,
   periodStart: Date,
+  now: Date,
 ): boolean {
   if (fresh === null) return false;
   if (fresh.status !== SubscriptionStatus.active) return false;
   if (fresh.cancelAtPeriodEnd) return false;
   if (!fresh.autoRenew) return false;
   if (consentRevoked(fresh)) return false;
+  if (now >= renewalGraceEndsAt(periodStart)) return false;
   return fresh.currentPeriodEnd?.getTime() === periodStart.getTime();
 }
 
@@ -306,7 +308,7 @@ export async function openDailyChargeAttempt(
     where: { id: input.subscriptionId },
     select: FRESH_SELECT,
   });
-  if (!dailyChargeStillAllowed(fresh, input.periodStart)) {
+  if (!dailyChargeStillAllowed(fresh, input.periodStart, deps.clock())) {
     const marked = await markAttemptFailed(
       deps,
       claimed,
@@ -450,7 +452,7 @@ async function recordSession(
   // gateway pueden pasar minutos, y el `updatedAt` que queda escrito es el que
   // mide el margen de reclamo de la pasada siguiente.
   const completedAt = deps.clock();
-  const { count } = await persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
+  return persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
     const written = await tx.subscriptionCharge.updateMany({
       where: {
         id: claimed.id,
@@ -465,7 +467,7 @@ async function recordSession(
         updatedAt: completedAt,
       },
     });
-    if (written.count === 0) return written;
+    if (written.count === 0) return false;
 
     await logSubscriptionEvent(
       tx,
@@ -480,9 +482,8 @@ async function recordSession(
         now: completedAt.toISOString(),
       },
     );
-    return written;
+    return true;
   }));
-  return count > 0;
 }
 
 /**
@@ -505,7 +506,7 @@ async function markAttemptFailed(
     // La versión del cierre también es la del reloj real: la fila queda
     // reclamable cuando de verdad pasa el margen, no antes.
     const completedAt = deps.clock();
-    const { count } = await deps.prisma.$transaction(async (tx) => {
+    return await deps.prisma.$transaction(async (tx) => {
       const written = await tx.subscriptionCharge.updateMany({
         where: {
           id: claimed.id,
@@ -520,7 +521,7 @@ async function markAttemptFailed(
           ...(reason==='checkout_blocked' ? {providerStatus:reason} : {}),
         },
       });
-      if (written.count === 0) return written;
+      if (written.count === 0) return false;
 
       await logSubscriptionEvent(
         tx,
@@ -536,9 +537,8 @@ async function markAttemptFailed(
           now: completedAt.toISOString(),
         },
       );
-      return written;
+      return true;
     });
-    return count > 0;
   } catch (error) {
     deps.logger.raw.warn(
       {

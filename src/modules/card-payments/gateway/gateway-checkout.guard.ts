@@ -1,5 +1,6 @@
 import { AppError } from '@/common/errors/app-error';
 import type { DavipayConfig } from '@/config/app-config.service';
+import type { GatewayConfirmation } from './davipay.protocol';
 import type {
   CheckoutSession,
   CreateCheckoutSessionInput,
@@ -68,5 +69,19 @@ export class LiveCheckoutGateway implements PaymentGateway {
 
   verifyConfirmation(confirmation: Parameters<PaymentGateway['verifyConfirmation']>[0]) {
     return this.inner.verifyConfirmation(confirmation);
+  }
+
+  /**
+   * La consulta de conciliación también se delega: el adaptador solo limita la
+   * apertura de sesiones nuevas, no la autenticación de cobros ya emitidos. Si
+   * el cliente envuelto no sabe consultar (el doble determinista), se responde
+   * `null` para que el llamador lo trate como no disponible.
+   */
+  async lookupTransaction(
+    providerRef: string,
+  ): Promise<GatewayConfirmation | null> {
+    return this.inner.lookupTransaction
+      ? this.inner.lookupTransaction(providerRef)
+      : null;
   }
 }

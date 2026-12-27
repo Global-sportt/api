@@ -129,6 +129,94 @@ describe('createPaymentGateway', () => {
   });
 });
 
+describe('LiveCheckoutGateway — consulta de conciliación', () => {
+  it('delega lookupTransaction al cliente envuelto', async () => {
+    const lookupTransaction = jest.fn().mockResolvedValue(null);
+    const gateway = new LiveCheckoutGateway(
+      { ...gatewaySpy(), lookupTransaction },
+      { testMode: false, validationBaseUrl: 'https://validation.test' },
+    );
+
+    await expect(gateway.lookupTransaction('ref-1')).resolves.toBeNull();
+    expect(lookupTransaction).toHaveBeenCalledWith('ref-1');
+  });
+
+  it('responde null cuando el cliente envuelto no sabe consultar', async () => {
+    const { gateway } = build({ testMode: true, validationBaseUrl: null });
+
+    await expect(gateway.lookupTransaction('ref-1')).resolves.toBeNull();
+  });
+});
+
+describe('createPaymentGateway — consulta de conciliación', () => {
+  const davipay = {
+    baseUrl: 'https://gateway.test',
+    checkoutScriptUrl: 'https://checkout.test/script.js',
+    validationBaseUrl: 'https://validation.test',
+    publicKey: 'pub',
+    privateKey: 'priv',
+    customerId: 'customer',
+    pKey: 'pkey',
+    testMode: false,
+    rejectInternational: false,
+    internationalSurchargeRate: 0.008,
+  };
+
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('el adaptador real delega la consulta en el cliente DaviPay', async () => {
+    const body = JSON.stringify({
+      success: true,
+      data: {
+        x_ref_payco: 'ref-1',
+        x_id_invoice: 'cp_1',
+        x_transaction_id: 'tx-1',
+        x_amount: '106827.00',
+        x_currency_code: 'COP',
+        x_response: 'Aceptada',
+        x_test_request: 'false',
+      },
+    });
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => body,
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const gateway = createPaymentGateway({
+      davipayConfig: davipay,
+      davipayUseMock: false,
+    } as unknown as AppConfigService);
+
+    await expect(gateway.lookupTransaction?.('ref-1')).resolves.toMatchObject({
+      reference: 'cp_1',
+      providerRef: 'ref-1',
+      providerTransactionId: 'tx-1',
+      status: 'approved',
+      amountMinor: 106_827n,
+      currency: 'COP',
+      test: false,
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://validation.test/validation/v1/reference/ref-1',
+      expect.objectContaining({ method: 'GET', redirect: 'error' }),
+    );
+  });
+
+  it('el doble local no consulta al proveedor', async () => {
+    const gateway = createPaymentGateway({
+      davipayConfig: { ...davipay, validationBaseUrl: null },
+      davipayUseMock: true,
+    } as unknown as AppConfigService);
+
+    expect(gateway.lookupTransaction).toBeUndefined();
+  });
+});
+
 describe('canOpenLiveCheckout', () => {
   it('solo el modo de pruebas o una base de validación habilitan el cobro', () => {
     expect(canOpenLiveCheckout({ testMode: true, validationBaseUrl: null })).toBe(

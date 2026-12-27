@@ -81,6 +81,15 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     raw: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
   };
 
+  // Reloj real del intento diario: el lote de cada caso trae fechas sintéticas,
+  // así que la gracia y el lease se miden contra la hora que el caso declara y
+  // no contra el reloj de la máquina que ejecuta la suite.
+  let clockNow = new Date();
+  const runDaily = (now: Date) => {
+    clockNow = now;
+    return billing.runDailyBilling(now);
+  };
+
   const confirmationOf = (
     overrides: Partial<GatewayConfirmation> = {},
   ): GatewayConfirmation => ({
@@ -178,6 +187,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       config,
       logger as never,
       gateway,
+      () => clockNow,
     );
     payments = new SubscriptionPaymentsService(prisma, config, gateway);
     consents = new SubscriptionConsentService(prisma, logger as never);
@@ -423,7 +433,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       autoChargeConsentAt: new Date('2026-12-01T00:00:00.000Z'),
     });
 
-    await billing.runDailyBilling(now);
+    await runDaily(now);
 
     const period = await prisma.subscriptionPeriod.findUniqueOrThrow({
       where: { subscriptionId_startsAt: { subscriptionId, startsAt: due } },
@@ -476,7 +486,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     expect(establishment.planId).toBe('basic');
 
     // El cron no vuelve a cobrar el período ya pagado.
-    const second = await billing.runDailyBilling(now);
+    const second = await runDaily(now);
     expect(second.charged).toBe(0);
   });
 
@@ -525,13 +535,13 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       planId: 'basic', currentPeriodStart: new Date('2026-12-01T00:00:00Z'),
       currentPeriodEnd: due, nextChargeAt: due, autoChargeConsentAt: new Date('2026-12-01T00:00:00Z'),
     });
-    await billing.runDailyBilling(due);
+    await runDaily(due);
     const plan = async () => (await prisma.establishment.findUniqueOrThrow({
       where: { id: establishmentId }, select: { planId: true },
     })).planId;
-    await billing.runDailyBilling(new Date(limit.getTime() - 1));
+    await runDaily(new Date(limit.getTime() - 1));
     expect(await plan()).toBe('basic');
-    await Promise.all([billing.runDailyBilling(limit), billing.runDailyBilling(limit)]);
+    await Promise.all([runDaily(limit), runDaily(limit)]);
     expect(await plan()).toBe('free');
     expect(await prisma.subscriptionEvent.count({
       where: { subscriptionId, type: 'subscription_paused' },
@@ -551,8 +561,8 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       planId: 'basic', currentPeriodStart: new Date('2026-12-01T00:00:00Z'),
       currentPeriodEnd: due, nextChargeAt: due, autoChargeConsentAt: null,
     });
-    await billing.runDailyBilling(due);
-    await billing.runDailyBilling(new Date('2027-01-08T00:00:00Z'));
+    await runDaily(due);
+    await runDaily(new Date('2027-01-08T00:00:00Z'));
     const now = new Date('2027-02-10T03:00:00Z');
     const open = () => payments.createPaymentSession(establishmentId, actorId, now);
     const stale = await prisma.subscription.findUniqueOrThrow({where:{id:subscriptionId}});
@@ -574,7 +584,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     Object.defineProperty(delayed,'subscription',{value:{
       findMany: async () => [{...stale,status:'active',currentPeriodEnd:due,nextChargeAt:due}],
     }});
-    const delayedJob = new SubscriptionBillingService(delayed,config,logger as never,gateway);
+    const delayedJob = new SubscriptionBillingService(delayed,config,logger as never,gateway,() => due);
     expect(await delayedJob.runDailyBilling(due)).toMatchObject({errors:0,skipped:1});
     expect(await prisma.subscriptionPeriod.count({where:{subscriptionId,dueAt:due}})).toBe(1);
     const end = new Date('2027-03-10T03:00:00Z');
@@ -590,7 +600,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       planId: 'basic', currentPeriodStart: new Date('2026-12-01T00:00:00Z'),
       currentPeriodEnd: due, nextChargeAt: due, autoChargeConsentAt: new Date('2026-12-01T00:00:00Z'),
     });
-    await billing.runDailyBilling(due);
+    await runDaily(due);
     const charge = await prisma.subscriptionCharge.findFirstOrThrow({ where: { subscriptionId } });
     const approved = confirmationOf({ reference: charge.reference, amountMinor: charge.amountMinor,
       test: config.davipayConfig!.testMode });
@@ -614,7 +624,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       currentPeriodEnd: due, nextChargeAt: due, autoChargeConsentAt: new Date('2026-12-01T00:00:00Z'),
     });
     const admin = new BillingAdminService(prisma);
-    await billing.runDailyBilling(due);
+    await runDaily(due);
     const before = await admin.metrics(due);
     expect(before.debt).toBe('49900');
     expect(before.history[0].collected).toBe('0');
@@ -679,7 +689,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       planId:'basic',currentPeriodStart:new Date('2026-12-01T00:00:00Z'),
       currentPeriodEnd:due,nextChargeAt:due,autoChargeConsentAt:null,
     });
-    await billing.runDailyBilling(due);
+    await runDaily(due);
     const client=Object.create(prisma) as PrismaService;
     let fault=true;
     Object.defineProperty(client,'$transaction',{value:async(callback:Parameters<PrismaService['$transaction']>[0])=>{
@@ -702,7 +712,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
 
   it.each(['manual', 'diario'])('detiene el intento %s si llega una transferencia tras leer el período', async kind => {
     const {subscriptionId,establishmentId} = await createFixture();
-    await billing.runDailyBilling(CYCLE_END);
+    await runDaily(CYCLE_END);
     const period = await prisma.subscriptionPeriod.findFirstOrThrow({where:{subscriptionId}});
     await prisma.subscription.update({where:{id:subscriptionId},data:{autoChargeConsentAt:CYCLE_START}});
     const delayed = Object.create(prisma) as PrismaService;
@@ -721,7 +731,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       await expect(flow.createPaymentSession(establishmentId,actorId,CYCLE_END))
         .rejects.toMatchObject({code:'SUBSCRIPTION_PAYMENT_IN_PROGRESS'});
     } else {
-      const job = new SubscriptionBillingService(delayed,config,logger as never,gateway);
+      const job = new SubscriptionBillingService(delayed,config,logger as never,gateway,() => CYCLE_END);
       expect(await job.runDailyBilling(CYCLE_END)).toMatchObject({skipped:1,errors:0});
     }
     expect(inserted).toBe(true);
@@ -798,8 +808,8 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       currentPeriodEnd:due,nextChargeAt:due,autoChargeConsentAt:new Date('2026-12-01T00:00:00Z'),
     });
     const now=new Date('2027-01-08T00:00:00Z');
-    await billing.runDailyBilling(due);
-    await billing.runDailyBilling(now);
+    await runDaily(due);
+    await runDaily(now);
     const charge=await prisma.subscriptionCharge.findFirstOrThrow({where:{subscriptionId}});
     const p=charge.periodId!;
     const deliverStrict=jest.fn().mockResolvedValue(undefined);
@@ -878,7 +888,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
         .toMatchObject({status:'active',currentPeriodEnd:new Date('2027-02-01T00:00:00Z')});
       const missing=await createFixture({planId:'basic',currentPeriodStart:new Date('2026-12-01T00:00:00Z'),
         currentPeriodEnd:due,nextChargeAt:due,autoChargeConsentAt:new Date('2026-12-01T00:00:00Z')});
-      await billing.runDailyBilling(due);
+      await runDaily(due);
       const orphan=await prisma.subscriptionCharge.findFirstOrThrow({where:{subscriptionId:missing.subscriptionId}});
       const recovered=confirmationOf({reference:orphan.reference,providerRef:'ref-recovered',
         amountMinor:orphan.amountMinor,test:config.davipayConfig!.testMode});
@@ -920,7 +930,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
         campaignId:future.id,subscriptionId,dueAt:new Date(due.getTime()+365*86400000),
         planId:'basic',baseMinor:479040n,amountMinor:400000n,
       }});
-      await billing.runDailyBilling(due);
+      await runDaily(due);
       expect(await prisma.subscriptionPeriod.findFirst({where:{subscriptionId,dueAt:due}}))
         .toMatchObject({amountMinor:431136n});
       expect(await service.offers(establishmentId)).toEqual([]);
@@ -944,7 +954,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
       const winner=venues[results.findIndex(r=>r.status==='fulfilled')];
       expect((await coupons.redeem(winner.establishmentId,actorId,code)).amountMinor).toBe('44910');
-      await billing.runDailyBilling(due);
+      await runDaily(due);
       const amounts=await prisma.subscriptionPeriod.findMany({where:{subscriptionId:{in:venues.map(v=>v.subscriptionId)}},
         orderBy:{amountMinor:'asc'},select:{amountMinor:true}});
       expect(amounts).toEqual([{amountMinor:44910n},{amountMinor:49900n}]);
@@ -969,7 +979,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     await prisma.space.createMany({data:[1,2,3,4].map(n=>({establishmentId,name:'Espacio '+n,slug:'espacio-'+n}))});
     await expect(lifecycle.scheduleDowngrade(establishmentId,actorId,'basic',new Date(due.getTime()-1)))
       .rejects.toMatchObject({code:'PLAN_LIMIT_EXCEEDED'});
-    await billing.runDailyBilling(due);
+    await runDaily(due);
     const charge=await prisma.subscriptionCharge.findFirstOrThrow({where:{subscriptionId}});
     const view=await lifecycle.scheduleDowngrade(establishmentId,actorId,'free',due);
     expect(view.status).toBe('expired');
@@ -992,7 +1002,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       pendingPlanEffectiveAt: due,
     });
 
-    const first = await billing.runDailyBilling(now);
+    const first = await runDaily(now);
     expect(first.expired).toBeGreaterThanOrEqual(1);
 
     const subscription = await prisma.subscription.findUniqueOrThrow({
@@ -1018,7 +1028,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     expect(establishment.planId).toBe('free');
 
     // Segunda pasada: la fila ya no está vencida y el evento sigue siendo uno.
-    await billing.runDailyBilling(new Date('2027-01-03T00:00:00.000Z'));
+    await runDaily(new Date('2027-01-03T00:00:00.000Z'));
     const events = await prisma.subscriptionEvent.count({
       where: { subscriptionId, type: 'subscription_expired' },
     });
@@ -1051,7 +1061,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       autoChargeConsentAt: new Date('2026-12-01T00:00:00.000Z'),
     });
 
-    await billing.runDailyBilling(now);
+    await runDaily(now);
 
     const period = await prisma.subscriptionPeriod.findUnique({
       where: { subscriptionId_startsAt: { subscriptionId: target.subscriptionId, startsAt: due } },
@@ -1110,7 +1120,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       autoChargeConsentAt: new Date('2026-10-01T00:00:00.000Z'),
     });
 
-    const summary = await billing.runDailyBilling(now);
+    const summary = await runDaily(now);
 
     expect(summary).toMatchObject({ charged: 1, expired: 1 });
 
@@ -1149,8 +1159,8 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
     // Dos crons solapados: el período es único por fecha de inicio y el cargo
     // único por (periodo, intento), así que solo uno inserta.
     const summaries = await Promise.all([
-      billing.runDailyBilling(now),
-      billing.runDailyBilling(now),
+      runDaily(now),
+      runDaily(now),
     ]);
 
     const period = await prisma.subscriptionPeriod.findUniqueOrThrow({
@@ -1188,7 +1198,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       autoChargeRevokedAt: new Date('2026-12-20T00:00:00.000Z'),
     });
 
-    await billing.runDailyBilling(now);
+    await runDaily(now);
 
     // Sin consentimiento no hay sesión ni cargo; la deuda del período queda
     // registrada para que la sede la pague desde el portal.
@@ -1489,7 +1499,7 @@ describe('Suscripciones — flujo contra PostgreSQL', () => {
       select: { id: true },
     });
 
-    await billing.runDailyBilling(now);
+    await runDaily(now);
 
     // El gateway de este suite no es un doble de jest: se comprueba el cargo
     // persistido, que es lo que el cobro habría enviado.

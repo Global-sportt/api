@@ -138,7 +138,7 @@ export class SubscriptionBillingService {
 
       for (const subscription of due) {
         summary.evaluated += 1;
-        await this.billOne(subscription, summary, dryRun, now);
+        await this.billOne(subscription, summary, dryRun);
       }
 
       if (due.length < DUE_BATCH_SIZE) break;
@@ -154,10 +154,9 @@ export class SubscriptionBillingService {
     subscription: DueSubscription,
     summary: DailyBillingSummary,
     dryRun: boolean,
-    now: Date,
   ): Promise<void> {
     try {
-      await this.billSubscription(subscription, summary, dryRun, now);
+      await this.billSubscription(subscription, summary, dryRun);
     } catch (error) {
       summary.errors += 1;
       this.logger.raw.warn(
@@ -177,7 +176,6 @@ export class SubscriptionBillingService {
     subscription: DueSubscription,
     summary: DailyBillingSummary,
     dryRun: boolean,
-    now: Date,
   ): Promise<void> {
     if (subscription.cancelAtPeriodEnd) {
       if (dryRun) {
@@ -214,8 +212,13 @@ export class SubscriptionBillingService {
 
     // El intento puede tener sesión abierta sin haber recibido dinero.
     // Comprobar el plazo antes de omitir sesiones existentes o sin consentimiento.
-    if (now >= renewalGraceEndsAt(periodStart)) {
-      const paused = dryRun || await this.pauseUnpaid(subscription, period.id, now);
+    // La hora congelada del lote (`now` de `runDailyBilling`) solo selecciona
+    // las vencidas: la gracia se mide con el reloj real del intento, porque el
+    // lote puede arrancar antes del límite y llegar a esta sede después de las
+    // 168 horas.
+    const attemptNow = this.clock();
+    if (attemptNow >= renewalGraceEndsAt(periodStart)) {
+      const paused = dryRun || await this.pauseUnpaid(subscription, period.id, attemptNow);
       summary[paused ? 'paused' : 'skipped'] += 1;
       return;
     }

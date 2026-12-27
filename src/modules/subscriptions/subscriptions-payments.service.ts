@@ -850,6 +850,10 @@ async function completeManualSession(
   );
 
   const won = await persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
+    // El período pudo cerrarse mientras la sesión se abría (una transferencia
+    // aprobada lo deja pagado y este cargo pendiente): se revalida bajo bloqueo
+    // antes de publicar la sesión, sin derivar el rechazo a `settledAttempt`.
+    await assertPeriodStillPayable(tx, period.id);
     const { count } = await tx.subscriptionCharge.updateMany({
       where: {
         id: latest.id,
@@ -936,6 +940,13 @@ async function settledAttempt(
     select: { id: true, reference: true, status: true, checkoutSessionId: true, providerTransactionId: true },
   });
   if (current?.status === SubscriptionChargeStatus.paid) throw periodAlreadyPaid();
+  // Un período cerrado (pagado o de un contrato superado) no se responde con
+  // una sesión viva: el intento ya no corresponde a ninguna obligación.
+  const period = await deps.prisma.subscriptionPeriod.findUnique({
+    where: { id: input.period.id },
+    select: { status: true, paidAt: true },
+  });
+  if (!isPeriodOpen(period)) throw periodAlreadyPaid();
   if (
     current?.status === SubscriptionChargeStatus.pending &&
     current.checkoutSessionId && !current.providerTransactionId
@@ -961,6 +972,37 @@ function paymentInProgress(): AppError {
     'SUBSCRIPTION_PAYMENT_IN_PROGRESS',
     'Hay un intento de pago en curso para este período. Reintenta en unos minutos.',
   );
+}
+
+/** Sigue siendo una obligación abierta del contrato (ni pagada ni cerrada). */
+function isPeriodOpen(
+  period: { status: SubscriptionPeriodStatus; paidAt: Date | null } | null,
+): boolean {
+  return (
+    period !== null &&
+    period.paidAt === null &&
+    (period.status === SubscriptionPeriodStatus.pending ||
+      period.status === SubscriptionPeriodStatus.failed)
+  );
+}
+
+/**
+ * Revalida el período bajo bloqueo antes de guardar la sesión del cargo. Un
+ * período cerrado responde que ya se pagó; un reporte pendiente mantiene el
+ * pago en curso. La sesión nunca se publica contra una obligación que la sede
+ * ya no debe.
+ */
+async function assertPeriodStillPayable(
+  tx: Prisma.TransactionClient,
+  periodId: string,
+): Promise<void> {
+  if (await lockPayablePeriod(tx, periodId)) return;
+  const period = await tx.subscriptionPeriod.findUnique({
+    where: { id: periodId },
+    select: { status: true, paidAt: true },
+  });
+  if (!isPeriodOpen(period)) throw periodAlreadyPaid();
+  throw paymentInProgress();
 }
 
 function periodAlreadyPaid(): AppError {

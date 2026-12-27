@@ -156,7 +156,7 @@ export class TransferReportsService {
         if (report.status === status) return { status };
         if (
           approve &&
-          (!payable(p) || p.amountMinor !== report.amountMinor || p.currency !== report.currency)
+          (p.amountMinor !== report.amountMinor || p.currency !== report.currency)
         )
           throw conflict();
         const changed = await tx.subscriptionTransferReport.updateMany({
@@ -164,7 +164,13 @@ export class TransferReportsService {
           data: { status, reviewedAt: now },
         });
         if (!changed.count) throw conflict();
-        if (approve) await this.settle(tx, p, id, now);
+        // El ingreso verificado se registra siempre; solo un período pagable lo
+        // aplica al contrato. Un período cerrado (por ejemplo, cancelado durante
+        // la gracia) conserva el cargo sin aplicar y su evento de conciliación.
+        if (approve) {
+          if (payable(p)) await this.settle(tx, p, id, now);
+          else await this.settleClosedPeriod(tx, p, id, now);
+        }
         await tx.subscriptionEvent.create({
           data: {
             subscriptionId: p.subscriptionId,
@@ -198,6 +204,53 @@ export class TransferReportsService {
       },
     });
     if (active) throw conflict();
+    const reference = await this.createTransferCharge(tx, p, id);
+    const charge = await lockCharge(tx, reference);
+    const outcome = await approvePaidPeriod(tx, charge, now, {
+      providerStatus: 'verified_transfer',
+    });
+    if (outcome.reason !== null) throw conflict();
+  }
+
+  /**
+   * Ingreso verificado sobre un período que la sede ya no debe (cerrado o de un
+   * contrato superado): se conserva el cargo sin aplicar y el evento de
+   * conciliación, sin reactivar la suscripción ni conceder otro período.
+   */
+  private async settleClosedPeriod(
+    tx: Prisma.TransactionClient,
+    p: Awaited<ReturnType<typeof lockPeriod>>,
+    id: string,
+    now: Date,
+  ) {
+    const reference = await this.createTransferCharge(tx, p, id, {
+      status: 'paid_unmatched',
+      confirmedAt: now,
+      providerStatus: 'verified_transfer',
+    });
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId: p.subscriptionId,
+        actorUserId: null,
+        type: 'payment_requires_reconciliation',
+        metadata: {
+          reference,
+          reason: 'period_closed',
+          periodId: p.id,
+          reportId: id,
+          amountMinor: p.amountMinor.toString(),
+        },
+      },
+    });
+  }
+
+  /** Cargo del ingreso verificado, con el siguiente intento del período. */
+  private async createTransferCharge(
+    tx: Prisma.TransactionClient,
+    p: Awaited<ReturnType<typeof lockPeriod>>,
+    id: string,
+    state: { status?: 'paid_unmatched'; confirmedAt?: Date; providerStatus?: string } = {},
+  ): Promise<string> {
     const last = await tx.subscriptionCharge.findFirst({
       where: { periodId: p.id },
       orderBy: { attempt: 'desc' },
@@ -212,13 +265,10 @@ export class TransferReportsService {
         amountMinor: p.amountMinor,
         currency: p.currency,
         attempt: (last?.attempt ?? 0) + 1,
+        ...state,
       },
     });
-    const charge = await lockCharge(tx, reference);
-    const outcome = await approvePaidPeriod(tx, charge, now, {
-      providerStatus: 'verified_transfer',
-    });
-    if (outcome.reason !== null) throw conflict();
+    return reference;
   }
 
   private async requireMaster(tx: Prisma.TransactionClient, id: string) {

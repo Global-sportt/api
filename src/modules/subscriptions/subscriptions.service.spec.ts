@@ -153,7 +153,10 @@ interface Mocks {
   gateway: { createCheckoutSession: jest.Mock; parseConfirmation: jest.Mock };
 }
 
-function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
+function buildService(
+  row: SubscriptionRow | null = subscriptionRow(),
+  clock: () => Date = () => NOW,
+): Mocks {
   const tx: Mocks['tx'] = {
     $queryRaw: jest.fn((sql: TemplateStringsArray) =>
       sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
@@ -287,6 +290,7 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     config as unknown as AppConfigService,
     logger as unknown as AppLogger,
     gateway as unknown as PaymentGateway,
+    clock,
   );
 
   return { service, prisma, tx, logger, gateway, config };
@@ -1385,12 +1389,16 @@ describe('SubscriptionsService — proceso diario', () => {
   }
 
   it('mantiene el acceso hasta las 168 horas y pausa sin abrir otro checkout', async () => {
-    const { service, prisma, tx, gateway } = buildService();
-    prisma.subscription.findMany.mockResolvedValue([dueRow({ autoChargeConsentAt: null })]);
     const limit = new Date('2027-01-08T00:00:00.000Z');
-    const before = await service.runDailyBilling(new Date(limit.getTime() - 1));
+    // El reloj real del intento decide la gracia: el lote arranca un milisegundo
+    // antes del límite y termina justo en el límite.
+    let clockNow = new Date(limit.getTime() - 1);
+    const { service, prisma, tx, gateway } = buildService(undefined, () => clockNow);
+    prisma.subscription.findMany.mockResolvedValue([dueRow({ autoChargeConsentAt: null })]);
+    const before = await service.runDailyBilling(clockNow);
     expect(before).toMatchObject({ paused: 0, withoutSession: 1 });
     expect(tx.establishment.update).not.toHaveBeenCalled();
+    clockNow = limit;
     const simulation = await service.runDailyBilling(limit, { dryRun: true });
     expect(simulation.paused).toBe(1);
     expect(tx.subscription.updateMany).not.toHaveBeenCalled();
@@ -1409,10 +1417,11 @@ describe('SubscriptionsService — proceso diario', () => {
   });
 
   it('si el webhook ya renovó el período, la pausa pierde la carrera', async () => {
-    const { service, prisma, tx } = buildService();
+    const pauseAt = new Date('2027-01-08T00:00:00Z');
+    const { service, prisma, tx } = buildService(undefined, () => pauseAt);
     prisma.subscription.findMany.mockResolvedValue([dueRow()]);
     tx.subscription.updateMany.mockResolvedValueOnce({ count: 0 });
-    const summary = await service.runDailyBilling(new Date('2027-01-08T00:00:00Z'));
+    const summary = await service.runDailyBilling(pauseAt);
     expect(summary).toMatchObject({ paused: 0, skipped: 1 });
     expect(tx.establishment.update).not.toHaveBeenCalled();
     expect(tx.subscriptionEvent.create).not.toHaveBeenCalled();

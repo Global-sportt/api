@@ -484,14 +484,15 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
   });
 
   it('revalida consentimiento, renovación y ciclo vigente antes del checkout', () => {
-    expect(dailyChargeStillAllowed(freshSnapshot(), PERIOD_START)).toBe(true);
-    expect(dailyChargeStillAllowed(null, PERIOD_START)).toBe(false);
+    expect(dailyChargeStillAllowed(freshSnapshot(), PERIOD_START, NOW)).toBe(true);
+    expect(dailyChargeStillAllowed(null, PERIOD_START, NOW)).toBe(false);
 
     // Revocado después de conceder: no se abre sesión.
     expect(
       dailyChargeStillAllowed(
         freshSnapshot({ autoChargeRevokedAt: new Date(PERIOD_START.getTime() + 1) }),
         PERIOD_START,
+        NOW,
       ),
     ).toBe(false);
     // Vuelto a conceder: la revocación quedó atrás.
@@ -502,15 +503,17 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
           autoChargeRevokedAt: new Date(PERIOD_START.getTime() + 1),
         }),
         PERIOD_START,
+        NOW,
       ),
     ).toBe(true);
     expect(
-      dailyChargeStillAllowed(freshSnapshot({ autoRenew: false }), PERIOD_START),
+      dailyChargeStillAllowed(freshSnapshot({ autoRenew: false }), PERIOD_START, NOW),
     ).toBe(false);
     expect(
       dailyChargeStillAllowed(
         freshSnapshot({ status: SubscriptionStatus.paused }),
         PERIOD_START,
+        NOW,
       ),
     ).toBe(false);
     // Otro ciclo: el período leído ya no es el que se iba a cobrar.
@@ -518,6 +521,7 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
       dailyChargeStillAllowed(
         freshSnapshot({ currentPeriodEnd: new Date(PERIOD_START.getTime() + 86_400_000) }),
         PERIOD_START,
+        NOW,
       ),
     ).toBe(false);
     // Baja programada: el ciclo no se renueva, así que no hay checkout que abrir.
@@ -525,6 +529,15 @@ describe('cobro diario — referencia, reserva y revalidación', () => {
       dailyChargeStillAllowed(
         freshSnapshot({ cancelAtPeriodEnd: true }),
         PERIOD_START,
+        NOW,
+      ),
+    ).toBe(false);
+    // Pasadas las 168 horas del fin del ciclo no se abre otra sesión.
+    expect(
+      dailyChargeStillAllowed(
+        freshSnapshot(),
+        PERIOD_START,
+        new Date(PERIOD_START.getTime() + 7 * 86_400_000),
       ),
     ).toBe(false);
   });
@@ -1061,6 +1074,7 @@ describe('cobro diario — apertura del intento', () => {
       config,
       buildLogger() as unknown as AppLogger,
       gateway,
+      () => NOW,
     );
 
     const summary = await service.runDailyBilling(NOW);
@@ -1110,6 +1124,7 @@ describe('cobro diario — apertura del intento', () => {
       config,
       buildLogger() as unknown as AppLogger,
       gateway,
+      () => NOW,
     );
 
     const [first, second] = await Promise.all([
@@ -1136,6 +1151,7 @@ describe('cobro diario — apertura del intento', () => {
       config,
       buildLogger() as unknown as AppLogger,
       gateway,
+      () => NOW,
     );
 
     const summary = await service.runDailyBilling(NOW, { dryRun: true });

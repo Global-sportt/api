@@ -3,6 +3,7 @@ import { BillingAdminController } from './billing-admin.controller';
 import { BillingCampaignsController, RedeemController } from './billing-campaigns.controller';
 import { MasterTransfersController, TransferReportsController } from './transfer-reports.controller';
 import { PATH_METADATA } from '@nestjs/common/constants';
+import type { AuthenticatedPrincipal } from '@/common/types/express';
 import {
   AUTHENTICATED_ONLY_METADATA_KEY,
 } from '@/common/authz/authenticated-only.decorator';
@@ -98,5 +99,114 @@ describe('EstablishmentSubscriptionsController', () => {
     for (const handler of handlers) {
       expect(authorizeOf(handler)).toBeDefined();
     }
+  });
+});
+
+describe('Controladores de facturación — delegación', () => {
+  const actor = { userId: 'u-1' } as AuthenticatedPrincipal;
+  const ID = '2b6c5d4e-3f4a-4b5c-8d6e-7f8a9b0c1d2e';
+
+  it('BillingAdminController delega cartera, intentos, incidencias y comisiones', async () => {
+    const billing = {
+      list: jest.fn().mockResolvedValue('list'),
+      attempts: jest.fn().mockResolvedValue('attempts'),
+      incident: jest.fn().mockResolvedValue('incident'),
+      reportCharge: jest.fn().mockResolvedValue('review'),
+      recordFee: jest.fn().mockResolvedValue('fee'),
+      metrics: jest.fn().mockResolvedValue('metrics'),
+    };
+    const reconciliation = { checkMissing: jest.fn().mockResolvedValue({ result: 'pending' }) };
+    const controller = new BillingAdminController(
+      billing as never,
+      reconciliation as never,
+    );
+
+    await expect(controller.check(ID, actor, { providerRef: 'ref-1' })).resolves.toEqual({
+      result: 'pending',
+    });
+    expect(reconciliation.checkMissing).toHaveBeenCalledWith(ID, 'u-1', 'ref-1');
+    await expect(controller.list({ after: ID })).resolves.toBe('list');
+    expect(billing.list).toHaveBeenCalledWith(ID);
+    await expect(controller.reportCharge(ID, actor, { category: 'refund' })).resolves.toBe(
+      'review',
+    );
+    expect(billing.reportCharge).toHaveBeenCalledWith(ID, 'u-1', 'refund');
+    await expect(
+      controller.recordFee(ID, actor, { amount: '1000', previous: null }),
+    ).resolves.toBe('fee');
+    expect(billing.recordFee).toHaveBeenCalledWith(ID, 'u-1', '1000', null);
+    await expect(controller.metrics()).resolves.toBe('metrics');
+    await expect(controller.attempts(ID, { after: undefined })).resolves.toBe('attempts');
+    expect(billing.attempts).toHaveBeenCalledWith(ID, undefined);
+    await expect(controller.incident(ID, actor, { category: 'transfer' })).resolves.toBe(
+      'incident',
+    );
+    expect(billing.incident).toHaveBeenCalledWith(ID, 'u-1', 'transfer');
+  });
+
+  it('RedeemController y BillingCampaignsController delegan campañas y cupones', async () => {
+    const campaigns = {
+      offers: jest.fn().mockResolvedValue(['offer']),
+      redeem: jest.fn().mockResolvedValue({ amountMinor: '44910' }),
+      list: jest.fn().mockResolvedValue(['campaign']),
+      create: jest.fn().mockResolvedValue({ id: 'camp-1' }),
+    };
+    const redeem = new RedeemController(campaigns as never);
+    const admin = new BillingCampaignsController(campaigns as never);
+
+    await expect(redeem.offers(ID)).resolves.toEqual(['offer']);
+    expect(campaigns.offers).toHaveBeenCalledWith(ID);
+    await expect(redeem.redeem(ID, actor, { code: 'SAVE10' })).resolves.toEqual({
+      amountMinor: '44910',
+    });
+    expect(campaigns.redeem).toHaveBeenCalledWith(ID, 'u-1', 'SAVE10');
+    await expect(admin.list(actor)).resolves.toEqual(['campaign']);
+    expect(campaigns.list).toHaveBeenCalledWith('u-1');
+    const dto = {
+      code: 'SAVE10',
+      planId: 'basic',
+      percent: 10,
+      maxUses: 10,
+      minimumPaid: 0,
+      recoveredOnly: false,
+      startsAt: '2027-01-01T00:00:00.000Z',
+      endsAt: '2027-02-01T00:00:00.000Z',
+    };
+    await expect(admin.create(actor, dto)).resolves.toEqual({ id: 'camp-1' });
+    expect(campaigns.create).toHaveBeenCalledWith('u-1', dto);
+  });
+
+  it('TransferReportsController y MasterTransfersController delegan reportes y decisiones', async () => {
+    const reports = {
+      report: jest.fn().mockResolvedValue({ id: 'report-1', status: 'pending' }),
+      pending: jest.fn().mockResolvedValue([]),
+      decide: jest.fn().mockResolvedValue({ status: 'approved' }),
+    };
+    const venue = new TransferReportsController(reports as never);
+    const master = new MasterTransfersController(reports as never);
+
+    await expect(
+      venue.report(ID, actor, { periodId: 'period-1', reference: 'TRF001' }),
+    ).resolves.toMatchObject({ status: 'pending' });
+    expect(reports.report).toHaveBeenCalledWith(ID, 'u-1', 'period-1', 'TRF001');
+    await expect(master.pending(actor)).resolves.toEqual([]);
+    expect(reports.pending).toHaveBeenCalledWith('u-1');
+    await expect(master.decide(ID, actor, { approve: true })).resolves.toEqual({
+      status: 'approved',
+    });
+    expect(reports.decide).toHaveBeenCalledWith('u-1', ID, true);
+  });
+
+  it('CheckoutValidationController delega la validación del intento', async () => {
+    const validation = {
+      validate: jest.fn().mockResolvedValue({ chargeId: ID, valid: true }),
+    };
+    const controller = new CheckoutValidationController(validation as never);
+
+    await expect(controller.validate(ID, 'charge-1')).resolves.toEqual({
+      chargeId: ID,
+      valid: true,
+    });
+    expect(validation.validate).toHaveBeenCalledWith(ID, 'charge-1');
   });
 });
