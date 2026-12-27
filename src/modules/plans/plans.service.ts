@@ -4,13 +4,17 @@ import {
   AUTHZ_PERMISSION_RESOLVER,
   type PermissionResolver,
 } from '@/common/authz/authorization.types';
-import { isCapabilityCode } from '@/common/plans/capabilities';
+import {
+  CAPABILITY_CATALOG,
+  isCapabilityCode,
+} from '@/common/plans/capabilities';
 import { CapabilityResolver } from '@/common/plans/capability-resolver.service';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import type { CreatePlanDto } from './dto/create-plan.dto';
 import type {
   EstablishmentCapabilitiesResponse,
+  PlanCapabilityResponse,
   PlanResponse,
 } from './plans.types';
 
@@ -41,6 +45,36 @@ export class PlansService {
     });
 
     return plans.map(toPlanResponse);
+  }
+
+  /** Catálogo de capacidades que un beneficio puede encender. */
+  listCapabilities(): PlanCapabilityResponse[] {
+    return CAPABILITY_CATALOG.map((capability) => ({
+      code: capability.code,
+      name: capability.name,
+      description: capability.description,
+    }));
+  }
+
+  /**
+   * Detalle de un plan: identificador, nombre y beneficios. Un id desconocido
+   * responde 404; el listado no se usa como sustituto.
+   */
+  async getById(planId: string): Promise<PlanResponse> {
+    const id = typeof planId === 'string' ? planId.trim() : '';
+    if (!id) {
+      throw new AppError(404, 'PLAN_NOT_FOUND', 'El plan no existe.');
+    }
+
+    const plan = await this.prisma.plan.findUnique({
+      where: { id },
+      select: PLAN_SELECT,
+    });
+    if (!plan) {
+      throw new AppError(404, 'PLAN_NOT_FOUND', 'El plan no existe.');
+    }
+
+    return toPlanResponse(plan);
   }
 
   /**

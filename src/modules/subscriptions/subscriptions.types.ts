@@ -29,6 +29,8 @@ export interface PlanView {
   /** `null` en Free: no se contrata. */
   prices: PlanPriceView | null;
   limits: PlanLimits;
+  /** Prestaciones del plan: capacidad encendida y texto visible. */
+  benefits: Array<{ capability: string; label: string }>;
 }
 
 export interface PlanCatalogView {

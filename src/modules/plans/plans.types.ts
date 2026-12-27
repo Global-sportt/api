@@ -13,6 +13,13 @@ export interface PlanResponse {
   benefits: PlanBenefitResponse[];
 }
 
+/** Capacidad del catálogo que el Maestro puede asignar a un plan. */
+export interface PlanCapabilityResponse {
+  code: string;
+  name: string;
+  description: string;
+}
+
 /**
  * Contexto de autorización de una sede: lo que puede el usuario y lo que tiene
  * contratado el establecimiento.

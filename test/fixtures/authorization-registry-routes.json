@@ -205,6 +205,16 @@
     "permission": "shift:read"
   },
   {
+    "key": "GET /establishments/:establishmentId/shifts/:shiftId/withdrawals",
+    "policy": "authorize",
+    "permission": "shift:read"
+  },
+  {
+    "key": "POST /establishments/:establishmentId/shifts/:shiftId/withdrawals",
+    "policy": "authorize",
+    "permission": "shift:close"
+  },
+  {
     "key": "POST /establishments/:establishmentId/shifts/:shiftId/close",
     "policy": "authorize",
     "permission": "shift:close"
@@ -286,6 +296,21 @@
   },
   {
     "key": "GET /admin/plans",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /admin/plans/capabilities",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /admin/plans/by-id/:planId",
+    "policy": "authorize",
+    "permission": "plan:manage"
+  },
+  {
+    "key": "GET /admin/plans/:planId",
     "policy": "authorize",
     "permission": "plan:manage"
   },
@@ -506,7 +531,13 @@
   },
   {
     "key": "GET /subscriptions/plans",
-    "policy": "authenticated-only"
+    "policy": "authorize",
+    "permission": "plan:read"
+  },
+  {
+    "key": "GET /subscriptions/plans/:planId",
+    "policy": "authorize",
+    "permission": "plan:read"
   },
   {
     "key": "GET /establishments/:establishmentId/subscription",

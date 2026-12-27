@@ -19,6 +19,7 @@ import type {
   DailyBillingOptions,
   DailyBillingSummary,
   PlanCatalogView,
+  PlanView,
   PublicPlanCatalogView,
   SubscriptionCheckoutView,
   SubscriptionConfirmationResult,
@@ -138,9 +139,14 @@ export class SubscriptionsService extends SubscriptionConsentFacade {
     this.billing = new SubscriptionBillingService(prisma, config, logger, gateway);
   }
 
-  /** `GET /subscriptions/plans`: commercial catalogue with prices and limits. */
-  listPlans(): PlanCatalogView {
+  /** `GET /subscriptions/plans`: commercial catalogue with prices, limits and benefits. */
+  listPlans(): Promise<PlanCatalogView> {
     return this.catalog.listPlans();
+  }
+
+  /** `GET /subscriptions/plans/:planId`: detalle comercial de un plan. */
+  getPlan(planId: string): Promise<PlanView> {
+    return this.catalog.getPlan(planId);
   }
 
   /** `GET /public/plans`: catálogo comercial sin sesión para el sitio. */

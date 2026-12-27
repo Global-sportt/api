@@ -112,6 +112,7 @@ interface Mocks {
     subscriptionConsent: { create: jest.Mock; updateMany: jest.Mock };
     subscriptionEvent: { create: jest.Mock };
     establishment: { update: jest.Mock };
+    plan: { findMany: jest.Mock; findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
   tx: {
@@ -227,6 +228,10 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
     },
     subscriptionEvent: { create: jest.fn().mockResolvedValue({}) },
     establishment: { update: jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID }) },
+    plan: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     $transaction: jest.fn(async (callback: (client: unknown) => unknown) =>
       callback(tx),
     ),
@@ -281,10 +286,10 @@ function buildService(row: SubscriptionRow | null = subscriptionRow()): Mocks {
 }
 
 describe('SubscriptionsService — catálogo y plan vigente', () => {
-  it('devuelve el catálogo con precios por periodicidad', () => {
+  it('devuelve el catálogo con precios por periodicidad', async () => {
     const { service } = buildService();
 
-    const catalog = service.listPlans();
+    const catalog = await service.listPlans();
 
     expect(catalog.plans.map((plan) => plan.id)).toEqual([
       'free',
@@ -633,7 +638,7 @@ describe('SubscriptionsService — método de pago', () => {
     await expect(
       service.attachPaymentMethod(ESTABLISHMENT_ID, ACTOR_ID, {}, NOW),
     ).rejects.toMatchObject({ code: 'PAYMENT_METHOD_EMPTY' });
-    expect(service.listPlans().plans).toHaveLength(3);
+    expect((await service.listPlans()).plans).toHaveLength(3);
   });
 });
 

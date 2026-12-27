@@ -9,6 +9,10 @@
       {
         "include": "modules/auth/emails/assets/*",
         "outDir": "dist"
+      },
+      {
+        "include": "assets/space-covers/*",
+        "outDir": "dist"
       }
     ]
   }

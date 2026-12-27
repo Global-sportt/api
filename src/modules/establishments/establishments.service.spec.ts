@@ -53,6 +53,7 @@ interface TxMock {
     create: jest.Mock;
     findUnique: jest.Mock;
     update: jest.Mock;
+    count: jest.Mock;
   };
   membership: {
     create: jest.Mock;
@@ -78,6 +79,7 @@ function buildTx(): TxMock {
       create: jest.fn().mockResolvedValue(ESTABLISHMENT),
       findUnique: jest.fn(),
       update: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
     },
     membership: {
       create: jest.fn().mockResolvedValue({ id: 'm-new' }),
@@ -287,6 +289,49 @@ describe('EstablishmentsService', () => {
         }),
         'establishment.created',
       );
+    });
+
+    it('rechaza una segunda sede gratuita para el mismo owner (409 PLAN_LIMIT_REACHED)', async () => {
+      tx.user.findUnique.mockResolvedValue({
+        id: 'u-owner',
+        status: UserStatus.active,
+      });
+      tx.establishment.count.mockResolvedValue(1);
+
+      await expectAppError(
+        service.create('admin-1', dto),
+        409,
+        'PLAN_LIMIT_REACHED',
+      );
+
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      const [lockSql, ownerArg] = tx.$queryRaw.mock.calls[0] as [
+        string[],
+        string,
+      ];
+      expect(lockSql.join('?')).toContain('pg_advisory_xact_lock');
+      expect(lockSql.join('?')).toContain('establishment-owner');
+      expect(ownerArg).toBe('u-owner');
+      expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        tx.establishment.count.mock.invocationCallOrder[0],
+      );
+      expect(tx.establishment.count).toHaveBeenCalledWith({
+        where: {
+          planId: 'free',
+          memberships: {
+            some: {
+              userId: 'u-owner',
+              status: MembershipStatus.active,
+              groups: {
+                some: { group: { systemKey: 'establishment:owner' } },
+              },
+            },
+          },
+        },
+      });
+      expect(tx.establishment.create).not.toHaveBeenCalled();
+      expect(provisionMock).not.toHaveBeenCalled();
+      expect(tx.membership.create).not.toHaveBeenCalled();
     });
 
     it('rechaza owner inexistente con 422 OWNER_NOT_FOUND y no crea nada', async () => {

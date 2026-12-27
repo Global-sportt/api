@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { assertCatalogMatches } from '@/common/authz/authz-catalog-check';
-import { reconcileAuthz } from '@/common/authz/authz-provisioning';
+import { assertShiftGrants, reconcileAuthz } from '@/common/authz/authz-provisioning';
 
 /**
  * Idempotent authorization deploy task.
@@ -16,8 +16,9 @@ const prisma = new PrismaClient();
 async function main(): Promise<void> {
   if (process.argv.includes('--check')) {
     await assertCatalogMatches(prisma);
+    await assertShiftGrants(prisma);
     console.log(
-      'Catálogo de permisos OK: la base coincide con PERMISSION_CATALOG.',
+      'AUTHZ_SHIFT_GRANTS_VERIFIED',
     );
     return;
   }

@@ -46,6 +46,22 @@ describe('PlansController', () => {
     );
   });
 
+  it('declara GET /admin/plans/capabilities', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.listCapabilities)).toBe(
+      'capabilities',
+    );
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.listCapabilities)).toBe(
+      RequestMethod.GET,
+    );
+  });
+
+  it('declara GET /admin/plans/:planId', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.get)).toBe(':planId');
+    expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.get)).toBe(
+      RequestMethod.GET,
+    );
+  });
+
   it('declara POST /admin/plans', () => {
     expect(Reflect.getMetadata(PATH_METADATA, SUBJECT.create)).toBe('/');
     expect(Reflect.getMetadata(METHOD_METADATA, SUBJECT.create)).toBe(
@@ -59,6 +75,34 @@ describe('PlansController', () => {
 
     await expect(controller.list()).resolves.toEqual([]);
     expect(list).toHaveBeenCalledWith();
+  });
+
+  it('delega el detalle en PlansService.getById', async () => {
+    const plan = {
+      id: 'basic',
+      name: 'Básico',
+      benefits: [{ capability: 'eventos.gestionar', label: 'Competencias' }],
+    };
+    const getById = jest.fn().mockResolvedValue(plan);
+    const controller = new PlansController({
+      getById,
+    } as unknown as PlansService);
+
+    await expect(controller.get('basic')).resolves.toEqual(plan);
+    expect(getById).toHaveBeenCalledWith('basic');
+  });
+
+  it('delega el catálogo de capacidades en PlansService.listCapabilities', () => {
+    const capabilities = [
+      { code: 'eventos.gestionar', name: 'Eventos deportivos', description: '…' },
+    ];
+    const listCapabilities = jest.fn().mockReturnValue(capabilities);
+    const controller = new PlansController({
+      listCapabilities,
+    } as unknown as PlansService);
+
+    expect(controller.listCapabilities()).toEqual(capabilities);
+    expect(listCapabilities).toHaveBeenCalledWith();
   });
 
   it('delega la creación en PlansService.create con el DTO', async () => {

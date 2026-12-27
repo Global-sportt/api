@@ -44,7 +44,7 @@ function activeSpace() {
 describe('SpacesService', () => {
   let prisma: {
     establishment: { findUnique: jest.Mock };
-    space: { findMany: jest.Mock; findFirst: jest.Mock; update: jest.Mock };
+    space: { findMany: jest.Mock; findFirst: jest.Mock; update: jest.Mock; count: jest.Mock };
     scheduleException: { findMany: jest.Mock };
   };
   let service: SpacesService;
@@ -56,6 +56,7 @@ describe('SpacesService', () => {
         findMany: jest.fn(),
         findFirst: jest.fn(),
         update: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       scheduleException: { findMany: jest.fn() },
     };

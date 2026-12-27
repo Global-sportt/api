@@ -62,6 +62,7 @@ let stateSpaceId: string;
 let date: string;
 let bookedStart: string;
 let bookedEnd: string;
+const quotaVenueIds: string[] = [];
 
 const users: Partial<Record<PrincipalName, FixtureUser>> = {};
 
@@ -161,6 +162,28 @@ async function createSpace(
   return space.id;
 }
 
+async function createQuotaVenue(
+  planId: 'free' | 'basic',
+  label: string,
+): Promise<string> {
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const venue = await prisma.establishment.create({
+    data: {
+      name: `T5 Cuota ${label}`,
+      slug: `t5-cuota-${label}-${suffix}`,
+      timezone: TIMEZONE,
+      currency: 'COP',
+      status: EstablishmentStatus.active,
+      planId,
+    },
+    select: { id: true },
+  });
+  // Se registra antes de provisionar grupos para limpiarlo aunque falle el resto.
+  quotaVenueIds.push(venue.id);
+  await prisma.$transaction((tx) => provisionEstablishmentGroups(tx, venue.id));
+  return venue.id;
+}
+
 function expectProblem(
   response: request.Response,
   status: number,
@@ -201,6 +224,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.active,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });
@@ -211,6 +235,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.active,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });
@@ -221,6 +246,7 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         timezone: TIMEZONE,
         currency: 'COP',
         status: EstablishmentStatus.suspended,
+        planId: 'premium',
       },
       select: { id: true, slug: true },
     });
@@ -286,7 +312,11 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
   afterAll(async () => {
     if (prisma) {
       await prisma.establishment.deleteMany({
-        where: { id: { in: [e1?.id, e2?.id, inactive?.id].filter(Boolean) } },
+        where: {
+          id: {
+            in: [e1?.id, e2?.id, inactive?.id, ...quotaVenueIds].filter(Boolean),
+          },
+        },
       });
       await prisma.user.deleteMany({
         where: {
@@ -781,6 +811,71 @@ describe('Spaces y disponibilidad (T5, HTTP e2e)', () => {
         }
       },
     );
+  });
+
+  describe('Límites de canchas bajo concurrencia', () => {
+    function postSpace(establishmentId: string, slug: string) {
+      return auth(
+        request(server()).post(`/api/v1/establishments/${establishmentId}/spaces`),
+        'admin',
+      ).send({
+        name: `Cancha ${slug}`,
+        slug,
+        sport: 'futbol',
+      });
+    }
+
+    it('en Free, de dos altas simultáneas solo una crea la cancha; la otra recibe 409 PLAN_LIMIT_REACHED', async () => {
+      const venueId = await createQuotaVenue('free', 'race');
+      const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const [first, second] = await Promise.all([
+        postSpace(venueId, `race-free-a-${suffix}`),
+        postSpace(venueId, `race-free-b-${suffix}`),
+      ]);
+
+      expect([first.status, second.status].sort((a, b) => a - b)).toEqual([
+        201, 409,
+      ]);
+      const loser = first.status === 409 ? first : second;
+      expectProblem(loser, 409, 'PLAN_LIMIT_REACHED');
+      expect(loser.body.details).toEqual({
+        limit: 'spaces',
+        planId: 'free',
+        max: 1,
+        current: 1,
+      });
+      expect(
+        await prisma.space.count({ where: { establishmentId: venueId } }),
+      ).toBe(1);
+    });
+
+    it('en Basic con dos canchas, de dos altas simultáneas solo una ocupa la última plaza', async () => {
+      const venueId = await createQuotaVenue('basic', 'race');
+      const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await createSpace(venueId, `basic-base-a-${suffix}`, 'Basic A');
+      await createSpace(venueId, `basic-base-b-${suffix}`, 'Basic B');
+
+      const [first, second] = await Promise.all([
+        postSpace(venueId, `race-basic-a-${suffix}`),
+        postSpace(venueId, `race-basic-b-${suffix}`),
+      ]);
+
+      expect([first.status, second.status].sort((a, b) => a - b)).toEqual([
+        201, 409,
+      ]);
+      const loser = first.status === 409 ? first : second;
+      expectProblem(loser, 409, 'PLAN_LIMIT_REACHED');
+      expect(loser.body.details).toEqual({
+        limit: 'spaces',
+        planId: 'basic',
+        max: 3,
+        current: 3,
+      });
+      expect(
+        await prisma.space.count({ where: { establishmentId: venueId } }),
+      ).toBe(3);
+    });
   });
 
   describe('PATCH /establishments/:id/spaces/:spaceId', () => {

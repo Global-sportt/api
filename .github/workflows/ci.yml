@@ -105,6 +105,9 @@ jobs:
       # generaciones consecutivas difieren (orden de claves inestable).
       - name: Contratos de autorización
         run: npm run authz:contracts:check
+      - name: Verificar checksums de contratos
+        working-directory: contracts
+        run: sha256sum -c checksums.txt
 
       - name: Typecheck
         run: npm run typecheck
@@ -158,6 +161,58 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Ensayar la recuperación de API y portal sin sustituir PostgreSQL
+        run: bash scripts/ci/test-shift-recovery-pair.sh
+
+      - name: Verificar el contrato anterior en una base migrada aislada
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PGHOST: 127.0.0.1
+          PGUSER: reservas
+          PGPASSWORD: reservas
+        run: |
+          set -euo pipefail
+          createdb caja_compatibilidad
+          # Usar pg_dump del servidor. El cliente de Ubuntu puede emitir SET incompatibles con PostgreSQL 16.
+          docker exec "$PG_CONTAINER" pg_dump -U "$PGUSER" --section=pre-data --schema-only reservas_test |
+            psql -X -q -v ON_ERROR_STOP=1 caja_compatibilidad
+          psql -X -d caja_compatibilidad -f scripts/ci/test-legacy-shifts.sql
+
+      - name: Probar recuperación de caja con una base anterior aislada
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: reservas
+          PGPASSWORD: reservas
+          PGDATABASE: caja_anterior
+        run: |
+          set -euo pipefail
+          createdb caja_anterior
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE shifts (status text NOT NULL);
+          CREATE TABLE shift_closes (id int PRIMARY KEY DEFAULT 1, total_minor bigint NOT NULL);
+          CREATE TABLE shift_close_payment_totals (shift_close_id int, payment_method text, total_minor bigint);
+          CREATE TABLE shift_close_adjustments (shift_close_id int, payment_method text, amount_minor bigint);
+          CREATE TABLE _prisma_migrations (id text);
+          INSERT INTO shifts VALUES ('open');
+          SQL
+          if bash scripts/ops/prepare-shift-recovery.sh caja_bloqueada; then exit 1; fi
+          psql -X -v ON_ERROR_STOP=1 -c "UPDATE shifts SET status = 'closed'"
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO shift_closes VALUES (2, 9223372036854775807);
+          INSERT INTO shift_close_payment_totals VALUES (2, 'cash', 9223372036854775807);
+          INSERT INTO shift_close_adjustments VALUES (2, 'cash', 1);
+          SQL
+          if bash scripts/ops/prepare-shift-recovery.sh caja_desbordada; then exit 1; fi
+          if psql -X -v ON_ERROR_STOP=1 -f prisma/migrations/20261217180000_shift_opening_cash/migration.sql; then exit 1; fi
+          bash scripts/ci/test-shift-copy.sh
+          psql -X -v ON_ERROR_STOP=1 -c 'ALTER TABLE shifts ADD COLUMN opening_version integer NOT NULL DEFAULT 1'
+          psql -X -d caja_respaldo -v ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO shifts VALUES ('open');
+          UPDATE shifts SET status = 'closed';
+          INSERT INTO shift_closes (total_minor) VALUES (100);
+          SQL
+          test "$(psql -X -Atc 'SELECT count(*) FROM shift_closes')" = 1
 
       # Las migraciones ya están aplicadas por `prepare-db` (e2e). El script
       # falla ante cualquier diferencia no documentada en ADR-016.

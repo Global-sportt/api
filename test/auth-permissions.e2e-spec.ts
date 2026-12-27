@@ -185,6 +185,11 @@ describe('GET /auth/me/permissions (e2e)', () => {
       '99999999-9999-4999-8999-999999999999',
     ).expect(200);
 
+    await withE2eBearer(
+      request(e2eServer()).get(`/api/v1/establishments/${foreignEstablishmentId}/subscription`),
+      owner.token,
+    ).expect(403);
+
     for (const response of [foreign, missing]) {
       expect(response.body.role).toBe('player');
       expect(response.body.membershipStatus).toBeNull();
@@ -199,6 +204,7 @@ describe('GET /auth/me/permissions (e2e)', () => {
         'call:join': PermissionScope.own,
         'eventos:read': PermissionScope.own,
         'eventos:register': PermissionScope.own,
+        'plan:read': PermissionScope.own,
       });
     }
   });
@@ -229,8 +235,13 @@ describe('GET /auth/me/permissions (e2e)', () => {
       'call:join': PermissionScope.own,
       'eventos:read': PermissionScope.own,
       'eventos:register': PermissionScope.own,
+      'plan:read': PermissionScope.own,
     });
     expect(suspended.headers.etag).not.toBe(active.headers.etag);
+    await withE2eBearer(
+      request(e2eServer()).get(`/api/v1/establishments/${establishmentId}/subscription`),
+      staff.token,
+    ).expect(403);
 
     await e2ePrisma().membership.update({
       where: { id: staffMembershipId },

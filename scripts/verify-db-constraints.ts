@@ -312,6 +312,25 @@ export function createChecks({ query, schema }: ChecksContext): DbCheck[] {
     );
   });
 
+  check('triggers de caja en bookings', async () => {
+    const rows = await query<TriggerRow>(
+      `SELECT t.tgname AS trigger_name, p.proname AS function_name
+         FROM pg_trigger t
+         JOIN pg_class c ON c.oid = t.tgrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_proc p ON p.oid = t.tgfoid AND p.pronamespace = n.oid
+        WHERE n.nspname = $1 AND c.relname = 'bookings'
+          AND t.tgenabled IN ('O', 'A') AND NOT t.tgisinternal`,
+      schema,
+    );
+    for (const [name, fn] of [
+      ['bookings_lock_cash_day', 'lock_cash_booking_day'],
+      ['bookings_invalidate_cash_count', 'invalidate_booking_cash_count'],
+    ]) {
+      assert(rows.some((row) => row.trigger_name === name && row.function_name === fn), 'Falta ' + name);
+    }
+  });
+
   check('checks de bookings (rango, total, hold)', async () => {
     const expected: Record<string, readonly string[]> = {
       bookings_time_range_check: ['CHECK', 'ends_at > starts_at'],

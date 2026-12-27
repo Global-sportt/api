@@ -1,0 +1,2 @@
+contracts/*.json text eol=lf
+contracts/checksums.txt text eol=lf
