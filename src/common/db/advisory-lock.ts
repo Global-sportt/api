@@ -26,3 +26,18 @@ export async function lockEstablishmentDay(
   // el cast a texto mantiene la llamada tipada y descartable.
   await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${establishmentId.toLowerCase()}), hashtext(${localDate}))::text`;
 }
+
+/**
+ * Serializa las altas de establecimientos de un mismo owner. La cuota gratuita
+ * se decide contando las sedes free del owner; sin este lock dos altas
+ * simultáneas pueden leer el mismo conteo y confirmar más de una.
+ *
+ * El namespace fijo evita compartir clave con `lockEstablishmentDay`; una
+ * colisión de hash solo agrega serialización entre owners distintos.
+ */
+export async function lockOwnerEstablishments(
+  client: AdvisoryLockClient,
+  ownerId: string,
+): Promise<void> {
+  await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('establishment-owner'), hashtext(${ownerId.toLowerCase()}))::text`;
+}

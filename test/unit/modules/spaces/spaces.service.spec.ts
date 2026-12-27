@@ -68,6 +68,7 @@ describe('SpacesService', () => {
       findUnique: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
+      count: jest.Mock;
     };
     scheduleException: { findMany: jest.Mock };
   };
@@ -82,6 +83,7 @@ describe('SpacesService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        count: jest.fn().mockResolvedValue(0),
       },
       scheduleException: { findMany: jest.fn() },
     };
@@ -310,92 +312,246 @@ describe('SpacesService', () => {
     expect(prisma.establishment.findUnique).not.toHaveBeenCalled();
   });
 
-  describe('grilla semanal al crear la cancha', () => {
-    it('crea la cancha con su grilla semanal en la misma escritura', async () => {
-      prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
-      prisma.space.findUnique.mockResolvedValue(null);
-      prisma.space.create.mockResolvedValue(
-        createdSpace({
-          operatingHours: [
-            { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
-            { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
-          ],
-        }),
-      );
+});
 
-      const response = await service.createSpace(ESTABLISHMENT_ID, {
-        name: 'Cancha Norte',
-        sport: 'futbol',
-        basePriceMinor: 100000,
+interface TransactionalSpaceMock {
+  $queryRaw: jest.Mock;
+  space: { findUnique: jest.Mock; create: jest.Mock; count: jest.Mock };
+}
+
+interface TransactionalPrismaMock extends TransactionalSpaceMock {
+  $transaction: jest.Mock;
+}
+
+function forbiddenRoot(name: string): jest.Mock {
+  return jest.fn(() => {
+    throw new Error(`createSpace no debe usar el cliente raíz (${name})`);
+  });
+}
+
+function buildTransactionalService(): {
+  service: SpacesService;
+  prisma: TransactionalPrismaMock;
+  tx: TransactionalSpaceMock;
+} {
+  const tx: TransactionalSpaceMock = {
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([{ id: ESTABLISHMENT_ID, plan_id: 'free' }]),
+    space: {
+      findUnique: jest.fn(),
+      create: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
+  };
+  const prisma: TransactionalPrismaMock = {
+    $transaction: jest.fn((callback: (client: TransactionalSpaceMock) => unknown) =>
+      callback(tx),
+    ),
+    $queryRaw: forbiddenRoot('$queryRaw'),
+    space: {
+      findUnique: forbiddenRoot('space.findUnique'),
+      create: forbiddenRoot('space.create'),
+      count: forbiddenRoot('space.count'),
+    },
+  };
+  return {
+    service: new SpacesService(
+      prisma as unknown as PrismaService,
+      new SlotsService(),
+    ),
+    prisma,
+    tx,
+  };
+}
+
+function expectRootUntouched(prisma: TransactionalPrismaMock): void {
+  expect(prisma.$queryRaw).not.toHaveBeenCalled();
+  expect(prisma.space.findUnique).not.toHaveBeenCalled();
+  expect(prisma.space.count).not.toHaveBeenCalled();
+  expect(prisma.space.create).not.toHaveBeenCalled();
+}
+
+describe('createSpace: grilla, cupo del plan y bloqueo de la sede', () => {
+  it('crea la cancha con su grilla semanal en la misma escritura', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.space.findUnique.mockResolvedValue(null);
+    tx.space.create.mockResolvedValue(
+      createdSpace({
         operatingHours: [
           { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
           { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
         ],
-      });
+      }),
+    );
 
-      expect(prisma.space.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            operatingHours: {
-              create: [
-                { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
-                { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
-              ],
-            },
-          }),
-        }),
-      );
-      expect(response.operatingHours).toEqual([
+    const response = await service.createSpace(ESTABLISHMENT_ID, {
+      name: 'Cancha Norte',
+      sport: 'futbol',
+      basePriceMinor: 100000,
+      operatingHours: [
         { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
         { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
-      ]);
+      ],
     });
 
-    // Las reglas de la grilla (cruce, franja invertida, tope de franjas) se
-    // cubren en `schedule.service.spec.ts`; aquí se comprueba que la grilla
-    // inválida no llega a escribir la cancha.
-    it('rechaza dos franjas cruzadas del mismo día antes de escribir', async () => {
-      prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
-      prisma.space.findUnique.mockResolvedValue(null);
-
-      await expectAppError(
-        service.createSpace(ESTABLISHMENT_ID, {
-          name: 'Cancha Norte',
-          sport: 'futbol',
-          operatingHours: [
-            { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 780 },
-            { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
-          ],
+    expect(tx.space.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          operatingHours: {
+            create: [
+              { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
+              { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
+            ],
+          },
         }),
-        400,
-        'VALIDATION_ERROR',
-      );
+      }),
+    );
+    expect(response.operatingHours).toEqual([
+      { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
+      { dayOfWeek: 6, opensAtMinutes: 600, closesAtMinutes: 840 },
+    ]);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expectRootUntouched(prisma);
+  });
 
-      expect(prisma.space.create).not.toHaveBeenCalled();
+  // Las reglas de la grilla (cruce, franja invertida, tope de franjas) se
+  // cubren en `schedule.service.spec.ts`; aquí se comprueba que la grilla
+  // inválida no llega a escribir la cancha.
+  it('rechaza dos franjas cruzadas del mismo día antes de escribir', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.space.findUnique.mockResolvedValue(null);
+
+    await expectAppError(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Norte',
+        sport: 'futbol',
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 780 },
+          { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
+        ],
+      }),
+      400,
+      'VALIDATION_ERROR',
+    );
+
+    expect(tx.space.create).not.toHaveBeenCalled();
+    expectRootUntouched(prisma);
+  });
+
+  it('acepta franjas contiguas del mismo día (sin cruce)', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.space.findUnique.mockResolvedValue(null);
+    tx.space.create.mockResolvedValue(
+      createdSpace({
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
+          { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
+        ],
+      }),
+    );
+
+    await expect(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Norte',
+        sport: 'futbol',
+        operatingHours: [
+          { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
+          { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
+        ],
+      }),
+    ).resolves.toBeDefined();
+    expectRootUntouched(prisma);
+  });
+
+  it('rechaza una segunda cancha cuando el plan gratuito ya alcanzó su límite', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.$queryRaw.mockResolvedValue([{ id: ESTABLISHMENT_ID, plan_id: 'free' }]);
+    tx.space.findUnique.mockResolvedValue(null);
+    tx.space.count.mockResolvedValue(1);
+
+    await expectAppError(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Dos',
+        sport: 'futbol',
+      }),
+      409,
+      'PLAN_LIMIT_REACHED',
+    );
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.$queryRaw).toHaveBeenCalled();
+    expect(tx.space.count).toHaveBeenCalledWith({
+      where: { establishmentId: ESTABLISHMENT_ID },
     });
+    expect(tx.space.create).not.toHaveBeenCalled();
+    expectRootUntouched(prisma);
+  });
 
-    it('acepta franjas contiguas del mismo día (sin cruce)', async () => {
-      prisma.establishment.findUnique.mockResolvedValue({ id: ESTABLISHMENT_ID });
-      prisma.space.findUnique.mockResolvedValue(null);
-      prisma.space.create.mockResolvedValue(
-        createdSpace({
-          operatingHours: [
-            { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
-            { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
-          ],
-        }),
-      );
+  it('permite más canchas cuando el plan contratado incluye el cupo', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.$queryRaw.mockResolvedValue([{ id: ESTABLISHMENT_ID, plan_id: 'basic' }]);
+    tx.space.findUnique.mockResolvedValue(null);
+    tx.space.count.mockResolvedValue(1);
+    tx.space.create.mockResolvedValue(createdSpace());
 
-      await expect(
-        service.createSpace(ESTABLISHMENT_ID, {
-          name: 'Cancha Norte',
-          sport: 'futbol',
-          operatingHours: [
-            { dayOfWeek: 1, opensAtMinutes: 540, closesAtMinutes: 720 },
-            { dayOfWeek: 1, opensAtMinutes: 720, closesAtMinutes: 900 },
-          ],
-        }),
-      ).resolves.toBeDefined();
-    });
+    await expect(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Dos',
+        sport: 'futbol',
+      }),
+    ).resolves.toMatchObject({ id: SPACE_ID });
+    expect(tx.space.create).toHaveBeenCalled();
+    expectRootUntouched(prisma);
+  });
+
+  it('bloquea la fila de la sede dentro de la transacción antes de contar y crear', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.$queryRaw.mockResolvedValue([
+      { id: ESTABLISHMENT_ID, plan_id: 'premium' },
+    ]);
+    tx.space.findUnique.mockResolvedValue(null);
+    tx.space.count.mockResolvedValue(0);
+    tx.space.create.mockResolvedValue(createdSpace());
+
+    await expect(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Bloqueada',
+        slug: 'cancha-bloqueada',
+        sport: 'futbol',
+      }),
+    ).resolves.toMatchObject({ id: SPACE_ID });
+
+    const [sqlParts, ...values] = tx.$queryRaw.mock.calls[0] as [
+      string[],
+      ...unknown[],
+    ];
+    expect(sqlParts.join('?')).toContain('FOR UPDATE');
+    expect(values).toEqual([ESTABLISHMENT_ID]);
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.space.count.mock.invocationCallOrder[0],
+    );
+    expect(tx.space.count.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.space.create.mock.invocationCallOrder[0],
+    );
+    expectRootUntouched(prisma);
+  });
+
+  it('responde 404 ESTABLISHMENT_NOT_FOUND si la fila bloqueada no existe', async () => {
+    const { service, prisma, tx } = buildTransactionalService();
+    tx.$queryRaw.mockResolvedValue([]);
+
+    await expectAppError(
+      service.createSpace(ESTABLISHMENT_ID, {
+        name: 'Cancha Sin Sede',
+        sport: 'futbol',
+      }),
+      404,
+      'ESTABLISHMENT_NOT_FOUND',
+    );
+
+    expect(tx.space.findUnique).not.toHaveBeenCalled();
+    expect(tx.space.create).not.toHaveBeenCalled();
+    expectRootUntouched(prisma);
   });
 });

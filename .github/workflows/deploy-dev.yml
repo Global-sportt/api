@@ -144,6 +144,17 @@ jobs:
           # run puede consumir las órdenes de reconciliación y reinicio.
           # Publicar el marcador completo antes de cualquier cambio de esquema.
           cp ".shift-recovery-$mode" "$marker.tmp"
+          # El esquema por sí solo no garantiza que ambas imágenes lean exact$.
+          # Comprobar el ID fijado en la copia antes de habilitar escrituras.
+          read -r recovery_api _ < "$marker.tmp"
+          [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]
+          imagen_nueva=$(docker image inspect -f "{{.Id}}" n7q4d8-node:local)
+          docker run --rm --network none -i --entrypoint node "$imagen_nueva" - < api/scripts/ci/check-password-reader.cjs
+          if ! docker run --rm --network none -i --entrypoint node "$recovery_api" - < api/scripts/ci/check-password-reader.cjs; then
+            echo "::error::Fija una imagen de recuperación compatible con las contraseñas exactas antes de desplegar."
+            exit 1
+          fi
+          cmp "$marker.tmp" ".shift-recovery-$mode"
           mv "$marker.tmp" "$marker"
           docker compose run -T --rm --no-deps --entrypoint "" node npm run db:deploy </dev/null
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
@@ -155,7 +166,6 @@ jobs:
           # lo recreo. Verifica que el servicio corra la imagen recien armada.
           contenedor_node=$(docker compose ps -q node | head -n1)
           imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node")
-          imagen_nueva=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local)
           if [ "$imagen_actual" != "$imagen_nueva" ]; then
             echo "::error::El contenedor node no quedo con la imagen recien construida"
             exit 1
@@ -204,6 +214,9 @@ jobs:
           fi
 
           cmp "$marker" ".shift-recovery-$mode"
+          read -r recovery_api _ < "$marker"
+          [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker run --rm --network none -i --entrypoint node "$recovery_api" - < api/scripts/ci/check-password-reader.cjs
           bash api/scripts/ops/shift-recovery-pair.sh "$restore" </dev/null
           echo "Restauración completada $run_id"
           REMOTE

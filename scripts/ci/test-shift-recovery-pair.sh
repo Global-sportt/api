@@ -2,6 +2,7 @@
 # Ejercicio de Compose con imágenes desechables. No usa las credenciales de la API.
 set -euo pipefail
 tool=$PWD/scripts/ops/shift-recovery-pair.sh
+reader=$PWD/scripts/ci/check-password-reader.cjs
 cd "$(mktemp -d)"
 export COMPOSE_PROJECT_NAME=shiftrecoverytest
 trap 'docker compose down --remove-orphans' EXIT
@@ -28,6 +29,18 @@ configs:
 YAML
 touch portal.conf other.conf
 mkdir check
+cp "$reader" expected-reader.cjs
+cat > node <<'SH'
+#!/bin/sh
+set -eu
+if [ "$*" = "-" ]; then
+  cmp - /app/expected-reader.cjs
+  test ! -f /app/old-reader
+  exit
+fi
+test "$*" = "dist/main.js" || exit 1
+exec sleep infinity
+SH
 cat > npm <<'SH'
 #!/bin/sh
 set -eu
@@ -41,11 +54,14 @@ cat > Dockerfile <<'DOCKER'
 FROM postgres:16
 WORKDIR /app
 COPY --chmod=755 npm /usr/local/bin/npm
+COPY --chmod=755 node /usr/local/bin/node
+COPY expected-reader.cjs ./expected-reader.cjs
+ARG OLD_READER=no
+RUN if [ "$OLD_READER" = yes ]; then touch /app/old-reader; fi
 RUN mkdir -p scripts && echo AUTHZ_SHIFT_GRANTS_VERIFIED > scripts/authz-reconcile.ts
 RUN mkdir -p prisma/migrations/20261217200000_shift_cash_history node_modules/.bin \
  && echo 'SELECT 1;' > prisma/migrations/20261217200000_shift_cash_history/migration.sql \
  && printf '#!/bin/sh\ntest "$*" = "migrate status"\n' > node_modules/.bin/prisma \
- && printf '#!/bin/sh\ntest "$*" = "dist/main.js" || exit 1\nexec sleep infinity\n' > /usr/local/bin/node \
  && chmod +x node_modules/.bin/prisma /usr/local/bin/node
 ARG SCHEMA=one
 RUN echo "$SCHEMA" > prisma/schema.prisma
@@ -59,6 +75,18 @@ DOCKER
 for version in next standby web; do
   docker build -q --build-arg VERSION="$version" -t "shift-test:$version" .
 done
+docker build -q --build-arg OLD_READER=yes -t shift-test:incompatible .
+standby=$(docker image inspect --format '{{.Id}}' shift-test:standby)
+test "$(bash "$tool" check-reader shift-test:standby)" = "$standby"
+incompatible=$(docker image inspect --format '{{.Id}}' shift-test:incompatible)
+docker tag "$incompatible" "shift-recovery-api:${incompatible#sha256:}"
+reject_reader() {
+  if bash "$tool" "$@" 2>reader.log; then exit 1; fi
+  grep -q 'Lector de contraseñas incompatible' reader.log
+}
+reject_reader check-reader shift-test:incompatible
+reject_reader pin-api shift-test:incompatible
+reject_reader pin shift-test:incompatible shift-test:web
 docker build -q --build-arg SCHEMA=old -t shift-test:old .
 if bash "$tool" pin-api shift-test:old; then exit 1; fi
 docker build -q --build-arg SCHEMA=two -t shift-test:foreign .
@@ -66,6 +94,19 @@ if bash "$tool" check shift-test:next; then exit 1; fi
 bash "$tool" pin shift-test:standby shift-test:web
 if bash "$tool" restore; then exit 1; fi
 bash "$tool" pin-api shift-test:standby
+# El manifiesto anterior pudo fijar una API con el mismo esquema sin lector.
+for mode in api pair; do
+  manifest=.shift-recovery-$mode
+  suffix=
+  if [ "$mode" = api ]; then suffix=-api; fi
+  cp "$manifest" saved
+  sed "s/^$standby /$incompatible /" saved > "$manifest"
+  reject_reader "check$suffix" shift-test:next
+  reject_reader "restore$suffix"
+  test ! -f check/reconciled
+  mv saved "$manifest"
+done
+reject_reader check-api shift-test:incompatible
 bash "$tool" check-api shift-test:next
 if bash "$tool" check-api shift-test:foreign; then exit 1; fi
 bash "$tool" restore-api
@@ -81,6 +122,7 @@ bash "$tool" pin shift-test:standby shift-test:next
 if bash "$tool" check shift-test:next; then exit 1; fi
 bash "$tool" pin shift-test:standby shift-test:web
 bash "$tool" check shift-test:next
+reject_reader check shift-test:incompatible
 # Un override exclusivo de node no debe redirigir la recuperación.
 cat > docker-compose.override.yml <<'YAML'
 services:
