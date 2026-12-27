@@ -21,6 +21,7 @@ import {
   releaseUpgradeClaim,
   saveUpgradeSession,
 } from '@/modules/subscriptions/subscriptions-upgrade-claim';
+import { lockQuery, lockedSubscriptionRow } from './mocks/payment-reservation.mock';
 
 /**
  * Pruebas focales del contrato de cotización y de la conciliación del webhook.
@@ -147,8 +148,21 @@ function buildHarness(
   // Transacciones cuyo callback terminó (es decir, que hicieron commit).
   const commits = { count: 0 };
   const tx = {
-    $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) =>
-      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
+    // Los bloqueos compartidos contestan la fila de su tabla: el contrato
+    // bloqueado es el del ciclo de referencia, que es el que la pasada diaria
+    // cobra al vencer (`currentPeriodEnd === periodStart`). El doble se tipa
+    // como `jest.Mock` genérico porque las pruebas del webhook lo sustituyen
+    // por la fila que su propia consulta devuelve.
+    $queryRaw: jest.fn(
+      lockQuery({
+        subscription: [
+          lockedSubscriptionRow({
+            current_period_start: CYCLE_START,
+            current_period_end: CYCLE_END,
+          }),
+        ],
+      }),
+    ) as jest.Mock,
     $executeRaw: jest.fn().mockResolvedValue(1),
     subscription: {
       findUnique: jest.fn().mockResolvedValue(row),

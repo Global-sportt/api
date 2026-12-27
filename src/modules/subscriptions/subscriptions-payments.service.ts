@@ -1,4 +1,9 @@
-import { lockPayablePeriod } from './payment-reservation';
+import {
+  isOpenPeriod,
+  lockChargeRow,
+  lockPayablePeriod,
+  lockSubscription,
+} from './payment-reservation';
 import { randomUUID } from 'node:crypto';
 import {
   SubscriptionChargeStatus,
@@ -442,7 +447,7 @@ export class SubscriptionPaymentsService {
     let reserved: { id: string; reference: string };
     try {
       reserved = await this.prisma.$transaction(async (tx) => {
-        if (!await lockPayablePeriod(tx, period.id)) throw paymentInProgress();
+        if (!await lockPayablePeriod(tx, subscription.id, period.id)) throw paymentInProgress();
         const created = await tx.subscriptionCharge.create({
           data: {
             subscriptionId: subscription.id, periodId: period.id, attempt, reference,
@@ -692,7 +697,7 @@ async function claimAbandonedStart(
   }
 
   const claimed = await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "subscriptions" WHERE id = ${existing.id}::uuid FOR UPDATE`;
+    await lockSubscription(tx, existing.id);
 
     const live = await tx.subscriptionPeriod.findFirst({
       where: {
@@ -827,7 +832,13 @@ async function recoverAbandonedAttempt(
   input: AbandonedAttemptInput,
 ): Promise<SubscriptionCheckoutView> {
   const { latest, now } = input;
-  const acquiredAt = await acquireAbandonedAttempt(deps.prisma, latest, now, input.period.id);
+  const acquiredAt = await acquireAbandonedAttempt(
+    deps.prisma,
+    latest,
+    now,
+    input.period.id,
+    input.subscription.id,
+  );
   if (acquiredAt === null) return settledAttempt(deps, input);
   return completeManualSession(deps, input, acquiredAt, true);
 }
@@ -850,10 +861,13 @@ async function completeManualSession(
   );
 
   const won = await persistReservedSession(() => deps.prisma.$transaction(async (tx) => {
-    // El período pudo cerrarse mientras la sesión se abría (una transferencia
-    // aprobada lo deja pagado y este cargo pendiente): se revalida bajo bloqueo
-    // antes de publicar la sesión, sin derivar el rechazo a `settledAttempt`.
-    await assertPeriodStillPayable(tx, period.id);
+    // Cargo → suscripción → período: el orden común del módulo. El intento que
+    // se publica se bloquea antes de revalidar, y el período se revalida porque
+    // pudo cerrarse mientras la sesión se abría (una transferencia aprobada lo
+    // deja pagado y este cargo pendiente), sin derivar el rechazo a
+    // `settledAttempt`.
+    if (!await lockChargeRow(tx, latest.id)) throw paymentInProgress();
+    await assertPeriodStillPayable(tx, subscription.id, period.id);
     const { count } = await tx.subscriptionCharge.updateMany({
       where: {
         id: latest.id,
@@ -903,15 +917,21 @@ async function completeManualSession(
  * vuelve a estar "fresca" para quien la mire, así que el cron no la reclama y
  * otra petición manual no la vuelve a adquirir hasta que expire el margen.
  * Devuelve la versión adquirida, que es la que el CAS de la sesión compara.
+ *
+ * El intento se bloquea antes de la suscripción y del período: es el orden común
+ * del módulo (ver `payment-reservation.ts`), el mismo de la confirmación del
+ * webhook, que toma el cargo antes de tocar el contrato.
  */
 async function acquireAbandonedAttempt(
   prisma: PrismaService,
   latest: LatestCharge,
   now: Date,
   periodId: string,
+  subscriptionId: string,
 ): Promise<Date | null> {
   return prisma.$transaction(async tx => {
-    if (!await lockPayablePeriod(tx, periodId)) throw paymentInProgress();
+    if (!await lockChargeRow(tx, latest.id)) return null;
+    if (!await lockPayablePeriod(tx, subscriptionId, periodId)) throw paymentInProgress();
     const { count } = await tx.subscriptionCharge.updateMany({
     where: {
       id: latest.id,
@@ -946,7 +966,7 @@ async function settledAttempt(
     where: { id: input.period.id },
     select: { status: true, paidAt: true },
   });
-  if (!isPeriodOpen(period)) throw periodAlreadyPaid();
+  if (!isOpenPeriod(period)) throw periodAlreadyPaid();
   if (
     current?.status === SubscriptionChargeStatus.pending &&
     current.checkoutSessionId && !current.providerTransactionId
@@ -974,18 +994,6 @@ function paymentInProgress(): AppError {
   );
 }
 
-/** Sigue siendo una obligación abierta del contrato (ni pagada ni cerrada). */
-function isPeriodOpen(
-  period: { status: SubscriptionPeriodStatus; paidAt: Date | null } | null,
-): boolean {
-  return (
-    period !== null &&
-    period.paidAt === null &&
-    (period.status === SubscriptionPeriodStatus.pending ||
-      period.status === SubscriptionPeriodStatus.failed)
-  );
-}
-
 /**
  * Revalida el período bajo bloqueo antes de guardar la sesión del cargo. Un
  * período cerrado responde que ya se pagó; un reporte pendiente mantiene el
@@ -994,14 +1002,15 @@ function isPeriodOpen(
  */
 async function assertPeriodStillPayable(
   tx: Prisma.TransactionClient,
+  subscriptionId: string,
   periodId: string,
 ): Promise<void> {
-  if (await lockPayablePeriod(tx, periodId)) return;
+  if (await lockPayablePeriod(tx, subscriptionId, periodId)) return;
   const period = await tx.subscriptionPeriod.findUnique({
     where: { id: periodId },
     select: { status: true, paidAt: true },
   });
-  if (!isPeriodOpen(period)) throw periodAlreadyPaid();
+  if (!isOpenPeriod(period)) throw periodAlreadyPaid();
   throw paymentInProgress();
 }
 

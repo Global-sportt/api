@@ -9,6 +9,7 @@ import {
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { quoteRemainingCycle } from './billing-cycle';
+import { lockChargeRow, lockSubscription } from './payment-reservation';
 import { requirePaidPlan, type Periodicity } from './plan-catalog';
 import {
   logSubscriptionEvent,
@@ -187,6 +188,26 @@ export interface UpgradeClaimInput {
 }
 
 /**
+ * Bloquea los cobros de ascenso vivos de la suscripción antes que el contrato:
+ * la reclamación los cierra o los retoma dentro de la transacción, y el webhook
+ * de la pasada diaria los bloquea primero (orden común del módulo, ver
+ * `payment-reservation.ts`). Se ordenan por identificador para que dos
+ * reclamaciones del mismo contrato tomen siempre el mismo orden. El cargo que
+ * nace en esta transacción no participa: nadie más puede verlo antes del commit.
+ */
+async function lockOwnedQuoteCharges(
+  tx: Prisma.TransactionClient,
+  subscriptionId: string,
+): Promise<void> {
+  const owned = await tx.subscriptionCharge.findMany({
+    where: { subscriptionId, status: SubscriptionChargeStatus.pending, quoteId: { not: null } },
+    select: { id: true },
+    orderBy: { id: 'asc' },
+  });
+  for (const charge of owned) await lockChargeRow(tx, charge.id);
+}
+
+/**
  * Reclama el intento de ascenso de la cotización, releyendo y revalidando
  * cotización, ciclo, plan y cobros dentro del lock de (suscripción, ciclo).
  *
@@ -206,6 +227,7 @@ export async function claimUpgradeAttempt(
   const hint = await requireQuote(prisma, input.quoteId, input.subscriptionId);
 
   const outcome = await prisma.$transaction<ClaimOutcome>(async (tx) => {
+    await lockOwnedQuoteCharges(tx, input.subscriptionId);
     await lockUpgradeCycle(tx, input.subscriptionId, hint.periodStart);
 
     // El webhook de la pasada diaria es el otro escritor del plan: sin este
@@ -213,9 +235,7 @@ export async function claimUpgradeAttempt(
     // lectura del contrato y el reclamo, y la cotización se cobraría contra un
     // plan que ya no es el vigente. `FOR UPDATE` sobre la fila de la
     // suscripción serializa ambos caminos (el UPDATE del webhook espera).
-    await tx.$executeRaw`
-      SELECT id FROM "subscriptions" WHERE id = ${input.subscriptionId}::uuid FOR UPDATE
-    `;
+    await lockSubscription(tx, input.subscriptionId);
 
     const subscription = await requireSubscriptionById(tx, input.subscriptionId);
     const quote = await requireQuote(tx, input.quoteId, input.subscriptionId);
@@ -293,6 +313,9 @@ export async function releaseUpgradeClaim(
   },
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
+    // Cargo → suscripción: el intento que se libera se bloquea antes que el
+    // ciclo y el contrato, el orden común del módulo.
+    if (!(await lockChargeRow(tx, input.id))) return;
     await lockUpgradeCycle(tx, input.subscriptionId, input.periodStart);
 
     const released = await tx.subscriptionCharge.deleteMany({

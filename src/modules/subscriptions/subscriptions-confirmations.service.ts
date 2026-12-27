@@ -24,6 +24,12 @@ import {
   type PlanId,
 } from './plan-catalog';
 import {
+  lockPeriod,
+  lockSubscription,
+  type LockedPeriod,
+  type LockedSubscription,
+} from './payment-reservation';
+import {
   requireGateway,
   syncEstablishmentPlan,
   type ChargeTouch,
@@ -438,27 +444,6 @@ function resolvePeriodPlan(charge: WebhookRow): PlanId | null {
   return planForPersistedPrice(charge.amount_minor, charge.periodicity as Periodicity);
 }
 
-/**
- * Estado del contrato releído con su fila bloqueada. Es la única fuente para
- * decidir un ascenso: la lectura del cobro (`lockCharge`) es anterior al
- * bloqueo y una renovación, un vencimiento o un alta pueden haberla dejado
- * vieja mientras el webhook esperaba.
- */
-interface LockedSubscription {
-  subscription_status: SubscriptionStatus;
-  current_period_start: Date | null;
-  current_period_end: Date | null;
-  pending_plan_id: string | null;
-  pending_plan_effective_at: Date | null;
-  /// Sello de la recontratación en vuelo (`subscriptions.recontract_claimed_at`).
-  recontract_claimed_at: Date | null;
-}
-
-/** Estado del período y del contrato, releídos con la fila bloqueada. */
-interface LockedPeriod extends LockedSubscription {
-  period_status: SubscriptionPeriodStatus;
-}
-
 /** Cambio de plan agendado que la confirmación puede consumir. */
 interface PendingChange {
   pending_plan_id: string | null;
@@ -466,68 +451,17 @@ interface PendingChange {
 }
 
 /**
- * Locks the subscription row. Every confirmation takes the contract first and
- * its period afterwards, the same order as the recontract
- * (`createReopenedContract` claims the subscription and only then closes its
- * periods): the reverse order would deadlock a webhook against a contract start.
+ * Bloqueo del período que va a cerrar un rechazo (`null` si el cobro no tiene).
+ * La confirmación toma siempre cargo → suscripción → período: es el orden común
+ * del módulo (ver `payment-reservation.ts`), el mismo con el que el cobro
+ * diario relee la baja programada antes de escribir la sesión.
  */
-async function lockSubscription(
-  tx: Prisma.TransactionClient,
-  subscriptionId: string,
-): Promise<LockedSubscription | null> {
-  const rows = await tx.$queryRaw<LockedSubscription[]>`
-    SELECT
-      s.status AS subscription_status,
-      s.current_period_start,
-      s.current_period_end,
-      s.pending_plan_id,
-      s.pending_plan_effective_at,
-      s.recontract_claimed_at
-    FROM "subscriptions" s
-    WHERE s.id = ${subscriptionId}::uuid
-    FOR UPDATE
-  `;
-
-  return rows[0] ?? null;
-}
-
-/**
- * Locks the period and its subscription — subscription first, then period —
- * before deciding anything about them, and returns both states as they are
- * when the payment is written.
- *
- * The recontract marks the periods of the superseded contract `skipped` inside
- * its own transaction, and the confirmation is the other writer of those rows:
- * without a shared lock both read the same `pending` period, one writes `paid`
- * and the other `skipped`, and whichever commits last wins. With `FOR UPDATE`
- * the two serialize, and the re-read state is what the decision uses.
- */
-async function lockPayablePeriod(
-  tx: Prisma.TransactionClient,
-  subscriptionId: string,
-  periodId: string,
-): Promise<LockedPeriod | null> {
-  const subscription = await lockSubscription(tx, subscriptionId);
-  const rows = await tx.$queryRaw<{ period_status: SubscriptionPeriodStatus }[]>`
-    SELECT p.status AS period_status
-    FROM "subscription_periods" p
-    WHERE p.id = ${periodId}::uuid
-      AND p."subscription_id" = ${subscriptionId}::uuid
-    FOR UPDATE
-  `;
-
-  const period = rows[0];
-  if (subscription === null || period === undefined) return null;
-  return { ...subscription, period_status: period.period_status };
-}
-
-/** Bloqueo del período que va a cerrar un rechazo (`null` si el cobro no tiene). */
 async function lockRejectionTarget(
   tx: Prisma.TransactionClient,
   charge: WebhookRow,
 ): Promise<LockedPeriod | null> {
   if (charge.period_id === null) return null;
-  return lockPayablePeriod(tx, charge.subscription_id, charge.period_id);
+  return lockPeriod(tx, charge.subscription_id, charge.period_id);
 }
 
 /** Los campos del cambio agendado: la fila bloqueada manda sobre la lectura previa. */
@@ -728,7 +662,7 @@ export async function approvePaidPeriod(
   now: Date,
   touch: ChargeTouch | { providerStatus: 'verified_transfer' },
 ): Promise<PeriodApproval> {
-  const locked = await lockPayablePeriod(
+  const locked = await lockPeriod(
     tx,
     charge.subscription_id,
     charge.period_id!,

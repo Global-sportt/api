@@ -6,6 +6,7 @@ import { AppConfigService } from '@/config/app-config.service';
 import { MailTransport } from '@/modules/auth/services/mail-transport.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { renewalGraceEndsAt } from './billing-cycle';
+import { lockSubscription } from './payment-reservation';
 import { priceFor } from './plan-catalog';
 import { DAY_MS, subscriptionSettings } from './subscription-settings';
 
@@ -283,7 +284,7 @@ export class BillingNoticesService {
 
   private claim(subscriptionId: string, key: string) {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM subscriptions WHERE id=${subscriptionId}::uuid FOR UPDATE`;
+      await lockSubscription(tx, subscriptionId);
       const type = 'billing_email_reserved';
       if (
         await tx.subscriptionEvent.findFirst({

@@ -1,4 +1,8 @@
-import { SubscriptionChargeStatus, SubscriptionStatus } from '@prisma/client';
+import {
+  SubscriptionChargeStatus,
+  SubscriptionPeriodStatus,
+  SubscriptionStatus,
+} from '@prisma/client';
 import type { AppLogger } from '@/common/logging/app-logger.service';
 import type { AppConfigService } from '@/config/app-config.service';
 import type {
@@ -19,6 +23,10 @@ import {
   type DailyChargeRow,
   type DailyChargeSnapshot,
 } from '@/modules/subscriptions/subscriptions-daily-attempt';
+import {
+  lockedSubscriptionRow,
+  periodLockRow,
+} from './mocks/payment-reservation.mock';
 
 it.each([400,401,403,422])('no reintenta automáticamente el error HTTP %i',async status=>{
   const reason=checkoutFailureKind({code:'GATEWAY_UNAVAILABLE',details:{status}});
@@ -111,9 +119,16 @@ function buildStore(
     lockOpen: true,
     /** Hay una transferencia pendiente sobre el período. */
     pendingReport: false,
+    /**
+     * Contrato tal como lo devuelve el bloqueo `FOR UPDATE`. Arranca igual que
+     * la relectura previa al checkout; la suite lo cambia para modelar lo que
+     * pasa mientras la sesión está en vuelo.
+     */
+    locked: null as DailyChargeSnapshot | null,
   };
   const subscription =
     options.subscription === undefined ? freshSnapshot() : options.subscription;
+  store.locked = subscription;
 
   const chargeClient = {
     async findFirst({
@@ -262,10 +277,28 @@ function buildStore(
     subscriptionEvent: eventClient,
     async $transaction(callback: (client: unknown) => unknown) {
       return callback({
-        $queryRaw: async (query: TemplateStringsArray) =>
-          query[0].includes('subscription_transfer_reports')
-            ? (store.pendingReport ? [{ id: 'report-1' }] : [])
-            : (store.lockOpen ? [{ id: PERIOD_ID }] : []),
+        $queryRaw: async (query: TemplateStringsArray) => {
+          const text = query[0];
+          if (text.includes('subscription_transfer_reports')) {
+            return store.pendingReport ? [{ id: 'report-1' }] : [];
+          }
+          // Cargo → suscripción → período: cada bloqueo contesta su tabla.
+          if (text.includes('FROM subscription_charges')) return [{ id: 'charge-locked' }];
+          if (text.includes('AS subscription_status')) {
+            return store.locked === null ? [] : [lockedRow(store.locked)];
+          }
+          if (text.includes('AS period_status')) {
+            return [
+              store.lockOpen
+                ? periodLockRow()
+                : periodLockRow({
+                    period_status: SubscriptionPeriodStatus.paid,
+                    period_paid_at: PERIOD_START,
+                  }),
+            ];
+          }
+          return [{ id: PERIOD_ID }];
+        },
         billingRedemption: prisma.billingRedemption,
         subscriptionPeriod: periodClient,
         subscriptionCharge: {
@@ -293,6 +326,18 @@ function freshSnapshot(
     currentPeriodEnd: PERIOD_START,
     ...overrides,
   };
+}
+
+/** El contrato con la forma de la fila que devuelve `lockSubscription`. */
+function lockedRow(snapshot: DailyChargeSnapshot) {
+  return lockedSubscriptionRow({
+    subscription_status: snapshot.status,
+    current_period_end: snapshot.currentPeriodEnd,
+    auto_renew: snapshot.autoRenew,
+    cancel_at_period_end: snapshot.cancelAtPeriodEnd,
+    auto_charge_consent_at: snapshot.autoChargeConsentAt,
+    auto_charge_revoked_at: snapshot.autoChargeRevokedAt,
+  });
 }
 
 function storedCharge(overrides: Partial<StoredCharge> = {}): DailyChargeRow {
@@ -891,6 +936,48 @@ describe('cobro diario — apertura del intento', () => {
       expect.objectContaining({
         type: 'daily_charge_failed',
         metadata: expect.objectContaining({ reason: 'revalidation_failed' }),
+      }),
+    ]);
+  });
+
+  it('la baja programada mientras el checkout está en vuelo no publica la sesión', async () => {
+    // La relectura previa ya pasó con el contrato vigente; la sede pidió la baja
+    // mientras el gateway respondía. Solo el contrato bloqueado lo ve, así que
+    // la sesión no se guarda: quedaría una sede pagando el ciclo que rechazó.
+    const { prisma, store } = buildStore();
+    const { gateway, sessions } = buildGateway(0, () => {
+      store.locked = freshSnapshot({ cancelAtPeriodEnd: true });
+    });
+
+    const outcome = await openDailyChargeAttempt(
+      {
+        prisma,
+        config,
+        logger: buildLogger() as unknown as AppLogger,
+        gateway,
+        clock: () => NOW,
+      },
+      {
+        subscriptionId: SUBSCRIPTION_ID,
+        period: { id: PERIOD_ID, amountMinor: 49_900n, currency: 'COP' },
+        periodStart: PERIOD_START,
+        reservation: null,
+      },
+    );
+
+    expect(sessions).toHaveLength(1);
+    expect(outcome).toBe('withoutSession');
+    // La sesión huérfana no se revoca —el gateway no ofrece cancelar sin cobro—
+    // pero el intento se cierra con su referencia y sin sesión guardada, así la
+    // pasada siguiente no lo reclama.
+    expect(store.charges[0]).toMatchObject({
+      status: SubscriptionChargeStatus.failed,
+      checkoutSessionId: null,
+    });
+    expect(store.events).toEqual([
+      expect.objectContaining({
+        type: 'daily_charge_failed',
+        metadata: expect.objectContaining({ reason: 'contract_withdrawn' }),
       }),
     ]);
   });

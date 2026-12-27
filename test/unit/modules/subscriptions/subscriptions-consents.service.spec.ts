@@ -14,6 +14,7 @@ import {
 import {
   SubscriptionPaymentsService,
 } from '@/modules/subscriptions/subscriptions-payments.service';
+import { lockQuery } from './mocks/payment-reservation.mock';
 
 /**
  * Regresiones de la revisión #80: consentimientos y auditoría en la misma
@@ -162,8 +163,7 @@ function buildPaymentsHarness(row: Row | null = null): {
   mocks: PaymentsMocks;
 } {
   const tx: PaymentsMocks['tx'] = {
-    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
-      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
+    $queryRaw: jest.fn(lockQuery()),
     subscription: {
       create: jest.fn().mockResolvedValue({ id: SUBSCRIPTION_ID }),
     },

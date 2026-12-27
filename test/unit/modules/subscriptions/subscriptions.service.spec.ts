@@ -10,6 +10,7 @@ import { PLAN_CATALOG } from '@/modules/subscriptions/plan-catalog';
 import type {
   PaymentGateway,
 } from '@/modules/card-payments/gateway/payment-gateway.types';
+import { lockQuery, lockedSubscriptionRow } from './mocks/payment-reservation.mock';
 
 const ESTABLISHMENT_ID = '7c9e2a10-3b4d-4f6a-8e1c-2d3f4a5b6c7d';
 const SUBSCRIPTION_ID = '0b8f6a2e-4c1d-4e2f-9a3b-5c6d7e8f9a0b';
@@ -165,8 +166,19 @@ function buildService(
   clock: () => Date = () => NOW,
 ): Mocks {
   const tx: Mocks['tx'] = {
-    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
-      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: 'period-1' }]),
+    // Los bloqueos compartidos contestan la fila de su tabla. El contrato
+    // bloqueado es el de la fila por omisión: su ciclo vence en PERIOD_END, que
+    // es el inicio del período que cobra la pasada diaria.
+    $queryRaw: jest.fn(
+      lockQuery({
+        subscription: [
+          lockedSubscriptionRow({
+            current_period_start: PERIOD_START,
+            current_period_end: PERIOD_END,
+          }),
+        ],
+      }),
+    ),
     $executeRaw: jest.fn().mockResolvedValue(1),
     subscription: {
       findUnique: jest.fn().mockResolvedValue(row),

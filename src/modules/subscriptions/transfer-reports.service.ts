@@ -6,6 +6,7 @@ import { AppLogger } from '@/common/logging/app-logger.service';
 import { AppConfigService } from '@/config/app-config.service';
 import { MailTransport } from '@/modules/auth/services/mail-transport.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { lockPeriod } from './payment-reservation';
 import { approvePaidPeriod, lockCharge } from './subscriptions-confirmations.service';
 import { subscriptionSettings } from './subscription-settings';
 
@@ -32,14 +33,16 @@ function conflict() {
   );
 }
 
-async function lockPeriod(tx: Prisma.TransactionClient, periodId: string, venue?: string) {
-  const period = await tx.subscriptionPeriod.findFirst({
+async function lockReportTarget(tx: Prisma.TransactionClient, periodId: string, venue?: string) {
+  const hint = await tx.subscriptionPeriod.findFirst({
     where: { id: periodId, ...(venue ? { subscription: { establishmentId: venue } } : {}) },
     select: { subscriptionId: true },
   });
-  if (!period) throw new AppError(404, 'PERIOD_NOT_FOUND', 'Período no encontrado.');
-  await tx.$queryRaw`SELECT id FROM subscriptions WHERE id=${period.subscriptionId}::uuid FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM subscription_periods WHERE id=${periodId}::uuid FOR UPDATE`;
+  if (!hint) throw new AppError(404, 'PERIOD_NOT_FOUND', 'Período no encontrado.');
+  // Suscripción → período, el orden común del módulo (ver `payment-reservation.ts`):
+  // el cargo del ingreso verificado nace después, dentro de esta misma
+  // transacción, así que ninguna otra puede tenerlo bloqueado.
+  await lockPeriod(tx, hint.subscriptionId, periodId);
   return tx.subscriptionPeriod.findUniqueOrThrow({
     where: { id: periodId },
     select: {
@@ -54,7 +57,7 @@ async function lockPeriod(tx: Prisma.TransactionClient, periodId: string, venue?
   });
 }
 
-function payable(p: Awaited<ReturnType<typeof lockPeriod>>) {
+function payable(p: Awaited<ReturnType<typeof lockReportTarget>>) {
   const { currency } = subscriptionSettings();
   const currentPeriodMatches =
     p.subscription.status === 'pending_payment' ||
@@ -81,7 +84,7 @@ export class TransferReportsService {
   async report(venue: string, actor: string, periodId: string, reference: string) {
     const bankReference = reference.toUpperCase();
     const result = await this.prisma.$transaction(async (tx) => {
-      const p = await lockPeriod(tx, periodId, venue);
+      const p = await lockReportTarget(tx, periodId, venue);
       if (!payable(p)) throw conflict();
       const previous = await tx.subscriptionTransferReport.findFirst({
         where: { periodId, OR: [{ status: 'pending' }, { bankReference }] },
@@ -158,7 +161,7 @@ export class TransferReportsService {
           select: { periodId: true },
         });
         if (!initial) throw new AppError(404, 'TRANSFER_NOT_FOUND', 'Reporte no encontrado.');
-        const p = await lockPeriod(tx, initial.periodId);
+        const p = await lockReportTarget(tx, initial.periodId);
         const report = await tx.subscriptionTransferReport.findUnique({ where: { id } });
         if (!report) throw new AppError(404, 'TRANSFER_NOT_FOUND', 'Reporte no encontrado.');
         const status = approve ? 'approved' : 'rejected';
@@ -196,7 +199,7 @@ export class TransferReportsService {
 
   private async settle(
     tx: Prisma.TransactionClient,
-    p: Awaited<ReturnType<typeof lockPeriod>>,
+    p: Awaited<ReturnType<typeof lockReportTarget>>,
     id: string,
     now: Date,
   ) {
@@ -225,7 +228,7 @@ export class TransferReportsService {
    */
   private async settleClosedPeriod(
     tx: Prisma.TransactionClient,
-    p: Awaited<ReturnType<typeof lockPeriod>>,
+    p: Awaited<ReturnType<typeof lockReportTarget>>,
     id: string,
     now: Date,
   ) {
@@ -253,7 +256,7 @@ export class TransferReportsService {
   /** Cargo del ingreso verificado, con el siguiente intento del período. */
   private async createTransferCharge(
     tx: Prisma.TransactionClient,
-    p: Awaited<ReturnType<typeof lockPeriod>>,
+    p: Awaited<ReturnType<typeof lockReportTarget>>,
     id: string,
     state: { status?: 'paid_unmatched'; confirmedAt?: Date; providerStatus?: string } = {},
   ): Promise<string> {

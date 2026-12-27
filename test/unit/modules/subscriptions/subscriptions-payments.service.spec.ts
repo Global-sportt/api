@@ -1,4 +1,8 @@
-import { SubscriptionChargeStatus, SubscriptionStatus } from '@prisma/client';
+import {
+  SubscriptionChargeStatus,
+  SubscriptionPeriodStatus,
+  SubscriptionStatus,
+} from '@prisma/client';
 import type { AppConfigService } from '@/config/app-config.service';
 import type {
   PaymentGateway,
@@ -10,6 +14,7 @@ import {
 import {
   SubscriptionPaymentsService,
 } from '@/modules/subscriptions/subscriptions-payments.service';
+import { lockQuery, periodLockRow } from './mocks/payment-reservation.mock';
 
 /**
  * Regresiones de la revisión #80 sobre la carrera entre la reclamación de una
@@ -125,8 +130,8 @@ interface Harness {
 
 function buildHarness(row: Row = expiredRow()): Harness {
   const tx: Harness['tx'] = {
-    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
-      sql[0].includes('subscription_transfer_reports') ? [] : [{ id: SUBSCRIPTION_ID }]),
+    $queryRaw: jest.fn(lockQuery()),
+
     subscription: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateManyAndReturn: jest.fn().mockResolvedValue([{ updatedAt: TAKEN_OVER_AT }]),
@@ -579,8 +584,18 @@ describe('Sesión de pago — intento diario abandonado', () => {
     );
     harness.gateway.createCheckoutSession.mockImplementation(async () => {
       // Mientras la sesión estaba en vuelo el período se cerró (por ejemplo, al
-      // aprobarse una transferencia): el bloqueo ya no lo encuentra abierto.
-      harness.tx.$queryRaw.mockResolvedValue([]);
+      // aprobarse una transferencia): el cargo sigue existiendo, pero el
+      // bloqueo ya no encuentra el período abierto.
+      harness.tx.$queryRaw.mockImplementation(
+        lockQuery({
+          period: [
+            periodLockRow({
+              period_status: SubscriptionPeriodStatus.paid,
+              period_paid_at: NOW,
+            }),
+          ],
+        }),
+      );
       harness.tx.subscriptionPeriod.findUnique.mockResolvedValue({
         status: 'paid',
         paidAt: NOW,
@@ -604,11 +619,9 @@ describe('Sesión de pago — intento diario abandonado', () => {
       chargeRow({ updatedAt: new Date(NOW.getTime() - DAILY_RESERVATION_LEASE_MS - 60_000) }),
     );
     harness.gateway.createCheckoutSession.mockImplementation(async () => {
-      harness.tx.$queryRaw.mockImplementation((sql: TemplateStringsArray) =>
-        sql[0].includes('subscription_transfer_reports')
-          ? [{ id: 'report-1' }]
-          : [{ id: SUBSCRIPTION_ID }],
-      );
+      // El período sigue abierto, pero un reporte de transferencia pendiente es
+      // la otra forma de pagarlo: la sesión no se publica contra él.
+      harness.tx.$queryRaw.mockImplementation(lockQuery({ pendingTransfer: true }));
       return {
         sessionId: 'sess-1',
         checkoutScriptUrl: 'https://gateway.test/checkout.js',

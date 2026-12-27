@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import { renewalGraceEndsAt } from './billing-cycle';
+import { lockChargeRow } from './payment-reservation';
 import { subscriptionSettings } from './subscription-settings';
 import { master } from './transfer-reports.service';
 
@@ -182,7 +183,7 @@ export class BillingAdminService {
   async reportCharge(id: string, actorUserId: string, category: 'duplicate' | 'refund') {
     return this.prisma.$transaction(async (tx) => {
       await this.assertMaster(tx, actorUserId, 'Solo el Maestro puede marcar un pago.');
-      await tx.$queryRaw`SELECT id FROM subscription_charges WHERE id = ${id}::uuid FOR UPDATE`;
+      await lockChargeRow(tx, id);
       const charge = await tx.subscriptionCharge.findUnique({
         where: { id },
         select: { id: true, subscriptionId: true, status: true },
