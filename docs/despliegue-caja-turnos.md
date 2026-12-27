@@ -186,8 +186,20 @@ procedimiento de cierre individual del paso 4.
 
    Si el lector falla o el ID difiere, mantener detenidos el tráfico y las
    escrituras. No sustituir las contraseñas ni volver a una copia que pierda
-   operaciones. Preparar una imagen compatible y repetir el control. Una vez
-   confirmada, ejecutar
+   operaciones. Preparar una imagen que conserve el contrato de caja anterior
+   e incluya el lector actual de contraseñas, como exige el paso 1. Exportar
+   su referencia local como `API_COMPATIBLE`, comprobar el lector y guardar su
+   ID antes de arrancar la API:
+
+   ```bash
+   api_id=$(bash "$RECOVERY_DIR/ops/shift-recovery-pair.sh" check-reader "${API_COMPATIBLE:?}") || exit 1
+   printf '%s\n' "$api_id" > "$RECOVERY_DIR/api.id"
+   ```
+
+   Iniciar `node` con ese ID y repetir las comprobaciones de ID y lector
+   anteriores. No reemplazar `api.id` por un ID sin comprobar el lector ni
+   modificar `.shift-recovery-pair` ni el par fijado. Una vez confirmada,
+   ejecutar
    `npm run authz:reconcile` y `npm run authz:check` de esa versión. Comprobar
    que el personal no pueda cerrar, que el dueño pueda abrir y cerrar un
    turno de prueba y que se conserven los movimientos previos. Si alguna
