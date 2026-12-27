@@ -288,14 +288,15 @@ export class PublicEstablishmentsController {
   /**
    * Anonymous catalogue. Only active establishments; inactive venues and
    * spaces never appear. `city` and `sport` filter the page and the whole
-   * result is ordered by city, then distance when the client sends a point.
+   * result is ordered by stars (best first), then city, then distance when
+   * the client sends a point.
    */
   @Public()
   @Get()
   @ApiOperation({
     summary: 'Catálogo público de sedes activas',
     description:
-      'No requiere autenticación. Solo sedes activas, con filtros de ciudad y deporte paginados. Si se envían latitude y longitude, cada sede incluye distanceKm y el orden dentro de la ciudad es del más cercano al más lejano; sin coordenadas no se calcula ninguna distancia.',
+      'No requiere autenticación. Solo sedes activas, con filtros de ciudad y deporte paginados. Cada sede publica `ratingAverage` (promedio de estrellas con un decimal; `null` sin reseñas) y `ratingCount`. El orden recomienda primero las sedes con mejor promedio y deja al final las que aún no tienen reseñas; a igualdad de promedio ordena por ciudad y, si se envían latitude y longitude, de la más cercana a la más lejana (sin coordenadas no se calcula ninguna distancia).',
   })
   @ApiOkResponse({
     type: PublicVenuePageDto,

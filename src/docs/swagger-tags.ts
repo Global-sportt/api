@@ -138,6 +138,11 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
     description: 'Noticias generales y de sede, con su estado de publicación.',
   },
   {
+    name: 'reviews',
+    description:
+      'Calificaciones y reseñas de sede: estrellas, promedio publicado y reseña propia.',
+  },
+  {
     name: 'plans',
     description:
       'Planes y capacidades de la sede: contexto de permisos, capacidades y catálogo.',

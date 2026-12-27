@@ -7,6 +7,12 @@ import {
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
+  loadVenueRatings,
+  NO_VENUE_RATING,
+  venueRating,
+} from '@/modules/reviews/venue-rating-summary';
+import type { VenueRating } from '@/modules/reviews/venue-reviews.types';
+import {
   freshCoordinates,
   type CoordinateSourceRow,
 } from './establishment-coordinates';
@@ -105,6 +111,10 @@ export interface PublicVenueSummary {
   imageUrl: string | null;
   /** Portada: primera foto de cancha, o la foto de la sede, o el logo. */
   photoUrl: string | null;
+  /** Promedio de estrellas con un decimal; `null` si la sede no tiene reseñas. */
+  ratingAverage: number | null;
+  /** Número de reseñas que forman el promedio. */
+  ratingCount: number;
 }
 
 export interface PublicVenuePage {
@@ -139,6 +149,10 @@ export interface PublicVenueDetail {
   primaryColor: string | null;
   secondaryColor: string | null;
   bannerUrl: string | null;
+  /** Promedio de estrellas con un decimal; `null` si la sede no tiene reseñas. */
+  ratingAverage: number | null;
+  /** Número de reseñas que forman el promedio. */
+  ratingCount: number;
   spaces: PublicVenueSpace[];
 }
 
@@ -212,13 +226,19 @@ export class EstablishmentsCatalogService {
       where: { status: EstablishmentStatus.active },
       select: publicCatalogSelect,
     });
+    const ratings = await loadVenueRatings(
+      this.prisma,
+      rows.map((row) => row.id),
+    );
 
     const city = query.city?.trim();
     const sport = query.sport?.trim();
     const items = rows
       .filter((row) => matchesCity(row.city, city))
       .filter((row) => matchesSport(row.spaces, sport))
-      .map((row) => toSummary(row, customerPoint))
+      .map((row) =>
+        toSummary(row, customerPoint, ratings.get(row.id) ?? NO_VENUE_RATING),
+      )
       .sort((left, right) => compareSummaries(left, right, customerPoint !== null));
 
     const pageSize = normalizePageSize(query.pageSize);
@@ -254,7 +274,11 @@ export class EstablishmentsCatalogService {
       );
     }
 
-    return toDetail(row, customerPoint);
+    return toDetail(
+      row,
+      customerPoint,
+      await venueRating(this.prisma, row.id),
+    );
   }
 
   /** Distinct cities and sports of the active venues, for the page filters. */
@@ -381,6 +405,7 @@ function distanceKm(
 function toSummary(
   row: CatalogRow,
   customerPoint: CustomerPoint | null,
+  rating: VenueRating,
 ): PublicVenueSummary {
   const photos = collectPhotos(row.spaces);
 
@@ -398,12 +423,15 @@ function toSummary(
     bannerUrl: row.bannerUrl,
     imageUrl: row.imageUrl,
     photoUrl: photos[0] ?? row.imageUrl ?? row.logoUrl,
+    ratingAverage: rating.average,
+    ratingCount: rating.count,
   };
 }
 
 function toDetail(
   row: ProfileRow,
   customerPoint: CustomerPoint | null,
+  rating: VenueRating,
 ): PublicVenueDetail {
   const coordinates = freshCoordinates(row);
 
@@ -434,6 +462,8 @@ function toDetail(
     primaryColor: row.primaryColor,
     secondaryColor: row.secondaryColor,
     bannerUrl: row.bannerUrl,
+    ratingAverage: rating.average,
+    ratingCount: rating.count,
     spaces: row.spaces.map((space) => ({
       id: space.id,
       name: space.name,
@@ -472,12 +502,19 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-/** City first, then distance (closest first), then a stable name/id tiebreak. */
+/**
+ * Recomendación por estrellas: primero las mejor calificadas y al final las
+ * sedes sin reseñas ("sin calificación" no es "cero estrellas"). A igualdad de
+ * promedio se conserva el criterio de siempre: ciudad, cercanía, nombre e id.
+ */
 function compareSummaries(
   left: PublicVenueSummary,
   right: PublicVenueSummary,
   withDistance: boolean,
 ): number {
+  const byRating = compareRating(left.ratingAverage, right.ratingAverage);
+  if (byRating !== 0) return byRating;
+
   const byCity = compareText(left.city ?? '', right.city ?? '');
   if (byCity !== 0) return byCity;
 
@@ -487,6 +524,14 @@ function compareSummaries(
   }
 
   return compareText(left.name, right.name) || compareText(left.id, right.id);
+}
+
+/** Promedio descendente; las sedes sin promedio van al final. */
+function compareRating(left: number | null, right: number | null): number {
+  if (left === right) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return right - left;
 }
 
 function compareText(left: string, right: string): number {

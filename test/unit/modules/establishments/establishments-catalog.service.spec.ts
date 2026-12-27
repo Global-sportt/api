@@ -94,17 +94,34 @@ function venue(overrides: Partial<VenueRow> = {}): VenueRow {
   };
 }
 
-function build(rows: VenueRow[]) {
+type RatingRow = {
+  establishmentId: string;
+  _avg: { rating: number | null };
+  _count: { rating: number };
+};
+
+function build(rows: VenueRow[], ratings: RatingRow[] = []) {
   const prisma = {
     establishment: {
       findMany: jest.fn().mockResolvedValue(rows),
       findUnique: jest.fn(),
+    },
+    establishmentReview: {
+      groupBy: jest.fn().mockResolvedValue(ratings),
     },
   };
   const service = new EstablishmentsCatalogService(
     prisma as unknown as PrismaService,
   );
   return { service, prisma };
+}
+
+function rating(
+  establishmentId: string,
+  average: number | null,
+  count: number,
+): RatingRow {
+  return { establishmentId, _avg: { rating: average }, _count: { rating: count } };
 }
 
 describe('EstablishmentsCatalogService.listPublic', () => {
@@ -127,6 +144,8 @@ describe('EstablishmentsCatalogService.listPublic', () => {
           bannerUrl: null,
           imageUrl: null,
           photoUrl: '/static/space-covers/futbol.jpg',
+          ratingAverage: null,
+          ratingCount: 0,
         },
       ],
       page: 1,
@@ -198,6 +217,44 @@ describe('EstablishmentsCatalogService.listPublic', () => {
     ]);
     expect(page.items.find((item) => item.id === NEAR_SLUG)?.distanceKm).toBe(0);
     expect(page.items.find((item) => item.id === NO_DOT_SLUG)?.distanceKm).toBeNull();
+  });
+
+  it('recomienda primero las sedes mejor calificadas y deja al final las que no tienen reseñas', async () => {
+    const { service, prisma } = build(
+      [
+        venue({
+          id: 'sin-resenas',
+          slug: 'sin-resenas',
+          name: 'Sede sin reseñas',
+        }),
+        venue({ id: 'buena', slug: 'buena', name: 'Sede buena' }),
+        venue({ id: 'excelente', slug: 'excelente', name: 'Sede excelente' }),
+      ],
+      [
+        rating('buena', 4.25, 4),
+        rating('excelente', 5, 1),
+        rating('sin-resenas', null, 0),
+      ],
+    );
+
+    const page = await service.listPublic({});
+
+    expect(page.items.map((item) => item.id)).toEqual([
+      'excelente',
+      'buena',
+      'sin-resenas',
+    ]);
+    expect(page.items[0]).toMatchObject({ ratingAverage: 5, ratingCount: 1 });
+    expect(page.items[1]).toMatchObject({ ratingAverage: 4.3, ratingCount: 4 });
+    expect(page.items[2]).toMatchObject({ ratingAverage: null, ratingCount: 0 });
+    expect(prisma.establishmentReview.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        by: ['establishmentId'],
+        where: {
+          establishmentId: { in: ['sin-resenas', 'buena', 'excelente'] },
+        },
+      }),
+    );
   });
 
   it('sin coordenadas del cliente no inventa distancias', async () => {
@@ -300,6 +357,24 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
     ]);
     expect(detail).not.toHaveProperty('transferKey');
     expect(detail).not.toHaveProperty('paymentReminderMessageTemplate');
+  });
+
+  it('publica el promedio de estrellas de la sede', async () => {
+    const { service, prisma } = build([], [rating('e1', 4.5, 2)]);
+    prisma.establishment.findUnique.mockResolvedValue(venue());
+
+    const detail = await service.getPublicProfile(COURT_SLUG);
+
+    expect(detail).toMatchObject({ ratingAverage: 4.5, ratingCount: 2 });
+  });
+
+  it('sin reseñas la ficha publica promedio nulo y conteo cero', async () => {
+    const { service, prisma } = build([]);
+    prisma.establishment.findUnique.mockResolvedValue(venue());
+
+    const detail = await service.getPublicProfile(COURT_SLUG);
+
+    expect(detail).toMatchObject({ ratingAverage: null, ratingCount: 0 });
   });
 
   it('responde 404 para una sede suspendida o inexistente', async () => {

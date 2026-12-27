@@ -285,6 +285,7 @@ model User {
   eventRegistrations          Registration[]
   matchResultsRegistered      MatchResult[]                  @relation("MatchResultRegisteredBy")
   eventNotifications          EventNotification[]
+  establishmentReviews        EstablishmentReview[]
 
   @@index([status])
   @@map("users")
@@ -561,6 +562,7 @@ model Establishment {
   competitionVenues    CompetitionVenue[]
   matchSchedules       MatchSchedule[]
   eventNotifications   EventNotification[]
+  reviews              EstablishmentReview[]
 
   @@index([status, city])
   @@index([geocodingStatus])
@@ -698,6 +700,32 @@ enum NewsStatus {
   active
   inactive
 }
+
+/// Calificación y reseña que un jugador deja de una sede.
+///
+/// Una sola reseña por persona y sede (`establishment_id`, `author_id`): volver
+/// a calificar actualiza la misma fila en vez de acumular estrellas. `rating`
+/// es la calificación en estrellas (1 a 5 enteras) y `comment` es opcional.
+/// El promedio publicado no se guarda aquí: se calcula al leer, así que no
+/// puede quedar desincronizado.
+model EstablishmentReview {
+  id              String   @id @default(uuid()) @db.Uuid
+  establishmentId String   @map("establishment_id") @db.Uuid
+  /// Jugador que calificó. Nunca se publica en las rutas anónimas.
+  authorId        String   @map("author_id") @db.Uuid
+  rating          Int
+  comment         String?  @db.VarChar(1000)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  establishment Establishment @relation(fields: [establishmentId], references: [id], onDelete: Cascade)
+  author        User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([establishmentId, authorId])
+  @@index([establishmentId, createdAt])
+  @@map("establishment_reviews")
+}
+
 
 model Space {
   id                   String      @id @default(uuid()) @db.Uuid
