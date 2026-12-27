@@ -74,16 +74,18 @@ enlace de pago.
 ## Pruebas
 
 ```bash
-npx jest src/modules/auth/emails src/modules/auth/services/mailer.service.spec.ts \
-  src/config/env.spec.ts src/modules/bookings/booking-notifications.service.spec.ts
+npx jest test/unit/modules/auth/emails \
+  test/unit/modules/auth/services/mailer.service.spec.ts \
+  test/unit/config/env.spec.ts \
+  test/unit/modules/bookings/booking-notifications.service.spec.ts
 ```
 
 | Archivo | Cubre |
 | --- | --- |
-| `src/modules/auth/emails/email-links.spec.ts` | Ruta de FAQ, id UUID, `null` para valores raros, URL sin query ni fragmento |
-| `src/modules/auth/emails/email-templates.spec.ts` | FAQ en texto y HTML, una sola vez, base del portal vs base del token |
-| `src/modules/auth/services/mailer.service.spec.ts` | FAQ en los tres correos de reserva, `PORTAL_PUBLIC_URL`, id inválido sin enlace, no duplicación |
-| `src/config/env.spec.ts` | `PORTAL_PUBLIC_URL` válida, vacía (no configurada) e inválida |
+| `test/unit/modules/auth/emails/email-links.spec.ts` | Ruta de FAQ, id UUID, `null` para valores raros, URL sin query ni fragmento |
+| `test/unit/modules/auth/emails/email-templates.spec.ts` | FAQ en texto y HTML, una sola vez, base del portal vs base del token |
+| `test/unit/modules/auth/services/mailer.service.spec.ts` | FAQ en los tres correos de reserva, `PORTAL_PUBLIC_URL`, id inválido sin enlace, no duplicación |
+| `test/unit/config/env.spec.ts` | `PORTAL_PUBLIC_URL` válida, vacía (no configurada) e inválida |
 
 Las pruebas no envían correo ni llaman a SMTP: el transporte de nodemailer está
 mockeado en `mailer.service.spec.ts`.

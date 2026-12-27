@@ -16,32 +16,22 @@ import {
   logSubscriptionEvent,
   openCheckout,
 } from './subscriptions.support';
+import { subscriptionSettings } from './subscription-settings';
 
 /**
  * Apertura del cobro automático diario: reserva del intento antes de la
  * llamada al gateway, revalidación de las condiciones y cierre del intento.
- *
- * El cron externo puede solaparse consigo mismo. La fila del cobro es la que
- * serializa el intento: `(period, attempt)` es único, así que la ejecución que
- * gana el INSERT es la única que llega a abrir sesión y la que pierde no
- * comunica nada al gateway. Sin esa reserva previa, dos ejecuciones abren dos
- * sesiones y solo una queda registrada, dejando la otra huérfana e impagable.
+ * La fila del cobro serializa el intento (`(period, attempt)` es único): solo
+ * la ejecución que gana el INSERT abre sesión en el gateway.
  */
 
 /** Período de mentira de un `dryRun`: no existe fila y no se escribe ninguna. */
 export const DRY_RUN_PERIOD_ID = 'dry-run-period';
 
-/** La unicidad de (período, intento) decide qué proceso abre el checkout. */
-export const RETRY_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** Frecuencia mínima entre reintentos y lease de la reserva, desde `.env`. */
+export const RETRY_INTERVAL_MS = subscriptionSettings().retryIntervalMs;
 export const DAILY_CHARGE_ATTEMPT = 1;
-
-/**
- * Margen antes de dar por muerta una reserva sin sesión. Dos ejecuciones
- * solapadas se ven entre sí con `updatedAt` fresco y la segunda no roba la
- * reserva en vuelo de la primera; una reserva que murió antes de guardar su
- * sesión se recupera en la siguiente pasada en vez de bloquear el período.
- */
-export const DAILY_RESERVATION_LEASE_MS = 15 * 60 * 1000;
+export const DAILY_RESERVATION_LEASE_MS = subscriptionSettings().reservationLeaseMs;
 
 /**
  * Reloj del intento: se lee al adquirir la reserva y otra vez al completarla.

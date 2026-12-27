@@ -106,9 +106,18 @@ reviews:
         migración no bloquee tablas grandes.
     - path: "test/**"
       instructions: >-
-        E2E: usa fixtures y usuarios del harness, limpia los datos y no hardcodees secretos reales.
-        Una prueba que no falla sin el cambio no cubre nada; señala aserciones débiles, mocks que
-        esconden el comportamiento real y casos de autorización entre sedes ausentes.
+        Pruebas centralizadas en `test/`: unitarias en `test/unit/**` (árbol espejo de `src`) y E2E
+        en `test/e2e/**/*.e2e-spec.ts` con su soporte en `test/e2e/support/`. E2E: usa fixtures y
+        usuarios del harness, limpia los datos y no
+        hardcodees secretos reales. Los specs importan el código con el alias `@/…`, nunca con rutas
+        relativas hacia `src`. El nombre del spec es el del archivo fuente que ejercita
+        (`bookings.service.ts` → `bookings.service.spec.ts`); si un mismo archivo necesita varios
+        specs se añade el aspecto (`bookings.service.agenda.spec.ts`) y nunca se duplica una
+        prueba entre archivos. Excepción: los specs que ejercitan varios archivos a la vez (varios
+        controladores o varios DTO de un módulo, o un script de `scripts/`) se nombran por el
+        conjunto que cubren, no por un único fuente. Una prueba que no falla sin el cambio no cubre
+        nada; señala aserciones débiles, mocks que esconden el comportamiento real y casos de
+        autorización entre sedes ausentes.
     - path: "docs/adr/**"
       instructions: >-
         Coherencia del ADR con el código del PR: decisión, alternativas descartadas y consecuencias.

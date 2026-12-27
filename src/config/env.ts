@@ -77,6 +77,85 @@ function isBareHttpsOrigin(value: string): boolean {
   }
 }
 
+/** Moneda ISO 4217 en mayúsculas (p. ej. COP). */
+const currencyCode = z
+  .string()
+  .regex(/^[A-Z]{3}$/, 'debe ser un código ISO 4217 en mayúsculas');
+
+/** Zona horaria IANA que `Intl` reconozca (p. ej. America/Bogota). */
+const timeZoneName = z.string().refine(
+  (value) => {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { message: 'debe ser una zona horaria IANA válida' },
+);
+
+const localeCode = z
+  .string()
+  .regex(/^[a-z]{2}(-[A-Z]{2})?$/, 'debe ser un locale válido, por ejemplo es-CO');
+
+const priceMinor = z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+
+/**
+ * Configuración comercial y operativa de suscripciones.
+ *
+ * Vive en su propio esquema para que el módulo pueda leerla sin exigir el resto
+ * del entorno (tests unitarios) y para que `envSchema` la valide al arrancar.
+ * Los valores por defecto son los de producto; cambiarlos es solo .env.
+ */
+export const subscriptionEnvFields = {
+  SUBSCRIPTIONS_CURRENCY: currencyCode.default('COP'),
+  SUBSCRIPTIONS_LOCALE: localeCode.default('es-CO'),
+  SUBSCRIPTIONS_TIMEZONE: timeZoneName.default('America/Bogota'),
+  SUBSCRIPTIONS_GRACE_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  SUBSCRIPTIONS_RETRY_INTERVAL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(168)
+    .default(24),
+  SUBSCRIPTIONS_RESERVATION_LEASE_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(120)
+    .default(15),
+  SUBSCRIPTIONS_QUOTE_TTL_MINUTES: z.coerce.number().int().min(1).max(1440).default(30),
+  SUBSCRIPTIONS_PAGE_SIZE: z.coerce.number().int().min(1).max(200).default(50),
+  SUBSCRIPTIONS_LIST_LIMIT: z.coerce.number().int().min(1).max(500).default(100),
+  SUBSCRIPTIONS_RECOVERY_OFFER_LIMIT: z.coerce.number().int().min(1).max(20).default(5),
+  SUBSCRIPTIONS_RECONCILIATION_STALE_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(168)
+    .default(24),
+  SUBSCRIPTIONS_NOTICE_LOOKAHEAD_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+  SUBSCRIPTIONS_PLAN_FREE_MAX_SPACES: z.coerce.number().int().min(0).default(1),
+  SUBSCRIPTIONS_PLAN_FREE_MONTHLY_BOOKINGS: z.coerce.number().int().min(0).default(50),
+  SUBSCRIPTIONS_PLAN_BASIC_MAX_SPACES: z.coerce.number().int().min(0).default(3),
+  SUBSCRIPTIONS_PLAN_BASIC_MONTHLY_BOOKINGS: z.coerce.number().int().min(0).default(500),
+  SUBSCRIPTIONS_PLAN_BASIC_MONTHLY_PRICE: priceMinor.default(49_900),
+  SUBSCRIPTIONS_PLAN_BASIC_QUARTERLY_PRICE: priceMinor.default(134_730),
+  SUBSCRIPTIONS_PLAN_BASIC_YEARLY_PRICE: priceMinor.default(479_040),
+  SUBSCRIPTIONS_PLAN_PREMIUM_MAX_SPACES: z.coerce.number().int().min(0).default(10),
+  SUBSCRIPTIONS_PLAN_PREMIUM_MONTHLY_BOOKINGS: z.coerce.number().int().min(0).default(5_000),
+  SUBSCRIPTIONS_PLAN_PREMIUM_MONTHLY_PRICE: priceMinor.default(99_900),
+  SUBSCRIPTIONS_PLAN_PREMIUM_QUARTERLY_PRICE: priceMinor.default(269_730),
+  SUBSCRIPTIONS_PLAN_PREMIUM_YEARLY_PRICE: priceMinor.default(959_040),
+  SUBSCRIPTIONS_TRANSFER_DESTINATION: z.string().trim().max(200).optional(),
+  SUBSCRIPTIONS_EMAIL_ENABLED: optionalBooleanFromEnv,
+  SUBSCRIPTIONS_MAX_RETRIES: z.coerce.number().int().min(0).max(6).default(6),
+  SUBSCRIPTIONS_SCHEDULER_ENABLED: optionalBooleanFromEnv,
+} as const;
+
+export const subscriptionEnvSchema = z.object(subscriptionEnvFields);
+
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -178,10 +257,7 @@ export const envSchema = z
     // every sale; this switch rejects them instead.
     DAVIPAY_REJECT_INTERNATIONAL: booleanFromEnv.default(false),
 
-    SUBSCRIPTIONS_TRANSFER_DESTINATION: z.string().trim().max(200).optional(),
-    SUBSCRIPTIONS_EMAIL_ENABLED: optionalBooleanFromEnv,
-    SUBSCRIPTIONS_MAX_RETRIES: z.coerce.number().int().min(0).max(6).default(6),
-    SUBSCRIPTIONS_SCHEDULER_ENABLED: optionalBooleanFromEnv,
+    ...subscriptionEnvFields,
     DAVIPAY_ENABLED: booleanFromEnv.default(false),
     // Creates sessions locally instead of calling the provider. Used by the e2e
     // suite: the signing and parsing logic is still the real one, only the HTTP

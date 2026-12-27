@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import { PrismaService } from '@/prisma/prisma.service';
+import { BillingPeriodicity, Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
+import { PrismaService } from '@/prisma/prisma.service';
 import { priceFor } from './plan-catalog';
+import { subscriptionSettings } from './subscription-settings';
 import { master } from './transfer-reports.service';
 
 interface Campaign {
@@ -12,11 +13,15 @@ interface Campaign {
   maxUses: number;
   minimumPaid: number;
   recoveredOnly: boolean;
-  periodicity?:'monthly'|'quarterly'|'yearly';
-  showOnRecovery?:boolean;
+  periodicity?: BillingPeriodicity;
+  showOnRecovery?: boolean;
   startsAt: string;
   endsAt: string;
 }
+
+type LockedCampaign = NonNullable<Awaited<ReturnType<typeof lockCoupon>>['campaign']>;
+type LockedContract = NonNullable<Awaited<ReturnType<typeof lockCoupon>>['contract']>;
+
 function unavailable() {
   return new AppError(
     409,
@@ -25,19 +30,38 @@ function unavailable() {
   );
 }
 
+/** Estado del contrato, moneda y vigencia que exige la campaña para canjearse. */
+function couponRedeemable(
+  campaign: LockedCampaign,
+  contract: LockedContract,
+  now: Date,
+): boolean {
+  return (
+    contract.status === 'active' &&
+    !contract.cancelAtPeriodEnd &&
+    contract.currency === subscriptionSettings().currency &&
+    campaign.startsAt <= now &&
+    campaign.endsAt > now
+  );
+}
+
 @Injectable()
 export class BillingCampaignsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async requireMaster(actor: string) {
-    if (
-      !(await this.prisma.user.findFirst({ where: { ...master, id: actor }, select: { id: true } }))
-    )
+  private async requireMaster(actor: string): Promise<void> {
+    const masterUser = await this.prisma.user.findFirst({
+      where: { ...master, id: actor },
+      select: { id: true },
+    });
+    if (!masterUser) {
       throw new AppError(403, 'MASTER_REQUIRED', 'Solo el Maestro puede gestionar campañas.');
+    }
   }
 
   async list(actor: string) {
     await this.requireMaster(actor);
+    const { listLimit } = subscriptionSettings();
     return this.prisma.billingCampaign.findMany({
       select: {
         id: true,
@@ -45,14 +69,16 @@ export class BillingCampaignsService {
         percent: true,
         maxUses: true,
         minimumPaid: true,
-        recoveredOnly: true, periodicity:true, showOnRecovery:true,
+        recoveredOnly: true,
+        periodicity: true,
+        showOnRecovery: true,
         startsAt: true,
         endsAt: true,
         planId: true,
         _count: { select: { redemptions: true } },
       },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take: listLimit,
     });
   }
 
@@ -73,125 +99,198 @@ export class BillingCampaignsService {
           maxUses: dto.maxUses,
           minimumPaid: dto.minimumPaid,
           recoveredOnly: dto.recoveredOnly,
-          periodicity:dto.periodicity??null,showOnRecovery:dto.showOnRecovery??false,
+          periodicity: dto.periodicity ?? null,
+          showOnRecovery: dto.showOnRecovery ?? false,
           createdBy: actor,
         },
         select: { id: true },
       });
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw unavailable();
+      }
       throw error;
     }
   }
 
-  async offers(establishmentId:string,now=new Date()) {
-    const s=await this.prisma.subscription.findUnique({
-      where:{establishmentId},select:{id:true,status:true,planId:true,periodicity:true,
-        pendingPlanId:true,cancelAtPeriodEnd:true,currentPeriodEnd:true,
-        events:{where:{type:'subscription_paused'},select:{id:true},take:1},
-        _count:{select:{periods:{where:{status:'paid'}}}}},
+  async offers(establishmentId: string, now = new Date()) {
+    const { recoveryOfferLimit } = subscriptionSettings();
+    const contract = await this.prisma.subscription.findUnique({
+      where: { establishmentId },
+      select: {
+        id: true,
+        status: true,
+        planId: true,
+        periodicity: true,
+        pendingPlanId: true,
+        cancelAtPeriodEnd: true,
+        currentPeriodEnd: true,
+        events: { where: { type: 'subscription_paused' }, select: { id: true }, take: 1 },
+        _count: { select: { periods: { where: { status: 'paid' } } } },
+      },
     });
-    if(!s || !['active','paused'].includes(s.status) || s.cancelAtPeriodEnd || !s.events.length)return [];
-    if (await hasReservedCoupon(this.prisma, s.id, s.currentPeriodEnd)) return [];
-    const rows=await this.prisma.billingCampaign.findMany({
-      where:{showOnRecovery:true,recoveredOnly:true,planId:s.pendingPlanId??s.planId,
-        OR:[{periodicity:null},{periodicity:s.periodicity}],startsAt:{lte:now},endsAt:{gt:now},
-        redemptions:{none:{subscriptionId:s.id}},minimumPaid:{lte:s._count.periods}},
-      select:{code:true,percent:true,endsAt:true,maxUses:true,_count:{select:{redemptions:true}}},
-      orderBy:{endsAt:'asc'},
+    if (
+      !contract ||
+      !['active', 'paused'].includes(contract.status) ||
+      contract.cancelAtPeriodEnd ||
+      !contract.events.length
+    ) {
+      return [];
+    }
+    const reserved = await hasReservedCoupon(
+      this.prisma,
+      contract.id,
+      contract.currentPeriodEnd,
+    );
+    if (reserved) return [];
+    const rows = await this.prisma.billingCampaign.findMany({
+      where: {
+        showOnRecovery: true,
+        recoveredOnly: true,
+        planId: contract.pendingPlanId ?? contract.planId,
+        OR: [{ periodicity: null }, { periodicity: contract.periodicity }],
+        startsAt: { lte: now },
+        endsAt: { gt: now },
+        redemptions: { none: { subscriptionId: contract.id } },
+        minimumPaid: { lte: contract._count.periods },
+      },
+      select: {
+        code: true,
+        percent: true,
+        endsAt: true,
+        maxUses: true,
+        _count: { select: { redemptions: true } },
+      },
+      orderBy: { endsAt: 'asc' },
     });
-    return rows.filter(row=>row._count.redemptions<row.maxUses).slice(0,5)
-      .map(({code,percent,endsAt})=>({code,percent,endsAt}));
+    return rows
+      .filter((row) => row._count.redemptions < row.maxUses)
+      .slice(0, recoveryOfferLimit)
+      .map(({ code, percent, endsAt }) => ({ code, percent, endsAt }));
   }
 
   async redeem(venue: string, actor: string, raw: string) {
     const code = raw.toUpperCase();
     return this.prisma.$transaction(async (tx) => {
-      const {campaign,s}=await lockCoupon(tx,venue,code);
+      const { campaign, contract } = await lockCoupon(tx, venue, code);
       const now = new Date();
-      const dueAt = s?.currentPeriodEnd;
+      const dueAt = contract?.currentPeriodEnd;
       if (
         !campaign ||
-        !s ||
+        !contract ||
         !dueAt ||
         dueAt <= now ||
-        s.status !== 'active' ||
-        s.cancelAtPeriodEnd ||
-        s.currency !== 'COP' ||
-        campaign.startsAt > now ||
-        campaign.endsAt <= now
-      )
+        !couponRedeemable(campaign, contract, now)
+      ) {
         throw unavailable();
+      }
       const planId =
-        s.pendingPlanId && s.pendingPlanEffectiveAt && s.pendingPlanEffectiveAt <= dueAt
-          ? s.pendingPlanId
-          : s.planId;
-      if ((campaign.periodicity && campaign.periodicity!==s.periodicity) || campaign.planId !== planId) throw unavailable();
-      const subscriptionId = s.id;
-      const used = await tx.billingRedemption.findFirst({
-        where: { subscriptionId, OR: [{ dueAt }, { campaignId: campaign.id }] },
+        contract.pendingPlanId &&
+        contract.pendingPlanEffectiveAt &&
+        contract.pendingPlanEffectiveAt <= dueAt
+          ? contract.pendingPlanId
+          : contract.planId;
+      const periodicityChanged =
+        campaign.periodicity && campaign.periodicity !== contract.periodicity;
+      if (periodicityChanged || campaign.planId !== planId) throw unavailable();
+      return this.reserve(tx, {
+        actor,
+        campaign,
+        contract: { ...contract, dueAt },
+        planId,
+        now,
       });
-      if (used && used.campaignId === campaign.id && used.dueAt.getTime() === dueAt.getTime())
-        return { dueAt, amountMinor: used.amountMinor.toString() };
-      if (
-        used ||
-        campaign._count.redemptions >= campaign.maxUses ||
-        (await tx.subscriptionPeriod.findFirst({ where: { subscriptionId, startsAt: dueAt } })) ||
-        (await tx.subscriptionPeriod.count({ where: { subscriptionId, status: 'paid' } })) <
-          campaign.minimumPaid ||
-        (campaign.recoveredOnly &&
-          !(await tx.subscriptionEvent.findFirst({
-            where: { subscriptionId, type: 'subscription_paused' },
-          })))
-      )
-        throw unavailable();
-      const baseMinor = priceFor(planId, s.periodicity);
-      const amountMinor = baseMinor - (baseMinor * BigInt(campaign.percent)) / 100n;
-      await tx.billingRedemption.create({
-        data: { subscriptionId, planId, campaignId: campaign.id, dueAt, amountMinor, baseMinor },
-      });
-      await tx.subscriptionEvent.create({
-        data: {
-          subscriptionId,
-          actorUserId: actor,
-          type: 'coupon_reserved',
-          metadata: {
-            campaignId: campaign.id,
-            planId,
-            baseMinor: baseMinor.toString(),
-            amountMinor: amountMinor.toString(),
-            dueAt: dueAt.toISOString(),
-          },
-        },
-      });
-      return { dueAt, amountMinor: amountMinor.toString() };
     });
+  }
+
+  private async reserve(
+    tx: Prisma.TransactionClient,
+    input: {
+      actor: string;
+      campaign: LockedCampaign;
+      contract: LockedContract & { dueAt: Date };
+      planId: string;
+      now: Date;
+    },
+  ) {
+    const { actor, campaign, contract, planId, now } = input;
+    const { dueAt } = contract;
+    if (dueAt <= now) throw unavailable();
+    const subscriptionId = contract.id;
+    const used = await tx.billingRedemption.findFirst({
+      where: { subscriptionId, OR: [{ dueAt }, { campaignId: campaign.id }] },
+    });
+    if (used && used.campaignId === campaign.id && used.dueAt.getTime() === dueAt.getTime()) {
+      return { dueAt, amountMinor: used.amountMinor.toString() };
+    }
+    const exhausted = campaign._count.redemptions >= campaign.maxUses;
+    const periodExists = await tx.subscriptionPeriod.findFirst({
+      where: { subscriptionId, startsAt: dueAt },
+    });
+    const paidPeriods = await tx.subscriptionPeriod.count({
+      where: { subscriptionId, status: 'paid' },
+    });
+    const recovered =
+      !campaign.recoveredOnly ||
+      Boolean(
+        await tx.subscriptionEvent.findFirst({
+          where: { subscriptionId, type: 'subscription_paused' },
+        }),
+      );
+    if (
+      used ||
+      exhausted ||
+      periodExists ||
+      paidPeriods < campaign.minimumPaid ||
+      !recovered
+    ) {
+      throw unavailable();
+    }
+    const baseMinor = priceFor(planId, contract.periodicity);
+    const amountMinor = baseMinor - (baseMinor * BigInt(campaign.percent)) / 100n;
+    await tx.billingRedemption.create({
+      data: { subscriptionId, planId, campaignId: campaign.id, dueAt, amountMinor, baseMinor },
+    });
+    await tx.subscriptionEvent.create({
+      data: {
+        subscriptionId,
+        actorUserId: actor,
+        type: 'coupon_reserved',
+        metadata: {
+          campaignId: campaign.id,
+          planId,
+          baseMinor: baseMinor.toString(),
+          amountMinor: amountMinor.toString(),
+          dueAt: dueAt.toISOString(),
+        },
+      },
+    });
+    return { dueAt, amountMinor: amountMinor.toString() };
   }
 }
 
-async function lockCoupon(tx:Prisma.TransactionClient,venue:string,code:string) {
-      await tx.$queryRaw`SELECT id FROM billing_campaigns WHERE code=${code} FOR UPDATE`;
-      await tx.$queryRaw`SELECT id FROM subscriptions WHERE establishment_id=${venue}::uuid FOR UPDATE`;
-      const campaign = await tx.billingCampaign.findUnique({
-        where: { code },
-        include: { _count: { select: { redemptions: true } } },
-      });
-      const s = await tx.subscription.findUnique({
-        where: { establishmentId: venue },
-        select: {
-          id: true,
-          currentPeriodEnd: true,
-          status: true,
-          cancelAtPeriodEnd: true,
-          currency: true,
-          periodicity: true,
-          planId: true,
-          pendingPlanId: true,
-          pendingPlanEffectiveAt: true,
-        },
-      });
-  return {campaign,s};
+async function lockCoupon(tx: Prisma.TransactionClient, venue: string, code: string) {
+  await tx.$queryRaw`SELECT id FROM billing_campaigns WHERE code=${code} FOR UPDATE`;
+  await tx.$queryRaw`SELECT id FROM subscriptions WHERE establishment_id=${venue}::uuid FOR UPDATE`;
+  const campaign = await tx.billingCampaign.findUnique({
+    where: { code },
+    include: { _count: { select: { redemptions: true } } },
+  });
+  const contract = await tx.subscription.findUnique({
+    where: { establishmentId: venue },
+    select: {
+      id: true,
+      currentPeriodEnd: true,
+      status: true,
+      cancelAtPeriodEnd: true,
+      currency: true,
+      periodicity: true,
+      planId: true,
+      pendingPlanId: true,
+      pendingPlanEffectiveAt: true,
+    },
+  });
+  return { campaign, contract };
 }
 
 async function hasReservedCoupon(db: PrismaService, subscriptionId: string, dueAt: Date | null) {
@@ -201,3 +300,4 @@ async function hasReservedCoupon(db: PrismaService, subscriptionId: string, dueA
     select: { id: true },
   });
 }
+

@@ -7,6 +7,7 @@ import { AppConfigService } from '@/config/app-config.service';
 import { MailTransport } from '@/modules/auth/services/mail-transport.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { approvePaidPeriod, lockCharge } from './subscriptions-confirmations.service';
+import { subscriptionSettings } from './subscription-settings';
 
 export const master = {
   status: 'active',
@@ -19,6 +20,9 @@ export const master = {
     },
   },
 } satisfies Prisma.UserWhereInput;
+
+const VERIFIED_TRANSFER = 'verified_transfer';
+export const TRANSFER_CHARGE_PREFIX = 'bank_';
 
 function conflict() {
   return new AppError(
@@ -51,14 +55,17 @@ async function lockPeriod(tx: Prisma.TransactionClient, periodId: string, venue?
 }
 
 function payable(p: Awaited<ReturnType<typeof lockPeriod>>) {
+  const { currency } = subscriptionSettings();
+  const currentPeriodMatches =
+    p.subscription.status === 'pending_payment' ||
+    !p.subscription.currentPeriodEnd ||
+    p.subscription.currentPeriodEnd.getTime() === p.startsAt.getTime();
   return (
     ['pending', 'failed'].includes(p.status) &&
     p.amountMinor > 0n &&
-    p.currency === 'COP' &&
+    p.currency === currency &&
     p.subscription.status !== 'expired' &&
-    (p.subscription.status === 'pending_payment' ||
-      !p.subscription.currentPeriodEnd ||
-      p.subscription.currentPeriodEnd.getTime() === p.startsAt.getTime())
+    currentPeriodMatches
   );
 }
 
@@ -81,8 +88,9 @@ export class TransferReportsService {
         select: { id: true, status: true, bankReference: true },
       });
       if (previous) {
-        if (previous.bankReference !== bankReference || previous.status !== 'pending')
+        if (previous.bankReference !== bankReference || previous.status !== 'pending') {
           throw conflict();
+        }
         return { id: previous.id, fresh: false };
       }
       const { id } = await tx.subscriptionTransferReport.create({
@@ -112,10 +120,11 @@ export class TransferReportsService {
 
   async pending(actor: string) {
     await this.requireMaster(this.prisma, actor);
+    const { listLimit } = subscriptionSettings();
     const rows = await this.prisma.subscriptionTransferReport.findMany({
       where: { status: 'pending' },
       orderBy: { createdAt: 'asc' },
-      take: 100,
+      take: listLimit,
       select: {
         id: true,
         bankReference: true,
@@ -154,11 +163,8 @@ export class TransferReportsService {
         if (!report) throw new AppError(404, 'TRANSFER_NOT_FOUND', 'Reporte no encontrado.');
         const status = approve ? 'approved' : 'rejected';
         if (report.status === status) return { status };
-        if (
-          approve &&
-          (p.amountMinor !== report.amountMinor || p.currency !== report.currency)
-        )
-          throw conflict();
+        const mismatched = p.amountMinor !== report.amountMinor || p.currency !== report.currency;
+        if (approve && mismatched) throw conflict();
         const changed = await tx.subscriptionTransferReport.updateMany({
           where: { id, status: 'pending' },
           data: { status, reviewedAt: now },
@@ -207,7 +213,7 @@ export class TransferReportsService {
     const reference = await this.createTransferCharge(tx, p, id);
     const charge = await lockCharge(tx, reference);
     const outcome = await approvePaidPeriod(tx, charge, now, {
-      providerStatus: 'verified_transfer',
+      providerStatus: VERIFIED_TRANSFER,
     });
     if (outcome.reason !== null) throw conflict();
   }
@@ -226,7 +232,7 @@ export class TransferReportsService {
     const reference = await this.createTransferCharge(tx, p, id, {
       status: 'paid_unmatched',
       confirmedAt: now,
-      providerStatus: 'verified_transfer',
+      providerStatus: VERIFIED_TRANSFER,
     });
     await tx.subscriptionEvent.create({
       data: {
@@ -256,7 +262,7 @@ export class TransferReportsService {
       orderBy: { attempt: 'desc' },
       select: { attempt: true },
     });
-    const reference = 'bank_' + id;
+    const reference = TRANSFER_CHARGE_PREFIX + id;
     await tx.subscriptionCharge.create({
       data: {
         periodId: p.id,
@@ -272,8 +278,13 @@ export class TransferReportsService {
   }
 
   private async requireMaster(tx: Prisma.TransactionClient, id: string) {
-    if (!(await tx.user.findFirst({ where: { id, ...master }, select: { id: true } })))
+    const masterUser = await tx.user.findFirst({
+      where: { id, ...master },
+      select: { id: true },
+    });
+    if (!masterUser) {
       throw new AppError(403, 'MASTER_REQUIRED', 'Se requiere el permiso del Maestro.');
+    }
   }
 
   private async notify(reportId: string) {

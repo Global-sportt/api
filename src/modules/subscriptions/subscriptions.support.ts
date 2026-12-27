@@ -23,19 +23,15 @@ import type {
   SubscriptionView,
   SubscriptionViewStatus,
 } from './subscriptions.types';
+import { subscriptionSettings } from './subscription-settings';
 
 /**
- * Piezas compartidas por los servicios de suscripciones.
- *
- * No hay estado aquí: la suscripción, el cliente Prisma y la configuración
- * entran por parámetro, de modo que cada servicio cohesivo declare solo las
- * dependencias que usa. Las vistas y el acceso al gateway viven juntos para que
- * los cuatro flujos (ciclo de vida, cobros, confirmaciones y facturación diaria)
- * proyecten exactamente la misma forma.
+ * Piezas compartidas por los servicios de suscripciones (sin estado: reciben
+ * Prisma y configuración por parámetro).
  */
 
-/** A quote is only valid for a short window: prices never live in the client. */
-export const QUOTE_TTL_MS = 30 * 60 * 1000;
+/** Vigencia de una cotización de ascenso; se configura en `.env`. */
+export const QUOTE_TTL_MS = subscriptionSettings().quoteTtlMs;
 
 export const SUBSCRIPTION_INCLUDE = {
   coupons:{orderBy:{dueAt:'desc'},take:1,select:{planId:true,amountMinor:true,dueAt:true}},

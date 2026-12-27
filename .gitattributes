@@ -1,2 +1,5 @@
 contracts/*.json text eol=lf
 contracts/checksums.txt text eol=lf
+# Los scripts de shell se ejecutan con bash: con `core.autocrlf=true` un checkout
+# en Windows los dejaría en CRLF y bash no los puede interpretar.
+*.sh text eol=lf

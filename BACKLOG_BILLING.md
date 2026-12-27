@@ -23,7 +23,7 @@ Trabajo local en feature/facturacion-planes, creada desde develop en ambos repos
 
 - Línea base en D antes de trasladar archivos: 369 pruebas unitarias de API, cobros y configuración, 132 del cliente y 16 del flujo de suscripciones en PostgreSQL 18. Todos pasaron.
 - Se trasladaron exclusivamente los 16 archivos de API y 6 del cliente de la rama de renovaciones tras verificar las versiones base. El resto de cambios de develop en cliente se conserva. Ahora pasan las 18 integraciones, incluyendo el límite histórico de tres días, ya sustituido, la competencia entre procesos y la reactivación por confirmación.
-- Los archivos de implementación están en `src/modules/subscriptions`, `src/config/env.ts`, `scripts/subscriptions-daily.ts`, `test/subscriptions-flow.e2e-spec.ts` y, en cliente, en `src/api/subscriptions.ts`, `src/lib/plans.ts`, `src/pages/dashboard/PlansPage.tsx` y `src/components/plans/SubscriptionCheckoutDialog.tsx`, con pruebas asociadas.
+- Los archivos de implementación están en `src/modules/subscriptions`, `src/config/env.ts`, `scripts/subscriptions-daily.ts`, `test/e2e/subscriptions-flow.e2e-spec.ts` y, en cliente, en `src/api/subscriptions.ts`, `src/lib/plans.ts`, `src/pages/dashboard/PlansPage.tsx` y `src/components/plans/SubscriptionCheckoutDialog.tsx`, con pruebas asociadas.
 - Casos pendientes: evidencia bancaria para el alta de propietario, cargos tokenizados sin interacción, reversión de operaciones con dinero, conciliación sin referencia del proveedor, controles de operador y requisitos legales. El estado IMPLEMENTADA indica que aún falta parte de la verificación integral.
 
 ## Seguridad, conciliación y ciclo
@@ -78,7 +78,7 @@ Trabajo local en feature/facturacion-planes, creada desde develop en ambos repos
 
 ### Verificación de esta revisión
 
-- API en develop. Módulos de suscripciones, configuración, Prisma y test/subscriptions-flow.e2e-spec.ts. Cliente en develop. Contrato de suscripción, PlansPage, BillingPanel y Campaigns. Sin commit, push ni despliegue.
+- API en develop. Módulos de suscripciones, configuración, Prisma y test/e2e/subscriptions-flow.e2e-spec.ts. Cliente en develop. Contrato de suscripción, PlansPage, BillingPanel y Campaigns. Sin commit, push ni despliegue.
 - PostgreSQL temporal con 61 migraciones aplicadas. Nuevas 20261226113000_subscription_statement_fee y 20261226120000_campaign_eligibility. Columnas opcionales y publicación desactivada por defecto. Conservar los datos financieros en una reversión.
 - Pasaron 394 pruebas unitarias de la API, 98 del cliente, 28 integraciones de suscripciones, y control de arquitectura. Pruebas dirigidas a los módulos afectados. Banco, pasarela y correo simulados.
 

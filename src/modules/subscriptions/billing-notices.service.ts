@@ -7,8 +7,8 @@ import { MailTransport } from '@/modules/auth/services/mail-transport.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { renewalGraceEndsAt } from './billing-cycle';
 import { priceFor } from './plan-catalog';
+import { DAY_MS, subscriptionSettings } from './subscription-settings';
 
-const DAY = 86400000;
 const select = {
   id: true,
   establishmentId: true,
@@ -54,30 +54,41 @@ interface Notice {
   title: string;
   detail: string;
 }
-const date = (at: Date) =>
-  at.toLocaleString('es-CO', {
-    timeZone: 'America/Bogota',
+const date = (at: Date) => {
+  const { locale, timezone } = subscriptionSettings();
+  return at.toLocaleString(locale, {
+    timeZone: timezone,
     dateStyle: 'medium',
     timeStyle: 'short',
   });
-const money = (amount: bigint, currency: string) => amount.toLocaleString('es-CO') + ' ' + currency;
+};
+const money = (amount: bigint, currency: string) => {
+  const { locale } = subscriptionSettings();
+  return amount.toLocaleString(locale) + ' ' + currency;
+};
 
 export function billingNotice(s: Contract, now: Date): Notice | null {
+  const { currency, noticeLookaheadDays } = subscriptionSettings();
   const end = s.currentPeriodEnd;
   const charge = s.charges[0];
-  if (s.status === 'paused' && s.pausedAt && now.getTime() - s.pausedAt.getTime() < DAY) {
+  if (s.status === 'paused' && s.pausedAt && now.getTime() - s.pausedAt.getTime() < DAY_MS) {
     return {
       key: 'paused:' + s.pausedAt.toISOString(),
       title: 'Plan suspendido',
       detail: 'La sede pasó a Free. Puedes consultar el pago pendiente para recuperar el plan.',
     };
   }
-  if (!end || s.status !== 'active' || s.cancelAtPeriodEnd || s.currency !== 'COP') return null;
+  if (!end || s.status !== 'active' || s.cancelAtPeriodEnd || s.currency !== currency) return null;
   const key = end.toISOString();
   const remaining = end.getTime() - now.getTime();
   if (remaining > 0) {
+    const lookaheadMs = noticeLookaheadDays * DAY_MS;
     const stage =
-      remaining <= DAY ? 'tomorrow' : remaining > 6 * DAY && remaining <= 7 * DAY ? 'week' : null;
+      remaining <= DAY_MS
+        ? 'tomorrow'
+        : remaining > lookaheadMs - DAY_MS && remaining <= lookaheadMs
+          ? 'week'
+          : null;
     if (!stage) return null;
     const plan =
       s.pendingPlanId && s.pendingPlanEffectiveAt && s.pendingPlanEffectiveAt <= end
@@ -113,7 +124,7 @@ export function billingNotice(s: Contract, now: Date): Notice | null {
     return null;
   const limit = renewalGraceEndsAt(end);
   if (now >= limit) return null;
-  const final = limit.getTime() - now.getTime() <= DAY;
+  const final = limit.getTime() - now.getTime() <= DAY_MS;
   const rejected = charge?.periodId === period.id && charge.status === 'declined';
   return {
     key: (final ? 'warning:' : rejected ? 'rejection:' : 'grace:') + key,
@@ -143,6 +154,8 @@ export class BillingNoticesService {
   async run(now = new Date()) {
     if (!this.config.env.SUBSCRIPTIONS_EMAIL_ENABLED || !this.mail.isConfigured) return;
     await this.sendReceipts(now);
+    const { noticeLookaheadDays, pageSize } = subscriptionSettings();
+    const lookahead = noticeLookaheadDays * DAY_MS;
     let after: string | undefined;
     for (;;) {
       const rows = await this.prisma.subscription.findMany({
@@ -150,13 +163,12 @@ export class BillingNoticesService {
         where: {
           ...(after ? { id: { gt: after } } : {}),
           OR: [
-            { status: 'active', currentPeriodEnd: { lte: new Date(now.getTime() + 7 * DAY) } },
-            { pausedAt: { gte: new Date(now.getTime() - DAY) } },
-
+            { status: 'active', currentPeriodEnd: { lte: new Date(now.getTime() + lookahead) } },
+            { pausedAt: { gte: new Date(now.getTime() - DAY_MS) } },
           ],
         },
         orderBy: { id: 'asc' },
-        take: 50,
+        take: pageSize,
       });
       for (const s of rows) {
         after = s.id;
@@ -167,39 +179,60 @@ export class BillingNoticesService {
           this.logger.raw.warn({ subscriptionId: s.id }, 'billing_notification_failed');
         }
       }
-      if (rows.length < 50) break;
+      if (rows.length < pageSize) break;
     }
   }
 
   private async sendReceipts(now: Date) {
+    const { pageSize } = subscriptionSettings();
     let after: string | undefined;
     for (;;) {
-      const rows=await this.prisma.subscriptionCharge.findMany({
-        where:{status:'paid',confirmedAt:{gte:new Date(now.getTime()-DAY),lte:now},
-          ...(after?{id:{gt:after}}:{})},
-        orderBy:{id:'asc'},take:50,
-        select:{...select.charges.select,
-          period:{select:{startsAt:true,endsAt:true}},
-          subscription:{select:{id:true,establishmentId:true,establishment:{select:{name:true}}}}},
+      const rows = await this.prisma.subscriptionCharge.findMany({
+        where: {
+          status: 'paid',
+          confirmedAt: { gte: new Date(now.getTime() - DAY_MS), lte: now },
+          ...(after ? { id: { gt: after } } : {}),
+        },
+        orderBy: { id: 'asc' },
+        take: pageSize,
+        select: {
+          ...select.charges.select,
+          period: { select: { startsAt: true, endsAt: true } },
+          subscription: {
+            select: {
+              id: true,
+              establishmentId: true,
+              establishment: { select: { name: true } },
+            },
+          },
+        },
       });
-      for(const row of rows){
-        after=row.id;
+      for (const row of rows) {
+        after = row.id;
         try {
-          const coverage=row.period ? ' Período del '+date(row.period.startsAt)+' al '+date(row.period.endsAt)+'.' : ' Cambio de plan.';
-          await this.notifyOwners(row.subscription,{
-            key:'receipt:'+row.id,title:'Comprobante de pago de tu plan',
-            detail:'Recibimos '+money(row.amountMinor,row.currency)+' el '+date(row.confirmedAt!)+
-              '. Referencia '+row.reference+'.'+coverage+' Este comprobante no es una factura electrónica.',
+          const coverage = row.period
+            ? ` Período del ${date(row.period.startsAt)} al ${date(row.period.endsAt)}.`
+            : ' Cambio de plan.';
+          const detail =
+            `Recibimos ${money(row.amountMinor, row.currency)} el ${date(row.confirmedAt!)}.` +
+            ` Referencia ${row.reference}.${coverage} Este comprobante no es una factura electrónica.`;
+          await this.notifyOwners(row.subscription, {
+            key: 'receipt:' + row.id,
+            title: 'Comprobante de pago de tu plan',
+            detail,
           });
         } catch {
-          this.logger.raw.warn({chargeId:row.id},'billing_receipt_failed');
+          this.logger.raw.warn({ chargeId: row.id }, 'billing_receipt_failed');
         }
       }
-      if(rows.length<50)break;
+      if (rows.length < pageSize) break;
     }
   }
 
-  private async notifyOwners(s: Pick<Contract,'id'|'establishmentId'|'establishment'>, notice: Notice) {
+  private async notifyOwners(
+    s: Pick<Contract, 'id' | 'establishmentId' | 'establishment'>,
+    notice: Notice,
+  ) {
     const owners = await this.prisma.membership.findMany({
       where: {
         establishmentId: s.establishmentId,
