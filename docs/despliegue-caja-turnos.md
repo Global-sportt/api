@@ -61,12 +61,13 @@ En la primera instalación se pueden copiar los archivos antes de fusionar.
 Conservar las rutas relativas de `scripts/ops/shift-recovery-pair.sh` y
 `scripts/ci/check-password-reader.cjs` de esta versión. En ambos modos, cada
 fijación, comprobación y restauración prueba que la API de reserva, por su ID,
-lee credenciales históricas y `exact$` sin aceptar variantes normalizadas de las
-nuevas. La comprobación previa también prueba la imagen candidata. La prueba
-usa datos sintéticos en un contenedor aislado sin red ni secretos. Si falla
-o falta el lector, conservar la pausa y construir otra imagen compatible.
-Una versión antigua solo sirve si incorpora el lector compatible y supera el
-ensayo. Las variables identifican imágenes Docker locales. El comando
+lee credenciales históricas y `exact$`, guarda las nuevas con `exact$` sin
+aceptar variantes normalizadas de las nuevas. La comprobación previa también
+prueba la imagen candidata. La prueba usa datos sintéticos en un contenedor
+aislado sin red ni secretos. Si falla o falta el lector, conservar la pausa y
+construir otra imagen compatible. Una versión antigua solo sirve si incorpora
+el lector compatible, conserva el escritor exacto y supera el ensayo. Las
+variables identifican imágenes Docker locales. El comando
 `pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
 `.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
 comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.

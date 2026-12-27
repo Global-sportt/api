@@ -33,6 +33,10 @@ function runReader(serviceSource: string) {
 const compatibleService = `
 const argon2 = require('argon2');
 class PasswordService {
+  async hash(password) {
+    return 'exact$' + await argon2.hash(password);
+  }
+
   async verify(hash, password) {
     const exactFormat = hash.startsWith('exact$');
     const encoded = exactFormat ? hash.slice('exact$'.length) : hash;
@@ -49,9 +53,13 @@ class PasswordService {
 module.exports = { PasswordService };
 `;
 
-const legacyOnlyService = `
+const legacyReaderService = `
 const argon2 = require('argon2');
 class PasswordService {
+  async hash(password) {
+    return 'exact$' + await argon2.hash(password);
+  }
+
   async verify(hash, password) {
     const exactFormat = hash.startsWith('exact$');
     const encoded = exactFormat ? hash.slice('exact$'.length) : hash;
@@ -62,15 +70,47 @@ class PasswordService {
 module.exports = { PasswordService };
 `;
 
+const legacyWriterService = `
+const argon2 = require('argon2');
+class PasswordService {
+  async hash(password) {
+    return await argon2.hash(password.normalize('NFKC'));
+  }
+
+  async verify(hash, password) {
+    const exactFormat = hash.startsWith('exact$');
+    const encoded = exactFormat ? hash.slice('exact$'.length) : hash;
+    const verify = async (value) => {
+      try { return await argon2.verify(encoded, value); } catch { return false; }
+    };
+    const exact = await verify(password);
+    const legacy = password.normalize('NFKC');
+    if (legacy === password) return exact;
+    const normalized = await verify(legacy);
+    return exactFormat ? exact : exact || normalized;
+  }
+}
+module.exports = { PasswordService };
+`;
+
 describe('check-password-reader', () => {
-  it('acepta un lector compatible con hashes exactos y históricos', () => {
+  it('acepta un lector y escritor compatibles con hashes exactos e históricos', () => {
     const result = runReader(compatibleService);
 
     expect(result).toMatchObject({ status: 0, stderr: '' });
   });
 
   it('rechaza un lector sin prefijo que solo compara la forma NFKC', () => {
-    const result = runReader(legacyOnlyService);
+    const result = runReader(legacyReaderService);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'No se pudo comprobar la compatibilidad de las credenciales.',
+    );
+  });
+
+  it('rechaza un lector compatible que conserva el escritor con normalización', () => {
+    const result = runReader(legacyWriterService);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(

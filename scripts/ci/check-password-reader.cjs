@@ -11,10 +11,14 @@ async function checkReader() {
   const modern = 'exact$' + await argon2.hash(exact, options);
   const old = await argon2.hash(legacy, options);
   const seed = await argon2.hash(exact, options);
+  const fresh = await service.hash(exact);
   if (!(await service.verify(modern, exact)) ||
       await service.verify(modern, legacy) ||
       !(await service.verify(old, exact)) ||
-      !(await service.verify(seed, exact))) {
+      !(await service.verify(seed, exact)) ||
+      !fresh.startsWith('exact$') ||
+      !(await service.verify(fresh, exact)) ||
+      await service.verify(fresh, legacy)) {
     throw new Error('Lector incompatible');
   }
 }
