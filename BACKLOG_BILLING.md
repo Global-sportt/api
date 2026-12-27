@@ -90,7 +90,16 @@ Trabajo local en feature/facturacion-planes, creada desde develop en ambos repos
 - SEG-08. Se repite una vez la escritura condicional ante errores transitorios. Fallos simulados antes y después del commit conservaron una sesión y un evento con una llamada al proveedor. Falta recuperar una sesión tras perder el proceso completo mediante consulta por referencia.
 - SEG-10 implementada en el alcance aprobado. El Maestro puede reportar por intento un duplicado y una solicitud de devolución. Se conserva actor y fecha, sin ejecutar devoluciones ni tocar saldos. Dos envíos concurrentes de la misma categoría devolvieron el mismo registro.
 - DEB-11 y QA-13. Se restringe el script de planes en producción y se probaron permisos, sesión invalidada, URL ajena, intentos simultáneos y recuperación. Pendientes pruebas de comercio, revisión de configuración del entorno y validación de cumplimiento.
-- Evidencia local dirigida. 395 pruebas unitarias API, 30 integraciones con PostgreSQL y 135 pruebas de cliente. TypeScript y arquitectura correctos. Sin cobros reales.
+- Evidencia local de la API 3141aa3 y del cliente 15a80ac. Pasaron 396 pruebas unitarias de la API, 34 integraciones con PostgreSQL y 146 pruebas del cliente. TypeScript pasó en ambos repositorios, además de arquitectura y ESLint en la API. Sin cobros reales.
+
+### Correcciones de la revisión de facturación
+
+- Se separaron la creación y la validación de la restricción de comisiones en dos migraciones. Se comprobó la instalación en una base vacía. No se midió la duración sobre una tabla de producción.
+- Antes de reservar un intento se bloquea el período y se comprueba si hay una transferencia pendiente. El portal separa el reporte de transferencia de la apertura del checkout. Una sesión ya abierta en otro equipo sigue dependiendo del proveedor.
+- Al crear el período se comprueba el ciclo vigente bajo bloqueo y se busca el descuento por suscripción y vencimiento. Un lote atrasado no debe recrear la deuda de un pago tardío.
+- El fallo técnico sin sesión ni transacción se recupera sobre la misma reserva. Un rechazo confirmado con identificador de transacción requiere una referencia nueva.
+- Se probó el rechazo HTTP de acceso sin membresía. El panel utiliza la zona horaria de la sede para el vencimiento. La verificación del Maestro y la aplicación del cupón vuelven a consultar los datos del servidor.
+- Continúan pendientes la comprobación en el entorno del comercio y la validación entre dispositivos. El débito automático sigue desactivado.
 
 ### Requisitos para las 12 bloqueadas
 
