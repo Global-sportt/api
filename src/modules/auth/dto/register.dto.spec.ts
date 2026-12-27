@@ -36,6 +36,14 @@ describe('RegisterDto', () => {
     expect(dto.nationalId).toBe('101234567');
   });
 
+  it('preserva la contraseña exactamente, incluidos espacios y caracteres especiales', async () => {
+    const password = ' Cl@ve-ñandú#2026!€ ';
+    const dto = plainToInstance(RegisterDto, { ...validBody, password });
+
+    expect(await validate(dto)).toEqual([]);
+    expect(dto.password).toBe(password);
+  });
+
   it.each([
     ['residenceCountry', 'PE'],
     ['residenceCountry', undefined],
