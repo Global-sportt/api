@@ -5,7 +5,16 @@ import {
   type CoordinateSourceRow,
 } from '@/modules/establishments/establishment-coordinates';
 import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
-import { CITY, TEST_ADDRESS } from './mocks/establishment-fixtures';
+import {
+  CITY,
+  DECIMAL_SAMPLE,
+  DECIMAL_SAMPLE_TEXT,
+  NON_NUMERIC_COORDINATE,
+  STALE_HASH_ALPHA,
+  TEST_ADDRESS,
+  VENUE_LATITUDE,
+  VENUE_LONGITUDE,
+} from './mocks/establishment-fixtures';
 
 
 const address = TEST_ADDRESS;
@@ -16,8 +25,8 @@ function row(overrides: Partial<CoordinateSourceRow> = {}): CoordinateSourceRow 
   return {
     address,
     city,
-    latitude: 4.6533,
-    longitude: -74.0836,
+    latitude: VENUE_LATITUDE,
+    longitude: VENUE_LONGITUDE,
     geocodingStatus: GeocodingStatus.ok,
     geocodingQueryHash: hash,
     ...overrides,
@@ -26,15 +35,17 @@ function row(overrides: Partial<CoordinateSourceRow> = {}): CoordinateSourceRow 
 
 describe('decimalToNumber', () => {
   it('acepta número, cadena y Decimal de Prisma', () => {
-    expect(decimalToNumber(4.5)).toBe(4.5);
-    expect(decimalToNumber('4.5')).toBe(4.5);
-    expect(decimalToNumber({ toNumber: () => 4.5 })).toBe(4.5);
+    expect(decimalToNumber(DECIMAL_SAMPLE)).toBe(DECIMAL_SAMPLE);
+    expect(decimalToNumber(DECIMAL_SAMPLE_TEXT)).toBe(DECIMAL_SAMPLE);
+    expect(decimalToNumber({ toNumber: () => DECIMAL_SAMPLE })).toBe(
+      DECIMAL_SAMPLE,
+    );
   });
 
   it('devuelve null para valores ausentes o no finitos', () => {
     expect(decimalToNumber(null)).toBeNull();
     expect(decimalToNumber(undefined)).toBeNull();
-    expect(decimalToNumber('sin número')).toBeNull();
+    expect(decimalToNumber(NON_NUMERIC_COORDINATE)).toBeNull();
     expect(decimalToNumber(Number.NaN)).toBeNull();
   });
 });
@@ -42,14 +53,14 @@ describe('decimalToNumber', () => {
 describe('freshCoordinates', () => {
   it('publica coordenadas vigentes para la dirección actual', () => {
     expect(freshCoordinates(row())).toEqual({
-      latitude: 4.6533,
-      longitude: -74.0836,
+      latitude: VENUE_LATITUDE,
+      longitude: VENUE_LONGITUDE,
     });
   });
 
   it('oculta coordenadas de una dirección anterior', () => {
     expect(
-      freshCoordinates(row({ geocodingQueryHash: 'a'.repeat(64) })),
+      freshCoordinates(row({ geocodingQueryHash: STALE_HASH_ALPHA })),
     ).toBeNull();
   });
 

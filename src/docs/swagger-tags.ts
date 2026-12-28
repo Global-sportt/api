@@ -30,7 +30,7 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
   {
     name: MOBILE_APP_TAG,
     description:
-      'Sección de la app móvil: login y sesión, reservas propias (efectivo, transferencia y tarjeta), pago con tarjeta, disponibilidad, recaudo de solo lectura y avisos internos. La app recibe además los push de cobro que dispara el recordatorio de la sede.',
+      'Sección de la app móvil: login y sesión, sedes recomendadas para reservar, reseñas públicas, reservas propias (efectivo, transferencia y tarjeta), pago con tarjeta, disponibilidad, recaudo de solo lectura y avisos internos. La app recibe además los push de cobro que dispara el recordatorio de la sede.',
   },
   {
     name: 'auth',
@@ -136,6 +136,11 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
   {
     name: 'news',
     description: 'Noticias generales y de sede, con su estado de publicación.',
+  },
+  {
+    name: 'reviews',
+    description:
+      'Calificaciones y reseñas de sede: estrellas, promedio publicado y reseña propia.',
   },
   {
     name: 'plans',

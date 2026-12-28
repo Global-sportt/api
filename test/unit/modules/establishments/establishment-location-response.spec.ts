@@ -2,27 +2,40 @@ import { GeocodingStatus } from '@prisma/client';
 import {
   withLocation,
 } from '@/modules/establishments/establishment-location-response';
-import { ADDRESS, CITY, VENUE_NAME } from './mocks/establishment-fixtures';
+import {
+  ADDRESS,
+  CITY,
+  CLIENT_LATITUDE,
+  CLIENT_LONGITUDE,
+  ESTABLISHMENT_ID,
+  VENUE_LATITUDE,
+  VENUE_LONGITUDE,
+  VENUE_NAME,
+} from './mocks/establishment-fixtures';
 
 
 describe('withLocation', () => {
   it('devuelve la edición confirmada con la ubicación resuelta', () => {
     expect(
       withLocation(
-        { id: 'e1', name: VENUE_NAME, geocodingStatus: GeocodingStatus.pending },
+        {
+          id: ESTABLISHMENT_ID,
+          name: VENUE_NAME,
+          geocodingStatus: GeocodingStatus.pending,
+        },
         {
           city: CITY,
-          latitude: 4.65,
-          longitude: -74.05,
+          latitude: CLIENT_LATITUDE,
+          longitude: CLIENT_LONGITUDE,
           geocodingStatus: GeocodingStatus.ok,
         },
       ),
     ).toEqual({
-      id: 'e1',
+      id: ESTABLISHMENT_ID,
       name: VENUE_NAME,
       city: CITY,
-      latitude: 4.65,
-      longitude: -74.05,
+      latitude: CLIENT_LATITUDE,
+      longitude: CLIENT_LONGITUDE,
       geocodingStatus: GeocodingStatus.ok,
     });
   });
@@ -31,17 +44,17 @@ describe('withLocation', () => {
     expect(
       withLocation(
         {
-          id: 'e1',
+          id: ESTABLISHMENT_ID,
           name: VENUE_NAME,
           address: ADDRESS,
-          latitude: 4.6533,
-          longitude: -74.0836,
+          latitude: VENUE_LATITUDE,
+          longitude: VENUE_LONGITUDE,
           geocodingStatus: GeocodingStatus.ok,
         },
         null,
       ),
     ).toEqual({
-      id: 'e1',
+      id: ESTABLISHMENT_ID,
       name: VENUE_NAME,
       address: ADDRESS,
       latitude: null,
@@ -53,11 +66,11 @@ describe('withLocation', () => {
   it('no inventa un estado distinto del ya registrado', () => {
     expect(
       withLocation(
-        { id: 'e1', geocodingStatus: GeocodingStatus.failed },
+        { id: ESTABLISHMENT_ID, geocodingStatus: GeocodingStatus.failed },
         null,
       ),
     ).toEqual({
-      id: 'e1',
+      id: ESTABLISHMENT_ID,
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.failed,

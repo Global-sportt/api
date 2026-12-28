@@ -6,23 +6,28 @@ import {
   presentationImageForSport,
 } from '@/modules/establishments/sport-catalog';
 import { REPO_ROOT } from '../../repo-root';
-import { SOCCER_SLUG } from './mocks/establishment-fixtures';
+import {
+  SOCCER_SLUG,
+  SPORT_DISPLAY_INPUT,
+  UNKNOWN_SPORT,
+  sportCoverPath,
+} from './mocks/establishment-fixtures';
 
 
 describe('sport-catalog', () => {
   it('normaliza slugs y devuelve imagen de presentación', () => {
-    expect(normalizeEstablishmentSport(' Fútbol ')).toBe(SOCCER_SLUG);
-    expect(presentationImageForSport(SOCCER_SLUG)).toMatch(/futbol/);
+    expect(normalizeEstablishmentSport(SPORT_DISPLAY_INPUT)).toBe(SOCCER_SLUG);
+    expect(presentationImageForSport(SOCCER_SLUG)).toContain(SOCCER_SLUG);
   });
 
   it('rechaza deportes desconocidos', () => {
-    expect(normalizeEstablishmentSport('cricket')).toBeNull();
+    expect(normalizeEstablishmentSport(UNKNOWN_SPORT)).toBeNull();
   });
 
   it('incluye un archivo de portada real para cada deporte', () => {
     for (const sport of ESTABLISHMENT_SPORT_SLUGS) {
       const url = presentationImageForSport(sport);
-      expect(url).toBe(`/static/space-covers/${sport}.jpg`);
+      expect(url).toBe(sportCoverPath(sport));
       const file = join(
         REPO_ROOT,
         'src',

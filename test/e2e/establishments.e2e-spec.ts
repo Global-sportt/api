@@ -1837,6 +1837,8 @@ describe('Establishments y membresías (e2e)', () => {
           'primaryColor',
           'secondaryColor',
           'bannerUrl',
+          'ratingAverage',
+          'ratingCount',
           'spaces',
         ].sort(),
       );
@@ -1870,6 +1872,9 @@ describe('Establishments y membresías (e2e)', () => {
         latitude: null,
         longitude: null,
         distanceKm: null,
+        // Sede sin reseñas: promedio nulo y conteo cero.
+        ratingAverage: null,
+        ratingCount: 0,
         sports: ['futbol'],
         photos: ['/static/space-covers/futbol.jpg'],
         spaces: [

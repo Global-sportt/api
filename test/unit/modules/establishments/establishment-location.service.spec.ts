@@ -7,12 +7,29 @@ import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
 import {
   EstablishmentLocationService,
 } from '@/modules/establishments/establishment-location.service';
-import { CITY, OTHER_ADDRESS, OTHER_CITY, TEST_ADDRESS } from './mocks/establishment-fixtures';
+import {
+  CITY,
+  ESTABLISHMENT_ID,
+  GEOCODED_LATITUDE,
+  GEOCODED_LONGITUDE,
+  GEOCODE_FAILED,
+  GEOCODE_OK,
+  GEOCODE_UNAVAILABLE,
+  GEOCODED_VIEW,
+  LOOKUP_FAILURE_MESSAGE,
+  OTHER_ADDRESS,
+  OTHER_CITY,
+  STALE_HASH_BETA,
+  TEST_ADDRESS,
+  VENUE_LATITUDE,
+  VENUE_LONGITUDE,
+  WRITE_FAILURE_MESSAGE,
+} from './mocks/establishment-fixtures';
 
 
 const ADDRESS = TEST_ADDRESS;
 const HASH = geocodingQueryHash(ADDRESS, CITY);
-const STALE_HASH = 'b'.repeat(64);
+const STALE_HASH = STALE_HASH_BETA;
 
 type Row = {
   id: string;
@@ -26,24 +43,18 @@ type Row = {
 
 function row(overrides: Partial<Row> = {}): Row {
   return {
-    id: 'e1',
+    id: ESTABLISHMENT_ID,
     address: ADDRESS,
     city: CITY,
-    latitude: 4.6533,
-    longitude: -74.0836,
+    latitude: VENUE_LATITUDE,
+    longitude: VENUE_LONGITUDE,
     geocodingStatus: GeocodingStatus.ok,
     geocodingQueryHash: HASH,
     ...overrides,
   };
 }
 
-function build(geocodeResult: GeocodingResult = {
-  status: 'ok',
-  latitude: 4.7,
-  longitude: -74.1,
-  city: CITY,
-  reason: null,
-}) {
+function build(geocodeResult: GeocodingResult = GEOCODE_OK) {
   const prisma = {
     establishment: {
       findUnique: jest.fn(),
@@ -66,12 +77,7 @@ describe('EstablishmentLocationService.sync', () => {
     const { service, prisma, geocoding } = build();
     prisma.establishment.findUnique.mockResolvedValue(row());
 
-    await expect(service.sync('e1')).resolves.toEqual({
-      city: CITY,
-      latitude: 4.6533,
-      longitude: -74.0836,
-      geocodingStatus: GeocodingStatus.ok,
-    });
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toEqual(GEOCODED_VIEW);
     expect(geocoding.geocode).not.toHaveBeenCalled();
     expect(prisma.establishment.updateMany).not.toHaveBeenCalled();
   });
@@ -88,18 +94,18 @@ describe('EstablishmentLocationService.sync', () => {
           geocodingQueryHash: null,
         }),
       )
-      .mockResolvedValueOnce(row({ latitude: 4.7, longitude: -74.1 }));
+      .mockResolvedValueOnce(row({ latitude: GEOCODED_LATITUDE, longitude: GEOCODED_LONGITUDE }));
 
-    await expect(service.sync('e1')).resolves.toMatchObject({
-      latitude: 4.7,
-      longitude: -74.1,
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toMatchObject({
+      latitude: GEOCODED_LATITUDE,
+      longitude: GEOCODED_LONGITUDE,
       geocodingStatus: GeocodingStatus.ok,
     });
 
     expect(prisma.establishment.updateMany).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        where: { id: 'e1', address: ADDRESS, city: CITY },
+        where: { id: ESTABLISHMENT_ID, address: ADDRESS, city: CITY },
         data: expect.objectContaining({
           latitude: null,
           longitude: null,
@@ -114,10 +120,10 @@ describe('EstablishmentLocationService.sync', () => {
     expect(prisma.establishment.updateMany).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
-        where: { id: 'e1', address: ADDRESS, city: CITY },
+        where: { id: ESTABLISHMENT_ID, address: ADDRESS, city: CITY },
         data: expect.objectContaining({
-          latitude: 4.7,
-          longitude: -74.1,
+          latitude: GEOCODED_LATITUDE,
+          longitude: GEOCODED_LONGITUDE,
           geocodingStatus: GeocodingStatus.ok,
           geocodingQueryHash: HASH,
         }),
@@ -126,13 +132,7 @@ describe('EstablishmentLocationService.sync', () => {
   });
 
   it('guarda el fallo del proveedor como failed sin romper la edición', async () => {
-    const { service, prisma, logger } = build({
-      status: 'failed',
-      latitude: null,
-      longitude: null,
-      city: null,
-      reason: 'provider_error',
-    });
+    const { service, prisma, logger } = build(GEOCODE_FAILED);
     prisma.establishment.findUnique
       .mockResolvedValueOnce(row({ geocodingQueryHash: null }))
       .mockResolvedValueOnce(
@@ -152,7 +152,7 @@ describe('EstablishmentLocationService.sync', () => {
         }),
       );
 
-    await expect(service.sync('e1')).resolves.toEqual({
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toEqual({
       city: CITY,
       latitude: null,
       longitude: null,
@@ -172,7 +172,7 @@ describe('EstablishmentLocationService.sync', () => {
     expect(logger.raw.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'establishment.geocoding_pending',
-        establishmentId: 'e1',
+        establishmentId: ESTABLISHMENT_ID,
         reason: 'provider_error',
       }),
       'establishment.geocoding_pending',
@@ -180,13 +180,7 @@ describe('EstablishmentLocationService.sync', () => {
   });
 
   it('deja la sede en pending cuando no hay proveedor configurado', async () => {
-    const { service, prisma } = build({
-      status: 'unavailable',
-      latitude: null,
-      longitude: null,
-      city: null,
-      reason: 'not_configured',
-    });
+    const { service, prisma } = build(GEOCODE_UNAVAILABLE);
     prisma.establishment.findUnique
       .mockResolvedValueOnce(
         row({ geocodingStatus: GeocodingStatus.pending, geocodingQueryHash: null }),
@@ -208,7 +202,7 @@ describe('EstablishmentLocationService.sync', () => {
         }),
       );
 
-    await expect(service.sync('e1')).resolves.toMatchObject({
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toMatchObject({
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.pending,
@@ -230,14 +224,14 @@ describe('EstablishmentLocationService.sync', () => {
         }),
       );
 
-    await expect(service.sync('e1')).resolves.toMatchObject({
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toMatchObject({
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.pending,
     });
     expect(prisma.establishment.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'e1', address: null, city: null },
+        where: { id: ESTABLISHMENT_ID, address: null, city: null },
         data: expect.objectContaining({
           latitude: null,
           longitude: null,
@@ -264,7 +258,7 @@ describe('EstablishmentLocationService.sync', () => {
       );
     prisma.establishment.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(service.sync('e1')).resolves.toMatchObject({
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toMatchObject({
       city: OTHER_CITY,
       latitude: null,
       longitude: null,
@@ -299,7 +293,7 @@ describe('EstablishmentLocationService.sync', () => {
       .mockResolvedValueOnce({ count: 1 })
       .mockResolvedValueOnce({ count: 0 });
 
-    await expect(service.sync('e1')).resolves.toEqual({
+    await expect(service.sync(ESTABLISHMENT_ID)).resolves.toEqual({
       city: OTHER_CITY,
       latitude: null,
       longitude: null,
@@ -319,7 +313,7 @@ describe('EstablishmentLocationService.sync', () => {
     const { service, prisma } = build();
     prisma.establishment.findUnique.mockResolvedValue(null);
 
-    await expect(service.sync('e1')).rejects.toMatchObject({
+    await expect(service.sync(ESTABLISHMENT_ID)).rejects.toMatchObject({
       status: 404,
       code: 'ESTABLISHMENT_NOT_FOUND',
     });
@@ -329,21 +323,23 @@ describe('EstablishmentLocationService.sync', () => {
 describe('EstablishmentLocationService.trySync', () => {
   it('no falla la respuesta cuando la lectura posterior al commit falla', async () => {
     const { service, prisma, logger } = build();
-    prisma.establishment.findUnique.mockRejectedValue(new Error('db down'));
+    prisma.establishment.findUnique.mockRejectedValue(new Error(LOOKUP_FAILURE_MESSAGE));
 
-    await expect(service.trySync('e1')).resolves.toBeNull();
+    await expect(service.trySync(ESTABLISHMENT_ID)).resolves.toBeNull();
 
     expect(logger.raw.warn).toHaveBeenCalledWith(
       {
         event: 'establishment.location_sync_failed',
-        establishmentId: 'e1',
+        establishmentId: ESTABLISHMENT_ID,
         code: 'UNEXPECTED_ERROR',
       },
       'establishment.location_sync_failed',
     );
     // No address, city, coordinates or user data in the diagnostic.
     expect(JSON.stringify(logger.raw.warn.mock.calls)).not.toMatch(
-      /Calle 123|Bogotá|4\.6533|-74\.0836/,
+      new RegExp(
+        [TEST_ADDRESS, CITY, VENUE_LATITUDE, VENUE_LONGITUDE].join('|'),
+      ),
     );
   });
 
@@ -352,13 +348,13 @@ describe('EstablishmentLocationService.trySync', () => {
     prisma.establishment.findUnique.mockResolvedValue(
       row({ geocodingStatus: GeocodingStatus.pending, geocodingQueryHash: HASH }),
     );
-    prisma.establishment.updateMany.mockRejectedValue(new Error('write failed'));
+    prisma.establishment.updateMany.mockRejectedValue(new Error(WRITE_FAILURE_MESSAGE));
 
-    await expect(service.trySync('e1')).resolves.toBeNull();
+    await expect(service.trySync(ESTABLISHMENT_ID)).resolves.toBeNull();
     expect(logger.raw.warn).toHaveBeenCalledTimes(1);
     expect(logger.raw.warn.mock.calls[0][0]).toMatchObject({
       code: 'UNEXPECTED_ERROR',
-      establishmentId: 'e1',
+      establishmentId: ESTABLISHMENT_ID,
     });
   });
 
@@ -366,7 +362,7 @@ describe('EstablishmentLocationService.trySync', () => {
     const { service, prisma, logger } = build();
     prisma.establishment.findUnique.mockResolvedValue(null);
 
-    await expect(service.trySync('e1')).resolves.toBeNull();
+    await expect(service.trySync(ESTABLISHMENT_ID)).resolves.toBeNull();
     expect(logger.raw.warn.mock.calls[0][0]).toMatchObject({
       code: 'ESTABLISHMENT_NOT_FOUND',
     });

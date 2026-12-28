@@ -160,6 +160,7 @@ export class PublicVenueSummaryDto {
 
   @ApiPropertyOptional({
     nullable: true,
+    type: 'number',
     description:
       'Distancia en kilómetros desde el punto del cliente. Null si no se enviaron coordenadas o la sede no tiene una ubicación vigente.',
   })
@@ -191,6 +192,22 @@ export class PublicVenueSummaryDto {
       'Portada del listado: primera foto de cancha, o la foto de la sede, o el logo.',
   })
   photoUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'number',
+    example: 4.5,
+    description:
+      'Promedio de estrellas con un decimal; `null` si la sede no tiene reseñas.',
+  })
+  ratingAverage!: number | null;
+
+  @ApiProperty({
+    type: 'integer',
+    example: 2,
+    description: 'Número de reseñas que forman el promedio.',
+  })
+  ratingCount!: number;
 }
 
 /** Página del catálogo público. */
@@ -262,15 +279,17 @@ export class PublicVenueDetailDto {
 
   @ApiPropertyOptional({
     nullable: true,
+    type: 'number',
     description: 'Solo si la geocodificación está vigente para la dirección actual.',
   })
   latitude!: number | null;
 
-  @ApiPropertyOptional({ nullable: true })
+  @ApiPropertyOptional({ nullable: true, type: 'number' })
   longitude!: number | null;
 
   @ApiPropertyOptional({
     nullable: true,
+    type: 'number',
     description:
       'Distancia en kilómetros desde el punto del cliente; null sin coordenadas.',
   })
@@ -293,6 +312,22 @@ export class PublicVenueDetailDto {
 
   @ApiPropertyOptional({ nullable: true, maxLength: 500 })
   bannerUrl!: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: 'number',
+    example: 4.5,
+    description:
+      'Promedio de estrellas con un decimal; `null` si la sede no tiene reseñas.',
+  })
+  ratingAverage!: number | null;
+
+  @ApiProperty({
+    type: 'integer',
+    example: 2,
+    description: 'Número de reseñas que forman el promedio.',
+  })
+  ratingCount!: number;
 
   @ApiProperty({ type: [PublicVenueSpaceDto] })
   spaces!: PublicVenueSpaceDto[];

@@ -4,6 +4,10 @@
     "policy": "authenticated-only"
   },
   {
+    "key": "GET /me/venues",
+    "policy": "authenticated-only"
+  },
+  {
     "key": "GET /auth/me",
     "policy": "authenticated-only"
   },
