@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
-import { EstablishmentStatus, Prisma } from '@prisma/client';
-import { AppError } from '@/common/errors/app-error';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
+import { requireActiveEstablishment } from '@/modules/establishments/active-establishment';
 import {
   VENUE_REVIEWS_DEFAULT_LIMIT,
   VENUE_REVIEWS_MAX_LIMIT,
@@ -35,14 +35,9 @@ export class VenueReviewsService {
     slug: string,
     query: ListVenueReviewsQueryDto = {},
   ): Promise<VenueReviewPage> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { slug },
-      select: { id: true, status: true },
+    const establishment = await requireActiveEstablishment(this.prisma, {
+      slug,
     });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw establishmentNotFound();
-    }
 
     const limit = clampLimit(query.limit);
     const cursor = query.cursor
@@ -89,14 +84,7 @@ export class VenueReviewsService {
     userId: string,
     establishmentId: string,
   ): Promise<MyVenueReviewResponse> {
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { id: establishmentId },
-      select: { id: true, status: true },
-    });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw establishmentNotFound();
-    }
+    await requireActiveEstablishment(this.prisma, { id: establishmentId });
 
     const [review, rating, canReview] = await Promise.all([
       this.prisma.establishmentReview.findUnique({
@@ -116,14 +104,6 @@ export class VenueReviewsService {
       ratingCount: rating.count,
     };
   }
-}
-
-function establishmentNotFound(): AppError {
-  return new AppError(
-    404,
-    'ESTABLISHMENT_NOT_FOUND',
-    'El establecimiento no existe o no está disponible.',
-  );
 }
 
 /** Condición de la página siguiente sobre `(createdAt, id)` descendente. */

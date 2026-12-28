@@ -18,6 +18,39 @@ import {
   type QueryPlan,
 } from '@/common/authz/authorization.types';
 import { PrismaService } from '@/prisma/prisma.service';
+import {
+  E2E_AUTHOR_ANA,
+  E2E_AUTHOR_CARLOS,
+  E2E_BOOKING_CODE_PREFIX,
+  E2E_BOOKING_ENDS_AT,
+  E2E_BOOKING_STARTS_AT,
+  E2E_BOOKING_TOTAL_MINOR,
+  E2E_CURRENCY,
+  E2E_INVALID_RATINGS,
+  E2E_ORIGIN,
+  E2E_PLAYER_ANA,
+  E2E_PLAYER_CARLOS,
+  E2E_PLAYER_DIANA,
+  E2E_PUBLIC_ESTABLISHMENTS_PATH,
+  E2E_PUBLIC_PAGE_SIZE,
+  E2E_REVIEW_COMMENT,
+  E2E_REVIEW_COMMENT_PADDED,
+  E2E_REVIEW_SECOND_COMMENT,
+  E2E_REVIEW_TOO_LONG_COMMENT,
+  E2E_REVIEWS_ADDRESS,
+  E2E_REVIEWS_CITY,
+  E2E_REVIEWS_NAME_PREFIX,
+  E2E_REVIEWS_SLUG_PREFIX,
+  E2E_REVIEWS_SPACE_NAME,
+  E2E_REVIEWS_SPACE_SLUG_PREFIX,
+  E2E_REVIEWS_SPORT,
+  E2E_REVIEWS_VENUE_LABELS,
+  E2E_VENUE_TIMEZONE,
+  e2eEmail,
+  e2eSuffix,
+  type E2ePlayer,
+} from './support/e2e-fixtures';
+import { withBearer } from './support/e2e-request';
 
 jest.setTimeout(90_000);
 
@@ -29,9 +62,6 @@ jest.setTimeout(90_000);
  * reseña por persona y sede, el promedio publicado y que el catálogo recomiende
  * primero las sedes mejor calificadas.
  */
-
-const ORIGIN = 'http://localhost:5173';
-const CITY = 'Reviewsville';
 
 /** PDP doble: estas rutas son de autoservicio y no consultan permisos. */
 function scopedPdp(): AuthorizationService {
@@ -59,6 +89,9 @@ let inactive: { id: string; slug: string };
 let playerA: FixtureUser;
 let playerB: FixtureUser;
 let playerC: FixtureUser;
+/** Fixtures creadas por la corrida: se borran para no ensuciar la base. */
+const establishmentIds: string[] = [];
+const userIds: string[] = [];
 
 function server() {
   return app.getHttpServer();
@@ -79,9 +112,7 @@ function tokenFor(userId: string): string {
 }
 
 function withUser(builder: request.Test, user: FixtureUser): request.Test {
-  return builder
-    .set('Authorization', `Bearer ${user.token}`)
-    .set('Origin', ORIGIN);
+  return withBearer(builder, user.token);
 }
 
 function saveReview(
@@ -114,72 +145,92 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
     await app.init();
     prisma = app.get(PrismaService);
 
-    const suffix = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    const suffix = e2eSuffix();
 
-    const createEstablishment = (label: string, status: EstablishmentStatus) =>
-      prisma.establishment.create({
+    const createEstablishment = async (
+      label: string,
+      status: EstablishmentStatus,
+    ) => {
+      const created = await prisma.establishment.create({
         data: {
-          name: `Reviews ${label}`,
-          slug: `reviews-${label}-${suffix}`,
-          timezone: 'America/Bogota',
-          currency: 'COP',
-          city: CITY,
-          address: 'Calle 100 #10-20',
+          name: `${E2E_REVIEWS_NAME_PREFIX} ${label}`,
+          slug: `${E2E_REVIEWS_SLUG_PREFIX}-${label}-${suffix}`,
+          timezone: E2E_VENUE_TIMEZONE,
+          currency: E2E_CURRENCY,
+          city: E2E_REVIEWS_CITY,
+          address: E2E_REVIEWS_ADDRESS,
           status,
         },
         select: { id: true, slug: true },
       });
+      establishmentIds.push(created.id);
+      return created;
+    };
 
-    reviewed = await createEstablishment('uno', EstablishmentStatus.active);
-    unreviewed = await createEstablishment('dos', EstablishmentStatus.active);
-    inactive = await createEstablishment('tres', EstablishmentStatus.suspended);
+    reviewed = await createEstablishment(
+      E2E_REVIEWS_VENUE_LABELS.reviewed,
+      EstablishmentStatus.active,
+    );
+    unreviewed = await createEstablishment(
+      E2E_REVIEWS_VENUE_LABELS.unreviewed,
+      EstablishmentStatus.active,
+    );
+    inactive = await createEstablishment(
+      E2E_REVIEWS_VENUE_LABELS.inactive,
+      EstablishmentStatus.suspended,
+    );
 
     const space = await prisma.space.create({
       data: {
         establishmentId: reviewed.id,
-        name: 'Cancha Reviews',
-        slug: `cancha-reviews-${suffix}`,
-        sport: 'futbol',
+        name: E2E_REVIEWS_SPACE_NAME,
+        slug: `${E2E_REVIEWS_SPACE_SLUG_PREFIX}-${suffix}`,
+        sport: E2E_REVIEWS_SPORT,
         slotMinutes: 60,
         bufferMinutes: 0,
       },
       select: { id: true },
     });
 
-    const createPlayer = async (
-      label: string,
-      firstName: string,
-      lastName: string,
-    ): Promise<FixtureUser> => {
-      const email = `reviews-${label}-${suffix}@example.test`;
+    const createPlayer = async (player: E2ePlayer): Promise<FixtureUser> => {
+      const email = e2eEmail(E2E_REVIEWS_SLUG_PREFIX, player.label, suffix);
       const user = await prisma.user.create({
         data: {
           email,
-          profile: { create: { firstName, lastName } },
+          profile: {
+            create: {
+              firstName: player.firstName,
+              lastName: player.lastName,
+            },
+          },
         },
         select: { id: true },
       });
+      userIds.push(user.id);
       return { id: user.id, email, token: tokenFor(user.id) };
     };
 
-    playerA = await createPlayer('ana', 'Ana', 'Restrepo');
-    playerB = await createPlayer('carlos', 'Carlos', 'Gómez');
-    playerC = await createPlayer('sin-reserva', 'Diana', 'Pérez');
+    playerA = await createPlayer(E2E_PLAYER_ANA);
+    playerB = await createPlayer(E2E_PLAYER_CARLOS);
+    playerC = await createPlayer(E2E_PLAYER_DIANA);
 
     const createBooking = (playerId: string, status: BookingStatus) =>
       prisma.booking.create({
         data: {
-          publicCode: `RV${randomUUID().replace(/-/g, '').slice(0, 18).toUpperCase()}`,
+          publicCode: `${E2E_BOOKING_CODE_PREFIX}${randomUUID()
+            .replace(/-/g, '')
+            .slice(0, 18)
+            .toUpperCase()}`,
           establishmentId: reviewed.id,
           spaceId: space.id,
           playerId,
           createdByUserId: playerId,
-          startsAt: new Date('2026-12-01T15:00:00.000Z'),
-          endsAt: new Date('2026-12-01T16:00:00.000Z'),
+          startsAt: E2E_BOOKING_STARTS_AT,
+          endsAt: E2E_BOOKING_ENDS_AT,
           status,
           paymentMethod: PaymentMethod.card,
-          totalMinor: 30_000n,
-          currency: 'COP',
+          totalMinor: E2E_BOOKING_TOTAL_MINOR,
+          currency: E2E_CURRENCY,
         },
         select: { id: true },
       });
@@ -191,7 +242,23 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
   });
 
   afterAll(async () => {
-    await app?.close();
+    // Las sedes arrastran en cascada sus canchas, reservas y reseñas; las
+    // personas se borran después. El cierre de la aplicación va en `finally`
+    // para liberar recursos aunque la limpieza falle.
+    try {
+      if (prisma) {
+        if (establishmentIds.length > 0) {
+          await prisma.establishment.deleteMany({
+            where: { id: { in: establishmentIds } },
+          });
+        }
+        if (userIds.length > 0) {
+          await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+        }
+      }
+    } finally {
+      await app?.close();
+    }
   });
 
   it('sin reseñas la lista pública responde vacía y la ficha no tiene promedio', async () => {
@@ -206,7 +273,7 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
 
     const detail = await request(server())
       .get(`/api/v1/public/establishments/${reviewed.slug}`)
-      .set('Origin', ORIGIN)
+      .set('Origin', E2E_ORIGIN)
       .expect(200);
     expect(detail.body.ratingAverage).toBeNull();
     expect(detail.body.ratingCount).toBe(0);
@@ -231,14 +298,14 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
   it('calificar con reserva completada publica la reseña y el promedio', async () => {
     const saved = await saveReview(playerA, reviewed.id, {
       rating: 5,
-      comment: '  Canchas impecables  ',
+      comment: E2E_REVIEW_COMMENT_PADDED,
     }).expect(200);
 
     expect(saved.body).toMatchObject({
       review: {
         rating: 5,
-        comment: 'Canchas impecables',
-        authorName: 'Ana R.',
+        comment: E2E_REVIEW_COMMENT,
+        authorName: E2E_AUTHOR_ANA,
       },
       canReview: true,
       ratingAverage: 5,
@@ -251,15 +318,15 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
     expect(list.body.items).toHaveLength(1);
     expect(list.body.items[0]).toMatchObject({
       rating: 5,
-      comment: 'Canchas impecables',
-      authorName: 'Ana R.',
+      comment: E2E_REVIEW_COMMENT,
+      authorName: E2E_AUTHOR_ANA,
     });
     expect(list.body).toMatchObject({ ratingAverage: 5, ratingCount: 1 });
     expect(JSON.stringify(list.body)).not.toContain(playerA.email);
 
     const detail = await request(server())
       .get(`/api/v1/public/establishments/${reviewed.slug}`)
-      .set('Origin', ORIGIN)
+      .set('Origin', E2E_ORIGIN)
       .expect(200);
     expect(detail.body).toMatchObject({ ratingAverage: 5, ratingCount: 1 });
   });
@@ -270,7 +337,7 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
     );
 
     expect(updated.body).toMatchObject({
-      review: { rating: 3, comment: null, authorName: 'Ana R.' },
+      review: { rating: 3, comment: null, authorName: E2E_AUTHOR_ANA },
       ratingAverage: 3,
       ratingCount: 1,
     });
@@ -283,10 +350,10 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
   it('otra reserva completada suma su estrella y el catálogo recomienda por promedio', async () => {
     const saved = await saveReview(playerB, reviewed.id, {
       rating: 5,
-      comment: 'Muy bien',
+      comment: E2E_REVIEW_SECOND_COMMENT,
     }).expect(200);
     expect(saved.body).toMatchObject({
-      review: { rating: 5, authorName: 'Carlos G.' },
+      review: { rating: 5, authorName: E2E_AUTHOR_CARLOS },
       ratingAverage: 4,
       ratingCount: 2,
     });
@@ -294,13 +361,13 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
     const list = await publicReviews(reviewed.slug).expect(200);
     expect(
       list.body.items.map((item: { authorName: string }) => item.authorName),
-    ).toEqual(['Carlos G.', 'Ana R.']);
+    ).toEqual([E2E_AUTHOR_CARLOS, E2E_AUTHOR_ANA]);
     expect(list.body).toMatchObject({ ratingAverage: 4, ratingCount: 2 });
 
     const catalog = await request(server())
-      .get('/api/v1/public/establishments')
-      .query({ city: CITY, pageSize: 48 })
-      .set('Origin', ORIGIN)
+      .get(E2E_PUBLIC_ESTABLISHMENTS_PATH)
+      .query({ city: E2E_REVIEWS_CITY, pageSize: E2E_PUBLIC_PAGE_SIZE })
+      .set('Origin', E2E_ORIGIN)
       .expect(200);
     const slugs = catalog.body.items.map((item: { slug: string }) => item.slug);
     expect(slugs).toEqual([reviewed.slug, unreviewed.slug]);
@@ -317,7 +384,7 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
   });
 
   it('valida las estrellas y el largo del comentario', async () => {
-    for (const rating of [0, 6, 3.5]) {
+    for (const rating of E2E_INVALID_RATINGS) {
       const response = await saveReview(playerA, reviewed.id, { rating });
       expect(response.status).toBe(400);
       expect(response.body.code).toBe('VALIDATION_ERROR');
@@ -325,7 +392,7 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
 
     const longComment = await saveReview(playerA, reviewed.id, {
       rating: 4,
-      comment: 'x'.repeat(1001),
+      comment: E2E_REVIEW_TOO_LONG_COMMENT,
     });
     expect(longComment.status).toBe(400);
   });
@@ -343,12 +410,12 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
   it('las rutas propias exigen sesión', async () => {
     await request(server())
       .get(`/api/v1/me/establishments/${reviewed.id}/review`)
-      .set('Origin', ORIGIN)
+      .set('Origin', E2E_ORIGIN)
       .expect(401);
 
     await request(server())
       .put(`/api/v1/me/establishments/${reviewed.id}/review`)
-      .set('Origin', ORIGIN)
+      .set('Origin', E2E_ORIGIN)
       .send({ rating: 5 })
       .expect(401);
   });

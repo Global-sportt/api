@@ -1,29 +1,34 @@
 import { EstablishmentStatus } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
 import { VenueReviewsWriteService } from '@/modules/reviews/venue-reviews-write.service';
-
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const USER_ID = 'user-1';
-const CREATED = new Date('2026-12-20T14:00:00.000Z');
-const UPDATED = new Date('2026-12-27T10:00:00.000Z');
-
-function savedRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: '22222222-2222-4222-8222-222222222222',
-    rating: 4,
-    comment: 'Muy bien',
-    createdAt: CREATED,
-    updatedAt: UPDATED,
-    author: {
-      profile: {
-        displayName: 'Ana Restrepo',
-        firstName: 'Ana',
-        lastName: 'Restrepo',
-      },
-    },
-    ...overrides,
-  };
-}
+import {
+  ACTIVE_ESTABLISHMENT,
+  AUTHOR_ID,
+  BLANK_COMMENT_INPUT,
+  COMMENT_AT_LIMIT,
+  COMMENT_OVER_LIMIT,
+  COMMENT_OVER_LIMIT_EMOJI,
+  COMPLETED_BOOKING,
+  COMPLETED_BOOKING_STATUS,
+  ESTABLISHMENT_ID,
+  ESTABLISHMENT_NOT_FOUND_ERROR,
+  INVALID_RATINGS,
+  MAX_STARS,
+  NOT_ELIGIBLE_ERROR,
+  PUBLISHED_REVIEW,
+  RATING_ONLY_INPUT,
+  REVIEWER_PUBLIC_NAME,
+  REVIEW_VALIDATION_ERROR,
+  SAVED_AGGREGATE,
+  SAVED_COMMENT,
+  SAVED_RATING,
+  SAVED_RATING_AVERAGE,
+  SAVED_RATING_COUNT,
+  SAVE_REVIEW_INPUT,
+  recordNotFoundError,
+  reviewRow,
+  uniqueConstraintError,
+} from './mocks/venue-review-fixtures';
 
 function build(
   options: {
@@ -38,7 +43,7 @@ function build(
         .fn()
         .mockResolvedValue(
           options.establishment === undefined
-            ? { id: ESTABLISHMENT_ID, status: EstablishmentStatus.active }
+            ? ACTIVE_ESTABLISHMENT
             : options.establishment,
         ),
     },
@@ -47,21 +52,16 @@ function build(
         .fn()
         .mockResolvedValue(
           options.completedBooking === undefined
-            ? { id: 'booking-1' }
+            ? COMPLETED_BOOKING
             : options.completedBooking,
         ),
     },
     establishmentReview: {
-      upsert: jest.fn().mockResolvedValue(savedRow()),
-      groupBy: jest.fn().mockResolvedValue(
-        options.aggregate ?? [
-          {
-            establishmentId: ESTABLISHMENT_ID,
-            _avg: { rating: 4.25 },
-            _count: { rating: 4 },
-          },
-        ],
-      ),
+      upsert: jest.fn().mockResolvedValue(reviewRow()),
+      update: jest.fn().mockResolvedValue(reviewRow()),
+      groupBy: jest
+        .fn()
+        .mockResolvedValue(options.aggregate ?? [SAVED_AGGREGATE]),
     },
   };
 
@@ -76,37 +76,27 @@ describe('VenueReviewsWriteService.save', () => {
     const { service, prisma } = build();
 
     await expect(
-      service.save(USER_ID, ESTABLISHMENT_ID, {
-        rating: 4,
-        comment: '  Muy bien  ',
-      }),
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, SAVE_REVIEW_INPUT),
     ).resolves.toEqual({
-      review: {
-        id: '22222222-2222-4222-8222-222222222222',
-        rating: 4,
-        comment: 'Muy bien',
-        authorName: 'Ana R.',
-        createdAt: CREATED.toISOString(),
-        updatedAt: UPDATED.toISOString(),
-      },
+      review: PUBLISHED_REVIEW,
       canReview: true,
-      ratingAverage: 4.3,
-      ratingCount: 4,
+      ratingAverage: SAVED_RATING_AVERAGE,
+      ratingCount: SAVED_RATING_COUNT,
     });
     expect(prisma.establishmentReview.upsert).toHaveBeenCalledWith({
       where: {
         establishmentId_authorId: {
           establishmentId: ESTABLISHMENT_ID,
-          authorId: USER_ID,
+          authorId: AUTHOR_ID,
         },
       },
       create: {
         establishmentId: ESTABLISHMENT_ID,
-        authorId: USER_ID,
-        rating: 4,
-        comment: 'Muy bien',
+        authorId: AUTHOR_ID,
+        rating: SAVED_RATING,
+        comment: SAVED_COMMENT,
       },
-      update: { rating: 4, comment: 'Muy bien' },
+      update: { rating: SAVED_RATING, comment: SAVED_COMMENT },
       select: expect.any(Object),
     });
   });
@@ -114,13 +104,15 @@ describe('VenueReviewsWriteService.save', () => {
   it('un comentario vacío se guarda como sin comentario', async () => {
     const { service, prisma } = build();
     prisma.establishmentReview.upsert.mockResolvedValue(
-      savedRow({ comment: null, rating: 5 }),
+      reviewRow({ comment: null, rating: MAX_STARS }),
     );
 
-    await service.save(USER_ID, ESTABLISHMENT_ID, { rating: 5, comment: '   ' });
+    await service.save(AUTHOR_ID, ESTABLISHMENT_ID, BLANK_COMMENT_INPUT);
 
     expect(prisma.establishmentReview.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ update: { rating: 5, comment: null } }),
+      expect.objectContaining({
+        update: { rating: MAX_STARS, comment: null },
+      }),
     );
   });
 
@@ -128,13 +120,13 @@ describe('VenueReviewsWriteService.save', () => {
     const { service, prisma } = build({ completedBooking: null });
 
     await expect(
-      service.save(USER_ID, ESTABLISHMENT_ID, { rating: 5 }),
-    ).rejects.toMatchObject({ status: 403, code: 'REVIEW_NOT_ELIGIBLE' });
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
+    ).rejects.toMatchObject(NOT_ELIGIBLE_ERROR);
     expect(prisma.booking.findFirst).toHaveBeenCalledWith({
       where: {
-        playerId: USER_ID,
+        playerId: AUTHOR_ID,
         establishmentId: ESTABLISHMENT_ID,
-        status: 'completed',
+        status: COMPLETED_BOOKING_STATUS,
       },
       select: { id: true },
     });
@@ -145,20 +137,17 @@ describe('VenueReviewsWriteService.save', () => {
     const { service } = build({ establishment: null });
 
     await expect(
-      service.save(USER_ID, ESTABLISHMENT_ID, { rating: 5 }),
-    ).rejects.toMatchObject({
-      status: 404,
-      code: 'ESTABLISHMENT_NOT_FOUND',
-    });
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
+    ).rejects.toMatchObject(ESTABLISHMENT_NOT_FOUND_ERROR);
   });
 
   it('rechaza estrellas fuera de rango antes de consultar la base', async () => {
     const { service, prisma } = build();
 
-    for (const rating of [0, 6, 4.5]) {
+    for (const rating of INVALID_RATINGS) {
       await expect(
-        service.save(USER_ID, ESTABLISHMENT_ID, { rating }),
-      ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+        service.save(AUTHOR_ID, ESTABLISHMENT_ID, { rating }),
+      ).rejects.toMatchObject(REVIEW_VALIDATION_ERROR);
     }
     expect(prisma.establishment.findUnique).not.toHaveBeenCalled();
   });
@@ -167,10 +156,79 @@ describe('VenueReviewsWriteService.save', () => {
     const { service } = build();
 
     await expect(
-      service.save(USER_ID, ESTABLISHMENT_ID, {
-        rating: 5,
-        comment: 'x'.repeat(1001),
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, {
+        rating: MAX_STARS,
+        comment: COMMENT_OVER_LIMIT,
       }),
-    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    ).rejects.toMatchObject(REVIEW_VALIDATION_ERROR);
+  });
+
+  it('cuenta puntos de código: un emoji ocupa un carácter, no dos', async () => {
+    const { service: accepted, prisma: acceptedPrisma } = build();
+
+    await accepted.save(AUTHOR_ID, ESTABLISHMENT_ID, {
+      rating: MAX_STARS,
+      comment: COMMENT_AT_LIMIT,
+    });
+
+    expect(acceptedPrisma.establishmentReview.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: { rating: MAX_STARS, comment: COMMENT_AT_LIMIT },
+      }),
+    );
+
+    const { service: rejected } = build();
+    await expect(
+      rejected.save(AUTHOR_ID, ESTABLISHMENT_ID, {
+        rating: MAX_STARS,
+        comment: COMMENT_OVER_LIMIT_EMOJI,
+      }),
+    ).rejects.toMatchObject(REVIEW_VALIDATION_ERROR);
+  });
+
+  it('si dos primeros guardados chocan en la clave única, reintenta como actualización', async () => {
+    const { service, prisma } = build();
+    prisma.establishmentReview.upsert.mockRejectedValueOnce(
+      uniqueConstraintError(),
+    );
+    prisma.establishmentReview.update.mockResolvedValueOnce(
+      reviewRow({ comment: null }),
+    );
+
+    const saved = await service.save(
+      AUTHOR_ID,
+      ESTABLISHMENT_ID,
+      RATING_ONLY_INPUT,
+    );
+
+    expect(prisma.establishmentReview.update).toHaveBeenCalledWith({
+      where: {
+        establishmentId_authorId: {
+          establishmentId: ESTABLISHMENT_ID,
+          authorId: AUTHOR_ID,
+        },
+      },
+      data: { rating: SAVED_RATING, comment: null },
+      select: expect.any(Object),
+    });
+    expect(saved).toMatchObject({
+      review: {
+        rating: SAVED_RATING,
+        comment: null,
+        authorName: REVIEWER_PUBLIC_NAME,
+      },
+      canReview: true,
+    });
+  });
+
+  it('propaga los errores que no son la colisión de la clave (sede, autor)', async () => {
+    const { service, prisma } = build();
+    const failure = recordNotFoundError();
+    prisma.establishmentReview.upsert.mockRejectedValueOnce(failure);
+
+    await expect(
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
+    ).rejects.toBe(failure);
+    expect(prisma.establishmentReview.update).not.toHaveBeenCalled();
   });
 });

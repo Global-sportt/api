@@ -1,34 +1,32 @@
 import { EstablishmentStatus } from '@prisma/client';
 import type { PrismaService } from '@/prisma/prisma.service';
-import { encodeVenueReviewListCursor } from '@/modules/reviews/venue-review-list-cursor';
 import { VenueReviewsService } from '@/modules/reviews/venue-reviews.service';
-
-const CREATED = new Date('2026-12-20T14:00:00.000Z');
-const UPDATED = new Date('2026-12-21T09:30:00.000Z');
-const SLUG = 'sede-norte';
-const ESTABLISHMENT_ID = '11111111-1111-4111-8111-111111111111';
-const REVIEW_ID = '22222222-2222-4222-8222-222222222222';
-const ROW_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const ROW_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const ROW_C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-
-function reviewRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: REVIEW_ID,
-    rating: 5,
-    comment: 'Excelente atención',
-    createdAt: CREATED,
-    updatedAt: UPDATED,
-    author: {
-      profile: {
-        displayName: 'Ana Restrepo',
-        firstName: 'Ana',
-        lastName: 'Restrepo',
-      },
-    },
-    ...overrides,
-  };
-}
+import {
+  ACTIVE_ESTABLISHMENT,
+  AUTHOR_ID,
+  COMPLETED_BOOKING,
+  COMPLETED_BOOKING_STATUS,
+  CREATED_AT,
+  DEFAULT_PAGE_TAKE,
+  ESTABLISHMENT_ID,
+  ESTABLISHMENT_NOT_FOUND_ERROR,
+  PAGE_CURSOR,
+  PAGE_LIMIT,
+  PAGE_ONE_IDS,
+  PAGE_TAKE,
+  PAGED_ROWS,
+  PENDING_ESTABLISHMENT,
+  PUBLISHED_TOP_REVIEW,
+  REVIEW_ID,
+  ROW_B,
+  SAVED_AGGREGATE,
+  SAVED_RATING_AVERAGE,
+  SAVED_RATING_COUNT,
+  SUSPENDED_ESTABLISHMENT,
+  TOP_RATING,
+  TOP_REVIEW_ROW,
+  VENUE_SLUG,
+} from './mocks/venue-review-fixtures';
 
 function build(
   options: {
@@ -45,7 +43,7 @@ function build(
         .fn()
         .mockResolvedValue(
           options.establishment === undefined
-            ? { id: ESTABLISHMENT_ID, status: EstablishmentStatus.active }
+            ? ACTIVE_ESTABLISHMENT
             : options.establishment,
         ),
     },
@@ -59,7 +57,7 @@ function build(
         .fn()
         .mockResolvedValue(
           options.completedBooking === undefined
-            ? { id: 'booking-1' }
+            ? COMPLETED_BOOKING
             : options.completedBooking,
         ),
     },
@@ -74,82 +72,53 @@ function build(
 describe('VenueReviewsService.listPublicBySlug', () => {
   it('publica la reseña con nombre presentable y el promedio de la sede', async () => {
     const { service, prisma } = build({
-      reviews: [reviewRow()],
-      aggregate: [
-        {
-          establishmentId: ESTABLISHMENT_ID,
-          _avg: { rating: 4.5 },
-          _count: { rating: 2 },
-        },
-      ],
+      reviews: [TOP_REVIEW_ROW],
+      aggregate: [SAVED_AGGREGATE],
     });
 
-    await expect(service.listPublicBySlug(SLUG, {})).resolves.toEqual({
-      items: [
-        {
-          id: REVIEW_ID,
-          rating: 5,
-          comment: 'Excelente atención',
-          authorName: 'Ana R.',
-          createdAt: CREATED.toISOString(),
-          updatedAt: UPDATED.toISOString(),
-        },
-      ],
+    await expect(service.listPublicBySlug(VENUE_SLUG, {})).resolves.toEqual({
+      items: [PUBLISHED_TOP_REVIEW],
       nextCursor: null,
       hasMore: false,
-      ratingAverage: 4.5,
-      ratingCount: 2,
+      ratingAverage: SAVED_RATING_AVERAGE,
+      ratingCount: SAVED_RATING_COUNT,
     });
     expect(prisma.establishmentReview.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { establishmentId: ESTABLISHMENT_ID },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        take: 11,
+        take: DEFAULT_PAGE_TAKE,
       }),
     );
   });
 
   it('pagina con cursor y marca hasMore cuando sobran reseñas', async () => {
-    const { service, prisma } = build({
-      reviews: [
-        reviewRow({ id: ROW_A }),
-        reviewRow({ id: ROW_B }),
-        reviewRow({ id: ROW_C }),
-      ],
+    const { service, prisma } = build({ reviews: PAGED_ROWS });
+
+    const page = await service.listPublicBySlug(VENUE_SLUG, {
+      limit: PAGE_LIMIT,
     });
 
-    const page = await service.listPublicBySlug(SLUG, { limit: 2 });
-
-    expect(page.items.map((item) => item.id)).toEqual([ROW_A, ROW_B]);
+    expect(page.items.map((item) => item.id)).toEqual(PAGE_ONE_IDS);
     expect(page.hasMore).toBe(true);
-    expect(page.nextCursor).toBe(
-      encodeVenueReviewListCursor({
-        createdAt: CREATED.toISOString(),
-        id: ROW_B,
-      }),
-    );
+    expect(page.nextCursor).toBe(PAGE_CURSOR);
     expect(prisma.establishmentReview.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ take: 3 }),
+      expect.objectContaining({ take: PAGE_TAKE }),
     );
   });
 
   it('aplica la condición del cursor sobre fecha e id', async () => {
     const { service, prisma } = build({ reviews: [] });
 
-    await service.listPublicBySlug(SLUG, {
-      cursor: encodeVenueReviewListCursor({
-        createdAt: CREATED.toISOString(),
-        id: ROW_B,
-      }),
-    });
+    await service.listPublicBySlug(VENUE_SLUG, { cursor: PAGE_CURSOR });
 
     expect(prisma.establishmentReview.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           establishmentId: ESTABLISHMENT_ID,
           OR: [
-            { createdAt: { lt: CREATED } },
-            { createdAt: CREATED, id: { lt: ROW_B } },
+            { createdAt: { lt: CREATED_AT } },
+            { createdAt: CREATED_AT, id: { lt: ROW_B } },
           ],
         },
       }),
@@ -159,7 +128,9 @@ describe('VenueReviewsService.listPublicBySlug', () => {
   it('sin reseñas publica promedio nulo y conteo cero', async () => {
     const { service } = build();
 
-    await expect(service.listPublicBySlug(SLUG, {})).resolves.toMatchObject({
+    await expect(
+      service.listPublicBySlug(VENUE_SLUG, {}),
+    ).resolves.toMatchObject({
       items: [],
       ratingAverage: null,
       ratingCount: 0,
@@ -168,62 +139,47 @@ describe('VenueReviewsService.listPublicBySlug', () => {
 
   it('responde 404 si la sede no existe o no está activa', async () => {
     const missing = build({ establishment: null });
-    await expect(missing.service.listPublicBySlug(SLUG)).rejects.toMatchObject({
-      status: 404,
-      code: 'ESTABLISHMENT_NOT_FOUND',
-    });
-
-    const suspended = build({
-      establishment: {
-        id: ESTABLISHMENT_ID,
-        status: EstablishmentStatus.suspended,
-      },
-    });
     await expect(
-      suspended.service.listPublicBySlug(SLUG),
-    ).rejects.toMatchObject({
-      status: 404,
-      code: 'ESTABLISHMENT_NOT_FOUND',
-    });
+      missing.service.listPublicBySlug(VENUE_SLUG),
+    ).rejects.toMatchObject(ESTABLISHMENT_NOT_FOUND_ERROR);
+
+    const suspended = build({ establishment: SUSPENDED_ESTABLISHMENT });
+    await expect(
+      suspended.service.listPublicBySlug(VENUE_SLUG),
+    ).rejects.toMatchObject(ESTABLISHMENT_NOT_FOUND_ERROR);
   });
 });
 
 describe('VenueReviewsService.getMyReview', () => {
   it('devuelve la reseña propia con la elegibilidad y el promedio', async () => {
     const { service, prisma } = build({
-      ownReview: reviewRow(),
-      aggregate: [
-        {
-          establishmentId: ESTABLISHMENT_ID,
-          _avg: { rating: 5 },
-          _count: { rating: 1 },
-        },
-      ],
+      ownReview: TOP_REVIEW_ROW,
+      aggregate: [SAVED_AGGREGATE],
     });
 
     await expect(
-      service.getMyReview('user-1', ESTABLISHMENT_ID),
+      service.getMyReview(AUTHOR_ID, ESTABLISHMENT_ID),
     ).resolves.toMatchObject({
-      review: { id: REVIEW_ID, rating: 5 },
+      review: { id: REVIEW_ID, rating: TOP_RATING },
       canReview: true,
-      ratingAverage: 5,
-      ratingCount: 1,
+      ratingAverage: SAVED_RATING_AVERAGE,
+      ratingCount: SAVED_RATING_COUNT,
     });
     expect(prisma.establishmentReview.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           establishmentId_authorId: {
             establishmentId: ESTABLISHMENT_ID,
-            authorId: 'user-1',
+            authorId: AUTHOR_ID,
           },
         },
       }),
     );
     expect(prisma.booking.findFirst).toHaveBeenCalledWith({
       where: {
-        playerId: 'user-1',
+        playerId: AUTHOR_ID,
         establishmentId: ESTABLISHMENT_ID,
-        status: 'completed',
+        status: COMPLETED_BOOKING_STATUS,
       },
       select: { id: true },
     });
@@ -233,7 +189,7 @@ describe('VenueReviewsService.getMyReview', () => {
     const { service } = build({ completedBooking: null });
 
     await expect(
-      service.getMyReview('user-1', ESTABLISHMENT_ID),
+      service.getMyReview(AUTHOR_ID, ESTABLISHMENT_ID),
     ).resolves.toEqual({
       review: null,
       canReview: false,
@@ -243,18 +199,10 @@ describe('VenueReviewsService.getMyReview', () => {
   });
 
   it('responde 404 si la sede no está activa', async () => {
-    const { service } = build({
-      establishment: {
-        id: ESTABLISHMENT_ID,
-        status: EstablishmentStatus.pending,
-      },
-    });
+    const { service } = build({ establishment: PENDING_ESTABLISHMENT });
 
     await expect(
-      service.getMyReview('user-1', ESTABLISHMENT_ID),
-    ).rejects.toMatchObject({
-      status: 404,
-      code: 'ESTABLISHMENT_NOT_FOUND',
-    });
+      service.getMyReview(AUTHOR_ID, ESTABLISHMENT_ID),
+    ).rejects.toMatchObject(ESTABLISHMENT_NOT_FOUND_ERROR);
   });
 });

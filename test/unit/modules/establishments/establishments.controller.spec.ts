@@ -37,7 +37,29 @@ import {
 import type {
   EstablishmentsService,
 } from '@/modules/establishments/establishments.service';
-import { ADDRESS, CITY, SLUG, SOCCER_SLUG, VENUE_EMAIL, VENUE_NAME } from './mocks/establishment-fixtures';
+import {
+  ACTOR_USER_ID,
+  ADDRESS,
+  CITY,
+  CLIENT_LATITUDE,
+  CLIENT_LONGITUDE,
+  CLIENT_WEB,
+  ESTABLISHMENT_ID,
+  NOT_A_BOOLEAN,
+  NOT_A_STRING_PAYLOAD,
+  OVER_LONG_TRANSFER_KEY,
+  REQUEST_ID,
+  ROTATED_TRANSFER_KEY,
+  SECOND_SESSION_ID,
+  SESSION_ID,
+  SLUG,
+  VENUE_LATITUDE,
+  VENUE_LONGITUDE,
+  VENUE_NAME,
+} from './mocks/establishment-fixtures';
+import {
+  MY_VENUE_BODY,
+} from './mocks/establishment-service-fixtures';
 
 
 const SUBJECT = EstablishmentsController.prototype as unknown as Record<
@@ -46,9 +68,9 @@ const SUBJECT = EstablishmentsController.prototype as unknown as Record<
 >;
 
 const user: AuthenticatedPrincipal = {
-  userId: 'user-1',
-  sessionId: 'session-1',
-  client: 'web',
+  userId: ACTOR_USER_ID,
+  sessionId: SESSION_ID,
+  client: CLIENT_WEB,
 };
 
 describe('EstablishmentsController transfer key rotation', () => {
@@ -69,22 +91,22 @@ describe('EstablishmentsController transfer key rotation', () => {
   });
 
   it('delega en EstablishmentsService.rotateTransferKey con actor, sede y llave', async () => {
-    const rotateTransferKey = jest.fn().mockResolvedValue({ id: 'e1' });
+    const rotateTransferKey = jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID });
     const controller = new EstablishmentsController(
       {
         rotateTransferKey,
       } as unknown as EstablishmentsService,
       {} as unknown as EstablishmentLocationService,
     );
-    const dto: UpdateTransferKeyDto = { transferKey: 'nueva-llave' };
+    const dto: UpdateTransferKeyDto = { transferKey: ROTATED_TRANSFER_KEY };
 
     await expect(
-      controller.rotateTransferKey('establishment-1', user, dto),
-    ).resolves.toEqual({ id: 'e1' });
+      controller.rotateTransferKey(ESTABLISHMENT_ID, user, dto),
+    ).resolves.toEqual({ id: ESTABLISHMENT_ID });
     expect(rotateTransferKey).toHaveBeenCalledWith(
-      'user-1',
-      'establishment-1',
-      'nueva-llave',
+      ACTOR_USER_ID,
+      ESTABLISHMENT_ID,
+      ROTATED_TRANSFER_KEY,
     );
   });
 
@@ -99,10 +121,10 @@ describe('EstablishmentsController transfer key rotation', () => {
 
   it('rechaza una llave de más de 120 caracteres o que no sea texto', async () => {
     const tooLong = plainToInstance(UpdateTransferKeyDto, {
-      transferKey: 'x'.repeat(121),
+      transferKey: OVER_LONG_TRANSFER_KEY,
     });
     const notString = plainToInstance(UpdateTransferKeyDto, {
-      transferKey: { nested: true },
+      transferKey: NOT_A_STRING_PAYLOAD,
     });
 
     const [longErrors, typeErrors] = await Promise.all([
@@ -136,7 +158,7 @@ describe('establishment DTOs with the transfer key and notice fields', () => {
 
     const errors = await validate(
       plainToInstance(UpdateEstablishmentDto, {
-        notifyOwnerOnBooking: 'si',
+        notifyOwnerOnBooking: NOT_A_BOOLEAN,
       }) as object,
     );
     expect(errors.map((error) => error.property)).toEqual([
@@ -147,12 +169,12 @@ describe('establishment DTOs with the transfer key and notice fields', () => {
 
 describe('establishment location enrichment after the write', () => {
   const confirmedUpdate = {
-    id: 'e1',
+    id: ESTABLISHMENT_ID,
     name: VENUE_NAME,
     address: ADDRESS,
     // Coordinates of the previous address still in the row after the update.
-    latitude: 4.6533,
-    longitude: -74.0836,
+    latitude: VENUE_LATITUDE,
+    longitude: VENUE_LONGITUDE,
     geocodingStatus: GeocodingStatus.ok,
   };
 
@@ -165,14 +187,14 @@ describe('establishment location enrichment after the write', () => {
     );
 
     await expect(
-      controller.update('e1', user, {} as UpdateEstablishmentDto),
+      controller.update(ESTABLISHMENT_ID, user, {} as UpdateEstablishmentDto),
     ).resolves.toEqual({
       ...confirmedUpdate,
       latitude: null,
       longitude: null,
       geocodingStatus: GeocodingStatus.pending,
     });
-    expect(trySync).toHaveBeenCalledWith('e1');
+    expect(trySync).toHaveBeenCalledWith(ESTABLISHMENT_ID);
   });
 
   it('propaga el error de la edición principal y no intenta enriquecer', async () => {
@@ -189,13 +211,13 @@ describe('establishment location enrichment after the write', () => {
     );
 
     await expect(
-      controller.update('e1', user, {} as UpdateEstablishmentDto),
+      controller.update(ESTABLISHMENT_ID, user, {} as UpdateEstablishmentDto),
     ).rejects.toBe(failure);
     expect(trySync).not.toHaveBeenCalled();
   });
 
   it('traslada el alta al enriquecimiento tolerante a fallos', async () => {
-    const created = { id: 'e1', name: VENUE_NAME, city: CITY };
+    const created = { id: ESTABLISHMENT_ID, name: VENUE_NAME, city: CITY };
     const create = jest.fn().mockResolvedValue(created);
     const trySync = jest.fn().mockResolvedValue(null);
     const controller = new AdminEstablishmentsController(
@@ -215,23 +237,14 @@ describe('establishment location enrichment after the write', () => {
 });
 
 describe('MyEstablishmentsController', () => {
-  const dto = {
-    name: VENUE_NAME,
-    slug: SLUG,
-    address: ADDRESS,
-    city: CITY,
-    contactEmail: VENUE_EMAIL,
-    contactPhone: '+57 300',
-    sport: SOCCER_SLUG,
-    transferKey: 'llave-demo',
-  };
+  const dto = MY_VENUE_BODY;
 
   it('delega crear sede propia con ownerUserId del actor y completa la ubicación', async () => {
-    const create = jest.fn().mockResolvedValue({ id: 'e1' });
+    const create = jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID });
     const trySync = jest.fn().mockResolvedValue({
       city: CITY,
-      latitude: 4.65,
-      longitude: -74.05,
+      latitude: CLIENT_LATITUDE,
+      longitude: CLIENT_LONGITUDE,
       geocodingStatus: GeocodingStatus.ok,
     });
     const controller = new MyEstablishmentsController(
@@ -244,31 +257,31 @@ describe('MyEstablishmentsController', () => {
 
     await expect(
       controller.createMine(
-        { userId: 'user-1', sessionId: 's-1', client: 'web' },
+        { userId: ACTOR_USER_ID, sessionId: SECOND_SESSION_ID, client: CLIENT_WEB },
         dto,
-        'request-1',
+        REQUEST_ID,
       ),
     ).resolves.toEqual({
-      id: 'e1',
+      id: ESTABLISHMENT_ID,
       city: CITY,
-      latitude: 4.65,
-      longitude: -74.05,
+      latitude: CLIENT_LATITUDE,
+      longitude: CLIENT_LONGITUDE,
       geocodingStatus: GeocodingStatus.ok,
     });
 
     expect(create).toHaveBeenCalledWith(
-      'user-1',
+      ACTOR_USER_ID,
       {
         ...dto,
-        ownerUserId: 'user-1',
+        ownerUserId: ACTOR_USER_ID,
       },
-      'request-1',
+      REQUEST_ID,
     );
-    expect(trySync).toHaveBeenCalledWith('e1');
+    expect(trySync).toHaveBeenCalledWith(ESTABLISHMENT_ID);
   });
 
   it('responde el alta guardada cuando el enriquecimiento de ubicación falla', async () => {
-    const create = jest.fn().mockResolvedValue({ id: 'e1', slug: SLUG });
+    const create = jest.fn().mockResolvedValue({ id: ESTABLISHMENT_ID, slug: SLUG });
     const trySync = jest.fn().mockResolvedValue(null);
     const controller = new MyEstablishmentsController(
       {
@@ -280,11 +293,11 @@ describe('MyEstablishmentsController', () => {
 
     await expect(
       controller.createMine(
-        { userId: 'user-1', sessionId: 's-1', client: 'web' },
+        { userId: ACTOR_USER_ID, sessionId: SECOND_SESSION_ID, client: CLIENT_WEB },
         dto,
       ),
     ).resolves.toEqual({
-      id: 'e1',
+      id: ESTABLISHMENT_ID,
       slug: SLUG,
       latitude: null,
       longitude: null,
@@ -310,7 +323,7 @@ describe('MyEstablishmentsController', () => {
 
     await expect(
       controller.createMine(
-        { userId: 'user-1', sessionId: 's-1', client: 'web' },
+        { userId: ACTOR_USER_ID, sessionId: SECOND_SESSION_ID, client: CLIENT_WEB },
         dto,
       ),
     ).rejects.toBe(failure);

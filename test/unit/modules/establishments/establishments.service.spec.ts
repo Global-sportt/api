@@ -16,7 +16,61 @@ import {
 import type {
   UpdateEstablishmentDto,
 } from '@/modules/establishments/dto/update-establishment.dto';
-import { ADDRESS, ADDRESS_123, ADDRESS_SIMPSONS, BANNER_URL, CITY, CONTACT_PHONE, COURT_NAME, COURT_SLUG, CURRENCY, EVIL_BANNER_URL, EVIL_IMAGE_URL, FOREIGN_CURRENCY, LOCAL_CONTACT_PHONE, MAIN_COURT_NAME, MAIN_SLUG, OTHER_IMAGE_URL, OTHER_LOGO_URL, OTHER_NAME, OWNER_NAME, OWNER_SLUG, PROFILE_BANNER_URL, PROFILE_IMAGE_URL, PROFILE_LOGO_URL, PUBLIC_BASE_URL, RENOVATED_COURT_NAME, RESERVATIONS_EMAIL, SECOND_CONTACT_PHONE, SOCCER_SLUG, STAFF_NAME, STAFF_SLUG, TRANSFER_KEY, VENUE_CONTACT_EMAIL, VENUE_EMAIL } from './mocks/establishment-fixtures';
+import {
+  ADMIN_ACTOR_ID,
+  BLANK_TEXT,
+  COURT_NAME,
+  COURT_SLUG,
+  CURRENCY,
+  CURRENCY_LOWERCASE,
+  EVIL_IMAGE_URL,
+  EXISTING_MEMBERSHIP_ID,
+  FREE_PLAN_ID,
+  INVALID_TIMEZONE,
+  MAIN_SLUG,
+  NEW_MEMBERSHIP_ID,
+  OTHER_IMAGE_URL,
+  OTHER_MEMBERSHIP_ID,
+  OTHER_NAME,
+  OVER_LONG_ADDRESS_TEXT,
+  OVER_LONG_PHONE_TEXT,
+  OVER_LONG_POLICY,
+  OWNER_ACCOUNT_ID,
+  OWNER_ACTOR_ID,
+  OWNER_MEMBERSHIP_ID,
+  OWNER_SLUG,
+  OWNER_SYSTEM_KEY,
+  PADDED_ROTATED_TRANSFER_KEY,
+  PROFILE_BANNER_URL,
+  PROFILE_IMAGE_URL,
+  PROFILE_LOGO_URL,
+  PUBLIC_BASE_URL,
+  ROTATED_TRANSFER_KEY,
+  SHORT_TRANSFER_KEY,
+  SOCCER_SLUG,
+  STAFF_ACCOUNT_ID,
+  STAFF_MEMBERSHIP_ID,
+  STAFF_SLUG,
+  STATIC_VENUE_IMAGE_PATH,
+  TARGET_ACCOUNT_ID,
+  TARGET_MEMBERSHIP_ID,
+  TRANSFER_KEY,
+  TWO_SPACE_TEXT,
+} from './mocks/establishment-fixtures';
+import {
+  ADD_MEMBERSHIP_DTO,
+  BRANDING_UPDATE,
+  CREATE_VENUE_DTO,
+  DEFAULT_SPACE_ROW,
+  DEFAULT_SPACE_ROW_WITHOUT_COVER,
+  INVALID_BRANDING_PAYLOADS,
+  INVALID_COLOR_PAYLOADS,
+  INVALID_CREATE_TRANSFER_KEYS,
+  OWNER_GROUP_ROW,
+  PROFILE_UPDATE,
+  STAFF_GROUP_ROW,
+  VENUE_ROW,
+} from './mocks/establishment-service-fixtures';
 
 
 jest.mock('@/common/authz/establishment-groups', () => ({
@@ -28,30 +82,10 @@ const provisionMock =
     typeof provisionEstablishmentGroups
   >;
 
-const OWNER_GROUP = {
-  id: 'group-owner-e1',
-  slug: OWNER_SLUG,
-  name: OWNER_NAME,
-};
-const STAFF_GROUP = { id: 'group-staff-e1', slug: STAFF_SLUG, name: STAFF_NAME };
+const OWNER_GROUP = OWNER_GROUP_ROW;
+const STAFF_GROUP = STAFF_GROUP_ROW;
 
-const ESTABLISHMENT = {
-  id: 'e1',
-  name: COURT_NAME,
-  notifyOwnerOnBooking: false,
-  slug: COURT_SLUG,
-  timezone: 'America/Bogota',
-  currency: CURRENCY,
-  address: ADDRESS,
-  city: CITY,
-  contactPhone: SECOND_CONTACT_PHONE,
-  contactEmail: VENUE_EMAIL,
-  cancellationPolicy: null,
-  usagePolicy: null,
-  rules: null,
-  status: EstablishmentStatus.active,
-  createdAt: new Date('2026-11-26T12:00:00.000Z'),
-};
+const ESTABLISHMENT = VENUE_ROW;
 
 interface TxMock {
   $queryRaw: jest.Mock;
@@ -89,7 +123,7 @@ function buildTx(): TxMock {
       count: jest.fn().mockResolvedValue(0),
     },
     membership: {
-      create: jest.fn().mockResolvedValue({ id: 'm-new' }),
+      create: jest.fn().mockResolvedValue({ id: NEW_MEMBERSHIP_ID }),
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       update: jest.fn().mockResolvedValue({}),
@@ -114,13 +148,7 @@ function buildTx(): TxMock {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
     space: {
-      create: jest.fn().mockResolvedValue({
-        id: 'space-default',
-        name: MAIN_COURT_NAME,
-        slug: MAIN_SLUG,
-        sport: SOCCER_SLUG,
-        presentationImageUrl: '/static/space-covers/futbol.jpg',
-      }),
+      create: jest.fn().mockResolvedValue(DEFAULT_SPACE_ROW),
     },
   };
 }
@@ -143,8 +171,8 @@ function activeOwnerMembership(
 ) {
   const slugs = overrides.slugs ?? [OWNER_GROUP.slug];
   return {
-    id: overrides.id ?? 'm-owner',
-    userId: overrides.userId ?? 'u-owner',
+    id: overrides.id ?? OWNER_MEMBERSHIP_ID,
+    userId: overrides.userId ?? OWNER_ACCOUNT_ID,
     establishmentId: ESTABLISHMENT.id,
     status: overrides.status ?? MembershipStatus.active,
     createdAt: new Date('2026-11-26T12:00:00.000Z'),
@@ -215,32 +243,20 @@ describe('EstablishmentsService', () => {
   });
 
   describe('create', () => {
-    const dto = {
-      name: COURT_NAME,
-      slug: COURT_SLUG,
-      ownerUserId: 'u-owner',
-      timezone: 'America/Bogota',
-      currency: 'cop',
-      transferKey: TRANSFER_KEY,
-      address: ADDRESS_123,
-      city: CITY,
-      contactEmail: VENUE_CONTACT_EMAIL,
-      contactPhone: LOCAL_CONTACT_PHONE,
-      sport: SOCCER_SLUG,
-    };
+    const dto = CREATE_VENUE_DTO;
 
     it('crea sede, grupos, membresía owner activa y asignación en una transacción', async () => {
       tx.user.findUnique.mockResolvedValue({
-        id: 'u-owner',
+        id: OWNER_ACCOUNT_ID,
         status: UserStatus.active,
       });
-      tx.membership.create.mockResolvedValue({ id: 'm-owner' });
+      tx.membership.create.mockResolvedValue({ id: OWNER_MEMBERSHIP_ID });
 
-      const result = await service.create('admin-1', dto);
+      const result = await service.create(ADMIN_ACTOR_ID, dto);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(tx.user.findUnique).toHaveBeenCalledWith({
-        where: { id: 'u-owner' },
+        where: { id: OWNER_ACCOUNT_ID },
         select: { id: true, status: true },
       });
       expect(tx.establishment.create).toHaveBeenCalledWith(
@@ -257,7 +273,7 @@ describe('EstablishmentsService', () => {
       expect(provisionMock).toHaveBeenCalledWith(tx, ESTABLISHMENT.id);
       expect(tx.membership.create).toHaveBeenCalledWith({
         data: {
-          userId: 'u-owner',
+          userId: OWNER_ACCOUNT_ID,
           establishmentId: ESTABLISHMENT.id,
           status: MembershipStatus.active,
         },
@@ -265,7 +281,7 @@ describe('EstablishmentsService', () => {
       });
       expect(tx.membershipGroup.create).toHaveBeenCalledWith({
         data: {
-          membershipId: 'm-owner',
+          membershipId: OWNER_MEMBERSHIP_ID,
           groupId: OWNER_GROUP.id,
           establishmentId: ESTABLISHMENT.id,
         },
@@ -282,17 +298,17 @@ describe('EstablishmentsService', () => {
       expect(result.defaultSpace.slug).toBe(MAIN_SLUG);
       expect(result.defaultSpace.presentationImageUrl).toBeTruthy();
       expect(result.owner).toEqual({
-        membershipId: 'm-owner',
-        userId: 'u-owner',
+        membershipId: OWNER_MEMBERSHIP_ID,
+        userId: OWNER_ACCOUNT_ID,
         status: MembershipStatus.active,
         groups: [OWNER_GROUP.slug],
       });
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'establishment.created',
-          actorId: 'admin-1',
+          actorId: ADMIN_ACTOR_ID,
           establishmentId: ESTABLISHMENT.id,
-          ownerUserId: 'u-owner',
+          ownerUserId: OWNER_ACCOUNT_ID,
         }),
         'establishment.created',
       );
@@ -300,13 +316,13 @@ describe('EstablishmentsService', () => {
 
     it('rechaza una segunda sede gratuita para el mismo owner (409 PLAN_LIMIT_REACHED)', async () => {
       tx.user.findUnique.mockResolvedValue({
-        id: 'u-owner',
+        id: OWNER_ACCOUNT_ID,
         status: UserStatus.active,
       });
       tx.establishment.count.mockResolvedValue(1);
 
       await expectAppError(
-        service.create('admin-1', dto),
+        service.create(ADMIN_ACTOR_ID, dto),
         409,
         'PLAN_LIMIT_REACHED',
       );
@@ -318,19 +334,19 @@ describe('EstablishmentsService', () => {
       ];
       expect(lockSql.join('?')).toContain('pg_advisory_xact_lock');
       expect(lockSql.join('?')).toContain('establishment-owner');
-      expect(ownerArg).toBe('u-owner');
+      expect(ownerArg).toBe(OWNER_ACCOUNT_ID);
       expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
         tx.establishment.count.mock.invocationCallOrder[0],
       );
       expect(tx.establishment.count).toHaveBeenCalledWith({
         where: {
-          planId: 'free',
+          planId: FREE_PLAN_ID,
           memberships: {
             some: {
-              userId: 'u-owner',
+              userId: OWNER_ACCOUNT_ID,
               status: MembershipStatus.active,
               groups: {
-                some: { group: { systemKey: 'establishment:owner' } },
+                some: { group: { systemKey: OWNER_SYSTEM_KEY } },
               },
             },
           },
@@ -345,7 +361,7 @@ describe('EstablishmentsService', () => {
       tx.user.findUnique.mockResolvedValue(null);
 
       await expectAppError(
-        service.create('admin-1', dto),
+        service.create(ADMIN_ACTOR_ID, dto),
         422,
         'OWNER_NOT_FOUND',
       );
@@ -357,12 +373,12 @@ describe('EstablishmentsService', () => {
 
     it('rechaza owner suspendido con 422 OWNER_NOT_FOUND', async () => {
       tx.user.findUnique.mockResolvedValue({
-        id: 'u-owner',
+        id: OWNER_ACCOUNT_ID,
         status: UserStatus.suspended,
       });
 
       await expectAppError(
-        service.create('admin-1', dto),
+        service.create(ADMIN_ACTOR_ID, dto),
         422,
         'OWNER_NOT_FOUND',
       );
@@ -372,7 +388,7 @@ describe('EstablishmentsService', () => {
 
     it('rechaza una zona horaria IANA inválida antes de abrir la transacción', async () => {
       await expectAppError(
-        service.create('admin-1', { ...dto, timezone: 'No/Existe' }),
+        service.create(ADMIN_ACTOR_ID, { ...dto, timezone: INVALID_TIMEZONE }),
         400,
         'VALIDATION_ERROR',
       );
@@ -383,28 +399,22 @@ describe('EstablishmentsService', () => {
 
     it('usa imagen de catálogo si la cancha no devuelve portada', async () => {
       tx.user.findUnique.mockResolvedValue({
-        id: 'u-owner',
+        id: OWNER_ACCOUNT_ID,
         status: UserStatus.active,
       });
-      tx.membership.create.mockResolvedValue({ id: 'm-owner' });
-      tx.space.create.mockResolvedValue({
-        id: 'space-default',
-        name: MAIN_COURT_NAME,
-        slug: MAIN_SLUG,
-        sport: null,
-        presentationImageUrl: null,
-      });
+      tx.membership.create.mockResolvedValue({ id: OWNER_MEMBERSHIP_ID });
+      tx.space.create.mockResolvedValue(DEFAULT_SPACE_ROW_WITHOUT_COVER);
 
-      const result = await service.create('admin-1', dto);
+      const result = await service.create(ADMIN_ACTOR_ID, dto);
 
       expect(result.defaultSpace.sport).toBe(SOCCER_SLUG);
       expect(result.defaultSpace.presentationImageUrl).toMatch(/futbol/);
     });
 
     it('rechaza la llave de transferencias vacía o fuera de rango', async () => {
-      for (const transferKey of ['', '   ', 'abc', 'x'.repeat(121)]) {
+      for (const transferKey of INVALID_CREATE_TRANSFER_KEYS) {
         await expectAppError(
-          service.create('admin-1', { ...dto, transferKey }),
+          service.create(ADMIN_ACTOR_ID, { ...dto, transferKey }),
           400,
           'VALIDATION_ERROR',
         );
@@ -416,11 +426,11 @@ describe('EstablishmentsService', () => {
   });
 
   describe('addMembership', () => {
-    const dto = { userId: 'u-target', groupSlug: STAFF_SLUG };
+    const dto = ADD_MEMBERSHIP_DTO;
 
     beforeEach(() => {
       tx.user.findUnique.mockResolvedValue({
-        id: 'u-target',
+        id: TARGET_ACCOUNT_ID,
         status: UserStatus.active,
       });
     });
@@ -429,10 +439,10 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.addMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
           {
-            userId: 'u-target',
+            userId: TARGET_ACCOUNT_ID,
             groupSlug: OWNER_SLUG,
           },
         ),
@@ -448,7 +458,7 @@ describe('EstablishmentsService', () => {
 
       const result = await service.addMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
         dto,
       );
@@ -456,7 +466,7 @@ describe('EstablishmentsService', () => {
       expect(tx.$queryRaw).toHaveBeenCalled();
       expect(tx.membership.create).toHaveBeenCalledWith({
         data: {
-          userId: 'u-target',
+          userId: TARGET_ACCOUNT_ID,
           establishmentId: ESTABLISHMENT.id,
           status: MembershipStatus.active,
         },
@@ -464,14 +474,14 @@ describe('EstablishmentsService', () => {
       });
       expect(tx.membershipGroup.create).toHaveBeenCalledWith({
         data: {
-          membershipId: 'm-new',
+          membershipId: NEW_MEMBERSHIP_ID,
           groupId: STAFF_GROUP.id,
           establishmentId: ESTABLISHMENT.id,
         },
       });
       expect(result).toEqual(
         expect.objectContaining({
-          id: 'm-new',
+          id: NEW_MEMBERSHIP_ID,
           status: MembershipStatus.active,
           groups: [{ slug: STAFF_GROUP.slug, name: STAFF_GROUP.name }],
         }),
@@ -481,8 +491,8 @@ describe('EstablishmentsService', () => {
     it('cuando reactiva una membresía existente reemplaza la asignación de grupo', async () => {
       tx.membership.findUnique.mockResolvedValue(
         activeOwnerMembership({
-          id: 'm-existing',
-          userId: 'u-target',
+          id: EXISTING_MEMBERSHIP_ID,
+          userId: TARGET_ACCOUNT_ID,
           status: MembershipStatus.removed,
         }),
       );
@@ -490,21 +500,21 @@ describe('EstablishmentsService', () => {
 
       await service.addMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
         dto,
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-existing' },
+        where: { id: EXISTING_MEMBERSHIP_ID },
         data: { status: MembershipStatus.active },
       });
       expect(tx.membershipGroup.deleteMany).toHaveBeenCalledWith({
-        where: { membershipId: 'm-existing' },
+        where: { membershipId: EXISTING_MEMBERSHIP_ID },
       });
       expect(tx.membershipGroup.create).toHaveBeenCalledWith({
         data: {
-          membershipId: 'm-existing',
+          membershipId: EXISTING_MEMBERSHIP_ID,
           groupId: STAFF_GROUP.id,
           establishmentId: ESTABLISHMENT.id,
         },
@@ -513,14 +523,14 @@ describe('EstablishmentsService', () => {
 
     it('no degrada al último owner al hacer upsert de staff (409 INVALID_STATE)', async () => {
       tx.membership.findUnique.mockResolvedValue(
-        activeOwnerMembership({ userId: 'u-target' }),
+        activeOwnerMembership({ userId: TARGET_ACCOUNT_ID }),
       );
       tx.membership.count.mockResolvedValue(1);
 
       await expectAppError(
         service.addMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
           dto,
         ),
@@ -534,13 +544,13 @@ describe('EstablishmentsService', () => {
 
     it('permite degradar a un owner cuando existe otro owner activo', async () => {
       tx.membership.findUnique.mockResolvedValue(
-        activeOwnerMembership({ userId: 'u-target' }),
+        activeOwnerMembership({ userId: TARGET_ACCOUNT_ID }),
       );
       tx.membership.count.mockResolvedValue(2);
 
       await service.addMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
         dto,
       );
@@ -558,9 +568,9 @@ describe('EstablishmentsService', () => {
 
       const result = await service.addMembership(
         tenant(true),
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
-        { userId: 'u-target', groupSlug: OWNER_SLUG },
+        { userId: TARGET_ACCOUNT_ID, groupSlug: OWNER_SLUG },
       );
 
       expect(result.groups[0]?.slug).toBe(OWNER_GROUP.slug);
@@ -574,9 +584,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.addMembership(
           tenant(true),
-          'admin-1',
+          ADMIN_ACTOR_ID,
           ESTABLISHMENT.id,
-          { userId: 'u-target', groupSlug: OWNER_SLUG },
+          { userId: TARGET_ACCOUNT_ID, groupSlug: OWNER_SLUG },
         ),
         422,
         'TRANSFER_KEY_REQUIRED',
@@ -592,7 +602,7 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.addMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
           dto,
         ),
@@ -609,9 +619,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-1',
+          TARGET_MEMBERSHIP_ID,
           {},
         ),
         400,
@@ -625,9 +635,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-1',
+          TARGET_MEMBERSHIP_ID,
           { groupSlug: OWNER_SLUG },
         ),
         403,
@@ -645,9 +655,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-owner',
+          OWNER_MEMBERSHIP_ID,
           { status: MembershipStatus.active },
         ),
         403,
@@ -664,14 +674,14 @@ describe('EstablishmentsService', () => {
 
       const result = await service.updateMembership(
         tenant(true),
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
-        'm-owner',
+        OWNER_MEMBERSHIP_ID,
         { status: MembershipStatus.active },
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-owner' },
+        where: { id: OWNER_MEMBERSHIP_ID },
         data: { status: MembershipStatus.active },
       });
       expect(result.groups[0]?.slug).toBe(OWNER_GROUP.slug);
@@ -684,9 +694,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-owner',
+          OWNER_MEMBERSHIP_ID,
           { status: MembershipStatus.suspended },
         ),
         409,
@@ -703,9 +713,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-owner',
+          OWNER_MEMBERSHIP_ID,
           { groupSlug: STAFF_SLUG },
         ),
         409,
@@ -722,19 +732,19 @@ describe('EstablishmentsService', () => {
 
       const result = await service.updateMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
-        'm-owner',
+        OWNER_MEMBERSHIP_ID,
         { groupSlug: STAFF_SLUG, status: MembershipStatus.active },
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-owner' },
+        where: { id: OWNER_MEMBERSHIP_ID },
         data: { status: MembershipStatus.active },
       });
       expect(tx.membershipGroup.create).toHaveBeenCalledWith({
         data: {
-          membershipId: 'm-owner',
+          membershipId: OWNER_MEMBERSHIP_ID,
           groupId: STAFF_GROUP.id,
           establishmentId: ESTABLISHMENT.id,
         },
@@ -745,23 +755,23 @@ describe('EstablishmentsService', () => {
     it('un owner puede suspender a un staff sin tocar el grupo', async () => {
       tx.membership.findFirst.mockResolvedValue(
         activeOwnerMembership({
-          id: 'm-staff',
-          userId: 'u-staff',
+          id: STAFF_MEMBERSHIP_ID,
+          userId: STAFF_ACCOUNT_ID,
           slugs: [STAFF_GROUP.slug],
         }),
       );
 
       const result = await service.updateMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
-        'm-staff',
+        STAFF_MEMBERSHIP_ID,
         { status: MembershipStatus.suspended },
       );
 
       expect(tx.membership.count).not.toHaveBeenCalled();
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-staff' },
+        where: { id: STAFF_MEMBERSHIP_ID },
         data: { status: MembershipStatus.suspended },
       });
       expect(result.groups[0]?.slug).toBe(STAFF_GROUP.slug);
@@ -773,9 +783,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-other',
+          OTHER_MEMBERSHIP_ID,
           { status: MembershipStatus.suspended },
         ),
         404,
@@ -791,8 +801,8 @@ describe('EstablishmentsService', () => {
       ]);
       tx.membership.findFirst.mockResolvedValue(
         activeOwnerMembership({
-          id: 'm-staff',
-          userId: 'u-staff',
+          id: STAFF_MEMBERSHIP_ID,
+          userId: STAFF_ACCOUNT_ID,
           slugs: [STAFF_GROUP.slug],
         }),
       );
@@ -800,9 +810,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.updateMembership(
           tenant(true),
-          'admin-1',
+          ADMIN_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-staff',
+          STAFF_MEMBERSHIP_ID,
           { groupSlug: OWNER_SLUG },
         ),
         422,
@@ -822,9 +832,9 @@ describe('EstablishmentsService', () => {
       await expectAppError(
         service.removeMembership(
           tenant(false),
-          'owner-1',
+          OWNER_ACTOR_ID,
           ESTABLISHMENT.id,
-          'm-owner',
+          OWNER_MEMBERSHIP_ID,
         ),
         409,
         'INVALID_STATE',
@@ -836,21 +846,21 @@ describe('EstablishmentsService', () => {
     it('retira lógicamente a un staff (status removed)', async () => {
       tx.membership.findFirst.mockResolvedValue(
         activeOwnerMembership({
-          id: 'm-staff',
-          userId: 'u-staff',
+          id: STAFF_MEMBERSHIP_ID,
+          userId: STAFF_ACCOUNT_ID,
           slugs: [STAFF_GROUP.slug],
         }),
       );
 
       const result = await service.removeMembership(
         tenant(false),
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
-        'm-staff',
+        STAFF_MEMBERSHIP_ID,
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-staff' },
+        where: { id: STAFF_MEMBERSHIP_ID },
         data: { status: MembershipStatus.removed },
       });
       expect(result.status).toBe(MembershipStatus.removed);
@@ -862,13 +872,13 @@ describe('EstablishmentsService', () => {
 
       const result = await service.removeMembership(
         tenant(true),
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
-        'm-owner',
+        OWNER_MEMBERSHIP_ID,
       );
 
       expect(tx.membership.update).toHaveBeenCalledWith({
-        where: { id: 'm-owner' },
+        where: { id: OWNER_MEMBERSHIP_ID },
         data: { status: MembershipStatus.removed },
       });
       expect(result.status).toBe(MembershipStatus.removed);
@@ -879,7 +889,7 @@ describe('EstablishmentsService', () => {
     it('devuelve solo las membresías del usuario con sus grupos', async () => {
       prisma.membership.findMany.mockResolvedValue([
         {
-          id: 'm-owner',
+          id: OWNER_MEMBERSHIP_ID,
           status: MembershipStatus.active,
           establishment: {
             id: ESTABLISHMENT.id,
@@ -891,10 +901,10 @@ describe('EstablishmentsService', () => {
         },
       ]);
 
-      const result = await service.listMine('u-owner');
+      const result = await service.listMine(OWNER_ACCOUNT_ID);
 
       expect(prisma.membership.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { userId: 'u-owner' } }),
+        expect.objectContaining({ where: { userId: OWNER_ACCOUNT_ID } }),
       );
       expect(result).toEqual([
         {
@@ -909,17 +919,7 @@ describe('EstablishmentsService', () => {
   });
 
   describe('update', () => {
-    const profile = {
-      name: RENOVATED_COURT_NAME,
-      timezone: 'America/Lima',
-      currency: FOREIGN_CURRENCY,
-      address: ADDRESS_SIMPSONS,
-      contactPhone: CONTACT_PHONE,
-      contactEmail: RESERVATIONS_EMAIL,
-      cancellationPolicy: 'Cancelación sin costo hasta 24 h antes.',
-      usagePolicy: 'Uso exclusivo para actividades deportivas.',
-      rules: 'Prohibido ingresar con alimentos.',
-    };
+    const profile = PROFILE_UPDATE;
 
     beforeEach(() => {
       prisma.establishment.findUnique.mockResolvedValue({
@@ -932,7 +932,7 @@ describe('EstablishmentsService', () => {
     });
 
     it('actualiza los campos del perfil y devuelve los nuevos valores con status', async () => {
-      const result = await service.update('owner-1', ESTABLISHMENT.id, profile);
+      const result = await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, profile);
 
       expect(prisma.establishment.findUnique).toHaveBeenCalledWith({
         where: { id: ESTABLISHMENT.id },
@@ -959,7 +959,7 @@ describe('EstablishmentsService', () => {
 
     it('rechaza un body vacío con 400 VALIDATION_ERROR sin tocar la base', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {}),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {}),
         400,
         'VALIDATION_ERROR',
       );
@@ -970,8 +970,8 @@ describe('EstablishmentsService', () => {
 
     it('rechaza una zona horaria que no es IANA válida', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
-          timezone: 'No/Existe',
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+          timezone: INVALID_TIMEZONE,
         }),
         400,
         'VALIDATION_ERROR',
@@ -982,7 +982,7 @@ describe('EstablishmentsService', () => {
 
     it('rechaza una moneda que no son 3 letras mayúsculas', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, { currency: 'cop' }),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, { currency: CURRENCY_LOWERCASE }),
         400,
         'VALIDATION_ERROR',
       );
@@ -998,7 +998,7 @@ describe('EstablishmentsService', () => {
         imageUrl,
       });
 
-      const result = await service.update('owner-1', ESTABLISHMENT.id, {
+      const result = await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
         imageUrl,
       });
 
@@ -1012,14 +1012,14 @@ describe('EstablishmentsService', () => {
       config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
 
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
           imageUrl: EVIL_IMAGE_URL,
         }),
         400,
         'VALIDATION_ERROR',
       );
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
           imageUrl: OTHER_IMAGE_URL,
         }),
         400,
@@ -1036,12 +1036,12 @@ describe('EstablishmentsService', () => {
         imageUrl: null,
       });
 
-      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: null });
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, { imageUrl: null });
       expect(prisma.establishment.update).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: { imageUrl: null } }),
       );
 
-      await service.update('owner-1', ESTABLISHMENT.id, { imageUrl: '   ' });
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, { imageUrl: BLANK_TEXT });
       expect(prisma.establishment.update).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: { imageUrl: null } }),
       );
@@ -1049,19 +1049,13 @@ describe('EstablishmentsService', () => {
 
     it('edita el branding autorizado: logo, banner, colores y descripción', async () => {
       config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
-      const branding = {
-        description: 'Canchas de fútbol 5 y pádel en el norte de Bogotá.',
-        logoUrl: PROFILE_LOGO_URL,
-        bannerUrl: PROFILE_BANNER_URL,
-        primaryColor: '#082b55',
-        secondaryColor: '#087cc1',
-      };
+      const branding = BRANDING_UPDATE;
       prisma.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
         ...branding,
       });
 
-      const result = await service.update('owner-1', ESTABLISHMENT.id, branding);
+      const result = await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, branding);
 
       expect(prisma.establishment.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: branding }),
@@ -1073,13 +1067,13 @@ describe('EstablishmentsService', () => {
       config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
       prisma.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
-        imageUrl: '/static/sede.jpg',
+        imageUrl: STATIC_VENUE_IMAGE_PATH,
         logoUrl: PROFILE_LOGO_URL,
         bannerUrl: PROFILE_BANNER_URL,
       });
 
-      await service.update('owner-1', ESTABLISHMENT.id, {
-        imageUrl: '/static/sede.jpg',
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+        imageUrl: STATIC_VENUE_IMAGE_PATH,
         logoUrl: PROFILE_LOGO_URL,
         bannerUrl: PROFILE_BANNER_URL,
       });
@@ -1087,7 +1081,7 @@ describe('EstablishmentsService', () => {
       expect(prisma.establishment.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
-            imageUrl: '/static/sede.jpg',
+            imageUrl: STATIC_VENUE_IMAGE_PATH,
             logoUrl: PROFILE_LOGO_URL,
             bannerUrl:
               PROFILE_BANNER_URL,
@@ -1099,15 +1093,9 @@ describe('EstablishmentsService', () => {
     it('rechaza branding de un dominio ajeno, con esquema inválido o URL larga', async () => {
       config.r2Config = { publicBaseUrl: PUBLIC_BASE_URL };
 
-      for (const payload of [
-        { logoUrl: OTHER_LOGO_URL },
-        { bannerUrl: EVIL_BANNER_URL },
-        { logoUrl: '//cdn.example.com/logo.png' },
-        { bannerUrl: BANNER_URL },
-        { imageUrl: `https://cdn.example.com/${'x'.repeat(500)}.jpg` },
-      ]) {
+      for (const payload of INVALID_BRANDING_PAYLOADS) {
         await expectAppError(
-          service.update('owner-1', ESTABLISHMENT.id, payload),
+          service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, payload),
           400,
           'VALIDATION_ERROR',
         );
@@ -1117,13 +1105,9 @@ describe('EstablishmentsService', () => {
     });
 
     it('rechaza colores de branding fuera del patrón hexadecimal', async () => {
-      for (const payload of [
-        { primaryColor: 'azul' },
-        { secondaryColor: '#12345' },
-        { primaryColor: '#1234567' },
-      ]) {
+      for (const payload of INVALID_COLOR_PAYLOADS) {
         await expectAppError(
-          service.update('owner-1', ESTABLISHMENT.id, payload),
+          service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, payload),
           400,
           'VALIDATION_ERROR',
         );
@@ -1142,11 +1126,11 @@ describe('EstablishmentsService', () => {
         secondaryColor: null,
       });
 
-      await service.update('owner-1', ESTABLISHMENT.id, {
-        description: '   ',
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+        description: BLANK_TEXT,
         logoUrl: '',
         bannerUrl: null,
-        primaryColor: '  ',
+        primaryColor: TWO_SPACE_TEXT,
         secondaryColor: null,
       });
 
@@ -1165,24 +1149,24 @@ describe('EstablishmentsService', () => {
 
     it('rechaza textos por encima del límite del contrato', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
-          cancellationPolicy: 'x'.repeat(4001),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+          cancellationPolicy: OVER_LONG_POLICY,
         }),
         400,
         'VALIDATION_ERROR',
       );
 
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
-          address: 'x'.repeat(301),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+          address: OVER_LONG_ADDRESS_TEXT,
         }),
         400,
         'VALIDATION_ERROR',
       );
 
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
-          contactPhone: '1'.repeat(41),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
+          contactPhone: OVER_LONG_PHONE_TEXT,
         }),
         400,
         'VALIDATION_ERROR',
@@ -1195,7 +1179,7 @@ describe('EstablishmentsService', () => {
       prisma.establishment.findUnique.mockResolvedValue(null);
 
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, { name: OTHER_NAME }),
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, { name: OTHER_NAME }),
         404,
         'ESTABLISHMENT_NOT_FOUND',
       );
@@ -1204,7 +1188,7 @@ describe('EstablishmentsService', () => {
     });
 
     it('permite limpiar los campos de contacto enviando null', async () => {
-      await service.update('owner-1', ESTABLISHMENT.id, {
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
         address: null,
         contactEmail: null,
       });
@@ -1222,30 +1206,30 @@ describe('EstablishmentsService', () => {
       });
       tx.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
-        transferKey: 'nueva-llave-2026',
+        transferKey: ROTATED_TRANSFER_KEY,
       });
 
       const result = await service.rotateTransferKey(
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
-        '  nueva-llave-2026  ',
+        PADDED_ROTATED_TRANSFER_KEY,
       );
 
       expect(permissions.resolve).toHaveBeenCalledWith(
-        'owner-1',
+        OWNER_ACTOR_ID,
         ESTABLISHMENT.id,
       );
       expect(tx.$queryRaw).toHaveBeenCalled();
       expect(tx.establishment.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: { transferKey: 'nueva-llave-2026' },
+          data: { transferKey: ROTATED_TRANSFER_KEY },
         }),
       );
-      expect(result.transferKey).toBe('nueva-llave-2026');
+      expect(result.transferKey).toBe(ROTATED_TRANSFER_KEY);
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'establishment.transfer_key_rotated',
-          actorId: 'owner-1',
+          actorId: OWNER_ACTOR_ID,
           establishmentId: ESTABLISHMENT.id,
           scope: 'establishment',
           cleared: false,
@@ -1254,14 +1238,14 @@ describe('EstablishmentsService', () => {
         'establishment.transfer_key_rotated',
       );
       expect(JSON.stringify(logger.raw.info.mock.calls)).not.toContain(
-        'nueva-llave-2026',
+        ROTATED_TRANSFER_KEY,
       );
 
       tx.establishment.update.mockResolvedValue({
         ...ESTABLISHMENT,
         transferKey: null,
       });
-      await service.rotateTransferKey('owner-1', ESTABLISHMENT.id, '   ');
+      await service.rotateTransferKey(OWNER_ACTOR_ID, ESTABLISHMENT.id, BLANK_TEXT);
       expect(tx.establishment.update).toHaveBeenLastCalledWith(
         expect.objectContaining({ data: { transferKey: null } }),
       );
@@ -1273,12 +1257,12 @@ describe('EstablishmentsService', () => {
 
     it('rechaza un body sin llave o una llave corta sin abrir transacción', async () => {
       await expectAppError(
-        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, undefined),
+        service.rotateTransferKey(OWNER_ACTOR_ID, ESTABLISHMENT.id, undefined),
         400,
         'VALIDATION_ERROR',
       );
       await expectAppError(
-        service.rotateTransferKey('owner-1', ESTABLISHMENT.id, 'abc'),
+        service.rotateTransferKey(OWNER_ACTOR_ID, ESTABLISHMENT.id, SHORT_TRANSFER_KEY),
         400,
         'VALIDATION_ERROR',
       );
@@ -1288,12 +1272,12 @@ describe('EstablishmentsService', () => {
     });
 
     it('audita actor, sede y nombres de campos sin registrar valores', async () => {
-      await service.update('owner-1', ESTABLISHMENT.id, profile);
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, profile);
 
       expect(logger.raw.info).toHaveBeenCalledWith(
         {
           event: 'establishment.updated',
-          actorId: 'owner-1',
+          actorId: OWNER_ACTOR_ID,
           establishmentId: ESTABLISHMENT.id,
           changedFields: [
             'name',
@@ -1322,7 +1306,7 @@ describe('EstablishmentsService', () => {
     });
 
     it('guarda notifyOwnerOnBooking y lo incluye en la respuesta', async () => {
-      await service.update('owner-1', ESTABLISHMENT.id, {
+      await service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
         notifyOwnerOnBooking: true,
       });
 
@@ -1335,7 +1319,7 @@ describe('EstablishmentsService', () => {
 
     it('rechaza notifyOwnerOnBooking nulo', async () => {
       await expectAppError(
-        service.update('owner-1', ESTABLISHMENT.id, {
+        service.update(OWNER_ACTOR_ID, ESTABLISHMENT.id, {
           notifyOwnerOnBooking: null,
         } as unknown as UpdateEstablishmentDto),
         400,
@@ -1355,7 +1339,7 @@ describe('EstablishmentsService', () => {
       });
 
       const result = await service.changeStatus(
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
         EstablishmentStatus.suspended,
       );
@@ -1370,7 +1354,7 @@ describe('EstablishmentsService', () => {
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'establishment.status_changed',
-          actorId: 'admin-1',
+          actorId: ADMIN_ACTOR_ID,
           establishmentId: ESTABLISHMENT.id,
           from: EstablishmentStatus.active,
           to: EstablishmentStatus.suspended,
@@ -1388,7 +1372,7 @@ describe('EstablishmentsService', () => {
       tx.establishment.update.mockResolvedValue(ESTABLISHMENT);
 
       const result = await service.changeStatus(
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
         EstablishmentStatus.active,
       );
@@ -1402,7 +1386,7 @@ describe('EstablishmentsService', () => {
       expect(logger.raw.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'establishment.status_changed',
-          actorId: 'admin-1',
+          actorId: ADMIN_ACTOR_ID,
           establishmentId: ESTABLISHMENT.id,
           from: EstablishmentStatus.suspended,
           to: EstablishmentStatus.active,
@@ -1415,7 +1399,7 @@ describe('EstablishmentsService', () => {
       tx.establishment.findUnique.mockResolvedValue(ESTABLISHMENT);
 
       const result = await service.changeStatus(
-        'admin-1',
+        ADMIN_ACTOR_ID,
         ESTABLISHMENT.id,
         EstablishmentStatus.active,
       );
@@ -1433,7 +1417,7 @@ describe('EstablishmentsService', () => {
 
       await expectAppError(
         service.changeStatus(
-          'admin-1',
+          ADMIN_ACTOR_ID,
           ESTABLISHMENT.id,
           EstablishmentStatus.suspended,
         ),
@@ -1448,7 +1432,7 @@ describe('EstablishmentsService', () => {
     it('rechaza un estado destino fuera del contrato con 400 VALIDATION_ERROR', async () => {
       await expectAppError(
         service.changeStatus(
-          'admin-1',
+          ADMIN_ACTOR_ID,
           ESTABLISHMENT.id,
           EstablishmentStatus.pending,
         ),
@@ -1464,7 +1448,7 @@ describe('EstablishmentsService', () => {
 
       await expectAppError(
         service.changeStatus(
-          'admin-1',
+          ADMIN_ACTOR_ID,
           ESTABLISHMENT.id,
           EstablishmentStatus.suspended,
         ),

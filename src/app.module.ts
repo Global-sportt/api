@@ -44,6 +44,7 @@ import { CallsModule } from './modules/calls/calls.module';
 import { EventosModule } from './modules/eventos/eventos.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { VenueReviewsModule } from './modules/reviews/venue-reviews.module';
+import { VenueRecommendationsModule } from './modules/venue-recommendations/venue-recommendations.module';
 
 @Module({
   imports: [
@@ -92,6 +93,7 @@ import { VenueReviewsModule } from './modules/reviews/venue-reviews.module';
     EventosModule,
     SubscriptionsModule,
     VenueReviewsModule,
+    VenueRecommendationsModule,
   ],
   providers: [
     EventsAccessMiddleware,

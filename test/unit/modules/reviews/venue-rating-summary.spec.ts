@@ -5,6 +5,17 @@ import {
   roundRatingAverage,
   venueRating,
 } from '@/modules/reviews/venue-rating-summary';
+import {
+  ABSENT_AVERAGES,
+  FIRST_VENUE_ID,
+  NO_REVIEWS_AGGREGATE,
+  RATING_SUMMARY_EXPECTED,
+  RATING_SUMMARY_ROWS,
+  ROUNDING_CASES,
+  SECOND_VENUE_ID,
+  SINGLE_VENUE_AGGREGATE,
+  SINGLE_VENUE_RATING,
+} from './mocks/venue-review-fixtures';
 
 function prismaWith(rows: unknown[]) {
   const groupBy = jest.fn().mockResolvedValue(rows);
@@ -15,61 +26,59 @@ function prismaWith(rows: unknown[]) {
 }
 
 describe('roundRatingAverage', () => {
-  it('redondea a una décima', () => {
-    expect(roundRatingAverage(4.25)).toBe(4.3);
-    expect(roundRatingAverage(4.24)).toBe(4.2);
-    expect(roundRatingAverage(5)).toBe(5);
+  it.each(ROUNDING_CASES)('redondea %s a una décima', (average, expected) => {
+    expect(roundRatingAverage(average)).toBe(expected);
   });
 
   it('sin promedio devuelve null', () => {
-    expect(roundRatingAverage(null)).toBeNull();
-    expect(roundRatingAverage(undefined)).toBeNull();
-    expect(roundRatingAverage(Number.NaN)).toBeNull();
+    for (const average of ABSENT_AVERAGES) {
+      expect(roundRatingAverage(average)).toBeNull();
+    }
   });
 });
 
 describe('loadVenueRatings', () => {
   it('agrupa promedio y conteo por sede', async () => {
-    const { prisma, groupBy } = prismaWith([
-      { establishmentId: 'e1', _avg: { rating: 4.25 }, _count: { rating: 4 } },
-      { establishmentId: 'e2', _avg: { rating: 5 }, _count: { rating: 1 } },
+    const { prisma, groupBy } = prismaWith(RATING_SUMMARY_ROWS);
+
+    const ratings = await loadVenueRatings(prisma, [
+      FIRST_VENUE_ID,
+      SECOND_VENUE_ID,
+      FIRST_VENUE_ID,
     ]);
 
-    const ratings = await loadVenueRatings(prisma, ['e1', 'e2', 'e1']);
-
-    expect(ratings.get('e1')).toEqual({ average: 4.3, count: 4 });
-    expect(ratings.get('e2')).toEqual({ average: 5, count: 1 });
+    expect(ratings.get(FIRST_VENUE_ID)).toEqual(RATING_SUMMARY_EXPECTED.first);
+    expect(ratings.get(SECOND_VENUE_ID)).toEqual(
+      RATING_SUMMARY_EXPECTED.second,
+    );
     expect(groupBy).toHaveBeenCalledWith({
       by: ['establishmentId'],
-      where: { establishmentId: { in: ['e1', 'e2'] } },
+      where: { establishmentId: { in: [FIRST_VENUE_ID, SECOND_VENUE_ID] } },
       _avg: { rating: true },
       _count: { rating: true },
     });
   });
 
   it('no consulta sin sedes y no inventa promedios sin reseñas', async () => {
-    const { prisma, groupBy } = prismaWith([
-      { establishmentId: 'e1', _avg: { rating: null }, _count: { rating: 0 } },
-    ]);
+    const { prisma, groupBy } = prismaWith(NO_REVIEWS_AGGREGATE);
 
     await expect(loadVenueRatings(prisma, [])).resolves.toEqual(new Map());
     expect(groupBy).not.toHaveBeenCalled();
 
-    const ratings = await loadVenueRatings(prisma, ['e1']);
-    expect(ratings.has('e1')).toBe(false);
+    const ratings = await loadVenueRatings(prisma, [FIRST_VENUE_ID]);
+    expect(ratings.has(FIRST_VENUE_ID)).toBe(false);
   });
 });
 
 describe('venueRating', () => {
   it('devuelve el agregado de la sede o el vacío', async () => {
-    const { prisma } = prismaWith([
-      { establishmentId: 'e1', _avg: { rating: 3.5 }, _count: { rating: 2 } },
-    ]);
+    const { prisma } = prismaWith(SINGLE_VENUE_AGGREGATE);
 
-    await expect(venueRating(prisma, 'e1')).resolves.toEqual({
-      average: 3.5,
-      count: 2,
-    });
-    await expect(venueRating(prisma, 'e2')).resolves.toBe(NO_VENUE_RATING);
+    await expect(venueRating(prisma, FIRST_VENUE_ID)).resolves.toEqual(
+      SINGLE_VENUE_RATING,
+    );
+    await expect(venueRating(prisma, SECOND_VENUE_ID)).resolves.toBe(
+      NO_VENUE_RATING,
+    );
   });
 });

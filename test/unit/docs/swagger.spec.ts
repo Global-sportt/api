@@ -105,6 +105,38 @@ function responseBody(operation: OperationObject, status: string) {
   )?.content?.['application/json']?.schema?.example;
 }
 
+function responseSchemaRef(
+  operation: OperationObject,
+  status: string,
+): string | undefined {
+  return (
+    operation.responses?.[status] as
+      | {
+          content?: Record<string, { schema?: { $ref?: string } }>;
+        }
+      | undefined
+  )?.content?.['application/json']?.schema?.$ref;
+}
+
+type LooseProperty = {
+  type?: string;
+  nullable?: boolean;
+  enum?: unknown[];
+  items?: { $ref?: string };
+};
+
+function schemaProperties(
+  document: OpenAPIObject,
+  name: string,
+): Record<string, LooseProperty> {
+  const schema = document.components?.schemas?.[name] as
+    | { properties?: Record<string, LooseProperty> }
+    | undefined;
+
+  if (!schema?.properties) throw new Error(`Missing schema ${name}`);
+  return schema.properties;
+}
+
 const REQUIRED_ENV: Record<string, string> = {
   NODE_ENV: 'test',
   DATABASE_URL:
@@ -133,6 +165,9 @@ const PORTAL_ONLY_ROUTES = [
   ['/api/v1/establishments/{id}/transfer-key', 'put'],
   ['/api/v1/establishments/{establishmentId}/day-close-notices', 'get'],
 ] as const;
+
+/** Rutas que solo consume la app móvil: el cliente reserva desde el móvil. */
+const MOBILE_ONLY_ROUTES = [['/api/v1/me/venues', 'get']] as const;
 
 /** Catalogue permission enforced by Cerbos and published as `x-permission`. */
 const EXPECTED_PERMISSIONS = [
@@ -278,6 +313,54 @@ describe('Swagger contract sections', () => {
         PORTAL_WEB_TAG,
       ]);
     }
+  });
+
+  it('deja el feed de sedes del usuario solo en la sección móvil', () => {
+    for (const [path, method] of MOBILE_ONLY_ROUTES) {
+      expect(clientTags(operationAt(document, path, method))).toEqual([
+        MOBILE_APP_TAG,
+      ]);
+    }
+  });
+
+  it('publica las calificaciones y el contrato del feed móvil en los esquemas', () => {
+    for (const name of ['PublicVenueSummaryDto', 'PublicVenueDetailDto']) {
+      const properties = schemaProperties(document, name);
+
+      expect(properties.ratingAverage).toMatchObject({
+        type: 'number',
+        nullable: true,
+      });
+      expect(properties.ratingCount).toMatchObject({ type: 'integer' });
+    }
+
+    const summary = schemaProperties(document, 'PublicVenueSummaryDto');
+    expect(summary.distanceKm).toMatchObject({
+      type: 'number',
+      nullable: true,
+    });
+
+    const feed = schemaProperties(document, 'MyVenueFeedDto');
+    expect(feed.scope).toMatchObject({
+      type: 'string',
+      enum: ['nearby', 'city', 'all'],
+    });
+    expect(feed.residenceCity).toMatchObject({
+      type: 'string',
+      nullable: true,
+    });
+    expect(feed.radiusKm).toMatchObject({ type: 'number', nullable: true });
+    expect(feed.items?.items?.$ref).toBe(
+      '#/components/schemas/PublicVenueSummaryDto',
+    );
+    expect(feed.page).toMatchObject({ type: 'integer' });
+
+    expect(
+      responseSchemaRef(
+        operationAt(document, '/api/v1/me/venues', 'get'),
+        '200',
+      ),
+    ).toBe('#/components/schemas/MyVenueFeedDto');
   });
 
   it('publishes the Cerbos permission and the 403 it can return', () => {

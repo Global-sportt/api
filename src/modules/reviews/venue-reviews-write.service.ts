@@ -1,11 +1,15 @@
 import { Injectable } from '@nestjs/common';
-import { EstablishmentStatus } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
+import { requireActiveEstablishment } from '@/modules/establishments/active-establishment';
 import { VENUE_REVIEW_MAX_COMMENT } from './dto/save-venue-review.dto';
 import type { SaveVenueReviewDto } from './dto/save-venue-review.dto';
 import { hasCompletedBooking } from './venue-review-eligibility';
-import { REVIEW_SELECT, toVenueReview } from './venue-review-row';
+import {
+  REVIEW_SELECT,
+  toVenueReview,
+  type ReviewRow,
+} from './venue-review-row';
 import { venueRating } from './venue-rating-summary';
 import type { MyVenueReviewResponse } from './venue-reviews.types';
 
@@ -34,18 +38,7 @@ export class VenueReviewsWriteService {
     const rating = normalizeRating(dto.rating);
     const comment = normalizeComment(dto.comment);
 
-    const establishment = await this.prisma.establishment.findUnique({
-      where: { id: establishmentId },
-      select: { id: true, status: true },
-    });
-
-    if (!establishment || establishment.status !== EstablishmentStatus.active) {
-      throw new AppError(
-        404,
-        'ESTABLISHMENT_NOT_FOUND',
-        'El establecimiento no existe o no está disponible.',
-      );
-    }
+    await requireActiveEstablishment(this.prisma, { id: establishmentId });
 
     const eligible = await hasCompletedBooking(
       this.prisma,
@@ -61,15 +54,7 @@ export class VenueReviewsWriteService {
       );
     }
 
-    const saved = await this.prisma.establishmentReview.upsert({
-      where: {
-        establishmentId_authorId: { establishmentId, authorId: userId },
-      },
-      create: { establishmentId, authorId: userId, rating, comment },
-      update: { rating, comment },
-      select: REVIEW_SELECT,
-    });
-
+    const saved = await this.upsertReview(establishmentId, userId, rating, comment);
     const summary = await venueRating(this.prisma, establishmentId);
 
     return {
@@ -79,6 +64,47 @@ export class VenueReviewsWriteService {
       ratingCount: summary.count,
     };
   }
+
+  /**
+   * Guarda la reseña propia.
+   *
+   * La selección viaja con `author.profile`, así que Prisma no puede usar el
+   * `upsert` nativo: consulta antes de decidir entre crear y actualizar. Si dos
+   * primeros guardados del mismo usuario y sede se cruzan, el segundo choca con
+   * la clave única (`P2002`) cuando la fila ya existe; se reintenta como
+   * actualización para que los dos guardados terminen en la misma reseña.
+   */
+  private async upsertReview(
+    establishmentId: string,
+    authorId: string,
+    rating: number,
+    comment: string | null,
+  ): Promise<ReviewRow> {
+    try {
+      return await this.prisma.establishmentReview.upsert({
+        where: { establishmentId_authorId: { establishmentId, authorId } },
+        create: { establishmentId, authorId, rating, comment },
+        update: { rating, comment },
+        select: REVIEW_SELECT,
+      });
+    } catch (error) {
+      if (!isReviewKeyCollision(error)) throw error;
+      return this.prisma.establishmentReview.update({
+        where: { establishmentId_authorId: { establishmentId, authorId } },
+        data: { rating, comment },
+        select: REVIEW_SELECT,
+      });
+    }
+  }
+}
+
+/**
+ * Prisma reporta la violación de la clave (sede, autor) como `P2002`. Se
+ * comprueba de forma estructural para que los dobles de prueba puedan lanzar
+ * el mismo código sin una instancia real del cliente.
+ */
+function isReviewKeyCollision(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'P2002';
 }
 
 function normalizeRating(value: number): number {
@@ -95,9 +121,10 @@ function normalizeComment(value: string | undefined): string | null {
   if (value === undefined || value === null) return null;
 
   const comment = value.trim();
-  if (comment.length === 0) return null;
+  const length = countCodePoints(comment);
+  if (length === 0) return null;
 
-  if (comment.length > VENUE_REVIEW_MAX_COMMENT) {
+  if (length > VENUE_REVIEW_MAX_COMMENT) {
     throw validationError(
       'comment',
       `comment no puede superar ${VENUE_REVIEW_MAX_COMMENT} caracteres.`,
@@ -105,6 +132,14 @@ function normalizeComment(value: string | undefined): string | null {
   }
 
   return comment;
+}
+
+/**
+ * Cuenta puntos de código, no unidades UTF-16: el `@MaxLength` del DTO cuenta
+ * un emoji como un carácter y esta comprobación debe admitir lo mismo.
+ */
+function countCodePoints(value: string): number {
+  return [...value].length;
 }
 
 function validationError(field: string, message: string): AppError {
