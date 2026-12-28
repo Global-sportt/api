@@ -1,9 +1,11 @@
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
   loadVenueRatings,
+  loadVenueRatingsOrEmpty,
   NO_VENUE_RATING,
   roundRatingAverage,
   venueRating,
+  venueRatingOrEmpty,
 } from '@/modules/reviews/venue-rating-summary';
 import {
   ABSENT_AVERAGES,
@@ -78,6 +80,28 @@ describe('venueRating', () => {
       SINGLE_VENUE_RATING,
     );
     await expect(venueRating(prisma, SECOND_VENUE_ID)).resolves.toBe(
+      NO_VENUE_RATING,
+    );
+  });
+});
+
+describe('loadVenueRatingsOrEmpty', () => {
+  it('si el agregado falla devuelve el mapa vacío en vez de propagar', async () => {
+    const { prisma, groupBy } = prismaWith([]);
+    groupBy.mockRejectedValue(new Error('agregado caído'));
+
+    await expect(
+      loadVenueRatingsOrEmpty(prisma, [FIRST_VENUE_ID]),
+    ).resolves.toEqual(new Map());
+  });
+});
+
+describe('venueRatingOrEmpty', () => {
+  it('si el agregado falla devuelve la sede sin calificación', async () => {
+    const { prisma, groupBy } = prismaWith([]);
+    groupBy.mockRejectedValue(new Error('agregado caído'));
+
+    await expect(venueRatingOrEmpty(prisma, FIRST_VENUE_ID)).resolves.toBe(
       NO_VENUE_RATING,
     );
   });

@@ -24,3 +24,10 @@ export const PROFILE_MIN_AGE_YEARS = 13;
 export function buildDisplayName(firstName: string, lastName: string): string {
   return `${firstName} ${lastName}`.replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * Nombre visible de una cuenta OAuth que no trae nombre utilizable. **Nunca se
+ * deriva del correo**: la parte local puede ser el nombre real de la persona y
+ * el nombre visible se publica (por ejemplo en las reseñas de sede).
+ */
+export const DEFAULT_OAUTH_DISPLAY_NAME = 'Jugador';

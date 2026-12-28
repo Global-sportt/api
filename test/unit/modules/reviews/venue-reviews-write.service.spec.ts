@@ -38,6 +38,7 @@ function build(
   } = {},
 ) {
   const prisma = {
+    $transaction: jest.fn(),
     establishment: {
       findUnique: jest
         .fn()
@@ -64,6 +65,13 @@ function build(
         .mockResolvedValue(options.aggregate ?? [SAVED_AGGREGATE]),
     },
   };
+  // Transacción interactiva: el doble ejecuta la devolución de llamada con el
+  // mismo cliente, así que un fallo dentro de ella rechaza la promesa igual que
+  // en la base real.
+  prisma.$transaction.mockImplementation(
+    async (callback: (tx: typeof prisma) => Promise<unknown>) =>
+      callback(prisma),
+  );
 
   return {
     service: new VenueReviewsWriteService(prisma as unknown as PrismaService),
@@ -127,6 +135,7 @@ describe('VenueReviewsWriteService.save', () => {
         playerId: AUTHOR_ID,
         establishmentId: ESTABLISHMENT_ID,
         status: COMPLETED_BOOKING_STATUS,
+        matchSchedule: { is: null },
       },
       select: { id: true },
     });
@@ -211,6 +220,8 @@ describe('VenueReviewsWriteService.save', () => {
       data: { rating: SAVED_RATING, comment: null },
       select: expect.any(Object),
     });
+    // La colisión descarta la primera transacción y el reintento abre otra.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(saved).toMatchObject({
       review: {
         rating: SAVED_RATING,
@@ -229,6 +240,30 @@ describe('VenueReviewsWriteService.save', () => {
     await expect(
       service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
     ).rejects.toBe(failure);
+    expect(prisma.establishmentReview.update).not.toHaveBeenCalled();
+  });
+
+  it('guarda la reseña y lee el promedio en la misma transacción', async () => {
+    const { service, prisma } = build();
+
+    await service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.establishmentReview.upsert).toHaveBeenCalled();
+    expect(prisma.establishmentReview.groupBy).toHaveBeenCalled();
+  });
+
+  it('si el promedio no se puede leer el guardado falla y no reintenta', async () => {
+    const { service, prisma } = build();
+    const failure = new Error('agregado caído');
+    prisma.establishmentReview.groupBy.mockRejectedValueOnce(failure);
+
+    await expect(
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
+    ).rejects.toBe(failure);
+    // La transacción entera se descarta: nada queda guardado y el reintento
+    // como actualización solo existe para la colisión de la clave.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.establishmentReview.update).not.toHaveBeenCalled();
   });
 });

@@ -253,6 +253,17 @@ export function withE2eBearer(
   return withBearer(requestBuilder, token);
 }
 
+/**
+ * Borra los eventos de autenticación de las personas de la corrida. La FK de
+ * `auth_events` hacia `users` es `ON DELETE SET NULL`: si solo se borran las
+ * personas, los eventos quedan huérfanos y el identificador cifrado de su
+ * correo sigue en la base.
+ */
+export async function deleteE2eAuthEvents(userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  await prisma.authEvent.deleteMany({ where: { userId: { in: userIds } } });
+}
+
 export async function countE2eActiveSessions(userId: string): Promise<number> {
   return prisma.session.count({ where: { userId, revokedAt: null } });
 }

@@ -1,5 +1,6 @@
 import { GroupScope, ProfileSex, UserStatus } from '@prisma/client';
 import { SYSTEM_KEY_PLAYER } from '@/common/authz/permissions';
+import { DEFAULT_OAUTH_DISPLAY_NAME } from '@/modules/users/profile.constants';
 import { UsersService } from '@/modules/users/users.service';
 import { LAST_NAME, NATIONAL_ID, PROFILE_DISPLAY_NAME, RESIDENCE_ADDRESS, RESIDENCE_CITY, SHORT_DISPLAY_NAME, USER_EMAIL, USER_EMAIL_UPPERCASE } from './mocks/user-fixtures';
 
@@ -129,5 +130,53 @@ describe('UsersService.createLocalUser', () => {
       select: { id: true },
     });
     expect(tx.userGlobalGroup.create).toHaveBeenCalled();
+  });
+});
+
+describe('UsersService.createOAuthUser', () => {
+  function build() {
+    const tx = {
+      user: { create: jest.fn().mockResolvedValue({ id: 'u-1' }) },
+      securityGroup: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'group-player' }),
+      },
+      userGlobalGroup: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (callback: (client: typeof tx) => unknown) =>
+        callback(tx),
+      ),
+    };
+    return { service: new UsersService(prisma as never), tx };
+  }
+
+  it('sin nombre del proveedor usa el nombre neutro y nunca parte del correo', async () => {
+    const { service, tx } = build();
+
+    await service.createOAuthUser({
+      email: USER_EMAIL,
+      provider: 'google',
+      providerAccountId: 'google-1',
+    });
+
+    const profile = tx.user.create.mock.calls[0][0].data.profile.create;
+    expect(profile.displayName).toBe(DEFAULT_OAUTH_DISPLAY_NAME);
+    expect(profile.displayName).not.toContain(USER_EMAIL.split('@')[0]);
+    expect(tx.userGlobalGroup.create).toHaveBeenCalled();
+  });
+
+  it('respeta el nombre que entrega el proveedor', async () => {
+    const { service, tx } = build();
+
+    await service.createOAuthUser({
+      email: USER_EMAIL,
+      displayName: `  ${PROFILE_DISPLAY_NAME}  `,
+      provider: 'google',
+      providerAccountId: 'google-1',
+    });
+
+    expect(
+      tx.user.create.mock.calls[0][0].data.profile.create.displayName,
+    ).toBe(PROFILE_DISPLAY_NAME);
   });
 });

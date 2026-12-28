@@ -58,3 +58,32 @@ export async function venueRating(
   const ratings = await loadVenueRatings(prisma, [establishmentId]);
   return ratings.get(establishmentId) ?? NO_VENUE_RATING;
 }
+
+/**
+ * Lectura tolerante de {@link loadVenueRatings} para las pantallas públicas: si
+ * el agregado falla, las sedes se publican como «sin calificación» en vez de
+ * tumbar el catálogo entero. Un fallo al leer estrellas no puede impedir ver las
+ * sedes; el error no se propaga.
+ */
+export async function loadVenueRatingsOrEmpty(
+  prisma: ReviewPrisma,
+  establishmentIds: readonly string[],
+): Promise<Map<string, VenueRating>> {
+  try {
+    return await loadVenueRatings(prisma, establishmentIds);
+  } catch {
+    return new Map<string, VenueRating>();
+  }
+}
+
+/** Agregado tolerante de una sede: si la lectura falla, `NO_VENUE_RATING`. */
+export async function venueRatingOrEmpty(
+  prisma: ReviewPrisma,
+  establishmentId: string,
+): Promise<VenueRating> {
+  try {
+    return await venueRating(prisma, establishmentId);
+  } catch {
+    return NO_VENUE_RATING;
+  }
+}

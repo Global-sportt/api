@@ -333,6 +333,47 @@ describe('EstablishmentsCatalogService.listPublic', () => {
     expect(page.items[0].distanceKm).toBeNull();
   });
 
+  it('si el agregado de estrellas falla publica las sedes sin calificación', async () => {
+    const { service, prisma } = build([venue()]);
+    prisma.establishmentReview.groupBy.mockRejectedValue(
+      new Error('agregado caído'),
+    );
+
+    const page = await service.listPublic({});
+
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({ ratingAverage: null, ratingCount: 0 });
+  });
+
+  it('ordena por la distancia sin redondear y publica la redondeada', async () => {
+    // 3,01 km y 3,04 km se publican ambos como 3 km: con el valor redondeado
+    // quedarían empatados y el desempate por nombre pondría primero al más
+    // lejano. El orden usa la distancia real.
+    const degreesForKm = (km: number) => km / 111.19492664455873;
+    const { service } = build([
+      venue({
+        id: 'lejos',
+        slug: 'lejos',
+        name: 'Alfa',
+        latitude: CLIENT_LATITUDE + degreesForKm(3.04),
+      }),
+      venue({
+        id: 'cerca',
+        slug: 'cerca',
+        name: 'Zeta',
+        latitude: CLIENT_LATITUDE + degreesForKm(3.01),
+      }),
+    ]);
+
+    const page = await service.listPublic({
+      latitude: CLIENT_LATITUDE,
+      longitude: CLIENT_LONGITUDE,
+    });
+
+    expect(page.items.map((item) => item.id)).toEqual(['cerca', 'lejos']);
+    expect(page.items.map((item) => item.distanceKm)).toEqual([3, 3]);
+  });
+
   it('oculta coordenadas obsoletas respecto a la dirección actual', async () => {
     const { service } = build([
       venue({ geocodingQueryHash: STALE_HASH_GAMMA }),
@@ -447,6 +488,22 @@ describe('EstablishmentsCatalogService.getPublicProfile', () => {
     const detail = await service.getPublicProfile(COURT_SLUG);
 
     expect(detail).toMatchObject({ ratingAverage: null, ratingCount: 0 });
+  });
+
+  it('si el agregado de estrellas falla la ficha sigue respondiendo sin calificación', async () => {
+    const { service, prisma } = build([]);
+    prisma.establishment.findUnique.mockResolvedValue(venue());
+    prisma.establishmentReview.groupBy.mockRejectedValue(
+      new Error('agregado caído'),
+    );
+
+    const detail = await service.getPublicProfile(COURT_SLUG);
+
+    expect(detail).toMatchObject({
+      id: ESTABLISHMENT_ID,
+      ratingAverage: null,
+      ratingCount: 0,
+    });
   });
 
   it('responde 404 para una sede suspendida o inexistente', async () => {

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import { PrismaService } from '@/prisma/prisma.service';
 import { requireActiveEstablishment } from '@/modules/establishments/active-establishment';
@@ -11,7 +12,7 @@ import {
   type ReviewRow,
 } from './venue-review-row';
 import { venueRating } from './venue-rating-summary';
-import type { MyVenueReviewResponse } from './venue-reviews.types';
+import type { MyVenueReviewResponse, VenueRating } from './venue-reviews.types';
 
 const MIN_RATING = 1;
 const MAX_RATING = 5;
@@ -54,8 +55,15 @@ export class VenueReviewsWriteService {
       );
     }
 
-    const saved = await this.upsertReview(establishmentId, userId, rating, comment);
-    const summary = await venueRating(this.prisma, establishmentId);
+    // La reseña y su promedio se escriben y se leen en la misma transacción: si
+    // el agregado falla, no queda guardada una reseña que el PUT reportó como
+    // fallida (ni un comentario nuevo publicado sin promedio).
+    const { saved, summary } = await this.writeWithSummary(
+      establishmentId,
+      userId,
+      rating,
+      comment,
+    );
 
     return {
       review: toVenueReview(saved),
@@ -66,36 +74,72 @@ export class VenueReviewsWriteService {
   }
 
   /**
-   * Guarda la reseña propia.
+   * Guarda la reseña propia y lee el promedio en una sola transacción.
    *
    * La selección viaja con `author.profile`, así que Prisma no puede usar el
    * `upsert` nativo: consulta antes de decidir entre crear y actualizar. Si dos
    * primeros guardados del mismo usuario y sede se cruzan, el segundo choca con
-   * la clave única (`P2002`) cuando la fila ya existe; se reintenta como
-   * actualización para que los dos guardados terminen en la misma reseña.
+   * la clave única (`P2002`) cuando la fila ya existe; la transacción se
+   * descarta y se repite como actualización para que los dos guardados terminen
+   * en la misma reseña. El reintento abre una transacción nueva a propósito: en
+   * PostgreSQL un error de clave única deja abortada la que lo sufrió.
    */
-  private async upsertReview(
+  private async writeWithSummary(
     establishmentId: string,
     authorId: string,
     rating: number,
     comment: string | null,
-  ): Promise<ReviewRow> {
+  ): Promise<SavedReview> {
     try {
-      return await this.prisma.establishmentReview.upsert({
-        where: { establishmentId_authorId: { establishmentId, authorId } },
-        create: { establishmentId, authorId, rating, comment },
-        update: { rating, comment },
-        select: REVIEW_SELECT,
-      });
+      return await this.prisma.$transaction((tx) =>
+        this.upsertAndSummarize(tx, establishmentId, authorId, rating, comment),
+      );
     } catch (error) {
       if (!isReviewKeyCollision(error)) throw error;
-      return this.prisma.establishmentReview.update({
-        where: { establishmentId_authorId: { establishmentId, authorId } },
-        data: { rating, comment },
-        select: REVIEW_SELECT,
-      });
+      return this.prisma.$transaction((tx) =>
+        this.updateAndSummarize(tx, establishmentId, authorId, rating, comment),
+      );
     }
   }
+
+  private async upsertAndSummarize(
+    tx: Prisma.TransactionClient,
+    establishmentId: string,
+    authorId: string,
+    rating: number,
+    comment: string | null,
+  ): Promise<SavedReview> {
+    const saved = await tx.establishmentReview.upsert({
+      where: { establishmentId_authorId: { establishmentId, authorId } },
+      create: { establishmentId, authorId, rating, comment },
+      update: { rating, comment },
+      select: REVIEW_SELECT,
+    });
+
+    return { saved, summary: await venueRating(tx, establishmentId) };
+  }
+
+  private async updateAndSummarize(
+    tx: Prisma.TransactionClient,
+    establishmentId: string,
+    authorId: string,
+    rating: number,
+    comment: string | null,
+  ): Promise<SavedReview> {
+    const saved = await tx.establishmentReview.update({
+      where: { establishmentId_authorId: { establishmentId, authorId } },
+      data: { rating, comment },
+      select: REVIEW_SELECT,
+    });
+
+    return { saved, summary: await venueRating(tx, establishmentId) };
+  }
+}
+
+/** Reseña guardada con el promedio que la acompaña en la respuesta. */
+interface SavedReview {
+  saved: ReviewRow;
+  summary: VenueRating;
 }
 
 /**

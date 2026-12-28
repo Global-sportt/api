@@ -2,8 +2,11 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
   BookingStatus,
+  CompetitionModality,
+  CompetitionStatus,
   EstablishmentStatus,
   PaymentMethod,
+  RegistrationStatus,
 } from '@prisma/client';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
@@ -31,6 +34,7 @@ import {
   E2E_PLAYER_ANA,
   E2E_PLAYER_CARLOS,
   E2E_PLAYER_DIANA,
+  E2E_PLAYER_EVA,
   E2E_PUBLIC_ESTABLISHMENTS_PATH,
   E2E_PUBLIC_PAGE_SIZE,
   E2E_REVIEW_COMMENT,
@@ -89,6 +93,7 @@ let inactive: { id: string; slug: string };
 let playerA: FixtureUser;
 let playerB: FixtureUser;
 let playerC: FixtureUser;
+let playerD: FixtureUser;
 /** Fixtures creadas por la corrida: se borran para no ensuciar la base. */
 const establishmentIds: string[] = [];
 const userIds: string[] = [];
@@ -130,6 +135,66 @@ function publicReviews(slug: string, query = '') {
   return request(server()).get(
     `/api/v1/public/establishments/${slug}/reviews${query}`,
   );
+}
+
+/**
+ * Convierte una reserva en bloqueo de calendario de un partido: competición
+ * publicada en la sede, dos inscripciones confirmadas, el partido y su fila en
+ * `match_schedules` (relación 1:1 con la reserva que lo ocupa).
+ */
+async function linkMatchSchedule(input: {
+  bookingId: string;
+  spaceId: string;
+  playerId: string;
+  rivalId: string;
+  name: string;
+}): Promise<void> {
+  const sport = await prisma.sport.findFirstOrThrow({
+    where: { code: E2E_REVIEWS_SPORT },
+    select: { id: true },
+  });
+  const competition = await prisma.competition.create({
+    data: {
+      establishmentId: reviewed.id,
+      sportId: sport.id,
+      name: input.name,
+      modality: CompetitionModality.individual,
+      status: CompetitionStatus.published,
+      currency: E2E_CURRENCY,
+    },
+    select: { id: true },
+  });
+  const register = (userId: string) =>
+    prisma.registration.create({
+      data: {
+        competitionId: competition.id,
+        userId,
+        status: RegistrationStatus.confirmed,
+        currency: E2E_CURRENCY,
+      },
+      select: { id: true },
+    });
+  const home = await register(input.rivalId);
+  const away = await register(input.playerId);
+  const match = await prisma.match.create({
+    data: {
+      competitionId: competition.id,
+      homeRegistrationId: home.id,
+      awayRegistrationId: away.id,
+    },
+    select: { id: true },
+  });
+  await prisma.matchSchedule.create({
+    data: {
+      matchId: match.id,
+      establishmentId: reviewed.id,
+      spaceId: input.spaceId,
+      bookingId: input.bookingId,
+      startsAt: E2E_BOOKING_STARTS_AT,
+      endsAt: E2E_BOOKING_ENDS_AT,
+    },
+    select: { id: true },
+  });
 }
 
 describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
@@ -239,6 +304,22 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
     await createBooking(playerB.id, BookingStatus.completed);
     // Una reserva cancelada no habilita la reseña.
     await createBooking(playerC.id, BookingStatus.cancelled);
+
+    playerD = await createPlayer(E2E_PLAYER_EVA);
+    // Un bloqueo de calendario es la reserva con la que el gestor ocupa la
+    // cancha para un partido, no algo que la persona haya jugado: aunque llegue
+    // a `completed` no habilita la reseña.
+    const blockedBooking = await createBooking(
+      playerD.id,
+      BookingStatus.completed,
+    );
+    await linkMatchSchedule({
+      bookingId: blockedBooking.id,
+      spaceId: space.id,
+      playerId: playerD.id,
+      rivalId: playerA.id,
+      name: `${E2E_REVIEWS_NAME_PREFIX} copa ${suffix}`,
+    });
   });
 
   afterAll(async () => {
@@ -381,6 +462,33 @@ describe('Calificaciones y reseñas de sede (HTTP e2e)', () => {
       ratingAverage: null,
       ratingCount: 0,
     });
+  });
+
+  it('una reserva completada en otra sede no habilita la reseña', async () => {
+    const refused = await saveReview(playerA, unreviewed.id, {
+      rating: 5,
+    }).expect(403);
+    expect(refused.body.code).toBe('REVIEW_NOT_ELIGIBLE');
+
+    const list = await publicReviews(unreviewed.slug).expect(200);
+    expect(list.body).toMatchObject({ ratingAverage: null, ratingCount: 0 });
+  });
+
+  it('un bloqueo de calendario completado no habilita la reseña', async () => {
+    const refused = await saveReview(playerD, reviewed.id, {
+      rating: 5,
+    }).expect(403);
+    expect(refused.body.code).toBe('REVIEW_NOT_ELIGIBLE');
+
+    const own = await withUser(
+      request(server()).get(`/api/v1/me/establishments/${reviewed.id}/review`),
+      playerD,
+    ).expect(200);
+    expect(own.body).toMatchObject({ review: null, canReview: false });
+
+    // El promedio publicado no se movió con el intento del bloqueo.
+    const list = await publicReviews(reviewed.slug).expect(200);
+    expect(list.body).toMatchObject({ ratingAverage: 4, ratingCount: 2 });
   });
 
   it('valida las estrellas y el largo del comentario', async () => {

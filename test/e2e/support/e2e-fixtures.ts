@@ -59,6 +59,12 @@ export const E2E_PLAYER_DIANA: E2ePlayer = {
   firstName: 'Diana',
   lastName: 'Pérez',
 };
+/** Reseñas: persona con un bloqueo de calendario completado (no jugó). */
+export const E2E_PLAYER_EVA: E2ePlayer = {
+  label: 'bloqueo',
+  firstName: 'Eva',
+  lastName: 'Ríos',
+};
 export const E2E_AUTHOR_ANA = 'Ana R.';
 export const E2E_AUTHOR_CARLOS = 'Carlos G.';
 export const E2E_REVIEW_COMMENT_PADDED = '  Canchas impecables  ';

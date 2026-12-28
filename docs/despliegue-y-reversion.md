@@ -360,6 +360,75 @@ Nunca se "recupera" el delta copiando filas nuevas sobre el esquema viejo sin
 comprobar que la imagen anterior las entiende (`authz:check` y el propio
 arranque lo detectan, pero un campo nuevo se pierde en silencio en el mapeo).
 
+## Reseñas de sede en una reversión
+
+La release de reseñas (`20261227120000_establishment_reviews`) crea
+`establishment_reviews`, una tabla que la imagen anterior **no conoce y no
+sirve**: no hay contrato de lectura ni de escritura de reseñas en la versión
+previa. Por eso, si la release ya recibió reseñas:
+
+- el snapshot previo no trae la tabla y la imagen anterior no puede publicarlas;
+- la restauración **no las pierde**: el comparador del delta las muestra como
+  `TABLA SOLO EN VIVO: establishment_reviews filas=N` y, con `N > 0`, **detiene
+  la reversión** antes de cambiar el tráfico (parada deliberada para no
+  descartar datos); las filas siguen en la base viva y en `rollback-pre.dump`;
+- revertir deja las reseñas sin servicio mientras dure la reversión, porque la
+  imagen anterior no tiene el contrato. Si deben seguir públicas sin
+  interrupción, no hay reversión: se corrige hacia adelante (ver «Cuándo no
+  revertir: arreglo hacia adelante»).
+
+La continuidad de esas reseñas es **preservarlas en el respaldo y reimportarlas
+cuando vuelva a desplegarse una imagen que las sirva**, nunca reconstruirlas ni
+editarlas a mano.
+
+### Procedimiento de continuidad
+
+```bash
+# 1. Antes de nada: el respaldo de la base viva ya tomado en la reversión
+#    (rollback-pre.dump) es la única copia de las reseñas. Se guarda junto al
+#    pre-release.dump y no se sobrescribe: es el origen de la reimportación.
+ls -l rollback-pre.dump
+
+# 2. La reversión sigue su curso normal: se restaura el snapshot en una base
+#    vacía y se verifica con la imagen anterior. establishment_reviews no existe
+#    allí y la imagen anterior arranca sin ella: no hay códigos de permisos de
+#    reseñas en el catálogo, así que `authz:check` y el preflight no cambian.
+
+# 3. Cuando se despliegue la imagen que vuelve a servir reseñas (arreglo hacia
+#    adelante o la release corregida), su `prisma migrate deploy` recrea la tabla
+#    VACÍA: el ledger restaurado no tiene aplicada esa migración. Recién
+#    entonces, con el tráfico aún cerrado, se reinyectan SOLO los datos:
+#    --data-only no toca el esquema, --single-transaction + --exit-on-error
+#    dejan la tabla vacía si una referencia no existe (nada a medias).
+pg_restore \
+  --dbname="host=<host> port=5432 user=<rol> dbname=<base>" \
+  --data-only --table=establishment_reviews \
+  --single-transaction --exit-on-error --no-owner --no-privileges \
+  rollback-pre.dump
+
+# 4. Verificar antes de abrir tráfico: conteo igual al de la base viva y ningún
+#    autor o sede ausente (las FK son ON DELETE CASCADE).
+psql -Atc "select count(*) from establishment_reviews"
+psql -Atc "select count(*) from establishment_reviews r
+           left join establishments e on e.id = r.establishment_id
+           left join users u on u.id = r.author_id
+           where e.id is null or u.id is null"                  # debe salir 0
+```
+
+Si el paso 3 aborta por una clave foránea, la transacción deja la tabla vacía:
+hay reseñas cuyo autor o sede solo existen en la base posterior al snapshot (se
+dieron de alta en el delta). Esas filas no se reasignan ni se inventan: se
+listan desde una base de trabajo restaurada con `rollback-pre.dump`, se
+clasifican con el dueño de la release y se conservan en el respaldo para
+conciliarlas cuando existan de nuevo sus referencias.
+
+Lo que **no** se hace en esta vía: insertar reseñas a mano en la base restaurada
+mientras sirve la imagen anterior (no las lee nadie y quedan fuera de la
+auditoría del respaldo), ni forzar el comparador del delta con un `DELETE` en
+`establishment_reviews` para que la restauración continúe: si de verdad se
+acepta perder el servicio de reseñas durante la reversión, se documenta la
+pérdida y las filas quedan igualmente en `rollback-pre.dump`.
+
 ## Conciliación con DaviPay y avisos externos
 
 La base y el proveedor de pagos no vuelven atrás juntos: DaviPay conserva las
