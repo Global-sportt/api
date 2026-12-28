@@ -4,6 +4,11 @@ import { VenueRecommendationsService } from '@/modules/venue-recommendations/ven
 import { venueIds } from '../establishments/mocks/venue-summary-fixtures';
 import {
   ALL_FEED_IDS,
+  BORDER_RADIUS_KM,
+  BORDER_RADIUS_PUBLISHED_KM,
+  BORDER_RADIUS_VENUE_ID,
+  BORDER_RADIUS_VENUES,
+  BORDER_RADIUS_WIDER_KM,
   CATALOG_VENUES,
   CITY_FEED_IDS,
   CITY_FEED_PAGE_TWO_IDS,
@@ -105,6 +110,36 @@ describe('VenueRecommendationsService.listForUser', () => {
     expect(feed.items[0].distanceKm).toBeCloseTo(NEAR_HIGH_DISTANCE_KM, 1);
     expect(feed.items[0].ratingAverage).toBe(NEAR_HIGH_RATING.average);
     expect(feed.items[0].ratingCount).toBe(NEAR_HIGH_RATING.count);
+  });
+
+  it('una sede apenas fuera del radio no entra aunque su distancia publicada se redondee', async () => {
+    const { service } = build({ venues: BORDER_RADIUS_VENUES });
+
+    const excluded = await service.listForUser(USER_ID, {
+      ...HOME_POINT,
+      radiusKm: BORDER_RADIUS_KM,
+    });
+
+    expect(excluded).toMatchObject({
+      scope: SCOPE_CITY,
+      residenceCity: HOME_CITY,
+      radiusKm: null,
+    });
+    expect(venueIds(excluded.items)).toEqual([BORDER_RADIUS_VENUE_ID]);
+    expect(excluded.items[0].distanceKm).toBe(BORDER_RADIUS_PUBLISHED_KM);
+
+    const included = await service.listForUser(USER_ID, {
+      ...HOME_POINT,
+      radiusKm: BORDER_RADIUS_WIDER_KM,
+    });
+
+    expect(included).toMatchObject({
+      scope: SCOPE_NEARBY,
+      residenceCity: null,
+      radiusKm: BORDER_RADIUS_WIDER_KM,
+    });
+    expect(venueIds(included.items)).toEqual([BORDER_RADIUS_VENUE_ID]);
+    expect(included.items[0].distanceKm).toBe(BORDER_RADIUS_PUBLISHED_KM);
   });
 
   it('aplica el radio por defecto cuando no se pide otro', async () => {

@@ -315,3 +315,22 @@ export const NO_RESIDENCE_SCOPE_VENUES: PublicVenueSummary[] = [
   venueSummary({ id: 'sede-sin-ciudad', city: null }),
 ];
 export const NO_RESIDENCE_SCOPE_VENUE_IDS = ['sede-con-ciudad', 'sede-sin-ciudad'];
+
+/**
+ * Sede a 25,04 km del punto del usuario: queda fuera de un radio de 25 km con
+ * la distancia exacta, aunque la distancia que se publica se redondee a 25.
+ */
+export const BORDER_RADIUS_VENUE_ID = 'sede-borde-radio';
+export const BORDER_RADIUS_KM = 25;
+export const BORDER_RADIUS_WIDER_KM = 26;
+export const BORDER_RADIUS_PUBLISHED_KM = 25;
+export const BORDER_RADIUS_VENUES: CatalogVenue[] = [
+  {
+    id: BORDER_RADIUS_VENUE_ID,
+    name: 'Sede Borde Radio',
+    city: HOME_CITY,
+    latitude: 4.87519,
+    longitude: HOME_POINT.longitude,
+    rating: { average: 4, count: 1 },
+  },
+];

@@ -1,20 +1,7 @@
-import { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
 import { EstablishmentStatus, GeocodingStatus } from '@prisma/client';
 import request from 'supertest';
-import { randomUUID } from 'node:crypto';
-import { sign } from 'jsonwebtoken';
-import { AppModule } from '@/app.module';
-import { configureApp } from '@/app.setup';
-import { AppConfigService } from '@/config/app-config.service';
-import {
-  AUTHORIZATION_SERVICE,
-  PLAN_KIND,
-  type AuthorizationService,
-  type QueryPlan,
-} from '@/common/authz/authorization.types';
 import { geocodingQueryHash } from '@/modules/geocoding/geocoding-query';
-import { PrismaService } from '@/prisma/prisma.service';
+import type { PrismaService } from '@/prisma/prisma.service';
 import {
   E2E_CITY_FAR_POINT,
   E2E_CURRENCY,
@@ -29,7 +16,6 @@ import {
   E2E_RECO_EMPTY_CITY_PREFIX,
   E2E_RECO_NAME_PREFIX,
   E2E_RECO_OTHER_CITY_PREFIX,
-  E2E_RECO_PROFILE,
   E2E_RECO_QUERIES,
   E2E_RECO_RATINGS,
   E2E_RECO_SLUG_PREFIX,
@@ -37,33 +23,31 @@ import {
   E2E_RECO_VENUE_LABELS,
   E2E_USER_POINT,
   E2E_VENUE_TIMEZONE,
-  e2eEmail,
   e2eSuffix,
   pointQuery,
 } from './support/e2e-fixtures';
 import { withBearer } from './support/e2e-request';
+import {
+  closeUsersE2eApp,
+  e2ePrisma,
+  e2eServer,
+  initUsersE2eApp,
+  loginE2eUser,
+  registerE2eUser,
+} from './support/e2e-users-harness';
 
 jest.setTimeout(90_000);
 
 /**
  * Sedes recomendadas para el usuario autenticado (`GET /api/v1/me/venues`).
  *
- * Las fixtures se crean con Prisma porque lo que se prueba es el armado del
- * feed: cercanas primero, si no hay ubicación (o nada cerca) la ciudad de
- * registro del perfil, y siempre ordenado de la mejor a la peor calificada.
+ * Las sedes y las reseñas se crean con Prisma porque lo que se prueba es el
+ * armado del feed: cercanas primero, si no hay ubicación (o nada cerca) la
+ * ciudad de registro del perfil, y siempre ordenado de la mejor a la peor
+ * calificada. Las personas salen del harness (`registerE2eUser`) y piden el
+ * feed con un token de la app móvil (`loginE2eUser(email, 'mobile')`), que es
+ * el cliente para el que existe la ruta.
  */
-
-/** PDP doble: estas rutas son de autoservicio y no consultan permisos. */
-function scopedPdp(): AuthorizationService {
-  return {
-    async can(): Promise<boolean> {
-      return true;
-    },
-    async plan(): Promise<QueryPlan> {
-      return { kind: PLAN_KIND.ALWAYS_ALLOWED };
-    },
-  };
-}
 
 interface FixtureUser {
   id: string;
@@ -75,7 +59,6 @@ interface FixtureVenue {
   name: string;
 }
 
-let app: INestApplication;
 let prisma: PrismaService;
 let homeCity: string;
 let otherCity: string;
@@ -91,27 +74,9 @@ let withEmptyCity: FixtureUser;
 const establishmentIds: string[] = [];
 const userIds: string[] = [];
 
-function server() {
-  return app.getHttpServer();
-}
-
-function tokenFor(userId: string): string {
-  return sign(
-    { sub: userId, sid: randomUUID(), typ: 'access' },
-    process.env.JWT_ACCESS_SECRET as string,
-    {
-      algorithm: 'HS256',
-      issuer: process.env.JWT_ISSUER,
-      audience: process.env.JWT_AUDIENCE,
-      expiresIn: 900,
-      jwtid: randomUUID(),
-    },
-  );
-}
-
 function feed(user: FixtureUser, query = '') {
   return withBearer(
-    request(server()).get(`/api/v1/me/venues${query}`),
+    request(e2eServer()).get(`/api/v1/me/venues${query}`),
     user.token,
   );
 }
@@ -122,16 +87,8 @@ function ids(body: { items: Array<{ id: string }> }): string[] {
 
 describe('Sedes recomendadas para mí (HTTP e2e)', () => {
   beforeAll(async () => {
-    const builder = Test.createTestingModule({ imports: [AppModule] });
-    if (process.env.E2E_REAL_CERBOS !== '1') {
-      builder.overrideProvider(AUTHORIZATION_SERVICE).useValue(scopedPdp());
-    }
-
-    const moduleRef = await builder.compile();
-    app = moduleRef.createNestApplication();
-    configureApp(app, app.get(AppConfigService), { swagger: false });
-    await app.init();
-    prisma = app.get(PrismaService);
+    await initUsersE2eApp();
+    prisma = e2ePrisma();
 
     const suffix = e2eSuffix();
     homeCity = `${E2E_RECO_CITY_PREFIX} ${suffix}`;
@@ -191,21 +148,20 @@ describe('Sedes recomendadas para mí (HTTP e2e)', () => {
       EstablishmentStatus.suspended,
     );
 
+    /** Usuario del harness con su ciudad de registro y un token móvil. */
     const createUser = async (
       label: string,
-      residenceCity?: string,
+      residenceCity: string | null = null,
     ): Promise<FixtureUser> => {
-      const user = await prisma.user.create({
-        data: {
-          email: e2eEmail(E2E_RECO_SLUG_PREFIX, label, suffix),
-          profile: {
-            create: { ...E2E_RECO_PROFILE, residenceCity },
-          },
-        },
-        select: { id: true },
+      const registered = await registerE2eUser(label);
+      userIds.push(registered.userId);
+      await prisma.profile.updateMany({
+        where: { userId: registered.userId },
+        data: { residenceCity },
       });
-      userIds.push(user.id);
-      return { id: user.id, token: tokenFor(user.id) };
+
+      const session = await loginE2eUser(registered.email, 'mobile');
+      return { id: registered.userId, token: session.token };
     };
 
     withCity = await createUser(E2E_RECO_USER_LABELS.withCity, homeCity);
@@ -250,16 +206,15 @@ describe('Sedes recomendadas para mí (HTTP e2e)', () => {
         }
       }
     } finally {
-      await app?.close();
+      await closeUsersE2eApp();
     }
   });
 
   it('exige sesión y rechaza coordenadas a medias o radios fuera de rango', async () => {
-    await request(server())
+    await request(e2eServer())
       .get('/api/v1/me/venues')
       .set('Origin', E2E_ORIGIN)
       .expect(401);
-
 
     await feed(withCity, E2E_RECO_QUERIES.partialCoordinates).expect(400);
     await feed(withCity, E2E_RECO_QUERIES.radiusZero).expect(400);

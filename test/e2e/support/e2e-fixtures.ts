@@ -103,7 +103,6 @@ export const E2E_RECO_USER_LABELS = {
   rater: 'calificador',
   secondRater: 'calificador-dos',
 };
-export const E2E_RECO_PROFILE = { firstName: 'Ana', lastName: 'Restrepo' };
 export const E2E_RECO_RATINGS = {
   nearHighFirst: 5,
   nearHighSecond: 4,

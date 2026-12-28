@@ -4,7 +4,10 @@ import type { VenueFeedScope } from './venue-recommendations.types';
 
 /** Datos con los que se decide qué sedes entran al feed. */
 export interface VenueScopeOptions {
-  /** El cliente envió `latitude` y `longitude`: cada sede trae `distanceKm`. */
+  /**
+   * El cliente envió `latitude` y `longitude`: cada sede trae su `distanceKm`
+   * sin redondear, para que el borde del radio no dependa del redondeo.
+   */
   hasPoint: boolean;
   /** Ciudad de registro del perfil; `null` si la cuenta no la tiene. */
   residenceCity: string | null;
@@ -47,7 +50,11 @@ export function selectVenueCandidates(
   return { scope: 'all', items: [...venues] };
 }
 
-/** Una sede sin coordenadas vigentes queda fuera de «cerca de mí». */
+/**
+ * Una sede sin coordenadas vigentes queda fuera de «cerca de mí». La distancia
+ * de la candidata viene sin redondear: compararla redondeada colaría en el
+ * radio sedes que están a 25,04 km cuando se pide un radio de 25 km.
+ */
 function withinRadius(venue: PublicVenueSummary, radiusKm: number): boolean {
   return venue.distanceKm !== null && venue.distanceKm <= radiusKm;
 }

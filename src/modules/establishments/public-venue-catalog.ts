@@ -159,14 +159,22 @@ export function matchesCity(
 type CatalogPrisma = Pick<PrismaService, 'establishment' | 'establishmentReview'>;
 
 /**
- * Sedes activas con su promedio de estrellas y, si el cliente envió su punto,
- * con su distancia: es la lectura que comparten el catálogo público y el feed
- * personalizado de `venue-recommendations`. Las inactivas no entran nunca.
+ * Sede candidata: la forma pública con la distancia **sin redondear**. Es la
+ * que decide si la sede entra en el radio y cómo se ordena; lo que sale por la
+ * API pasa por `publishedVenueSummary`, que redondea la distancia a una décima.
  */
-export async function loadActiveVenueSummaries(
+export type VenueCandidate = PublicVenueSummary;
+
+/**
+ * Sedes activas con su promedio de estrellas y, si el cliente envió su punto,
+ * con su distancia sin redondear: es la lectura que comparten el catálogo
+ * público y el feed personalizado de `venue-recommendations`. Las inactivas no
+ * entran nunca.
+ */
+export async function loadActiveVenueCandidates(
   prisma: CatalogPrisma,
   point: CustomerPoint | null,
-): Promise<PublicVenueSummary[]> {
+): Promise<VenueCandidate[]> {
   const rows = await prisma.establishment.findMany({
     where: { status: EstablishmentStatus.active },
     select: publicCatalogSelect,
@@ -177,16 +185,30 @@ export async function loadActiveVenueSummaries(
   );
 
   return rows.map((row) =>
-    toPublicSummary(row, point, ratings.get(row.id) ?? NO_VENUE_RATING),
+    toVenueCandidate(row, point, ratings.get(row.id) ?? NO_VENUE_RATING),
   );
 }
 
-/** Fila del catálogo → forma pública de la sede, con su promedio de estrellas. */
-export function toPublicSummary(
+/**
+ * Sedes activas tal como se publican: con la distancia ya redondeada. El
+ * catálogo anónimo no necesita el valor exacto; el feed sí, para decidir el
+ * radio antes de publicar, y por eso lee `loadActiveVenueCandidates`.
+ */
+export async function loadActiveVenueSummaries(
+  prisma: CatalogPrisma,
+  point: CustomerPoint | null,
+): Promise<PublicVenueSummary[]> {
+  return (await loadActiveVenueCandidates(prisma, point)).map(
+    publishedVenueSummary,
+  );
+}
+
+/** Fila del catálogo → sede candidata, con su distancia sin redondear. */
+export function toVenueCandidate(
   row: CatalogRow,
   point: CustomerPoint | null,
   rating: VenueRating,
-): PublicVenueSummary {
+): VenueCandidate {
   const photos = collectPhotos(row.spaces);
 
   return {
@@ -208,9 +230,20 @@ export function toPublicSummary(
   };
 }
 
+/** Sede candidata → forma pública: aquí, y solo aquí, se redondea la distancia. */
+export function publishedVenueSummary(
+  candidate: VenueCandidate,
+): PublicVenueSummary {
+  return {
+    ...candidate,
+    distanceKm: publishedDistanceKm(candidate.distanceKm),
+  };
+}
+
 /**
- * Distancia en kilómetros a la sede, redondeada a una décima. `null` si el
- * cliente no envió su punto o la sede no tiene coordenadas vigentes.
+ * Distancia en kilómetros a la sede, sin redondear: con ella se decide si la
+ * sede entra en el radio y cómo se ordena. `null` si el cliente no envió su
+ * punto o la sede no tiene coordenadas vigentes.
  */
 export function venueDistanceKm(
   point: CustomerPoint | null,
@@ -218,7 +251,17 @@ export function venueDistanceKm(
 ): number | null {
   const coordinates = freshCoordinates(row);
   if (!point || !coordinates) return null;
-  return Math.round(haversineMeters(point, coordinates) / 100) / 10;
+  return haversineMeters(point, coordinates) / 1000;
+}
+
+/**
+ * Distancia que se publica: redondeada a una décima de km. Una sede a 25,04 km
+ * conserva el valor exacto para quedar fuera de un radio de 25 km y aun así se
+ * muestra como `25`.
+ */
+export function publishedDistanceKm(distanceKm: number | null): number | null {
+  if (distanceKm === null) return null;
+  return Math.round(distanceKm * 10) / 10;
 }
 
 /** Slice `page`/`pageSize` del contrato público: 1–48 por página, 12 por defecto. */

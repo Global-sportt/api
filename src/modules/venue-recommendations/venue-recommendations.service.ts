@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   customerPoint,
-  loadActiveVenueSummaries,
+  loadActiveVenueCandidates,
   paginate,
+  publishedVenueSummary,
 } from '@/modules/establishments/public-venue-catalog';
 import {
   MAX_RADIUS_KM,
@@ -41,7 +42,9 @@ export class VenueRecommendationsService {
     const point = customerPoint(query);
     const radiusKm = normalizeRadius(query.radiusKm);
     const residenceCity = await this.residenceCity(userId);
-    const venues = await loadActiveVenueSummaries(this.prisma, point);
+    // La distancia llega sin redondear: el radio decide con el valor exacto y
+    // el redondeo se aplica al publicar.
+    const venues = await loadActiveVenueCandidates(this.prisma, point);
 
     const selection = selectVenueCandidates(venues, {
       hasPoint: point !== null,
@@ -54,7 +57,11 @@ export class VenueRecommendationsService {
       scope: selection.scope,
       residenceCity: scopingCity(selection.scope, residenceCity),
       radiusKm: selection.scope === 'nearby' ? radiusKm : null,
-      ...paginate(ranked, query.page, query.pageSize),
+      ...paginate(
+        ranked.map(publishedVenueSummary),
+        query.page,
+        query.pageSize,
+      ),
     };
   }
 
