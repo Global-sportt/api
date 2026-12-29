@@ -155,11 +155,39 @@ cambios de contrato no expansivos.
   `SHIFT_RECOVERY_TARGET_SCHEMA` y actualiza `.shift-recovery-plan`; el
   manifiesto queda asociado al hash del esquema candidato aunque DEV todavía no
   se haya migrado (y se restaura el estado previo si falla la preparación).
-- Para un ensayo real con PostgreSQL/Cerbos en EC2 que no modifique la reserva
-  de DEV, usa un directorio desechable como `--root` con una copia del
-  manifiesto previo (`.shift-recovery-pair` o `.shift-recovery-api`). Si vas a
-  ejercitar la ruta rápida `check`/`check-api`, copia también
-  `docker-compose.yml` (y `.env` si Compose lo requiere) en ese directorio;
-  apunta `--repo` al árbol de trabajo. La evidencia, el `pin` y el plan quedan
-  solo en el directorio desechable y el host DEV no se toca. Un ensayo con
-  `--root "$DEPLOY_PATH"` sí modifica la configuración de recuperación de DEV.
+- Para probar `prepare` sin modificar la reserva de DEV, crea un entorno
+  aislado con `--root` desechable (`mktemp -d`) y un `docker-compose.yml`
+  propio con un servicio `node` mínimo y un `DATABASE_URL` sintético; no
+  copies el `.env` del host ni uses credenciales, datos o recursos reales.
+  Exporta un `COMPOSE_PROJECT_NAME` exclusivo del ensayo (no reutilices el
+  nombre de proyecto ni contenedores/redes de DEV) y usa imágenes locales de
+  reserva disponibles: la API activa que actúa de reserva, la imagen
+  candidata, y las imágenes de PostgreSQL/Cerbos del ensayo
+  (`DEV_RECOVERY_POSTGRES_IMAGE`, `DEV_RECOVERY_CERBOS_IMAGE`, por ejemplo
+  `postgres:16-alpine` y `cerbos/cerbos:0.58.0`). Copia al directorio
+  desechable el manifiesto previo correspondiente (`.shift-recovery-pair` o
+  `.shift-recovery-api`).
+- Tanto la ruta rápida como la expansión ejecutan `check`/`check-api` antes
+  de dar `prepare` por bueno, así que el entorno aislado debe superar esas
+  comprobaciones:
+  - En `mode=pair`, la imagen del portal fijado en el manifiesto debe existir
+    localmente y arranca en ese proyecto un servicio `site` activo con un
+    portal compatible: la misma imagen fijada en el manifiesto o una imagen
+    con la etiqueta `org.global-sportt.shift-contract=cash-v1`. Un portal
+    activo sin esa etiqueta y con ID distinto del fijado hace fallar `check`;
+    `prepare` restaura entonces manifiesto, plan, evidencia y
+    `.shift-site-routes` previos.
+  - En `mode=api`, no debe haber `site` activo en el proyecto; `check-api`
+    reutiliza `verify_api_only` y exige el portal ausente o detenido.
+- `pin`/`pin-api` también tienen efecto fuera de `--root`: ejecutan
+  `docker tag` en el daemon local (`shift-recovery-api:<hash>` y
+  `shift-recovery-site:<hash>`). Esos tags se crean o actualizan aunque
+  `--root` sea temporal y no se revierten si `check` falla y se restaura el
+  estado de archivos; anota los tags preexistentes y elimina al terminar solo
+  los que haya creado el ensayo. Al final, baja el Compose aislado con
+  `docker compose down --remove-orphans`, borra el directorio desechable y
+  verifica que no queden contenedores/redes del proyecto exclusivo ni del
+  ensayo.
+- Un ensayo con `--root "$DEPLOY_PATH"` sí modifica la configuración de
+  recuperación de DEV (evidencia, plan, manifiesto y tags), no es un ensayo
+  aislado.
