@@ -423,11 +423,14 @@ ALLOW_LIVE_ONLY=establishment_reviews bash ./delta-snapshot.sh
 #    La excepción no borra ni modifica datos ni el respaldo: la tabla se sigue
 #    informando con su conteo y las demás tablas se comparan y concilian igual;
 #    se anota en el registro qué tabla se excluyó, con qué conteo y quién lo
-#    autorizó. Con el resto del delta clasificado y decidido, se restaura el
-#    snapshot en una base vacía y se verifica con la imagen anterior:
-#    establishment_reviews no existe allí y la imagen anterior arranca sin ella
-#    (no hay códigos de permisos de reseñas en el catálogo), así que
-#    `authz:check` y el preflight no cambian.
+#    autorizó. Con el resto del delta clasificado y decidido, se verifica con la
+#    imagen anterior la MISMA base ya restaurada y conciliada
+#    (reservas_rb_<AAAAMMDD>, la que comparó el guion) y es la que pasa a servir
+#    la aplicación, repuntando DATABASE_URL o renombrando las bases: no se
+#    restaura el snapshot otra vez, porque se perderían las filas del delta
+#    reinyectadas y conciliadas allí. establishment_reviews no existe en esa
+#    base y la imagen anterior arranca sin ella (no hay códigos de permisos de
+#    reseñas en el catálogo), así que `authz:check` y el preflight no cambian.
 
 # 3. La reimportación SOLO aplica si se restauró el snapshot: la base que sirve
 #    la aplicación (<base_servida>) tiene el ledger del snapshot, así que el
