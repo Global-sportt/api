@@ -468,6 +468,15 @@ tiene las reseñas de `rollback-pre.dump` y haría chocar la reimportación por
 clave. El `-d "<base_servida>"` es explícito por lo mismo que `--dbname` en la
 restauración: sin él `psql` cae en `PGDATABASE`, que es la base viva.
 
+La base restaurada que compara el guion del delta es la misma que se concilia y
+la que recibe el tráfico: las filas de negocio del delta que se conservan se
+reinyectan en `reservas_rb_<AAAAMMDD>`, se reconcilian contra DaviPay, se
+verifica esa base con la imagen anterior y se pone a servir (repuntando
+`DATABASE_URL` o renombrando las bases). No se restaura el snapshot otra vez
+después de conciliar: se descartarían las filas conciliadas. La parada `exit 3`
+por `establishment_reviews` no se levanta borrando la tabla: se autoriza con
+`ALLOW_LIVE_ONLY=establishment_reviews` y queda registrada.
+
 Si el paso 3 aborta por una clave foránea, la transacción deja la tabla vacía:
 hay reseñas cuyo autor o sede solo existen en la base posterior al snapshot (se
 dieron de alta en el delta). Esas filas no se reasignan ni se inventan: se
