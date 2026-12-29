@@ -71,7 +71,9 @@ variables identifican imágenes Docker locales. El comando
 `pin` conserva ambas imágenes con etiquetas propias y guarda sus IDs en
 `.shift-recovery-pair`. No cambiarlos durante un despliegue. El control previo
 comprueba los IDs y compara esquema y migraciones de Prisma antes de migrar.
-El portal activo debe usar la misma imagen que el portal ensayado. Detener
+El portal activo debe usar la misma imagen que el portal ensayado o una imagen
+con la etiqueta `org.global-sportt.shift-contract=cash-v1` emitida tras las
+pruebas del contrato; la pareja fijada se conserva para la emergencia. Detener
 el tráfico hasta verificar el contrato de cierre con la API candidata.
 Una pestaña con código anterior requiere recargar el portal.
 El script rechaza imágenes anteriores a la migración de saldos ampliados.
@@ -96,8 +98,13 @@ tráfico y los trabajos de escritura y ejecutar desde el mismo directorio
 bash api/scripts/ops/shift-recovery-pair.sh restore
 ```
 
-Este comando consulta el estado de Prisma y recrea solo node y site sin
-aplicar migraciones ni cambiar DATABASE_URL. Si falla, mantener la pausa.
+Este comando consulta el estado de Prisma (con la imagen objetivo cuando la
+reserva conserva un esquema anterior) y recrea solo node y site sin aplicar
+migraciones ni cambiar DATABASE_URL. Si falla, mantener la pausa.
+La automatización de la pareja y la aceptación del portal activo por la
+etiqueta `org.global-sportt.shift-contract=cash-v1` están en
+`docs/recuperacion-dev-automatica.md`; el portal fijado para la emergencia y
+las rutas Compose se conservan siempre.
 Validar ambos servicios y los retiros ya confirmados antes de habilitar el
 tráfico. El reemplazo usa un archivo Compose temporal. Durante la recuperación
 no ejecutar otro despliegue ni un `compose up` general hasta corregir la versión

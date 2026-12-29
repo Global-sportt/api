@@ -3,11 +3,13 @@
 set -euo pipefail
 umask 077
 manifest=.shift-recovery-pair
-command=${1:?Uso: pin API PORTAL | check API | restore | pin-api API | check-api API | restore-api | check-reader API}
+mode=pair
+command=${1:?Uso: pin API PORTAL | check API | restore | pin-api API | check-api API | restore-api | check-reader API | schema-id API}
 api_only=false
 case "$command" in
   pin-api|check-api|restore-api)
     api_only=true
+    mode=api
     command=${command%-api}
     manifest=.shift-recovery-api
     ;;
@@ -50,6 +52,63 @@ schema_id() {
   ' </dev/null | sha256sum | cut -d' ' -f1
 }
 
+if [[ $command == schema-id ]]; then
+  schema_id "${2:?Falta la imagen de API}"
+  exit 0
+fi
+
+evidence_dir=.shift-recovery-evidence
+evidence_file() {
+  printf '%s/%s-%s-%s.json' "$evidence_dir" "$1" "${2#sha256:}" "$3"
+}
+
+# Una reserva con el mismo hash de esquema que el objetivo no necesita
+# evidencia. Si reutiliza la API estable anterior sobre un esquema expandido,
+# el ensayo aislado debió dejar evidencia ligada a los IDs y a los hashes.
+verify_evidence() {
+  local api=$1 target=$2 session_mode=$3 actual=$4 file
+  file=$(evidence_file "$session_mode" "$api" "$target")
+  if [[ ! -s $file ]]; then
+    echo 'Falta la evidencia del ensayo aislado para la reserva reutilizada.' >&2
+    return 1
+  fi
+  python3 - "$file" "$api" "$target" "$session_mode" "$actual" <<'PY'
+import json
+import re
+import sys
+
+path, api, target, mode, source = sys.argv[1:]
+try:
+    with open(path, encoding='utf-8') as handle:
+        data = json.load(handle)
+except (OSError, ValueError):
+    raise SystemExit('La evidencia del ensayo aislado no es válida.')
+
+expected = {
+    'mode': mode,
+    'reserve_api': api,
+    'source_schema': source,
+    'target_schema': target,
+    'reviewed_from': source,
+    'reviewed_to': target,
+    'rehearsal': 'passed',
+}
+for key, value in expected.items():
+    if data.get(key) != value:
+        raise SystemExit('La evidencia del ensayo no coincide en %s.' % key)
+if not re.fullmatch(r'sha256:[0-9a-f]{64}', str(data.get('tested_candidate', ''))):
+    raise SystemExit('La evidencia no identifica la imagen candidata ensayada.')
+PY
+}
+
+verify_reserve_schema() {
+  local api=$1 target=$2 actual
+  actual=$(schema_id "$api")
+  if [[ $actual != "$target" ]]; then
+    verify_evidence "$api" "$target" "$mode" "$actual"
+  fi
+}
+
 if [[ $command == pin ]]; then
   api=$(image_id "${2:?Falta la imagen de API validada}")
   verify_reader "$api"
@@ -57,9 +116,16 @@ if [[ $command == pin ]]; then
   if ! "$api_only"; then
     site=$(image_id "${3:?Falta la imagen del portal validado}")
     [[ $api != "$site" ]]
+  fi
+  reserve_schema=$(schema_id "$api")
+  schema=${SHIFT_RECOVERY_TARGET_SCHEMA:-$reserve_schema}
+  [[ $schema =~ ^[0-9a-f]{64}$ ]]
+  if [[ $reserve_schema != "$schema" ]]; then
+    verify_evidence "$api" "$schema" "$mode" "$reserve_schema"
+  fi
+  if ! "$api_only"; then
     docker tag "$site" "shift-recovery-site:${site#sha256:}"
   fi
-  schema=$(schema_id "$api")
   docker tag "$api" "shift-recovery-api:${api#sha256:}"
   tmp=$(mktemp "$manifest.XXXXXX")
   printf '%s %s %s\n' "$api" "$site" "$schema" > "$tmp"
@@ -82,8 +148,7 @@ else
   [[ $site =~ ^sha256:[a-f0-9]{64}$ && $(image_id "$site_tag") == "$site" ]]
 fi
 verify_reader "$api"
-actual=$(schema_id "$api")
-[[ $actual == "$schema" ]]
+verify_reserve_schema "$api" "$schema"
 
 # No crear un site paralelo si el host usa otro proyecto o un override distinto.
 base=(docker compose -f docker-compose.yml)
@@ -242,9 +307,20 @@ case "$command" in
     else
       validate_site check
       live_site=$("${base[@]}" ps -q site)
-      if [[ -z $live_site || $(docker inspect -f '{{.Image}}' "$live_site") != "$site" ]]; then
+      if [[ -z $live_site ]]; then
         echo 'El portal activo no corresponde a la imagen ensayada. Coordinar la actualización o detenerlo.' >&2
         exit 1
+      fi
+      live_site_image=$(docker inspect -f '{{.Image}}' "$live_site")
+      if [[ $live_site_image != "$site" ]]; then
+        [[ $live_site_image =~ ^sha256:[a-f0-9]{64}$ ]]
+        live_site_contract=$(docker image inspect \
+          --format '{{index .Config.Labels "org.global-sportt.shift-contract"}}' \
+          "$live_site_image" 2>/dev/null || true)
+        if [[ $live_site_contract != cash-v1 ]]; then
+          echo 'El portal activo no corresponde a la imagen ensayada. Coordinar la actualización o detenerlo.' >&2
+          exit 1
+        fi
       fi
     fi
     candidate=$(image_id "${2:?Falta la imagen candidata}")
@@ -265,9 +341,75 @@ case "$command" in
       previous_routes=$site_routes
       services+=(site)
     fi
+    # Localizar la imagen con el esquema objetivo para comprobar migrate status.
+    # La reserva puede conservar el esquema origen (expansión revisada).
+    target=${SHIFT_RECOVERY_TARGET_IMAGE:-}
+    reserve_schema=$(schema_id "$api")
+    if [[ -n $target ]]; then
+      target=$(image_id "$target")
+    elif [[ $reserve_schema == "$schema" ]]; then
+      # Pareja manual: la propia reserva embebe el esquema objetivo.
+      target=$api
+    else
+      mapfile -t target_candidates < <(
+        docker compose ps -a -q node 2>/dev/null | while read -r c; do
+          [ -n "$c" ] && docker inspect -f '{{.Image}}' "$c"
+        done
+        docker image inspect --format '{{.Id}}' n7q4d8-node:local 2>/dev/null || true
+        python3 - "$manifest" "$mode" <<'PY' 2>/dev/null || true
+import json
+import sys
+manifest, mode = sys.argv[1:]
+try:
+    api, _site, schema = open(manifest, encoding='utf-8').read().split()
+except (OSError, ValueError):
+    raise SystemExit(0)
+# Si la reserva reutiliza el esquema origen, la imagen candidata ensayada
+# queda registrada en la evidencia; se usa como pista local.
+if not api.startswith('sha256:') or len(schema) != 64:
+    raise SystemExit(0)
+path = '.shift-recovery-evidence/%s-%s-%s.json' % (mode, api.split(':', 1)[1], schema)
+try:
+    with open(path, encoding='utf-8') as handle:
+        print(json.load(handle).get('tested_candidate', ''))
+except (OSError, ValueError):
+    pass
+PY
+      )
+      target=
+      for candidate in "${target_candidates[@]}"; do
+        [[ $candidate =~ ^sha256:[a-f0-9]{64}$ ]] || continue
+        if docker image inspect "$candidate" >/dev/null 2>&1 &&
+           [[ $(schema_id "$candidate") == "$schema" ]]; then
+          target=$candidate
+          break
+        fi
+      done
+    fi
+    if [[ ! $target =~ ^sha256:[a-f0-9]{64}$ ]]; then
+      echo 'No se pudo identificar la imagen objetivo con el esquema objetivo para migrate status. Usa SHIFT_RECOVERY_TARGET_IMAGE.' >&2
+      exit 1
+    fi
+    verify_reader "$target"
+    if [[ $(schema_id "$target") != "$schema" ]]; then
+      echo 'La imagen objetivo no coincide con el esquema objetivo del manifiesto.' >&2
+      exit 1
+    fi
+    target_tag="shift-recovery-target:${target#sha256:}"
+    docker tag "$target" "$target_tag"
+    target_override=$(mktemp .shift-target.XXXXXX)
     # No cambiar DATABASE_URL ni ejecutar migrate deploy durante la recuperación.
     override=$(mktemp .shift-override.XXXXXX)
-    trap 'rm -f "$override"' EXIT
+    trap 'rm -f "$override" "$target_override"' EXIT
+    cat > "$target_override" <<YAML
+services:
+  node:
+    image: $target_tag
+YAML
+    target_compose=(docker compose -f docker-compose.yml -f "$target_override")
+    verify_node_contract "${target_compose[@]}"
+    "${target_compose[@]}" run -T --no-deps --rm --pull never \
+      --entrypoint /app/node_modules/.bin/prisma node migrate status </dev/null
     cat > "$override" <<YAML
 services:
   node:
@@ -284,7 +426,6 @@ YAML
       [[ $original_contract == "$restored_contract" ]]
     fi
     verify_node_contract "${compose[@]}"
-    "${compose[@]}" run -T --no-deps --rm --pull never --entrypoint /app/node_modules/.bin/prisma node migrate status </dev/null
     # Un fallo entre sedes puede haber confirmado solo parte de los permisos.
     run_npm=("${compose[@]}" run -T --no-deps --rm --pull never --entrypoint npm node run)
     "${run_npm[@]}" authz:reconcile </dev/null

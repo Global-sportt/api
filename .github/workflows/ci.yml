@@ -165,6 +165,12 @@ jobs:
       - name: Ensayar la recuperación de API y portal sin sustituir PostgreSQL
         run: bash scripts/ci/test-shift-recovery-pair.sh
 
+      - name: Probar preparación y guardas de recuperación DEV
+        run: |
+          set -euo pipefail
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest scripts/ci/test_dev_recovery.py -v
+          bash scripts/ci/test-dev-recovery-workflow.sh
+
       - name: Verificar el contrato anterior en una base migrada aislada
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

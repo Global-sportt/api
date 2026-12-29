@@ -70,11 +70,14 @@ RUN if [ "$SCHEMA" != old ]; then \
       echo 'SELECT 1;' > prisma/migrations/20261225193000_widen_cash_balances/migration.sql && \
       echo 'expectedCashWide cashDifferenceWide' >> prisma/schema.prisma; fi
 ARG VERSION
+ARG CONTRACT=
 LABEL version=$VERSION
+LABEL org.global-sportt.shift-contract=$CONTRACT
 DOCKER
 for version in next standby web; do
   docker build -q --build-arg VERSION="$version" -t "shift-test:$version" .
 done
+docker build -q --build-arg VERSION=web-cash --build-arg CONTRACT=cash-v1 -t shift-test:web-cash .
 docker build -q --build-arg OLD_READER=yes -t shift-test:incompatible .
 standby=$(docker image inspect --format '{{.Id}}' shift-test:standby)
 test "$(bash "$tool" check-reader shift-test:standby)" = "$standby"
@@ -200,3 +203,47 @@ assert_saved_site
 test -f check/verified
 test -n "$db"
 test "$db" = "$(docker compose ps -q db)"
+
+# Portal activo distinto del fijado pero con contrato cash-v1 verificado por ID.
+cp docker-compose.yml compose.saved
+sed 's/image: shift-test:web/image: shift-test:web-cash/' compose.saved > docker-compose.yml
+docker compose up -d --no-deps site
+bash "$tool" check shift-test:next
+sed 's/image: shift-test:web/image: shift-test:next/' compose.saved > docker-compose.yml
+docker compose up -d --no-deps site
+if bash "$tool" check shift-test:next; then exit 1; fi
+cp compose.saved docker-compose.yml
+docker compose up -d --no-deps site
+
+# Evidencia ligada a IDs/hashes: sin ella no se fija una reserva de otro hash.
+source_hash=$(bash "$tool" schema-id shift-test:standby)
+target_hash=$(bash "$tool" schema-id shift-test:foreign)
+test "$source_hash" != "$target_hash"
+standby_id=$(docker image inspect --format '{{.Id}}' shift-test:standby)
+cp .shift-recovery-pair manifest.saved
+if SHIFT_RECOVERY_TARGET_SCHEMA="$target_hash" bash "$tool" pin shift-test:standby shift-test:web 2>evidence-error.log; then exit 1; fi
+grep -q 'Falta la evidencia' evidence-error.log
+cmp manifest.saved .shift-recovery-pair
+mkdir -p .shift-recovery-evidence
+evidence=".shift-recovery-evidence/pair-${standby_id#sha256:}-${target_hash}.json"
+python3 - "$evidence" "$standby_id" "$source_hash" "$target_hash" <<'PY'
+import json, sys
+path, api, source, target = sys.argv[1:]
+with open(path, 'w', encoding='utf-8') as f:
+    json.dump({
+        'mode': 'pair', 'reserve_api': api, 'source_schema': source,
+        'target_schema': target, 'reviewed_from': source,
+        'reviewed_to': target,
+        'tested_candidate': 'sha256:' + 'f' * 64, 'rehearsal': 'passed',
+    }, f)
+PY
+SHIFT_RECOVERY_TARGET_SCHEMA="$target_hash" bash "$tool" pin shift-test:standby shift-test:web
+read -r api site schema < .shift-recovery-pair
+test "$api" = "$standby_id" && test "$schema" = "$target_hash"
+bash "$tool" check shift-test:foreign
+SHIFT_RECOVERY_TARGET_IMAGE=shift-test:foreign bash "$tool" restore
+test "$(docker inspect -f '{{.Image}}' "$(docker compose ps -q node)")" = "$standby_id"
+# Un restaurar sin imagen objetivo con el esquema correcto debe abortar.
+if SHIFT_RECOVERY_TARGET_IMAGE=shift-test:standby bash "$tool" restore 2>target-error.log; then exit 1; fi
+grep -q 'esquema objetivo' target-error.log
+cp manifest.saved .shift-recovery-pair
