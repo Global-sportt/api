@@ -240,8 +240,10 @@ Antes de cambiar el tráfico:
    ya restaurado en `reservas_rb_<AAAAMMDD>` y la base viva, tabla por tabla y
    en las dos direcciones. El guion recorre **todo** el esquema (no una lista
    fija), de modo que también ve tablas que solo existen en una de las dos
-   versiones: una tabla nueva con filas es parada inmediata, y una tabla que
-   solo tiene el snapshot se informa para clasificarla.
+   versiones: una tabla nueva con filas es parada inmediata —salvo que esté en
+   la lista blanca `ALLOW_LIVE_ONLY` de abajo, autorizada para una tabla
+   concreta (ver «Reseñas de sede en una reversión»)—, y una tabla que solo
+   tiene el snapshot se informa para clasificarla.
 
    ```bash
    #!/usr/bin/env bash
@@ -274,11 +276,25 @@ Antes de cambiar el tráfico:
    # colación del clúster; sin esto el resultado puede ser un error o basura.
    only_live=$(comm -13 <(LC_ALL=C sort "$TMP/tables-snap") <(LC_ALL=C sort "$TMP/tables-live"))
    only_snap=$(comm -23 <(LC_ALL=C sort "$TMP/tables-snap") <(LC_ALL=C sort "$TMP/tables-live"))
+   # Excepción autorizada: tablas nuevas cuya única copia queda en
+   # rollback-pre.dump y cuya pérdida de servicio durante la reversión se acepta
+   # (por ahora solo establishment_reviews). Se listan separadas por espacios y
+   # la decisión del dueño de la release se anota en el registro de la reversión.
+   # Vacío = ninguna excepción: toda tabla nueva con filas detiene la reversión.
+   ALLOW_LIVE_ONLY="${ALLOW_LIVE_ONLY:-}"
    for t in $only_live; do
      n=$(psqlq "$LIVE_DB" "select count(*) from public.\"$t\"")
      echo "TABLA SOLO EN VIVO: $t filas=$n"
-     # Tabla nueva CON datos: restaurar la borraría. Se detiene la reversión.
-     [ "$n" -eq 0 ] || { echo "PARADA: '$t' solo existe en la base viva y tiene filas"; exit 3; }
+     case " $ALLOW_LIVE_ONLY " in
+       *" $t "*)
+         echo "EXCEPCION AUTORIZADA: '$t' se conserva en rollback-pre.dump" \
+              "y se reimporta al volver la imagen que la sirve"
+         ;;
+       *)
+         # Tabla nueva CON datos: restaurar la borraría. Se detiene la reversión.
+         [ "$n" -eq 0 ] || { echo "PARADA: '$t' solo existe en la base viva y tiene filas"; exit 3; }
+         ;;
+     esac
    done
    for t in $only_snap; do
      echo "TABLA SOLO EN EL SNAPSHOT: $t (la restauración la recrea; clasifíquese)"
@@ -339,7 +355,11 @@ Antes de cambiar el tráfico:
    No hay rama que convierta un error en "cero". Las salidas por tabla viven en
    el directorio efímero 0700 con ficheros 0600 y se borran con el `trap`; en
    pantalla solo hay conteos, nunca contenido de filas. Un delta vacío solo vale
-   cuando todas las tablas se compararon y coincidieron.
+   cuando todas las tablas se compararon y coincidieron. La única forma de
+   seguir tras la parada es la lista blanca `ALLOW_LIVE_ONLY`: se pasa por
+   entorno, tabla a tabla y con decisión del dueño de la release; la tabla
+   excluida no está en el snapshot, así que no entra en el diff y su
+   continuidad se verifica aparte (ver «Reseñas de sede en una reversión»).
 
 2. **Clasificar el delta.** Escrituras de negocio (reservas, cobros, cargos ya
    cobrados) no se pueden descartar: se pierden ingresos y se rompe la
@@ -372,6 +392,11 @@ previa. Por eso, si la release ya recibió reseñas:
   `TABLA SOLO EN VIVO: establishment_reviews filas=N` y, con `N > 0`, **detiene
   la reversión** antes de cambiar el tráfico (parada deliberada para no
   descartar datos); las filas siguen en la base viva y en `rollback-pre.dump`;
+- para seguir con la reversión sin perder ese respaldo hay que **autorizar la
+  excepción solo para esa tabla** (`ALLOW_LIVE_ONLY=establishment_reviews`): el
+  comparador la informa con su conteo, sigue comparando el resto del delta y la
+  decisión queda anotada en el registro de la reversión. Sin esa autorización
+  del dueño de la release, la parada se respeta;
 - revertir deja las reseñas sin servicio mientras dure la reversión, porque la
   imagen anterior no tiene el contrato. Si deben seguir públicas sin
   interrupción, no hay reversión: se corrige hacia adelante (ver «Cuándo no
@@ -389,31 +414,56 @@ editarlas a mano.
 #    pre-release.dump y no se sobrescribe: es el origen de la reimportación.
 ls -l rollback-pre.dump
 
-# 2. La reversión sigue su curso normal: se restaura el snapshot en una base
-#    vacía y se verifica con la imagen anterior. establishment_reviews no existe
-#    allí y la imagen anterior arranca sin ella: no hay códigos de permisos de
-#    reseñas en el catálogo, así que `authz:check` y el preflight no cambian.
+# 2. El comparador del delta se detiene con `exit 3` en cuanto encuentra
+#    `TABLA SOLO EN VIVO: establishment_reviews filas=N` con N > 0, antes de
+#    comparar el resto de tablas: la reversión NO sigue sola. Se autoriza la
+#    excepción solo para esa tabla y se repite el comparador (el guion de
+#    «Escrituras posteriores al snapshot», guardado fuera del repo, 0700):
+ALLOW_LIVE_ONLY=establishment_reviews bash ./delta-snapshot.sh
+#    La excepción no borra ni modifica datos ni el respaldo: la tabla se sigue
+#    informando con su conteo y las demás tablas se comparan y concilian igual;
+#    se anota en el registro qué tabla se excluyó, con qué conteo y quién lo
+#    autorizó. Con el resto del delta clasificado y decidido, se restaura el
+#    snapshot en una base vacía y se verifica con la imagen anterior:
+#    establishment_reviews no existe allí y la imagen anterior arranca sin ella
+#    (no hay códigos de permisos de reseñas en el catálogo), así que
+#    `authz:check` y el preflight no cambian.
 
-# 3. Cuando se despliegue la imagen que vuelve a servir reseñas (arreglo hacia
-#    adelante o la release corregida), su `prisma migrate deploy` recrea la tabla
-#    VACÍA: el ledger restaurado no tiene aplicada esa migración. Recién
-#    entonces, con el tráfico aún cerrado, se reinyectan SOLO los datos:
+# 3. La reimportación SOLO aplica si se restauró el snapshot: la base que sirve
+#    la aplicación (<base_servida>) tiene el ledger del snapshot, así que el
+#    `prisma migrate deploy` de la imagen que vuelve a servir reseñas recrea la
+#    tabla VACÍA. Con un arreglo hacia adelante SIN restauración no se reimporta
+#    nada: la migración sigue aplicada y las reseñas siguen en la tabla.
+#    Confirmar primero que la tabla está vacía en la base que sirve:
+psql -X -v ON_ERROR_STOP=1 -d "<base_servida>" -Atc \
+  "select count(*) from establishment_reviews"      # debe salir 0; si no, PARAR
+#    Recién entonces, con el tráfico aún cerrado, se reinyectan SOLO los datos:
 #    --data-only no toca el esquema, --single-transaction + --exit-on-error
 #    dejan la tabla vacía si una referencia no existe (nada a medias).
 pg_restore \
-  --dbname="host=<host> port=5432 user=<rol> dbname=<base>" \
+  --dbname="host=<host> port=5432 user=<rol> dbname=<base_servida>" \
   --data-only --table=establishment_reviews \
   --single-transaction --exit-on-error --no-owner --no-privileges \
   rollback-pre.dump
 
-# 4. Verificar antes de abrir tráfico: conteo igual al de la base viva y ningún
-#    autor o sede ausente (las FK son ON DELETE CASCADE).
-psql -Atc "select count(*) from establishment_reviews"
-psql -Atc "select count(*) from establishment_reviews r
+# 4. Verificar antes de abrir tráfico, contra esa misma base que sirve: el
+#    conteo debe igualar al de las reseñas de rollback-pre.dump (su origen) y
+#    ningún autor o sede puede quedar ausente (las FK son ON DELETE CASCADE).
+psql -X -v ON_ERROR_STOP=1 -d "<base_servida>" -Atc \
+  "select count(*) from establishment_reviews"
+psql -X -v ON_ERROR_STOP=1 -d "<base_servida>" -Atc \
+  "select count(*) from establishment_reviews r
            left join establishments e on e.id = r.establishment_id
            left join users u on u.id = r.author_id
            where e.id is null or u.id is null"                  # debe salir 0
 ```
+
+En los pasos 3 y 4, `<base_servida>` es la base contra la que arranca la
+aplicación: `reservas_rb_<AAAAMMDD>` si se repuntó `DATABASE_URL`, o `<base>` si
+se renombraron ambas bases. Nunca la que quedó como `<base>_rollback`, que ya
+tiene las reseñas de `rollback-pre.dump` y haría chocar la reimportación por
+clave. El `-d "<base_servida>"` es explícito por lo mismo que `--dbname` en la
+restauración: sin él `psql` cae en `PGDATABASE`, que es la base viva.
 
 Si el paso 3 aborta por una clave foránea, la transacción deja la tabla vacía:
 hay reseñas cuyo autor o sede solo existen en la base posterior al snapshot (se
@@ -425,7 +475,9 @@ conciliarlas cuando existan de nuevo sus referencias.
 Lo que **no** se hace en esta vía: insertar reseñas a mano en la base restaurada
 mientras sirve la imagen anterior (no las lee nadie y quedan fuera de la
 auditoría del respaldo), ni forzar el comparador del delta con un `DELETE` en
-`establishment_reviews` para que la restauración continúe: si de verdad se
+`establishment_reviews` para que la restauración continúe: la única forma
+autorizada de seguir es la excepción `ALLOW_LIVE_ONLY=establishment_reviews` del
+paso 2, que no toca datos y deja constancia de la decisión. Si de verdad se
 acepta perder el servicio de reseñas durante la reversión, se documenta la
 pérdida y las filas quedan igualmente en `rollback-pre.dump`.
 
