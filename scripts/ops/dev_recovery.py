@@ -55,15 +55,26 @@ def run(
     input_text: str | None = None,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(
-        args,
-        cwd=str(cwd) if cwd else None,
-        env=env,
-        input=input_text,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    if input_text is None:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    else:
+        proc = subprocess.run(
+            args,
+            cwd=str(cwd) if cwd else None,
+            env=env,
+            input=input_text,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or '').strip()
         if len(detail) > 1200:
@@ -126,20 +137,38 @@ def evidence_path(root: Path, mode: str, reserve_api: str, target_schema: str) -
     return root / EVIDENCE_DIR / f'{mode}-{reserve_api.split(":", 1)[1]}-{target_schema}.json'
 
 
-def atomic_write(path: Path, content: str, mode: int = 0o600) -> None:
+def atomic_write(path: Path, content: str | bytes, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
+    data = content.encode('utf-8') if isinstance(content, str) else content
     fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', dir=str(path.parent))
     try:
         os.fchmod(fd, mode)
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            handle.write(content)
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def snapshot_path(path: Path) -> tuple[bytes, int] | None:
+    if not path.exists():
+        return None
+    return path.read_bytes(), path.stat().st_mode & 0o777
+
+
+def restore_path(path: Path, snapshot: tuple[bytes, int] | None) -> None:
+    if snapshot is None:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return
+    data, mode = snapshot
+    atomic_write(path, data, mode)
 
 
 def write_plan(root: Path, values: dict[str, str]) -> None:
@@ -256,6 +285,7 @@ class Rehearsal:
             ['ghcr.io/cerbos/cerbos:0.58.0', 'cerbos/cerbos:0.58.0'],
         )
         self.containers: list[str] = []
+        self.network_created = False
         self.tmp: tempfile.TemporaryDirectory[str] | None = None
         self.env_file = ''
         self.db_name = f'dev-recovery-{self.id}-db'
@@ -267,11 +297,34 @@ class Rehearsal:
         self.containers.append(name)
         return name
 
+    def owns_container(self, name: str) -> bool:
+        proc = run(
+            [
+                'docker', 'inspect', '--format',
+                '{{index .Config.Labels "dev-recovery.rehearsal"}}', name,
+            ],
+            check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip() == self.id
+
+    def owns_network(self) -> bool:
+        proc = run(
+            [
+                'docker', 'network', 'inspect', '--format',
+                '{{index .Labels "dev-recovery.rehearsal"}}', self.network,
+            ],
+            check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip() == self.id
+
     def cleanup(self) -> None:
         for name in reversed(self.containers):
-            run(['docker', 'rm', '-f', '-v', name], check=False)
-        if self.containers:
+            if self.owns_container(name):
+                run(['docker', 'rm', '-f', '-v', name], check=False)
+        self.containers.clear()
+        if self.network_created and self.owns_network():
             run(['docker', 'network', 'rm', self.network], check=False)
+        self.network_created = False
         if self.tmp is not None:
             self.tmp.cleanup()
             self.tmp = None
@@ -343,8 +396,8 @@ class Rehearsal:
         log(f'ensayo {label}: ok')
         return proc.stdout
 
-    def start_api(self, name: str, image: str) -> str:
-        self.add_container(name)
+    def start_api(self, role: str, image: str) -> str:
+        name = f'api-{role}-{self.id}'
         run(
             [
                 'docker', 'run', '-d', '--name', name, '--pull', 'never',
@@ -355,6 +408,7 @@ class Rehearsal:
                 image, 'dist/main.js',
             ]
         )
+        self.add_container(name)
         base = f'http://{self.container_ip(name)}:3000'
         try:
             wait_http_json(
@@ -554,7 +608,7 @@ class Rehearsal:
                 '--label', f'dev-recovery.rehearsal={self.id}',
                 self.network,
             ])
-            self.add_container(self.db_name)
+            self.network_created = True
             run([
                 'docker', 'run', '-d', '--name', self.db_name, '--pull', 'never',
                 '--network', self.network,
@@ -564,6 +618,7 @@ class Rehearsal:
                 '-e', 'POSTGRES_DB=rehearsal',
                 self.pg_image,
             ])
+            self.add_container(self.db_name)
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if run(
@@ -576,7 +631,6 @@ class Rehearsal:
                 raise RecoveryError('PostgreSQL del ensayo no quedó listo.')
             log('ensayo: PostgreSQL aislado listo')
 
-            self.add_container(self.pdp_name)
             run([
                 'docker', 'run', '-d', '--name', self.pdp_name, '--pull', 'never',
                 '--network', self.network,
@@ -586,6 +640,7 @@ class Rehearsal:
                 self.cerbos_image,
                 'server', '--config=/config.yaml',
             ])
+            self.add_container(self.pdp_name)
             wait_http_json(
                 f'http://{self.container_ip(self.pdp_name)}:3592/_cerbos/health',
                 45,
@@ -616,8 +671,8 @@ class Rehearsal:
                 'authz:check de la reserva no verificó los permisos sobre el esquema objetivo.',
             )
 
-            reserve_base = self.start_api('api-reserva', self.reserve_image)
-            candidate_base = self.start_api('api-candidata', self.candidate_image)
+            reserve_base = self.start_api('reserva', self.reserve_image)
+            candidate_base = self.start_api('candidata', self.candidate_image)
             checks = self.probe_api(reserve_base, 'reserva', cash_ops=True)
             checks.extend(self.probe_api(candidate_base, 'candidata', cash_ops=False))
             self.summary = {
@@ -655,6 +710,7 @@ def prepare(args: argparse.Namespace) -> int:
     candidate = image_id(args.candidate)
     candidate_schema = pair_schema(repo, root, candidate)
     check_reader(repo, root, candidate)
+    check_command = 'check-api' if mode == 'api' else 'check'
 
     manifest = read_manifest(root, mode)
     active_api = image_id(args.active_api) if args.active_api else None
@@ -665,7 +721,6 @@ def prepare(args: argparse.Namespace) -> int:
     )
 
     if manifest is not None and manifest[2] == candidate_schema:
-        check_command = 'check-api' if mode == 'api' else 'check'
         run(['bash', str(pair_script(repo)), check_command, candidate], cwd=root)
         changed = '1' if not active_schema or active_schema != candidate_schema else '0'
         write_plan(
@@ -724,23 +779,42 @@ def prepare(args: argparse.Namespace) -> int:
         'commit': args.commit or '',
     }
     path = evidence_path(root, mode, active_api, candidate_schema)
-    atomic_write(path, json.dumps(evidence, indent=2, sort_keys=True) + '\n')
-    env = os.environ.copy()
-    env['SHIFT_RECOVERY_TARGET_SCHEMA'] = candidate_schema
-    pin_command = ['pin-api', active_api] if mode == 'api' else ['pin', active_api, manifest[1]]
-    run(['bash', str(pair_script(repo)), *pin_command], cwd=root, env=env)
-    write_plan(
-        root,
-        {
-            'MODE': mode,
-            'SCHEMA_CHANGED': '1',
-            'TARGET_SCHEMA': candidate_schema,
-            'SOURCE_SCHEMA': active_schema,
-            'RESERVE_API': active_api,
-            'REHEARSAL': 'passed',
-        },
-    )
-    log('ensayo superado, evidencia registrada y manifiesto fijado atómicamente')
+    manifest_path = root / manifest_name(mode)
+    plan_path = root / PLAN_FILE
+    routes_path = root / '.shift-site-routes'
+    manifest_before = snapshot_path(manifest_path)
+    plan_before = snapshot_path(plan_path)
+    evidence_before = snapshot_path(path)
+    routes_before = snapshot_path(routes_path)
+    try:
+        atomic_write(path, json.dumps(evidence, indent=2, sort_keys=True) + '\n')
+        write_plan(
+            root,
+            {
+                'MODE': mode,
+                'SCHEMA_CHANGED': '1',
+                'TARGET_SCHEMA': candidate_schema,
+                'SOURCE_SCHEMA': active_schema,
+                'RESERVE_API': active_api,
+                'REHEARSAL': 'passed',
+            },
+        )
+        env = os.environ.copy()
+        env['SHIFT_RECOVERY_TARGET_SCHEMA'] = candidate_schema
+        pin_command = ['pin-api', active_api] if mode == 'api' else ['pin', active_api, manifest[1]]
+        run(['bash', str(pair_script(repo)), *pin_command], cwd=root, env=env)
+        run(['bash', str(pair_script(repo)), check_command, candidate], cwd=root)
+    except Exception as error:
+        restore_path(path, evidence_before)
+        restore_path(routes_path, routes_before)
+        restore_path(plan_path, plan_before)
+        restore_path(manifest_path, manifest_before)
+        if isinstance(error, RecoveryError):
+            raise
+        raise RecoveryError(
+            f'La preparación falló y se restauró el estado previo: {error}'
+        ) from error
+    log('ensayo superado, evidencia registrada, entorno verificado y manifiesto fijado atómicamente')
     return 0
 
 
@@ -763,20 +837,32 @@ def guard(args: argparse.Namespace) -> int:
         '-U "${POSTGRES_USER:-postgres}" '
         '-d "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"\n'
     )
-    sql = (
-        "SELECT CASE WHEN to_regclass('public.shifts') IS NULL THEN 0 "
-        "ELSE (SELECT count(*) FROM public.shifts WHERE status = 'open') END;\n"
-    )
-    proc = run(
-        ['docker', 'compose', 'exec', '-T', 'db', 'sh', '-ec', query],
-        cwd=root,
-        input_text=sql,
-    )
-    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-    if not lines or lines[-1] != '0':
+
+    def psql_scalar(sql: str) -> str:
+        proc = run(
+            ['docker', 'compose', 'exec', '-T', 'db', 'sh', '-ec', query],
+            cwd=root,
+            input_text=sql,
+        )
+        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        if not lines:
+            raise RecoveryError('La consulta de turnos no devolvió resultado.')
+        return lines[-1]
+
+    table_exists = psql_scalar("SELECT to_regclass('public.shifts') IS NOT NULL;\n")
+    if table_exists == 'f':
+        log('tabla shifts ausente: se asume 0 turnos abiertos')
+        open_shifts = '0'
+    elif table_exists == 't':
+        open_shifts = psql_scalar("SELECT count(*) FROM public.shifts WHERE status = 'open';\n")
+    else:
+        raise RecoveryError(
+            f'No se pudo comprobar la existencia de public.shifts: {table_exists}'
+        )
+    if open_shifts != '0':
         raise RecoveryError(
             'Hay turnos abiertos o no se pudo comprobar: la migración requiere 0 turnos abiertos.\n'
-            + '\n'.join(lines)
+            + open_shifts
         )
     log('turnos abiertos: 0')
 
@@ -800,6 +886,7 @@ def guard(args: argparse.Namespace) -> int:
             proc = subprocess.run(
                 ['docker', 'compose', 'exec', '-T', 'db', 'sh', '-ec', dump_sh],
                 cwd=str(root),
+                stdin=subprocess.DEVNULL,
                 stdout=handle,
                 stderr=subprocess.PIPE,
             )

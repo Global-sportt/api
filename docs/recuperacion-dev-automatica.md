@@ -70,12 +70,19 @@ Si cambia el hash:
      Cerbos: `health/ready`, login, `/auth/me`, `/auth/me/permissions`,
      permisos Cerbos (`/admin/plans`) y operaciones de caja de la reserva
      (apertura, retiro y cierre) escribiendo sobre el esquema objetivo.
-4. Solo si el ensayo pasa se escribe la evidencia inmutable
+4. Solo si el ensayo pasa se registra la evidencia
    `.shift-recovery-evidence/<modo>-<reserve_id>-<hash_destino>.json` ligada a
-   los IDs y hashes origen/destino, y se fija el manifiesto atómicamente con
-   `pin`/`pin-api` usando `SHIFT_RECOVERY_TARGET_SCHEMA`. El manifiesto conserva
-   el hash objetivo; la reserva puede tener el hash origen y la evidencia
-   vincula ambos. Si falla cualquier paso no se cambia el manifiesto.
+   los IDs y hashes origen/destino, se prepara el plan completo y se fija el
+   manifiesto atómicamente con `pin`/`pin-api` usando
+   `SHIFT_RECOVERY_TARGET_SCHEMA`. Antes de autorizar la migración se ejecutan
+   sobre el entorno real las mismas comprobaciones que en la ruta rápida
+   (`check` o `check-api`; en `api_only` se reutiliza `verify_api_only` para
+   exigir que el portal esté detenido o ausente, y `check`/`check-api` valida
+   hash/evidencia, portal activo y compatibilidad de la candidata). La
+   preparación es transaccional: si falla el plan, `pin` o
+   `check`/`check-api`, se restauran el manifiesto, el plan, la evidencia y
+   `.shift-site-routes` previos. El manifiesto conserva el hash objetivo; la
+   reserva puede tener el hash origen y la evidencia vincula ambos.
 5. Los siguientes despliegues con el mismo hash objetivo pasan por el camino
    rápido de `check`, sin repetir el ensayo.
 
@@ -141,7 +148,18 @@ cambios de contrato no expansivos.
   y rutas de error de Compose/rutas.
 - `python3 -m unittest scripts/ci/test_dev_recovery.py`: puerta de expansión
   revisada, guard de turnos, backup y fallos.
-- `.github/workflows/ci.yml` ejecuta ambas pruebas. El ensayo real con
-  PostgreSQL/Cerbos se puede lanzar en EC2 con
-  `python3 scripts/ops/dev_recovery.py prepare ...` sobre imágenes locales, sin
-  tocar el host DEV.
+- `.github/workflows/ci.yml` ejecuta ambas pruebas.
+- `scripts/ops/dev_recovery.py prepare` **no es de solo lectura**: si se usa el
+  `DEPLOY_PATH` real de DEV como `--root`, escribe la evidencia en
+  `.shift-recovery-evidence/`, ejecuta `pin`/`pin-api` con
+  `SHIFT_RECOVERY_TARGET_SCHEMA` y actualiza `.shift-recovery-plan`; el
+  manifiesto queda asociado al hash del esquema candidato aunque DEV todavía no
+  se haya migrado (y se restaura el estado previo si falla la preparación).
+- Para un ensayo real con PostgreSQL/Cerbos en EC2 que no modifique la reserva
+  de DEV, usa un directorio desechable como `--root` con una copia del
+  manifiesto previo (`.shift-recovery-pair` o `.shift-recovery-api`). Si vas a
+  ejercitar la ruta rápida `check`/`check-api`, copia también
+  `docker-compose.yml` (y `.env` si Compose lo requiere) en ese directorio;
+  apunta `--repo` al árbol de trabajo. La evidencia, el `pin` y el plan quedan
+  solo en el directorio desechable y el host DEV no se toca. Un ensayo con
+  `--root "$DEPLOY_PATH"` sí modifica la configuración de recuperación de DEV.

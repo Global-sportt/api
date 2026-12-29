@@ -138,11 +138,13 @@ jobs:
           pre_manifest=".deploy-pre-$run_id"
           rollback_done=0
           migration_started=0
+          manifest_existed=0
+          pre_manifest_ready=0
 
           health_check() {
             [ -n "${HEALTH_URL:-}" ] || return 1
             for intento in $(seq 1 30); do
-              if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
+              if curl -fsS -m 10 "$HEALTH_URL" </dev/null | grep -q '"status":"ok"'; then
                 return 0
               fi
               sleep 5
@@ -202,12 +204,21 @@ jobs:
                 rollback_done=1
               elif [ "$migration_started" -eq 0 ]; then
                 # Fallo antes de migrar: el contenedor anterior sigue sirviendo.
-                if [ -f "$pre_manifest" ]; then
-                  tmp_manifest=$(mktemp ".shift-recovery-$mode.XXXXXX")
-                  cp "$pre_manifest" "$tmp_manifest" &&
-                    mv "$tmp_manifest" ".shift-recovery-$mode" &&
-                    echo "Manifiesto previo restaurado tras fallo antes de migrar."
-                else
+                if [ "$manifest_existed" -eq 1 ]; then
+                  if [ "$pre_manifest_ready" -eq 1 ] && [ -f "$pre_manifest" ]; then
+                    if tmp_manifest=$(mktemp ".shift-recovery-$mode.XXXXXX") &&
+                      cp "$pre_manifest" "$tmp_manifest" &&
+                      mv "$tmp_manifest" ".shift-recovery-$mode"; then
+                      rm -f "$pre_manifest"
+                      echo "Manifiesto previo restaurado tras fallo antes de migrar."
+                    else
+                      rm -f "$tmp_manifest"
+                      echo "::error::No se pudo restaurar el manifiesto previo; revisar antes de reintentar."
+                    fi
+                  else
+                    echo "::warning::No se pudo respaldar el manifiesto previo; se conserva intacto."
+                  fi
+                elif [ "$pre_manifest_ready" -eq 1 ]; then
                   rm -f ".shift-recovery-$mode"
                 fi
                 rm -f "$marker" "$target_marker"
@@ -219,39 +230,50 @@ jobs:
 
           rm -f .deploy-rollback-* .deploy-pre-*
           if [ -f ".shift-recovery-$mode" ]; then
-            cp ".shift-recovery-$mode" "$pre_manifest"
-            chmod 600 "$pre_manifest"
+            manifest_existed=1
+            pre_tmp=$(mktemp "$pre_manifest.XXXXXX")
+            if cp ".shift-recovery-$mode" "$pre_tmp" &&
+              chmod 600 "$pre_tmp" &&
+              mv "$pre_tmp" "$pre_manifest"; then
+              pre_manifest_ready=1
+            else
+              rm -f "$pre_tmp"
+              echo "::error::No se pudo respaldar el manifiesto previo; se aborta sin modificarlo."
+              exit 1
+            fi
+          else
+            pre_manifest_ready=1
           fi
 
           active_api=
-          active_node=$(docker compose ps -a -q node 2>/dev/null | head -n1 || true)
+          active_node=$(docker compose ps -a -q node </dev/null 2>/dev/null | head -n1 || true)
           if [ -n "$active_node" ]; then
-            active_api=$(docker inspect -f '{{.Image}}' "$active_node")
+            active_api=$(docker inspect -f '{{.Image}}' "$active_node" </dev/null)
           fi
 
           rm -rf api.new
           mkdir api.new
-          tar -xzf "/tmp/api-$sha.tar.gz" -C api.new
+          tar -xzf "/tmp/api-$sha.tar.gz" -C api.new </dev/null
           rm -f "/tmp/api-$sha.tar.gz"
 
           # El arbol del repo reemplaza al anterior; el .env no esta en git.
-          rsync -a --delete api.new/ api/
+          rsync -a --delete api.new/ api/ </dev/null
           rm -rf api.new
 
-          docker compose up -d db pdp
+          docker compose up -d db pdp </dev/null
           for intento in $(seq 1 60); do
-            estado=$(docker inspect -f '{{.State.Health.Status}}' n7q4d8-db-1 2>/dev/null || echo desconocido)
+            estado=$(docker inspect -f '{{.State.Health.Status}}' n7q4d8-db-1 </dev/null 2>/dev/null || echo desconocido)
             [ "$estado" = "healthy" ] && break
             sleep 2
           done
 
-          docker compose build node
-          candidate=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local)
+          docker compose build node </dev/null
+          candidate=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local </dev/null)
           [[ "$candidate" =~ ^sha256:[0-9a-f]{64}$ ]]
 
           prepare_args=(--root "$destino" --repo "$destino/api" --mode "$mode" --candidate "$candidate" --commit "$sha")
           if [ -n "$active_api" ]; then prepare_args+=(--active-api "$active_api"); fi
-          python3 api/scripts/ops/dev_recovery.py prepare "${prepare_args[@]}"
+          python3 api/scripts/ops/dev_recovery.py prepare "${prepare_args[@]}" </dev/null
 
           SCHEMA_CHANGED=0
           if [ ! -s .shift-recovery-plan ]; then
@@ -267,7 +289,7 @@ jobs:
           cp ".shift-recovery-$mode" "$marker.tmp"
           read -r recovery_api _ < "$marker.tmp"
           [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]
-          imagen_nueva=$(docker image inspect -f "{{.Id}}" n7q4d8-node:local)
+          imagen_nueva=$(docker image inspect -f "{{.Id}}" n7q4d8-node:local </dev/null)
           docker run --rm --network none -i --entrypoint node "$imagen_nueva" - < api/scripts/ci/check-password-reader.cjs
           if ! docker run --rm --network none -i --entrypoint node "$recovery_api" - < api/scripts/ci/check-password-reader.cjs; then
             echo "::error::Fija una imagen de recuperación compatible con las contraseñas exactas antes de desplegar."
@@ -280,7 +302,7 @@ jobs:
           mv "$marker.tmp" "$marker"
 
           if [ "$SCHEMA_CHANGED" = 1 ]; then
-            python3 api/scripts/ops/dev_recovery.py guard --root "$destino" --run-id "$run_id"
+            python3 api/scripts/ops/dev_recovery.py guard --root "$destino" --run-id "$run_id" </dev/null
           fi
 
           # bash -s lee el guion por stdin. Si Compose lo hereda, su primer
@@ -290,12 +312,12 @@ jobs:
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:check </dev/null
 
-          docker compose up -d node
+          docker compose up -d node </dev/null
 
           # El health check puede pasar con el contenedor viejo si Compose no
           # lo recreo. Verifica que el servicio corra la imagen recien armada.
-          contenedor_node=$(docker compose ps -q node | head -n1)
-          imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node")
+          contenedor_node=$(docker compose ps -q node </dev/null | head -n1)
+          imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node" </dev/null)
           if [ "$imagen_actual" != "$imagen_nueva" ]; then
             echo "::error::El contenedor node no quedo con la imagen recien construida"
             exit 1
