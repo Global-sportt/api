@@ -58,7 +58,8 @@ export class PriceRuleDto {
   endsAtMinutes!: number;
 
   @ApiProperty({
-    description: 'Precio de la franja en unidades menores, mayor que 0.',
+    description:
+      'Precio entero de la franja en unidades de la moneda. COP usa pesos enteros: 18000 representa $18.000.',
     minimum: 1,
     maximum: MAX_PRICE_AMOUNT_MINOR,
     example: 18000,

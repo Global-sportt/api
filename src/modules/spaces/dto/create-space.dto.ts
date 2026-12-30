@@ -71,10 +71,10 @@ export class CreateSpaceDto {
   bufferMinutes?: number;
 
   @ApiPropertyOptional({
-    example: 4500000,
+    example: 45000,
     minimum: 1,
     description:
-      'Tarifa fija por hora en unidades menores (COP). Entero mayor que cero.',
+      'Tarifa fija por hora en unidades monetarias de la plataforma. Para COP son pesos enteros: 45000 representa $45.000. Entero mayor que cero.',
   })
   @IsOptional()
   @IsInt()
