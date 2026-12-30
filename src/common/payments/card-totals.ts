@@ -10,7 +10,7 @@
  *             / (1 - gatewayRate × (1 + iva))
  *
  * Rates come from configuration; nothing here is hardcoded. Amounts are in the
- * platform's smallest chargeable unit (whole pesos for COP, cents otherwise)
+ * platform's smallest chargeable unit (whole pesos for COP, ISO currency minor units otherwise)
  * and the result is rounded half-up, the convention the ledger already uses for
  * money.
  */
@@ -64,11 +64,38 @@ function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
 /**
  * Gateway amounts travel in major units (`106827.18`), while the platform
  * stores the smallest chargeable unit of each currency: whole pesos for COP
- * (no decimals in circulation) and cents for the rest. These helpers are the
+ * (no decimals in circulation) and ISO currency minor units for the rest. These helpers are the
  * only place that conversion lives.
  */
-export function currencyExponent(currency: string): number {
-  return currency.toUpperCase() === 'COP' ? 0 : 2;
+const ZERO_DECIMAL = new Set([
+  'COP',
+  'BIF',
+  'CLP',
+  'DJF',
+  'GNF',
+  'ISK',
+  'JPY',
+  'KMF',
+  'KRW',
+  'PYG',
+  'RWF',
+  'UGX',
+  'UYI',
+  'VND',
+  'VUV',
+  'XAF',
+  'XOF',
+  'XPF',
+]);
+const THREE_DECIMAL = new Set(['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']);
+const FOUR_DECIMAL = new Set(['CLF', 'UYW']);
+// ISO 4217 (SIX list-one.xml), with the platform's whole-peso COP override.
+export function currencyExponent(currency: string | null | undefined = 'COP'): number {
+  const code = (currency || 'COP').trim().toUpperCase() || 'COP';
+  if (ZERO_DECIMAL.has(code)) return 0;
+  if (THREE_DECIMAL.has(code)) return 3;
+  if (FOUR_DECIMAL.has(code)) return 4;
+  return 2;
 }
 
 export function toGatewayAmount(amountMinor: bigint, currency: string): number {
