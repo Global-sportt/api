@@ -9,6 +9,13 @@ type BookingPrisma = Pick<PrismaService, 'booking'>;
  * Calificar exige al menos una reserva **completada** (`status = completed`) en
  * esa sede como jugador. Las canceladas, vencidas o pendientes de pago no
  * habilitan la reseña: se califica lo que se jugó.
+ *
+ * Un **bloqueo de calendario** de competencia tampoco cuenta: es una reserva
+ * que crea el gestor para ocupar la cancha con él como `playerId`, no una
+ * reserva jugada. Se distingue por su fila en `MatchSchedule` (relación 1:1 con
+ * la reserva), así que se excluye explícitamente: sin esto, un gestor con
+ * atribuciones para mover ese bloqueo hasta `completed` podría calificar una
+ * sede en la que no jugó y mover su promedio y su orden públicos.
  */
 export async function hasCompletedBooking(
   prisma: BookingPrisma,
@@ -20,6 +27,7 @@ export async function hasCompletedBooking(
       playerId: userId,
       establishmentId,
       status: BookingStatus.completed,
+      matchSchedule: { is: null },
     },
     select: { id: true },
   });

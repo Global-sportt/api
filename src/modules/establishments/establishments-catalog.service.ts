@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { EstablishmentStatus, Prisma, SpaceStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
-import { venueRating } from '@/modules/reviews/venue-rating-summary';
+import { venueRatingOrEmpty } from '@/modules/reviews/venue-rating-summary';
 import type { VenueRating } from '@/modules/reviews/venue-reviews.types';
 import { establishmentNotFound } from './active-establishment';
 import { freshCoordinates } from './establishment-coordinates';
@@ -9,11 +9,12 @@ import {
   collectPhotos,
   collectSports,
   customerPoint,
-  loadActiveVenueSummaries,
+  loadActiveVenueCandidates,
   matchesCity,
   paginate,
   publicCatalogSelect,
   publishedDistanceKm,
+  publishedVenueSummary,
   slugKey,
   venueDistanceKm,
   type CustomerPoint,
@@ -143,12 +144,15 @@ export class EstablishmentsCatalogService {
     const point = customerPoint(query);
     const city = query.city?.trim();
     const sport = query.sport?.trim();
+    // Se ordena con la distancia sin redondear: el desempate por cercanía usa
+    // el valor real, y el redondeo a una décima se aplica al publicar. Así dos
+    // sedes a 3,04 y 3,01 km no quedan empatadas en 3 km y ordenadas por nombre.
     const items = sortVenueSummaries(
-      (await loadActiveVenueSummaries(this.prisma, point))
+      (await loadActiveVenueCandidates(this.prisma, point))
         .filter((venue) => matchesCity(venue.city, city))
         .filter((venue) => matchesSport(venue.sports, sport)),
       { withCity: true, withDistance: point !== null },
-    );
+    ).map(publishedVenueSummary);
 
     return paginate(items, query.page, query.pageSize);
   }
@@ -170,7 +174,7 @@ export class EstablishmentsCatalogService {
     return toDetail(
       row,
       point,
-      await venueRating(this.prisma, row.id),
+      await venueRatingOrEmpty(this.prisma, row.id),
     );
   }
 

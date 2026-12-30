@@ -30,6 +30,8 @@ import {
   uniqueConstraintError,
 } from './mocks/venue-review-fixtures';
 
+const OFF_TRANSACTION = 'operación de reseñas fuera de la transacción';
+
 function build(
   options: {
     establishment?: { id: string; status: EstablishmentStatus } | null;
@@ -38,6 +40,7 @@ function build(
   } = {},
 ) {
   const prisma = {
+    $transaction: jest.fn(),
     establishment: {
       findUnique: jest
         .fn()
@@ -56,6 +59,19 @@ function build(
             : options.completedBooking,
         ),
     },
+    // El cliente raíz rechaza las operaciones de reseñas: si el servicio las
+    // ejecutara con `this.prisma` en vez del cliente de la transacción, la
+    // prueba falla en lugar de dar por buena una escritura sin atomicidad.
+    establishmentReview: {
+      upsert: jest.fn().mockRejectedValue(new Error(OFF_TRANSACTION)),
+      update: jest.fn().mockRejectedValue(new Error(OFF_TRANSACTION)),
+      groupBy: jest.fn().mockRejectedValue(new Error(OFF_TRANSACTION)),
+    },
+  };
+  // Transacción interactiva: la devolución de llamada recibe un cliente PROPIO,
+  // distinto del raíz, como en la base real; un fallo dentro de ella rechaza la
+  // promesa igual que en la base real.
+  const tx = {
     establishmentReview: {
       upsert: jest.fn().mockResolvedValue(reviewRow()),
       update: jest.fn().mockResolvedValue(reviewRow()),
@@ -64,16 +80,20 @@ function build(
         .mockResolvedValue(options.aggregate ?? [SAVED_AGGREGATE]),
     },
   };
+  prisma.$transaction.mockImplementation(
+    async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
+  );
 
   return {
     service: new VenueReviewsWriteService(prisma as unknown as PrismaService),
     prisma,
+    tx,
   };
 }
 
 describe('VenueReviewsWriteService.save', () => {
   it('guarda la reseña propia y devuelve el promedio actualizado', async () => {
-    const { service, prisma } = build();
+    const { service, tx } = build();
 
     await expect(
       service.save(AUTHOR_ID, ESTABLISHMENT_ID, SAVE_REVIEW_INPUT),
@@ -83,7 +103,7 @@ describe('VenueReviewsWriteService.save', () => {
       ratingAverage: SAVED_RATING_AVERAGE,
       ratingCount: SAVED_RATING_COUNT,
     });
-    expect(prisma.establishmentReview.upsert).toHaveBeenCalledWith({
+    expect(tx.establishmentReview.upsert).toHaveBeenCalledWith({
       where: {
         establishmentId_authorId: {
           establishmentId: ESTABLISHMENT_ID,
@@ -102,14 +122,14 @@ describe('VenueReviewsWriteService.save', () => {
   });
 
   it('un comentario vacío se guarda como sin comentario', async () => {
-    const { service, prisma } = build();
-    prisma.establishmentReview.upsert.mockResolvedValue(
+    const { service, tx } = build();
+    tx.establishmentReview.upsert.mockResolvedValue(
       reviewRow({ comment: null, rating: MAX_STARS }),
     );
 
     await service.save(AUTHOR_ID, ESTABLISHMENT_ID, BLANK_COMMENT_INPUT);
 
-    expect(prisma.establishmentReview.upsert).toHaveBeenCalledWith(
+    expect(tx.establishmentReview.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         update: { rating: MAX_STARS, comment: null },
       }),
@@ -117,7 +137,7 @@ describe('VenueReviewsWriteService.save', () => {
   });
 
   it('sin reserva completada responde 403 y no escribe', async () => {
-    const { service, prisma } = build({ completedBooking: null });
+    const { service, prisma, tx } = build({ completedBooking: null });
 
     await expect(
       service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
@@ -127,10 +147,12 @@ describe('VenueReviewsWriteService.save', () => {
         playerId: AUTHOR_ID,
         establishmentId: ESTABLISHMENT_ID,
         status: COMPLETED_BOOKING_STATUS,
+        matchSchedule: { is: null },
       },
       select: { id: true },
     });
     expect(prisma.establishmentReview.upsert).not.toHaveBeenCalled();
+    expect(tx.establishmentReview.upsert).not.toHaveBeenCalled();
   });
 
   it('una sede inexistente o inactiva responde 404', async () => {
@@ -164,14 +186,14 @@ describe('VenueReviewsWriteService.save', () => {
   });
 
   it('cuenta puntos de código: un emoji ocupa un carácter, no dos', async () => {
-    const { service: accepted, prisma: acceptedPrisma } = build();
+    const { service: accepted, tx: acceptedTx } = build();
 
     await accepted.save(AUTHOR_ID, ESTABLISHMENT_ID, {
       rating: MAX_STARS,
       comment: COMMENT_AT_LIMIT,
     });
 
-    expect(acceptedPrisma.establishmentReview.upsert).toHaveBeenCalledWith(
+    expect(acceptedTx.establishmentReview.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         update: { rating: MAX_STARS, comment: COMMENT_AT_LIMIT },
       }),
@@ -187,11 +209,11 @@ describe('VenueReviewsWriteService.save', () => {
   });
 
   it('si dos primeros guardados chocan en la clave única, reintenta como actualización', async () => {
-    const { service, prisma } = build();
-    prisma.establishmentReview.upsert.mockRejectedValueOnce(
+    const { service, prisma, tx } = build();
+    tx.establishmentReview.upsert.mockRejectedValueOnce(
       uniqueConstraintError(),
     );
-    prisma.establishmentReview.update.mockResolvedValueOnce(
+    tx.establishmentReview.update.mockResolvedValueOnce(
       reviewRow({ comment: null }),
     );
 
@@ -201,7 +223,7 @@ describe('VenueReviewsWriteService.save', () => {
       RATING_ONLY_INPUT,
     );
 
-    expect(prisma.establishmentReview.update).toHaveBeenCalledWith({
+    expect(tx.establishmentReview.update).toHaveBeenCalledWith({
       where: {
         establishmentId_authorId: {
           establishmentId: ESTABLISHMENT_ID,
@@ -211,6 +233,8 @@ describe('VenueReviewsWriteService.save', () => {
       data: { rating: SAVED_RATING, comment: null },
       select: expect.any(Object),
     });
+    // La colisión descarta la primera transacción y el reintento abre otra.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(saved).toMatchObject({
       review: {
         rating: SAVED_RATING,
@@ -222,13 +246,43 @@ describe('VenueReviewsWriteService.save', () => {
   });
 
   it('propaga los errores que no son la colisión de la clave (sede, autor)', async () => {
-    const { service, prisma } = build();
+    const { service, prisma, tx } = build();
     const failure = recordNotFoundError();
-    prisma.establishmentReview.upsert.mockRejectedValueOnce(failure);
+    tx.establishmentReview.upsert.mockRejectedValueOnce(failure);
 
     await expect(
       service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
     ).rejects.toBe(failure);
-    expect(prisma.establishmentReview.update).not.toHaveBeenCalled();
+    expect(tx.establishmentReview.update).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('guarda la reseña y lee el promedio en la misma transacción', async () => {
+    const { service, prisma, tx } = build();
+
+    await service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT);
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.establishmentReview.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.establishmentReview.groupBy).toHaveBeenCalledTimes(1);
+    // Las operaciones de reseñas usan solo el cliente de la transacción: el
+    // cliente raíz las rechazaría y ninguna se ejecuta contra él.
+    expect(prisma.establishmentReview.upsert).not.toHaveBeenCalled();
+    expect(prisma.establishmentReview.groupBy).not.toHaveBeenCalled();
+  });
+
+  it('si el promedio no se puede leer el guardado falla y no reintenta', async () => {
+    const { service, prisma, tx } = build();
+    const failure = new Error('agregado caído');
+    tx.establishmentReview.groupBy.mockRejectedValueOnce(failure);
+
+    await expect(
+      service.save(AUTHOR_ID, ESTABLISHMENT_ID, RATING_ONLY_INPUT),
+    ).rejects.toBe(failure);
+    // La transacción entera se descarta: nada queda guardado y el reintento
+    // como actualización solo existe para la colisión de la clave.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.establishmentReview.upsert).toHaveBeenCalledTimes(1);
+    expect(tx.establishmentReview.update).not.toHaveBeenCalled();
   });
 });

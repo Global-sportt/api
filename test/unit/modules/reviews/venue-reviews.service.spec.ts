@@ -180,6 +180,7 @@ describe('VenueReviewsService.getMyReview', () => {
         playerId: AUTHOR_ID,
         establishmentId: ESTABLISHMENT_ID,
         status: COMPLETED_BOOKING_STATUS,
+        matchSchedule: { is: null },
       },
       select: { id: true },
     });

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, ProfileSex, UserStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { normalizeEmail } from '@/common/utils/crypto.util';
-import { buildDisplayName } from './profile.constants';
+import { buildDisplayName, DEFAULT_OAUTH_DISPLAY_NAME } from './profile.constants';
 import {
   assignGlobalPlayerGroup,
   createActiveUserWithPlayerGroup,
@@ -124,7 +124,7 @@ export class UsersService {
           profile: {
             create: {
               displayName:
-                input.displayName?.trim() || this.defaultName(input.email),
+                input.displayName?.trim() || DEFAULT_OAUTH_DISPLAY_NAME,
               avatarUrl: input.avatarUrl,
             },
           },
@@ -290,11 +290,6 @@ export class UsersService {
     userId: string,
   ): Promise<void> {
     await assignGlobalPlayerGroup(tx, userId);
-  }
-
-  private defaultName(email: string): string {
-    const local = normalizeEmail(email).split('@')[0] ?? 'Jugador';
-    return local.replace(/[._-]+/g, ' ').trim() || 'Jugador';
   }
 }
 

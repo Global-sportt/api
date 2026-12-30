@@ -2,7 +2,7 @@ import { EstablishmentStatus, Prisma } from '@prisma/client';
 import { AppError } from '@/common/errors/app-error';
 import type { PrismaService } from '@/prisma/prisma.service';
 import {
-  loadVenueRatings,
+  loadVenueRatingsOrEmpty,
   NO_VENUE_RATING,
 } from '@/modules/reviews/venue-rating-summary';
 import type { VenueRating } from '@/modules/reviews/venue-reviews.types';
@@ -170,6 +170,9 @@ export type VenueCandidate = PublicVenueSummary;
  * con su distancia sin redondear: es la lectura que comparten el catálogo
  * público y el feed personalizado de `venue-recommendations`. Las inactivas no
  * entran nunca.
+ *
+ * El agregado de estrellas se lee de forma tolerante: si falla, las sedes se
+ * publican sin calificación en lugar de dejar sin catálogo al cliente.
  */
 export async function loadActiveVenueCandidates(
   prisma: CatalogPrisma,
@@ -179,27 +182,13 @@ export async function loadActiveVenueCandidates(
     where: { status: EstablishmentStatus.active },
     select: publicCatalogSelect,
   });
-  const ratings = await loadVenueRatings(
+  const ratings = await loadVenueRatingsOrEmpty(
     prisma,
     rows.map((row) => row.id),
   );
 
   return rows.map((row) =>
     toVenueCandidate(row, point, ratings.get(row.id) ?? NO_VENUE_RATING),
-  );
-}
-
-/**
- * Sedes activas tal como se publican: con la distancia ya redondeada. El
- * catálogo anónimo no necesita el valor exacto; el feed sí, para decidir el
- * radio antes de publicar, y por eso lee `loadActiveVenueCandidates`.
- */
-export async function loadActiveVenueSummaries(
-  prisma: CatalogPrisma,
-  point: CustomerPoint | null,
-): Promise<PublicVenueSummary[]> {
-  return (await loadActiveVenueCandidates(prisma, point)).map(
-    publishedVenueSummary,
   );
 }
 

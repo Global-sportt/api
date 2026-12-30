@@ -29,6 +29,7 @@ import {
 import { withBearer } from './support/e2e-request';
 import {
   closeUsersE2eApp,
+  deleteE2eAuthEvents,
   e2ePrisma,
   e2eServer,
   initUsersE2eApp,
@@ -202,6 +203,10 @@ describe('Sedes recomendadas para mí (HTTP e2e)', () => {
           });
         }
         if (userIds.length > 0) {
+          // El registro y el inicio de sesión del harness dejan filas en
+          // `auth_events`; su FK hacia `users` es SET NULL, así que se borran
+          // antes de las personas para no dejar rastro huérfano.
+          await deleteE2eAuthEvents(userIds);
           await prisma.user.deleteMany({ where: { id: { in: userIds } } });
         }
       }
