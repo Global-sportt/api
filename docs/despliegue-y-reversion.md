@@ -114,6 +114,16 @@ nunca con `--dbname "postgresql://usuario:<clave>@…"`. Para las herramientas q
 sí son de Prisma (`npm run authz:check`, `db:verify-constraints`) se sigue
 usando `DATABASE_URL` con su `?schema=`, que ahí es válido.
 
+## Reversión en DEV con la pareja de emergencia
+
+En DEV, la reversión de aplicación usa la pareja de emergencia probada y
+fijada por `scripts/ops/shift-recovery-pair.sh` bajo el lock
+`.deploy-dev.lock` y en la misma sesión SSH que el despliegue, la salud y el
+rollback. El detalle de portales compatibles por etiqueta, evidencias de
+expansión revisada y ensayo aislado está en
+`docs/recuperacion-dev-automatica.md`. `restore` nunca restaura la base: el
+respaldo sigue siendo el procedimiento manual coordinado de abajo.
+
 ## Reversión: restaurar el respaldo coordinado
 
 La única reversión soportada es **restaurar el snapshot previo** de forma

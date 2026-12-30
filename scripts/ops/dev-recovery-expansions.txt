@@ -1,0 +1,18 @@
+# Expansiones de esquema revisadas para reutilizar la última API estable como
+# reserva de emergencia sin reconstruirla.
+#
+# Cada línea autoriza exactamente un salto de hash de esquema origen -> destino.
+# Solo se agrega tras revisar la migración (expandir, sin retirar ni romper el
+# contrato anterior) y tras comprobar que el ensayo aislado de
+# scripts/ops/dev_recovery.py pasa en CI/EC2 antes de desplegar.
+#
+# Formato:
+#   <sha256-origen> <sha256-destino>  # motivo/commit de la revisión
+#
+# Sin una línea exacta para ambos hashes, el despliegue aborta y exige la ruta
+# manual estricta de docs/despliegue-caja-turnos.md.
+
+# 20261227120000_establishment_reviews: CREATE TABLE + índices, sin retirar ni
+# cambiar contrato anterior. Ensayo aislado real PostgreSQL 16 / Cerbos 0.58
+# superado con shift-pair-api:v2-backup -> shift-pair-api:v3-candidate.
+abd6bcc7e805ef558f91b2ed7956baca13e428fe30b44e1a704c9e8323bf9d78 1fc73ab518d2d1cf84e9d8ca521ae2f81cbafde2ff21042606f5a43699325c68

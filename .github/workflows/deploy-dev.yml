@@ -2,12 +2,17 @@ name: Deploy dev
 
 # Despliega en la instancia de desarrollo cada push a develop.
 #
-# - El build y las migraciones ocurren en la instancia. Si algo falla antes de
-#   reemplazar `node`, el contenedor anterior sigue sirviendo.
+# - Todo el cambio, la comprobación de salud y el rollback ocurren en una sola
+#   sesión SSH bajo el lock de host `.deploy-dev.lock`. El cliente usa el mismo
+#   lock y la misma regla de sesión única.
+# - La pareja de emergencia (API de reserva + portal probado) queda fijada en
+#   `.shift-recovery-pair`; el portal activo se acepta si es el mismo ID fijado
+#   o una imagen con la etiqueta `org.global-sportt.shift-contract=cash-v1`.
+# - Si el hash de esquema cambia, solo se reutiliza la última API estable tras
+#   un ensayo aislado real con PostgreSQL/Cerbos y una expansión revisada en
+#   Git. Si falta la prueba se aborta y se mantiene la ruta manual estricta.
 # - Las migraciones se aplican con la imagen nueva antes de reconciliar los
 #   permisos: `authz:reconcile` necesita el esquema actualizado.
-# - El cliente Prisma se genera en el build (`postinstall` -> `prisma generate`)
-#   y la API se reconstruye con el mismo commit que trae las migraciones.
 # - La instancia se apaga sola por inactividad, asi que el primer paso la
 #   despierta y espera al SSH.
 # - La Lambda del wake autoriza temporalmente el /32 del runner en el puerto
@@ -37,7 +42,7 @@ jobs:
     name: Desplegar API en dev
     if: github.repository == 'Global-sportt/api'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -98,144 +103,238 @@ jobs:
           scp -i "$HOME/.ssh/deploy" -o BatchMode=yes /tmp/api.tar.gz \
             "$DEPLOY_USER@$DEPLOY_HOST:/tmp/api-$GITHUB_SHA.tar.gz"
 
-      - name: Construir y reiniciar
+      # El bloque remoto recibe HEALTH_URL por la primera línea de stdin y el
+      # guion por las siguientes, de modo que el secreto no aparece en `ps` ni
+      # en los argumentos del comando remoto. El lock se toma tras `cd` al
+      # DEPLOY_PATH antes de mutar nada y se mantiene hasta el health/rollback.
+      - name: Construir, desplegar, comprobar salud y revertir en la misma sesión
         id: deploy
+        env:
+          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
+          DEPLOY_MODE: ${{ inputs.api_only && 'api' || 'pair' }}
         run: |
           set -euo pipefail
-          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${{ inputs.api_only && 'api' || 'pair' }}" <<'REMOTE' | tee "$RUNNER_TEMP/deploy-api.log"
-          set -euo pipefail
+          remote_args=$(printf '%q ' "$DEPLOY_PATH" "$GITHUB_SHA" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$DEPLOY_MODE")
+          remote_cmd="bash -c 'IFS= read -r HEALTH_URL; export HEALTH_URL; exec bash -s -- \"\$@\"' -- ${remote_args}"
+          {
+            printf '%s\n' "$HEALTH_URL"
+            cat <<'REMOTE'
+          set -Eeuo pipefail
           destino="$1"
           sha="$2"
           run_id="$3"
           mode="$4"
           check=check
-          if [ "$mode" = api ]; then check=check-api; fi
+          restore=restore
+          if [ "$mode" = api ]; then check=check-api; restore=restore-api; fi
           cd "$destino"
           test -f docker-compose.yml
           test -f .env
+          exec 9>>.deploy-dev.lock
+          flock -w 900 9
 
           marker=".deploy-rollback-$run_id"
-          rm -f "$marker"
+          target_marker="$marker.target"
+          pre_manifest=".deploy-pre-$run_id"
+          rollback_done=0
+          migration_started=0
+          manifest_existed=0
+          pre_manifest_ready=0
+
+          health_check() {
+            [ -n "${HEALTH_URL:-}" ] || return 1
+            for intento in $(seq 1 30); do
+              if curl -fsS -m 10 "$HEALTH_URL" </dev/null | grep -q '"status":"ok"'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          rollback() {
+            set +e
+            echo "Despliegue fallido; evaluando reversión..."
+            if [ ! -f "$marker" ]; then
+              echo "Sin restauración $run_id"
+              return 0
+            fi
+            if ! cmp -s "$marker" ".shift-recovery-$mode"; then
+              echo "::error::El manifiesto cambió respecto al marcador; no se revierte automáticamente."
+              return 1
+            fi
+            read -r recovery_api _ < "$marker"
+            if ! [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::El marcador no contiene una imagen de recuperación válida."
+              return 1
+            fi
+            if ! docker run --rm --network none -i --entrypoint node "$recovery_api" \
+              - < api/scripts/ci/check-password-reader.cjs; then
+              echo "::error::Lector de contraseñas de recuperación incompatible; no se revierte."
+              return 1
+            fi
+            target_image=
+            if [ -f "$target_marker" ]; then target_image=$(cat "$target_marker"); fi
+            if [ -n "$target_image" ]; then
+              SHIFT_RECOVERY_TARGET_IMAGE="$target_image" \
+                bash api/scripts/ops/shift-recovery-pair.sh "$restore" </dev/null
+            else
+              bash api/scripts/ops/shift-recovery-pair.sh "$restore" </dev/null
+            fi
+            restore_rc=$?
+            if [ "$restore_rc" -ne 0 ]; then
+              echo "::error::La restauración $run_id falló; mantener pausa y seguir el runbook."
+              return "$restore_rc"
+            fi
+            if health_check; then
+              echo "Restauración completada $run_id"
+              return 0
+            fi
+            echo "::error::La API de recuperación no respondió sana tras la restauración."
+            return 1
+          }
+
+          on_exit() {
+            status=$?
+            trap - EXIT
+            if [ "$status" -ne 0 ]; then
+              set +e
+              if [ "$migration_started" -eq 1 ] && [ -f "$marker" ]; then
+                rollback
+                rollback_done=1
+              elif [ "$migration_started" -eq 0 ]; then
+                # Fallo antes de migrar: el contenedor anterior sigue sirviendo.
+                if [ "$manifest_existed" -eq 1 ]; then
+                  if [ "$pre_manifest_ready" -eq 1 ] && [ -f "$pre_manifest" ]; then
+                    if tmp_manifest=$(mktemp ".shift-recovery-$mode.XXXXXX") &&
+                      cp "$pre_manifest" "$tmp_manifest" &&
+                      mv "$tmp_manifest" ".shift-recovery-$mode"; then
+                      rm -f "$pre_manifest"
+                      echo "Manifiesto previo restaurado tras fallo antes de migrar."
+                    else
+                      rm -f "$tmp_manifest"
+                      echo "::error::No se pudo restaurar el manifiesto previo; revisar antes de reintentar."
+                    fi
+                  else
+                    echo "::warning::No se pudo respaldar el manifiesto previo; se conserva intacto."
+                  fi
+                elif [ "$pre_manifest_ready" -eq 1 ]; then
+                  rm -f ".shift-recovery-$mode"
+                fi
+                rm -f "$marker" "$target_marker"
+              fi
+            fi
+            exit "$status"
+          }
+          trap on_exit EXIT
+
+          rm -f .deploy-rollback-* .deploy-pre-*
+          if [ -f ".shift-recovery-$mode" ]; then
+            manifest_existed=1
+            pre_tmp=$(mktemp "$pre_manifest.XXXXXX")
+            if cp ".shift-recovery-$mode" "$pre_tmp" &&
+              chmod 600 "$pre_tmp" &&
+              mv "$pre_tmp" "$pre_manifest"; then
+              pre_manifest_ready=1
+            else
+              rm -f "$pre_tmp"
+              echo "::error::No se pudo respaldar el manifiesto previo; se aborta sin modificarlo."
+              exit 1
+            fi
+          else
+            pre_manifest_ready=1
+          fi
+
+          active_api=
+          active_node=$(docker compose ps -a -q node </dev/null 2>/dev/null | head -n1 || true)
+          if [ -n "$active_node" ]; then
+            active_api=$(docker inspect -f '{{.Image}}' "$active_node" </dev/null)
+          fi
 
           rm -rf api.new
           mkdir api.new
-          tar -xzf "/tmp/api-$sha.tar.gz" -C api.new
+          tar -xzf "/tmp/api-$sha.tar.gz" -C api.new </dev/null
           rm -f "/tmp/api-$sha.tar.gz"
 
           # El arbol del repo reemplaza al anterior; el .env no esta en git.
-          rsync -a --delete api.new/ api/
+          rsync -a --delete api.new/ api/ </dev/null
           rm -rf api.new
 
-          docker compose up -d db pdp
+          docker compose up -d db pdp </dev/null
           for intento in $(seq 1 60); do
-            estado=$(docker inspect -f '{{.State.Health.Status}}' n7q4d8-db-1 2>/dev/null || echo desconocido)
+            estado=$(docker inspect -f '{{.State.Health.Status}}' n7q4d8-db-1 </dev/null 2>/dev/null || echo desconocido)
             [ "$estado" = "healthy" ] && break
             sleep 2
           done
 
-          docker compose build node
-          bash api/scripts/ops/shift-recovery-pair.sh "$check" n7q4d8-node:local </dev/null
+          docker compose build node </dev/null
+          candidate=$(docker image inspect -f '{{.Id}}' n7q4d8-node:local </dev/null)
+          [[ "$candidate" =~ ^sha256:[0-9a-f]{64}$ ]]
 
-          # Aplica las migraciones pendientes con la imagen nueva antes de
-          # tocar el contenedor en servicio. Si falla la migración, Prisma
-          # debe confirmar el estado del esquema antes de restaurar la pareja.
-          # bash -s lee el guion por stdin. Si Compose lo hereda, su primer
-          # run puede consumir las órdenes de reconciliación y reinicio.
-          # Publicar el marcador completo antes de cualquier cambio de esquema.
+          prepare_args=(--root "$destino" --repo "$destino/api" --mode "$mode" --candidate "$candidate" --commit "$sha")
+          if [ -n "$active_api" ]; then prepare_args+=(--active-api "$active_api"); fi
+          python3 api/scripts/ops/dev_recovery.py prepare "${prepare_args[@]}" </dev/null
+
+          SCHEMA_CHANGED=0
+          if [ ! -s .shift-recovery-plan ]; then
+            echo "::error::Falta el plan de recuperación preparado."
+            exit 1
+          fi
+          while IFS='=' read -r key value; do
+            if [ "$key" = "SCHEMA_CHANGED" ]; then SCHEMA_CHANGED="$value"; fi
+          done < .shift-recovery-plan
+          [[ "$SCHEMA_CHANGED" =~ ^[01]$ ]]
+
+          # Publicar el marcador estable antes de cualquier cambio de esquema.
           cp ".shift-recovery-$mode" "$marker.tmp"
-          # El esquema por sí solo no garantiza que ambas imágenes lean exact$.
-          # Comprobar el ID fijado en la copia antes de habilitar escrituras.
           read -r recovery_api _ < "$marker.tmp"
           [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]
-          imagen_nueva=$(docker image inspect -f "{{.Id}}" n7q4d8-node:local)
+          imagen_nueva=$(docker image inspect -f "{{.Id}}" n7q4d8-node:local </dev/null)
           docker run --rm --network none -i --entrypoint node "$imagen_nueva" - < api/scripts/ci/check-password-reader.cjs
           if ! docker run --rm --network none -i --entrypoint node "$recovery_api" - < api/scripts/ci/check-password-reader.cjs; then
             echo "::error::Fija una imagen de recuperación compatible con las contraseñas exactas antes de desplegar."
             exit 1
           fi
           cmp "$marker.tmp" ".shift-recovery-$mode"
+          printf '%s\n' "$candidate" > "$target_marker.tmp"
+          chmod 600 "$target_marker.tmp"
+          mv "$target_marker.tmp" "$target_marker"
           mv "$marker.tmp" "$marker"
+
+          if [ "$SCHEMA_CHANGED" = 1 ]; then
+            python3 api/scripts/ops/dev_recovery.py guard --root "$destino" --run-id "$run_id" </dev/null
+          fi
+
+          # bash -s lee el guion por stdin. Si Compose lo hereda, su primer
+          # run puede consumir las órdenes de reconciliación y reinicio.
+          migration_started=1
           docker compose run -T --rm --no-deps --entrypoint "" node npm run db:deploy </dev/null
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:reconcile </dev/null
           docker compose run -T --rm --no-deps --entrypoint "" node npm run authz:check </dev/null
 
-          docker compose up -d node
+          docker compose up -d node </dev/null
 
           # El health check puede pasar con el contenedor viejo si Compose no
           # lo recreo. Verifica que el servicio corra la imagen recien armada.
-          contenedor_node=$(docker compose ps -q node | head -n1)
-          imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node")
+          contenedor_node=$(docker compose ps -q node </dev/null | head -n1)
+          imagen_actual=$(docker inspect -f '{{.Image}}' "$contenedor_node" </dev/null)
           if [ "$imagen_actual" != "$imagen_nueva" ]; then
             echo "::error::El contenedor node no quedo con la imagen recien construida"
             exit 1
           fi
+
+          if ! health_check; then
+            echo "::error::La API no respondio sana despues del despliegue"
+            exit 1
+          fi
+          rm -f "$pre_manifest"
           echo "API verificada $sha"
           REMOTE
+          } | ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$remote_cmd" \
+            | tee "$RUNNER_TEMP/deploy-api.log"
           # Un SSH que sale con código cero antes de reiniciar no acredita el despliegue.
           grep -Fxq "API verificada $GITHUB_SHA" "$RUNNER_TEMP/deploy-api.log"
-
-      - name: Comprobar salud
-        id: health
-        env:
-          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
-        run: |
-          set -euo pipefail
-          for intento in $(seq 1 30); do
-            if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
-              echo "API sana"
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::La API no respondio sana despues del despliegue"
-          exit 1
-
-      - name: Revertir si fallo el despliegue
-        if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
-        env:
-          HEALTH_URL: ${{ secrets.DEPLOY_HEALTH_URL }}
-        run: |
-          set -euo pipefail
-          ssh -i "$HOME/.ssh/deploy" -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            bash -s -- "$DEPLOY_PATH" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${{ inputs.api_only && 'api' || 'pair' }}" <<'REMOTE' | tee "$RUNNER_TEMP/restore-api.log"
-          set -euo pipefail
-          destino="$1"
-          run_id="$2"
-          mode="$3"
-          restore=restore
-          if [ "$mode" = api ]; then restore=restore-api; fi
-          cd "$destino"
-
-          marker=".deploy-rollback-$run_id"
-          if [ ! -f "$marker" ]; then
-            echo "Sin restauración $run_id"
-            exit 0
-          fi
-
-          cmp "$marker" ".shift-recovery-$mode"
-          read -r recovery_api _ < "$marker"
-          [[ "$recovery_api" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker run --rm --network none -i --entrypoint node "$recovery_api" - < api/scripts/ci/check-password-reader.cjs
-          bash api/scripts/ops/shift-recovery-pair.sh "$restore" </dev/null
-          echo "Restauración completada $run_id"
-          REMOTE
-
-          if grep -Fxq "Sin restauración $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/restore-api.log"; then
-            echo "::warning::No se ejecutó la recuperación. El despliegue no registró el marcador."
-            exit 0
-          fi
-          grep -Fxq "Restauración completada $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$RUNNER_TEMP/restore-api.log"
-
-          for intento in $(seq 1 24); do
-            if curl -fsS -m 10 "$HEALTH_URL" | grep -q '"status":"ok"'; then
-              echo "::warning::La API de recuperación responde. Antes de habilitar caja verificar el esquema y los cierres según docs/despliegue-caja-turnos.md."
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::La reversión no dejó la API sana"
-          exit 1
 
       - name: Revocar acceso SSH del runner
         if: always()

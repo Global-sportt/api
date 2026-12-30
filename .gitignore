@@ -23,6 +23,8 @@ coverage/
 *.log
 npm-debug.log*
 .eslintcache
+__pycache__/
+*.pyc
 
 # Cerbos / herramientas (artefactos locales de corrida)
 *.pid
