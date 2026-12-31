@@ -66,13 +66,29 @@ function buildService(options?: {
       sentAt: row.status === MarketingDeliveryStatus.sent ? new Date() : null,
     }),
   );
+  const matchesStatus = (
+    status: MarketingDeliveryStatus,
+    whereStatus: unknown,
+  ): boolean => {
+    if (whereStatus === undefined) return true;
+    if (typeof whereStatus === 'string') return status === whereStatus;
+    if (whereStatus && typeof whereStatus === 'object' && 'not' in whereStatus) {
+      return status !== (whereStatus as { not: MarketingDeliveryStatus }).not;
+    }
+    if (whereStatus && typeof whereStatus === 'object' && 'in' in whereStatus) {
+      return (whereStatus as { in: MarketingDeliveryStatus[] }).in.includes(
+        status,
+      );
+    }
+    return false;
+  };
   const matchesDelivery = (
     row: DeliveryRow,
     where: Record<string, unknown>,
   ): boolean =>
     (where.campaignId === undefined || row.campaignId === where.campaignId) &&
     (where.id === undefined || row.id === where.id) &&
-    (where.status === undefined || row.status === where.status);
+    matchesStatus(row.status, where.status);
 
   const users = (options?.users ?? []).map((user, index) => ({
     id: `user-${index + 1}`,
@@ -974,6 +990,9 @@ describe('MarketingService', () => {
     );
     await claimFailure;
     await sendStart;
+    // Deja que un rechazo con `Promise.all` llegue a `deliverCampaign` antes
+    // de comprobar que el cierre no empezó.
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     // El segundo reclamo falló, pero el cierre no puede empezar mientras el
     // primer envío sigue en vuelo.
@@ -1010,10 +1029,22 @@ describe('MarketingService', () => {
     prisma.marketingCampaign.findUnique.mockResolvedValue(
       campaignRow({ status: MarketingCampaignStatus.sending }),
     );
-    // La adquisición gana, pero al reclamar la concesión ya es de otro.
+    // La adquisición gana, pero antes del reclamo la concesión pertenece a
+    // otro despacho: el `where` debe filtrar por el `dispatchLeaseId` propio.
+    const otherLease = 'otro-despacho';
     prisma.marketingCampaign.updateMany.mockImplementation(
-      async ({ where }: { where: Record<string, unknown> }) =>
-        where.OR ? { count: 1 } : { count: 0 },
+      async ({
+        where,
+      }: {
+        where: Record<string, unknown>;
+      }): Promise<{ count: number }> => {
+        if (where.OR) return { count: 1 };
+        // Si la consulta omitiera el filtro de concesión, dejaría reclamar.
+        if (where.dispatchLeaseId === undefined) return { count: 1 };
+        return where.dispatchLeaseId === otherLease
+          ? { count: 1 }
+          : { count: 0 };
+      },
     );
     prisma.marketingCampaign.findFirst.mockResolvedValue(null);
 
@@ -1105,6 +1136,132 @@ describe('MarketingService', () => {
       status: MarketingCampaignStatus.failed,
       sentCount: 0,
       failedCount: 1,
+    });
+  });
+
+  it('reconcilia la entrega si WhatsApp acepta después de que otro despacho la cerró', async () => {
+    const { service, prisma, whatsapp, deliveryRows, logger } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    const baseUpdateMany = (
+      prisma.marketingDelivery.updateMany as jest.Mock
+    ).getMockImplementation() as unknown as (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+    let closedByRecovery = false;
+    prisma.marketingDelivery.updateMany.mockImplementation(
+      async (args: {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        if (
+          args.where.id === 'd-1' &&
+          args.where.status === MarketingDeliveryStatus.sending &&
+          args.data.status === MarketingDeliveryStatus.sent &&
+          !closedByRecovery
+        ) {
+          // Otro despacho reanudó la campaña tras vencer la concesión y cerró
+          // la entrega como fallida antes de que este trabajador confirmara.
+          deliveryRows[0].status = MarketingDeliveryStatus.failed;
+          closedByRecovery = true;
+          return { count: 0 };
+        }
+        return baseUpdateMany(args);
+      },
+    );
+
+    prisma.marketingCampaign.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toMatchObject({
+      status: 409,
+      code: 'MARKETING_SEND_IN_PROGRESS',
+    });
+
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    expect(deliveryRows[0].status).toBe(MarketingDeliveryStatus.sent);
+    expect(logger.raw.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'marketing_delivery_sent_after_close',
+        campaignId: CAMPAIGN_ID,
+        deliveryId: 'd-1',
+        to: '****4567',
+      }),
+      'marketing_delivery_sent_after_close',
+    );
+    // El cierre de este despacho no corre (perdió la concesión): la única
+    // escritura de la campaña es la reconciliación de la entrega aceptada.
+    expect(prisma.marketingCampaign.update).toHaveBeenCalledTimes(1);
+    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
+      where: { id: CAMPAIGN_ID },
+      data: {
+        status: MarketingCampaignStatus.sent,
+        recipients: 1,
+        sentCount: 1,
+        failedCount: 0,
+        sentAt: expect.any(Date),
+      },
+    });
+  });
+
+  it('conserva la campaña en sending si otra entrega sigue en vuelo al reconciliar', async () => {
+    const { service, prisma, deliveryRows } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+        { phone: '573112223344', status: MarketingDeliveryStatus.sending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    const baseUpdateMany = (
+      prisma.marketingDelivery.updateMany as jest.Mock
+    ).getMockImplementation() as unknown as (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+    let closedByRecovery = false;
+    prisma.marketingDelivery.updateMany.mockImplementation(
+      async (args: {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        if (
+          args.where.id === 'd-1' &&
+          args.where.status === MarketingDeliveryStatus.sending &&
+          args.data.status === MarketingDeliveryStatus.sent &&
+          !closedByRecovery
+        ) {
+          deliveryRows[0].status = MarketingDeliveryStatus.failed;
+          closedByRecovery = true;
+          return { count: 0 };
+        }
+        return baseUpdateMany(args);
+      },
+    );
+    prisma.marketingCampaign.findFirst.mockResolvedValueOnce(null);
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toMatchObject({
+      status: 409,
+      code: 'MARKETING_SEND_IN_PROGRESS',
+    });
+
+    expect(deliveryRows[0].status).toBe(MarketingDeliveryStatus.sent);
+    expect(deliveryRows[1].status).toBe(MarketingDeliveryStatus.sending);
+    expect(prisma.marketingCampaign.update).toHaveBeenCalledTimes(1);
+    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
+      where: { id: CAMPAIGN_ID },
+      data: {
+        status: MarketingCampaignStatus.sending,
+        recipients: 2,
+        sentCount: 1,
+        failedCount: 0,
+      },
     });
   });
 

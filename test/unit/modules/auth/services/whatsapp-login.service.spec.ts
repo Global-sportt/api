@@ -41,17 +41,19 @@ function buildService(options?: {
     codeHash: `hash:${CODE}`,
     attempts: 0,
     expiresAt: new Date(Date.now() + 60_000),
-    consumedAt: null,
+    consumedAt: null as Date | null,
     createdAt: new Date(),
   };
 
-  const phoneLoginCode = {
+  const newCodeDelegate = () => ({
     findFirst: jest.fn().mockResolvedValue(null),
     count: jest.fn().mockResolvedValue(options?.codesInWindow ?? 0),
     create: jest.fn().mockResolvedValue({ id: record.id }),
     update: jest.fn().mockResolvedValue(record),
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-  };
+  });
+  const phoneLoginCode = newCodeDelegate();
+  const txPhoneLoginCode = newCodeDelegate();
   const tx = {
     // El doble solo acepta el bloqueo por celular: si el servicio ejecutara
     // otra sentencia (p. ej. `SELECT 1`) la prueba falla.
@@ -67,7 +69,7 @@ function buildService(options?: {
         return 0;
       },
     ),
-    phoneLoginCode,
+    phoneLoginCode: txPhoneLoginCode,
   };
   const prisma = {
     phoneLoginCode,
@@ -138,7 +140,7 @@ function buildService(options?: {
 
 describe('WhatsAppLoginService.requestCode', () => {
   it('responde igual para un celular sin cuenta y no guarda ni envía nada', async () => {
-    const { service, prisma, users, whatsapp, events } = buildService();
+    const { service, tx, users, whatsapp, events } = buildService();
     users.findByPhone.mockResolvedValue(null);
 
     const result = await service.requestCode(PHONE, META);
@@ -147,7 +149,7 @@ describe('WhatsAppLoginService.requestCode', () => {
     expect(result.message).toMatch(/Si el celular tiene una cuenta activa/);
     // Misma forma de respuesta para cualquier celular, con o sin cuenta.
     expect(result.dev?.code).toMatch(/^\d{6}$/);
-    expect(prisma.phoneLoginCode.create).not.toHaveBeenCalled();
+    expect(tx.phoneLoginCode.create).not.toHaveBeenCalled();
     expect(whatsapp.sendLoginCode).not.toHaveBeenCalled();
     expect(events.record).not.toHaveBeenCalled();
   });
@@ -174,13 +176,13 @@ describe('WhatsAppLoginService.requestCode', () => {
   });
 
   it('crea el código ligado a la cuenta, lo envía y lo audita', async () => {
-    const { service, prisma, tx, whatsapp, events } = buildService();
+    const { service, tx, whatsapp, events } = buildService();
     const before = Date.now();
 
     const result = await service.requestCode('+57 (300) 123-4567', META);
     await flushBackground();
 
-    const created = prisma.phoneLoginCode.create.mock.calls[0][0];
+    const created = tx.phoneLoginCode.create.mock.calls[0][0];
     expect(created.data.phone).toBe(CANONICAL_PHONE);
     expect(created.data.userId).toBe(USER_ID);
     expect(created.data.codeHash).toBe(`hash:${result.dev?.code}`);
@@ -188,7 +190,7 @@ describe('WhatsAppLoginService.requestCode', () => {
     expect(ttl).toBeGreaterThanOrEqual(15 * 60 * 1000 - 1000);
     expect(ttl).toBeLessThanOrEqual(15 * 60 * 1000 + 1000 + 1000);
     // Un código nuevo invalida los anteriores del mismo celular.
-    expect(prisma.phoneLoginCode.updateMany).toHaveBeenCalledWith({
+    expect(tx.phoneLoginCode.updateMany).toHaveBeenCalledWith({
       where: { phone: CANONICAL_PHONE, consumedAt: null },
       data: { consumedAt: expect.any(Date) },
     });
@@ -224,8 +226,8 @@ describe('WhatsAppLoginService.requestCode', () => {
   });
 
   it('no reenvía si el código vigente se creó hace menos de un minuto', async () => {
-    const { service, prisma, whatsapp } = buildService();
-    prisma.phoneLoginCode.findFirst.mockResolvedValue({
+    const { service, tx, whatsapp } = buildService();
+    tx.phoneLoginCode.findFirst.mockResolvedValue({
       createdAt: new Date(),
     });
 
@@ -233,17 +235,17 @@ describe('WhatsAppLoginService.requestCode', () => {
     await flushBackground();
 
     expect(result.message).toMatch(/Si el celular tiene una cuenta activa/);
-    expect(prisma.phoneLoginCode.create).not.toHaveBeenCalled();
+    expect(tx.phoneLoginCode.create).not.toHaveBeenCalled();
     expect(whatsapp.sendLoginCode).not.toHaveBeenCalled();
   });
 
   it('respeta el tope de códigos emitidos por celular en la ventana', async () => {
-    const { service, prisma, whatsapp } = buildService({ codesInWindow: 5 });
+    const { service, tx, whatsapp } = buildService({ codesInWindow: 5 });
 
     await service.requestCode(PHONE, META);
     await flushBackground();
 
-    expect(prisma.phoneLoginCode.create).not.toHaveBeenCalled();
+    expect(tx.phoneLoginCode.create).not.toHaveBeenCalled();
     expect(whatsapp.sendLoginCode).not.toHaveBeenCalled();
   });
 
@@ -273,13 +275,14 @@ describe('WhatsAppLoginService.requestCode', () => {
   });
 
   it('rechaza con 400 un número que no es celular colombiano', async () => {
-    const { service, prisma } = buildService();
+    const { service, prisma, tx } = buildService();
 
     await expect(service.requestCode('1012345678', META)).rejects.toMatchObject({
       status: 400,
       code: 'VALIDATION_ERROR',
     });
     expect(prisma.phoneLoginCode.findFirst).not.toHaveBeenCalled();
+    expect(tx.phoneLoginCode.findFirst).not.toHaveBeenCalled();
   });
 });
 
@@ -291,6 +294,8 @@ describe('WhatsAppLoginService.loginWithCode', () => {
     const result = await service.loginWithCode(PHONE, CODE, META, 'mobile');
 
     expect(result).toEqual({ accessToken: 'access' });
+    // Solo el delegado transaccional escribe el consumo del código.
+    expect(prisma.phoneLoginCode.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.phoneLoginCode.updateMany).toHaveBeenNthCalledWith(1, {
       where: {
         id: record.id,
@@ -300,7 +305,8 @@ describe('WhatsAppLoginService.loginWithCode', () => {
       },
       data: { attempts: { increment: 1 } },
     });
-    expect(prisma.phoneLoginCode.updateMany).toHaveBeenNthCalledWith(2, {
+    expect(tx.phoneLoginCode.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.phoneLoginCode.updateMany).toHaveBeenCalledWith({
       where: { id: record.id, consumedAt: null },
       data: { consumedAt: expect.any(Date) },
     });
@@ -320,7 +326,8 @@ describe('WhatsAppLoginService.loginWithCode', () => {
   });
 
   it('propaga el fallo al crear la sesión sin registrar el acceso', async () => {
-    const { service, prisma, sessions, users, events, record } = buildService();
+    const { service, prisma, tx, sessions, users, events, record } =
+      buildService();
     prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
     sessions.createSession.mockRejectedValueOnce(new Error('sin base'));
 
@@ -329,13 +336,85 @@ describe('WhatsAppLoginService.loginWithCode', () => {
     ).rejects.toThrow('sin base');
 
     expect(users.touchLastLogin).not.toHaveBeenCalled();
+    expect(tx.phoneLoginCode.updateMany).toHaveBeenCalledWith({
+      where: { id: record.id, consumedAt: null },
+      data: { consumedAt: expect.any(Date) },
+    });
+    expect(prisma.phoneLoginCode.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: record.id, consumedAt: null, attempts: { gt: 0 } },
+      data: { attempts: { decrement: 1 } },
+    });
     expect(events.record).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: AuthEventType.phone_login_succeeded }),
     );
   });
 
+  it('devuelve el intento reservado si falla la sesión en el quinto intento y permite reintentar', async () => {
+    const { service, prisma, tx, sessions, record } = buildService();
+    record.attempts = 4;
+    prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
+    prisma.phoneLoginCode.updateMany.mockImplementation(
+      async ({
+        data,
+      }: {
+        data: { attempts?: { increment?: number; decrement?: number } };
+      }) => {
+        if (data.attempts?.increment) {
+          if (record.attempts >= 5) return { count: 0 };
+          record.attempts += data.attempts.increment;
+          return { count: 1 };
+        }
+        if (data.attempts?.decrement) {
+          if (record.attempts <= 0) return { count: 0 };
+          record.attempts -= data.attempts.decrement;
+          return { count: 1 };
+        }
+        return { count: 1 };
+      },
+    );
+    let stagedConsumedAt: Date | null = null;
+    tx.phoneLoginCode.updateMany.mockImplementation(
+      async ({ data }: { data: { consumedAt?: Date } }) => {
+        stagedConsumedAt = data.consumedAt ?? null;
+        return { count: 1 };
+      },
+    );
+    prisma.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => unknown) => {
+        const previous = record.consumedAt;
+        stagedConsumedAt = null;
+        try {
+          const result = await run(tx);
+          record.consumedAt = stagedConsumedAt ?? previous;
+          return result;
+        } catch (error) {
+          record.consumedAt = previous;
+          throw error;
+        }
+      },
+    );
+    sessions.createSession.mockRejectedValueOnce(new Error('sin base'));
+
+    await expect(
+      service.loginWithCode(PHONE, CODE, META),
+    ).rejects.toThrow('sin base');
+
+    expect(record.attempts).toBe(4);
+    expect(record.consumedAt).toBeNull();
+    expect(prisma.phoneLoginCode.updateMany).toHaveBeenLastCalledWith({
+      where: { id: record.id, consumedAt: null, attempts: { gt: 0 } },
+      data: { attempts: { decrement: 1 } },
+    });
+
+    await expect(
+      service.loginWithCode(PHONE, CODE, META),
+    ).resolves.toEqual({ accessToken: 'access' });
+    expect(record.attempts).toBe(5);
+    expect(record.consumedAt).toBeInstanceOf(Date);
+  });
+
   it('rechaza con 401 un código incorrecto, sin consumirlo y auditando el fallo', async () => {
-    const { service, prisma, sessions, events, record } = buildService();
+    const { service, prisma, tx, sessions, events, record } = buildService();
     prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
 
     await expect(
@@ -344,6 +423,7 @@ describe('WhatsAppLoginService.loginWithCode', () => {
 
     // El intento ya quedó reservado con el incremento condicional; no hay consumo.
     expect(prisma.phoneLoginCode.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.phoneLoginCode.updateMany).not.toHaveBeenCalled();
     expect(prisma.phoneLoginCode.update).not.toHaveBeenCalled();
     expect(sessions.createSession).not.toHaveBeenCalled();
     expect(events.record).toHaveBeenCalledWith(
@@ -376,16 +456,16 @@ describe('WhatsAppLoginService.loginWithCode', () => {
   });
 
   it('rechaza el código ya consumido por otra petición', async () => {
-    const { service, prisma, sessions, record } = buildService();
+    const { service, prisma, tx, sessions, record } = buildService();
     prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
-    prisma.phoneLoginCode.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
+    tx.phoneLoginCode.updateMany.mockResolvedValueOnce({ count: 0 });
 
     await expect(
       service.loginWithCode(PHONE, CODE, META),
     ).rejects.toMatchObject({ status: 401, code: 'WHATSAPP_CODE_INVALID' });
     expect(sessions.createSession).not.toHaveBeenCalled();
+    // La carrera la ganó otra petición: no se devuelve la reserva del intento.
+    expect(prisma.phoneLoginCode.updateMany).toHaveBeenCalledTimes(1);
   });
 
   it('bloquea el celular tras demasiados fallos en la ventana', async () => {

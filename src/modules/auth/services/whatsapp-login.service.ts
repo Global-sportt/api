@@ -362,21 +362,43 @@ export class WhatsAppLoginService {
     meta: RequestMetadata,
     client: ClientType,
   ): Promise<IssuedSession> {
-    return this.prisma.$transaction(async (tx) => {
-      const consumed = await tx.phoneLoginCode.updateMany({
-        where: { id: record.id, consumedAt: null },
-        data: { consumedAt: new Date() },
+    let alreadyConsumed = false;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const consumed = await tx.phoneLoginCode.updateMany({
+          where: { id: record.id, consumedAt: null },
+          data: { consumedAt: new Date() },
+        });
+        if (consumed.count !== 1) {
+          alreadyConsumed = true;
+          throw this.invalidCode();
+        }
+        const session = await this.sessions.createSession(
+          user,
+          meta,
+          client,
+          tx,
+        );
+        await this.users.touchLastLogin(user.id, tx);
+        return session;
       });
-      if (consumed.count !== 1) throw this.invalidCode();
-      const session = await this.sessions.createSession(
-        user,
-        meta,
-        client,
-        tx,
-      );
-      await this.users.touchLastLogin(user.id, tx);
-      return session;
-    });
+    } catch (error) {
+      // Si la sesión no se llegó a abrir se devuelve el intento reservado,
+      // también en el quinto intento; si el código ya lo consumió otra
+      // petición, el intento cuenta como fallo.
+      if (!alreadyConsumed) await this.releaseAttempt(record.id);
+      throw error;
+    }
+  }
+
+  /** Devuelve la reserva de intento cuando no se pudo abrir la sesión. */
+  private async releaseAttempt(codeId: string): Promise<void> {
+    await this.prisma.phoneLoginCode
+      .updateMany({
+        where: { id: codeId, consumedAt: null, attempts: { gt: 0 } },
+        data: { attempts: { decrement: 1 } },
+      })
+      .catch(() => undefined);
   }
 
   private codeMessage(): string {

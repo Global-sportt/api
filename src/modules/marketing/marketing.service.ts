@@ -340,25 +340,10 @@ export class MarketingService {
         where: { campaignId, status: MarketingDeliveryStatus.sending },
         data: { status: MarketingDeliveryStatus.failed },
       });
-      const [recipients, pending, sent, failed] = await Promise.all([
-        tx.marketingDelivery.count({ where: { campaignId } }),
-        tx.marketingDelivery.count({
-          where: { campaignId, status: MarketingDeliveryStatus.pending },
-        }),
-        tx.marketingDelivery.count({
-          where: { campaignId, status: MarketingDeliveryStatus.sent },
-        }),
-        tx.marketingDelivery.count({
-          where: { campaignId, status: MarketingDeliveryStatus.failed },
-        }),
-      ]);
+      const { recipients, pending, sending, sent, failed } =
+        await deliveryCounts(tx, campaignId);
 
-      const status =
-        pending > 0
-          ? MarketingCampaignStatus.sending
-          : sent > 0
-            ? MarketingCampaignStatus.sent
-            : MarketingCampaignStatus.failed;
+      const status = campaignStatusFor({ pending, sending, sent });
       const updated = await tx.marketingCampaign.update({
         where: { id: campaignId },
         data: {
@@ -630,24 +615,128 @@ async function deliverOne(
   // reintenta esa escritura, nunca el envío. Si el reintento falla, la entrega
   // queda en `sending` y el error se propaga para que el cierre la cuente como
   // fallida (resultado incierto).
-  await markDeliverySent(prisma, delivery.id);
+  await markDeliverySent(prisma, logger, campaign.id, delivery);
   return 'done';
 }
 
+/**
+ * Confirma la entrega como `sent`. Si la escritura condicional no modifica
+ * filas porque otro despacho ya cerró la entrega (p. ej. como `failed` tras
+ * recuperar la concesión vencida), registra la discrepancia y reconcilia la
+ * entrega y los contadores de la campaña sin reenviar el mensaje.
+ */
 async function markDeliverySent(
   prisma: PrismaService,
-  deliveryId: string,
+  logger: AppLogger,
+  campaignId: string,
+  delivery: { id: string; phone: string },
 ): Promise<void> {
   const write = () =>
     prisma.marketingDelivery.updateMany({
-      where: { id: deliveryId, status: MarketingDeliveryStatus.sending },
+      where: { id: delivery.id, status: MarketingDeliveryStatus.sending },
       data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
     });
+  let written: { count: number };
   try {
-    await write();
+    written = await write();
   } catch {
-    await write();
+    written = await write();
   }
+  if (written.count === 1) return;
+
+  logger.raw.warn(
+    {
+      event: 'marketing_delivery_sent_after_close',
+      campaignId,
+      deliveryId: delivery.id,
+      to: maskPhoneSuffix(delivery.phone),
+    },
+    'marketing_delivery_sent_after_close',
+  );
+  await reconcileAcceptedDelivery(prisma, campaignId, delivery.id);
+}
+
+/**
+ * Reconcilia una entrega que WhatsApp aceptó después de que otro despacho la
+ * cerrara: la marca `sent` y recalcula contadores y estado de la campaña en una
+ * transacción con la fila de la campaña bloqueada. Nunca reenvía el mensaje.
+ */
+async function reconcileAcceptedDelivery(
+  prisma: PrismaService,
+  campaignId: string,
+  deliveryId: string,
+): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "marketing_campaigns" WHERE "id" = ${campaignId}::uuid FOR UPDATE`;
+    const updated = await tx.marketingDelivery.updateMany({
+      where: { id: deliveryId, status: { not: MarketingDeliveryStatus.sent } },
+      data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
+    });
+    if (updated.count !== 1) return false;
+    const { recipients, pending, sending, sent, failed } =
+      await deliveryCounts(tx, campaignId);
+    const status = campaignStatusFor({ pending, sending, sent });
+    const campaign = await tx.marketingCampaign.findUnique({
+      where: { id: campaignId },
+      select: { sentAt: true },
+    });
+    await tx.marketingCampaign.update({
+      where: { id: campaignId },
+      data: {
+        status,
+        recipients,
+        sentCount: sent,
+        failedCount: failed,
+        ...(status === MarketingCampaignStatus.sending
+          ? {}
+          : { sentAt: campaign?.sentAt ?? new Date() }),
+      },
+    });
+    return true;
+  });
+}
+
+/** Cuenta entregas por estado dentro de la transacción indicada. */
+async function deliveryCounts(
+  tx: Prisma.TransactionClient,
+  campaignId: string,
+): Promise<{
+  recipients: number;
+  pending: number;
+  sending: number;
+  sent: number;
+  failed: number;
+}> {
+  const [recipients, pending, sending, sent, failed] = await Promise.all([
+    tx.marketingDelivery.count({ where: { campaignId } }),
+    tx.marketingDelivery.count({
+      where: { campaignId, status: MarketingDeliveryStatus.pending },
+    }),
+    tx.marketingDelivery.count({
+      where: { campaignId, status: MarketingDeliveryStatus.sending },
+    }),
+    tx.marketingDelivery.count({
+      where: { campaignId, status: MarketingDeliveryStatus.sent },
+    }),
+    tx.marketingDelivery.count({
+      where: { campaignId, status: MarketingDeliveryStatus.failed },
+    }),
+  ]);
+  return { recipients, pending, sending, sent, failed };
+}
+
+/** La campaña sigue en envío mientras queden entregas pendientes o en vuelo. */
+function campaignStatusFor(input: {
+  pending: number;
+  sending: number;
+  sent: number;
+}): MarketingCampaignStatus {
+  if (input.pending > 0 || input.sending > 0) {
+    return MarketingCampaignStatus.sending;
+  }
+  return input.sent > 0
+    ? MarketingCampaignStatus.sent
+    : MarketingCampaignStatus.failed;
 }
 
 /**
