@@ -19,6 +19,8 @@ import type {
 import { presignR2Request } from './r2-presign';
 import {
   IMAGE_EXTENSIONS,
+  MARKETING_BANNER_CONTENT_TYPES,
+  MARKETING_BANNER_CONTENT_TYPE_MESSAGE,
   MARKETING_BANNER_MAX_BYTES,
 } from './uploads.constants';
 
@@ -147,8 +149,18 @@ export class UploadsService {
     const image = assertImageRequest(dto, storage);
     assertUuid(actorId, 'userId');
 
-    // El banner es la cabecera de imagen de la plantilla de WhatsApp: no puede
-    // superar el límite de imagen (5 MB) aunque el almacenamiento admita más.
+    // El banner es la cabecera de imagen de la plantilla de WhatsApp: solo
+    // JPEG o PNG (WebP no está garantizado) y sin superar el límite de 5 MB,
+    // aunque el almacenamiento admita más.
+    if (
+      !(MARKETING_BANNER_CONTENT_TYPES as readonly string[]).includes(
+        image.contentType,
+      )
+    ) {
+      throw new AppError(400, 'VALIDATION_ERROR', MARKETING_BANNER_CONTENT_TYPE_MESSAGE, [
+        { field: 'contentType', constraints: ['isIn'] },
+      ]);
+    }
     const maxBytes = Math.min(storage.maxImageBytes, MARKETING_BANNER_MAX_BYTES);
     if (image.sizeBytes > maxBytes) {
       throw new AppError(

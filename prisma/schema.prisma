@@ -2355,6 +2355,9 @@ model MarketingCampaign {
   sentCount        Int                     @default(0) @map("sent_count")
   failedCount      Int                     @default(0) @map("failed_count")
   skippedCount     Int                     @default(0) @map("skipped_count")
+  /// La audiencia superó `MARKETING_MAX_RECIPIENTS`: se guarda para que
+  /// `resume` devuelva el mismo resultado que el envío original.
+  truncated        Boolean                 @default(false)
   sentAt           DateTime?               @map("sent_at") @db.Timestamptz(6)
   /// Concesión exclusiva del despacho: solo quien tiene el lease vigente
   /// envía y cierra la campaña; si el proceso muere, el lease expira y

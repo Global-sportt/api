@@ -323,6 +323,12 @@ export class WhatsAppLoginService {
       );
       throw this.invalidCode();
     }
+    // El código solo sirve mientras el perfil conserve el mismo celular
+    // canónico: si administración lo cambia o lo borra, deja de valer.
+    if (normalizeColombianMobile(user.profile?.phone) !== phone) {
+      await this.recordFailure(phone, user.id, meta, 'phone_changed');
+      throw this.invalidCode();
+    }
     if (user.status !== UserStatus.active) {
       await this.recordFailure(phone, user.id, meta, 'account_not_active');
       throw new AppError(

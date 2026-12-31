@@ -575,6 +575,16 @@ export const envSchema = z
           message: 'debe servirse por https cuando WHATSAPP_ENABLED=true',
         });
       }
+      // En producción no hay ventana de servicio abierta: sin plantilla
+      // aprobada el mensaje no se entrega y el usuario espera un código que
+      // nunca llega. En desarrollo se permite texto libre.
+      if (env.NODE_ENV === 'production' && !env.WHATSAPP_TEMPLATE_NAME) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WHATSAPP_TEMPLATE_NAME'],
+          message: 'es obligatoria en producción cuando WHATSAPP_ENABLED=true',
+        });
+      }
     }
 
     if (env.WHATSAPP_MARKETING_TEMPLATE_NAME && !env.WHATSAPP_ENABLED) {

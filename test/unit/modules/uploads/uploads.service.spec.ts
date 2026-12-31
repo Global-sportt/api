@@ -463,5 +463,27 @@ describe('UploadsService', () => {
       );
       expect(logger.raw.info).not.toHaveBeenCalled();
     });
+
+    it('rechaza WebP para el banner aunque el almacenamiento lo admita', async () => {
+      await expectAppError(
+        service.presignMarketingBanner(OWNER_ID, {
+          contentType: 'image/webp',
+          sizeBytes: 1024,
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+      expect(logger.raw.info).not.toHaveBeenCalled();
+    });
+
+    it('acepta PNG para el banner', async () => {
+      const ticket = await service.presignMarketingBanner(OWNER_ID, {
+        contentType: 'image/png',
+        sizeBytes: 2048,
+      });
+
+      expect(ticket.key).toMatch(/^marketing\/banners\/[0-9a-f-]{36}\.png$/);
+      expect(ticket.headers).toEqual({ 'Content-Type': 'image/png' });
+    });
   });
 });

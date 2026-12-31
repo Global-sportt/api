@@ -389,6 +389,41 @@ describe('envSchema', () => {
     }
   });
 
+  it('exige la plantilla de WhatsApp en producción con WhatsApp encendido', () => {
+    const production = {
+      NODE_ENV: 'production',
+      COOKIE_SECURE: 'true',
+      SMTP_HOST: 'smtp.example.test',
+      MAIL_FROM,
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+    };
+
+    const withoutTemplate = parse(production);
+    expect(withoutTemplate.success).toBe(false);
+    if (!withoutTemplate.success) {
+      expect(
+        withoutTemplate.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_TEMPLATE_NAME',
+        ),
+      ).toBe(true);
+    }
+
+    // En desarrollo el texto libre sigue permitido.
+    expect(
+      parse({
+        WHATSAPP_ENABLED: 'true',
+        WHATSAPP_PHONE_NUMBER_ID: '123456',
+        WHATSAPP_ACCESS_TOKEN: 'token',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      parse({ ...production, WHATSAPP_TEMPLATE_NAME: 'codigo_acceso' }).success,
+    ).toBe(true);
+  });
+
   it('la plantilla con botón exige nombre de plantilla', () => {
     const buttonWithoutTemplate = parse({
       WHATSAPP_TEMPLATE_HAS_BUTTON: 'true',

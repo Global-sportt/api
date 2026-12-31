@@ -19,10 +19,10 @@ poder editarse. El `PATCH` rechaza con 400 un `null` explícito en cualquiera de
 los tres campos (solo omite los ausentes).
 
 El banner se sube con `POST /admin/marketing/uploads/banner`: la API firma una
-URL `PUT` y el objeto queda bajo `marketing/banners/`. Se acepta JPG, PNG o
-WebP y hasta **5 000 000 bytes** (el límite de imagen de WhatsApp, inferior al
+URL `PUT` y el objeto queda bajo `marketing/banners/`. Se acepta JPG o PNG y
+hasta **5 000 000 bytes** (el límite de imagen de WhatsApp, inferior al
 tope general del almacenamiento de imágenes), tanto al validar `sizeBytes` como
-en `maxBytes` de la URL firmada.
+en `maxBytes` de la URL firmada. WebP no se admite para el banner.
 
 ## Audiencia
 
@@ -126,7 +126,9 @@ no se marca como enviada.
   repiten y las que quedaron en `sending` se cierran como `failed` (resultado
   incierto: no se reenvían). Si al cerrar aún quedan `pending` (por ejemplo,
   una entrega que no se pudo reclamar), la campaña **sigue en `sending`** y la
-  concesión se libera para poder reanudarla; nunca vuelve a `draft`.
+  concesión se libera para poder reanudarla; nunca vuelve a `draft`. El
+  truncamiento calculado al reclamar (`truncated`) se guarda en la campaña y
+  `resume` devuelve el mismo valor.
 - **Fallo por destinatario**: no corta el envío; se registra `marketing_delivery_failed`
   con el celular enmascarado y el mensaje nunca. El resultado devuelve `sent`,
   `failed` y `skipped`.

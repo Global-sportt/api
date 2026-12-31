@@ -176,7 +176,12 @@ export class MarketingService {
       throw sendInProgress();
     }
     const campaign = await this.findOrFail(campaignId);
-    return this.deliverCampaign(campaign, leaseId, campaign.skippedCount, false);
+    return this.deliverCampaign(
+      campaign,
+      leaseId,
+      campaign.skippedCount,
+      campaign.truncated,
+    );
   }
 
   /**
@@ -204,7 +209,7 @@ export class MarketingService {
       }
       const audience = resolveAudience(dto.audience, audienceOf(campaign));
       const { phones, skipped, truncated } = await resolveRecipients(
-        this.prisma,
+        tx,
         this.config.env.MARKETING_MAX_RECIPIENTS,
         audience,
       );
@@ -223,6 +228,7 @@ export class MarketingService {
           sentCount: 0,
           failedCount: 0,
           skippedCount: skipped,
+          truncated,
           sentAt: null,
           dispatchLeaseId: leaseId,
           dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
@@ -275,6 +281,11 @@ export class MarketingService {
 
     const worker = async (): Promise<void> => {
       while (cursor < pending.length) {
+        // La entrega y el cursor se reservan de forma síncrona antes del
+        // primer `await`: dos workers nunca leen el mismo índice ni obtienen
+        // `undefined` con una sola entrega restante.
+        const delivery = pending[cursor];
+        cursor += 1;
         // La concesión se renueva antes de cada entrega; si otro despacho la
         // tomó (porque expiró), este worker se detiene sin tocar el resto.
         const renewed = await this.prisma.marketingCampaign.updateMany({
@@ -285,60 +296,36 @@ export class MarketingService {
         });
         if (renewed.count !== 1) return;
 
-        const delivery = pending[cursor];
-        cursor += 1;
-        const claimed = await this.prisma.marketingDelivery.updateMany({
-          where: { id: delivery.id, status: MarketingDeliveryStatus.pending },
-          data: { status: MarketingDeliveryStatus.sending },
-        });
-        if (claimed.count !== 1) continue;
-        try {
-          await this.whatsapp.sendCampaignMessage({
-            to: delivery.phone,
-            title: campaign.title,
-            message: campaign.message,
-            bannerUrl: campaign.bannerUrl,
-          });
-          await this.prisma.marketingDelivery.updateMany({
-            where: {
-              id: delivery.id,
-              status: MarketingDeliveryStatus.sending,
-            },
-            data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
-          });
-        } catch (error) {
-          await this.prisma.marketingDelivery
-            .updateMany({
-              where: {
-                id: delivery.id,
-                status: MarketingDeliveryStatus.sending,
-              },
-              data: { status: MarketingDeliveryStatus.failed },
-            })
-            .catch(() => undefined);
-          // El celular se registra enmascarado y el mensaje nunca.
-          this.logger.raw.warn(
-            {
-              event: 'marketing_delivery_failed',
-              campaignId: campaign.id,
-              to: maskPhoneSuffix(delivery.phone),
-              err: error,
-            },
-            'marketing_delivery_failed',
-          );
-        }
+        await deliverOne(
+          this.prisma,
+          this.whatsapp,
+          this.logger,
+          campaign,
+          delivery,
+        );
       }
     };
 
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    // Se esperan todos los workers antes de cerrar: un rechazo temprano de
+    // `Promise.all` dejaría entregas activas sin resultado conocido.
+    const results = await Promise.allSettled(
+      Array.from({ length: concurrency }, () => worker()),
+    );
+    const failure = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected',
+    );
+    if (failure) throw failure.reason;
   }
 
   /**
    * Cierra las entregas que quedaron en vuelo (resultado incierto), agrega los
    * contadores desde las entregas guardadas y decide el estado: si aún quedan
    * `pending` la campaña sigue en `sending` (reanudable) y se libera la
-   * concesión; si no, pasa a `sent` o `failed`. Todas las escrituras exigen
-   * seguir siendo el dueño de la concesión.
+   * concesión; si no, pasa a `sent` o `failed`.
+   *
+   * Todo ocurre en una transacción con la fila de la campaña bloqueada
+   * (`FOR UPDATE`): dueño, cierre de entregas, conteos y campaña son atómicos,
+   * así que un despacho que perdió la concesión no deja estados parciales.
    */
   private async finishSend(
     campaignId: string,
@@ -346,72 +333,74 @@ export class MarketingService {
     skipped: number,
     truncated: boolean,
   ): Promise<MarketingSendResult> {
-    const lease = await this.prisma.marketingCampaign.findFirst({
-      where: { id: campaignId, dispatchLeaseId: leaseId },
-      select: { id: true },
-    });
-    if (!lease) throw sendInProgress();
+    const finished = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "marketing_campaigns" WHERE "id" = ${campaignId}::uuid FOR UPDATE`;
+      const owned = await tx.marketingCampaign.findFirst({
+        where: { id: campaignId, dispatchLeaseId: leaseId },
+        select: { id: true },
+      });
+      if (!owned) throw sendInProgress();
 
-    await this.prisma.marketingDelivery.updateMany({
-      where: { campaignId, status: MarketingDeliveryStatus.sending },
-      data: { status: MarketingDeliveryStatus.failed },
-    });
-    const [recipients, pending, sent, failed] = await Promise.all([
-      this.prisma.marketingDelivery.count({ where: { campaignId } }),
-      this.prisma.marketingDelivery.count({
-        where: { campaignId, status: MarketingDeliveryStatus.pending },
-      }),
-      this.prisma.marketingDelivery.count({
-        where: { campaignId, status: MarketingDeliveryStatus.sent },
-      }),
-      this.prisma.marketingDelivery.count({
-        where: { campaignId, status: MarketingDeliveryStatus.failed },
-      }),
-    ]);
+      await tx.marketingDelivery.updateMany({
+        where: { campaignId, status: MarketingDeliveryStatus.sending },
+        data: { status: MarketingDeliveryStatus.failed },
+      });
+      const [recipients, pending, sent, failed] = await Promise.all([
+        tx.marketingDelivery.count({ where: { campaignId } }),
+        tx.marketingDelivery.count({
+          where: { campaignId, status: MarketingDeliveryStatus.pending },
+        }),
+        tx.marketingDelivery.count({
+          where: { campaignId, status: MarketingDeliveryStatus.sent },
+        }),
+        tx.marketingDelivery.count({
+          where: { campaignId, status: MarketingDeliveryStatus.failed },
+        }),
+      ]);
 
-    const status =
-      pending > 0
-        ? MarketingCampaignStatus.sending
-        : sent > 0
-          ? MarketingCampaignStatus.sent
-          : MarketingCampaignStatus.failed;
-    const stored = await this.prisma.marketingCampaign.updateMany({
-      where: { id: campaignId, dispatchLeaseId: leaseId },
-      data: {
-        status,
-        recipients,
-        sentCount: sent,
-        failedCount: failed,
-        skippedCount: skipped,
-        ...(status === MarketingCampaignStatus.sending
-          ? {}
-          : { sentAt: new Date() }),
-        dispatchLeaseId: null,
-        dispatchLeaseExpiresAt: null,
-      },
+      const status =
+        pending > 0
+          ? MarketingCampaignStatus.sending
+          : sent > 0
+            ? MarketingCampaignStatus.sent
+            : MarketingCampaignStatus.failed;
+      const updated = await tx.marketingCampaign.update({
+        where: { id: campaignId },
+        data: {
+          status,
+          recipients,
+          sentCount: sent,
+          failedCount: failed,
+          skippedCount: skipped,
+          ...(status === MarketingCampaignStatus.sending
+            ? {}
+            : { sentAt: new Date() }),
+          dispatchLeaseId: null,
+          dispatchLeaseExpiresAt: null,
+        },
+      });
+      return { updated, status, recipients, pending, sent, failed };
     });
-    if (stored.count !== 1) throw sendInProgress();
-    const updated = await this.findOrFail(campaignId);
 
     this.logger.raw.info(
       {
         event: 'marketing_campaign_sent',
         campaignId,
-        status,
-        recipients,
-        sent,
-        failed,
+        status: finished.status,
+        recipients: finished.recipients,
+        sent: finished.sent,
+        failed: finished.failed,
         skipped,
         truncated,
-        pending,
+        pending: finished.pending,
       },
       'marketing_campaign_sent',
     );
     return {
-      campaign: toResponse(updated),
-      recipients,
-      sent,
-      failed,
+      campaign: toResponse(finished.updated),
+      recipients: finished.recipients,
+      sent: finished.sent,
+      failed: finished.failed,
       skipped,
       truncated,
     };
@@ -563,6 +552,53 @@ function assertBannerUrl(raw: string, mediaBaseUrl: string | undefined): string 
 }
 
 /**
+ * Reclama y envía una entrega. Solo se cierra si sigue en `sending`; un fallo
+ * del proveedor se registra con el celular enmascarado y no corta el resto.
+ */
+async function deliverOne(
+  prisma: PrismaService,
+  whatsapp: WhatsAppService,
+  logger: AppLogger,
+  campaign: MarketingCampaign,
+  delivery: { id: string; phone: string },
+): Promise<void> {
+  const claimed = await prisma.marketingDelivery.updateMany({
+    where: { id: delivery.id, status: MarketingDeliveryStatus.pending },
+    data: { status: MarketingDeliveryStatus.sending },
+  });
+  if (claimed.count !== 1) return;
+  try {
+    await whatsapp.sendCampaignMessage({
+      to: delivery.phone,
+      title: campaign.title,
+      message: campaign.message,
+      bannerUrl: campaign.bannerUrl,
+    });
+    await prisma.marketingDelivery.updateMany({
+      where: { id: delivery.id, status: MarketingDeliveryStatus.sending },
+      data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
+    });
+  } catch (error) {
+    await prisma.marketingDelivery
+      .updateMany({
+        where: { id: delivery.id, status: MarketingDeliveryStatus.sending },
+        data: { status: MarketingDeliveryStatus.failed },
+      })
+      .catch(() => undefined);
+    // El celular se registra enmascarado y el mensaje nunca.
+    logger.raw.warn(
+      {
+        event: 'marketing_delivery_failed',
+        campaignId: campaign.id,
+        to: maskPhoneSuffix(delivery.phone),
+        err: error,
+      },
+      'marketing_delivery_failed',
+    );
+  }
+}
+
+/**
  * Clientes registrados con celular: usuarios activos con teléfono en su perfil
  * que cumplen la audiencia (ciudad y rango de edad). Los números inválidos o
  * repetidos se omiten y no consumen el tope; se pagina sobre los clientes hasta
@@ -570,7 +606,7 @@ function assertBannerUrl(raw: string, mediaBaseUrl: string | undefined): string 
  * marca `truncated`.
  */
 async function resolveRecipients(
-  prisma: PrismaService,
+  prisma: Prisma.TransactionClient,
   limit: number,
   audience: MarketingAudience,
 ): Promise<{

@@ -66,6 +66,10 @@ Recibe **solo el celular**: cualquier otro campo se rechaza con 400
   solo acepta si la petición no viene de un navegador).
 - La cuenta es la guardada en el código (`user_id`): se carga y se exige activa
   y con correo verificado. Un código anterior a esta vinculación no sirve.
+- El perfil debe conservar el mismo celular canónico con el que se emitió el
+  código: si administración cambia o borra `profiles.phone` después, el canje
+  responde `401 WHATSAPP_CODE_INVALID`. No hay revocación automática de códigos
+  pendientes al editar el perfil; la comprobación se hace al canjear.
 - `401 WHATSAPP_CODE_INVALID`: código inexistente, vencido, ya usado o con los
   intentos agotados. Cada fallo registra `phone_login_failed`.
 - `403 ACCOUNT_SUSPENDED` / `EMAIL_NOT_VERIFIED`: la cuenta dejó de ser
@@ -86,7 +90,7 @@ Recibe **solo el celular**: cualquier otro campo se rechaza con 400
 | `WHATSAPP_API_BASE_URL` | Base de la Cloud API (`https://graph.facebook.com/v20.0`). |
 | `WHATSAPP_PHONE_NUMBER_ID` | Id del número emisor. |
 | `WHATSAPP_ACCESS_TOKEN` | Token de la app con permiso `whatsapp_business_messaging`. |
-| `WHATSAPP_TEMPLATE_NAME` | Plantilla aprobada con el código como `{{1}}` del cuerpo. Vacía = texto libre (solo dentro de una ventana de servicio abierta). |
+| `WHATSAPP_TEMPLATE_NAME` | Plantilla aprobada con el código como `{{1}}` del cuerpo. Obligatoria en producción con `WHATSAPP_ENABLED=true`; vacía en desarrollo = texto libre (solo dentro de una ventana de servicio abierta). |
 | `WHATSAPP_TEMPLATE_HAS_BUTTON` | `true` si la plantilla trae botón de copiar o autocompletar código: el mismo código se envía también en el componente `button` (`sub_type: url`, `index: 0`). Exige `WHATSAPP_TEMPLATE_NAME`. |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | Idioma de la plantilla (`es`). |
 | `WHATSAPP_TIMEOUT_MS` | Tiempo máximo de la llamada al proveedor (5000). |

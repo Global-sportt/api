@@ -17,6 +17,7 @@ function activeUser(overrides: Record<string, unknown> = {}) {
     id: USER_ID,
     status: UserStatus.active,
     emailVerifiedAt: new Date(),
+    profile: { phone: PHONE },
     ...overrides,
   };
 }
@@ -52,7 +53,20 @@ function buildService(options?: {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
   const tx = {
-    $executeRaw: jest.fn().mockResolvedValue(0),
+    // El doble solo acepta el bloqueo por celular: si el servicio ejecutara
+    // otra sentencia (p. ej. `SELECT 1`) la prueba falla.
+    $executeRaw: jest.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join('?');
+        if (!sql.includes('pg_advisory_xact_lock(hashtext(')) {
+          throw new Error(`$executeRaw fuera de contrato: ${sql}`);
+        }
+        if (values[0] !== CANONICAL_PHONE) {
+          throw new Error('pg_advisory_xact_lock sin el celular canónico');
+        }
+        return 0;
+      },
+    ),
     phoneLoginCode,
   };
   const prisma = {
@@ -178,8 +192,14 @@ describe('WhatsAppLoginService.requestCode', () => {
       where: { phone: CANONICAL_PHONE, consumedAt: null },
       data: { consumedAt: expect.any(Date) },
     });
-    // La emisión se serializa por celular dentro de la transacción.
+    // La emisión se serializa por celular con un bloqueo real.
     expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const [lockStrings, lockPhone] = tx.$executeRaw.mock.calls[0] as unknown as [
+      TemplateStringsArray,
+      string,
+    ];
+    expect(lockStrings.join('?')).toContain('pg_advisory_xact_lock(hashtext(');
+    expect(lockPhone).toBe(CANONICAL_PHONE);
     expect(whatsapp.sendLoginCode).toHaveBeenCalledWith(
       CANONICAL_PHONE,
       result.dev?.code,
@@ -415,6 +435,47 @@ describe('WhatsAppLoginService.loginWithCode', () => {
         metadata: { reason: 'email_not_verified' },
       }),
     );
+  });
+
+  it('rechaza el código si el perfil cambió o borró el celular', async () => {
+    const cambiado = buildService();
+    cambiado.prisma.phoneLoginCode.findFirst.mockResolvedValue(cambiado.record);
+    cambiado.users.findById.mockResolvedValue(
+      activeUser({ profile: { phone: '3112223344' } }),
+    );
+    await expect(
+      cambiado.service.loginWithCode(PHONE, CODE, META),
+    ).rejects.toMatchObject({ status: 401, code: 'WHATSAPP_CODE_INVALID' });
+    expect(cambiado.sessions.createSession).not.toHaveBeenCalled();
+    expect(cambiado.events.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: AuthEventType.phone_login_failed,
+        metadata: { reason: 'phone_changed' },
+      }),
+    );
+
+    const borrado = buildService();
+    borrado.prisma.phoneLoginCode.findFirst.mockResolvedValue(borrado.record);
+    borrado.users.findById.mockResolvedValue(
+      activeUser({ profile: { phone: null } }),
+    );
+    await expect(
+      borrado.service.loginWithCode(PHONE, CODE, META),
+    ).rejects.toMatchObject({ status: 401, code: 'WHATSAPP_CODE_INVALID' });
+    expect(borrado.sessions.createSession).not.toHaveBeenCalled();
+  });
+
+  it('compara el celular del perfil en formato canónico', async () => {
+    const { service, prisma, sessions, users, record } = buildService();
+    prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
+    users.findById.mockResolvedValue(
+      activeUser({ profile: { phone: '+57 (300) 123-4567' } }),
+    );
+
+    await expect(
+      service.loginWithCode(PHONE, CODE, META),
+    ).resolves.toEqual({ accessToken: 'access' });
+    expect(sessions.createSession).toHaveBeenCalledTimes(1);
   });
 
   it('rechaza con 400 un número que no es celular colombiano', async () => {

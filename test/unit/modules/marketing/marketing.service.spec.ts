@@ -25,7 +25,10 @@ function campaignRow(overrides: Record<string, unknown> = {}) {
     sentCount: 0,
     failedCount: 0,
     skippedCount: 0,
+    truncated: false,
     sentAt: null,
+    dispatchLeaseId: null,
+    dispatchLeaseExpiresAt: null,
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -354,13 +357,15 @@ describe('MarketingService', () => {
     const result = await service.send(CAMPAIGN_ID);
 
     // Reclamo con bloqueo de fila: crea las entregas pendientes y marca `sending`.
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    // El cierre final abre su propia transacción con el mismo bloqueo.
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
     expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
       where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sending,
         recipients: 2,
         skippedCount: 3,
+        truncated: false,
         dispatchLeaseId: expect.any(String),
         ...NO_AUDIENCE_COLUMNS,
       }),
@@ -397,8 +402,8 @@ describe('MarketingService', () => {
       skipped: 3,
       truncated: false,
     });
-    expect(prisma.marketingCampaign.updateMany).toHaveBeenLastCalledWith({
-      where: { id: CAMPAIGN_ID, dispatchLeaseId: expect.any(String) },
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
+      where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sent,
         recipients: 2,
@@ -425,8 +430,8 @@ describe('MarketingService', () => {
 
     expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ recipients: 2, sent: 1, failed: 1 });
-    expect(prisma.marketingCampaign.updateMany).toHaveBeenLastCalledWith({
-      where: { id: CAMPAIGN_ID, dispatchLeaseId: expect.any(String) },
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
+      where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sent,
         sentCount: 1,
@@ -451,8 +456,8 @@ describe('MarketingService', () => {
     const result = await service.send(CAMPAIGN_ID);
 
     expect(result).toMatchObject({ sent: 0, failed: 1 });
-    expect(prisma.marketingCampaign.updateMany).toHaveBeenLastCalledWith({
-      where: { id: CAMPAIGN_ID, dispatchLeaseId: expect.any(String) },
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
+      where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.failed,
       }),
@@ -499,7 +504,7 @@ describe('MarketingService', () => {
   });
 
   it('avisa cuando hay más clientes que el tope por envío', async () => {
-    const { service } = buildService({
+    const { service, prisma } = buildService({
       maxRecipients: 1,
       users: [
         { profile: { phone: '3001234567' } },
@@ -510,6 +515,11 @@ describe('MarketingService', () => {
     const result = await service.send(CAMPAIGN_ID);
 
     expect(result).toMatchObject({ recipients: 1, sent: 1, truncated: true });
+    // El truncamiento queda guardado para que `resume` lo conserve.
+    expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
+      where: { id: CAMPAIGN_ID },
+      data: expect.objectContaining({ truncated: true }),
+    });
   });
 
   it('envía con la audiencia del cuerpo: ciudad y rango de edad', async () => {
@@ -744,7 +754,11 @@ describe('MarketingService', () => {
       ],
     });
     prisma.marketingCampaign.findUnique.mockResolvedValue(
-      campaignRow({ status: MarketingCampaignStatus.sending, skippedCount: 4 }),
+      campaignRow({
+        status: MarketingCampaignStatus.sending,
+        skippedCount: 4,
+        truncated: true,
+      }),
     );
 
     const result = await service.resume(CAMPAIGN_ID);
@@ -755,15 +769,16 @@ describe('MarketingService', () => {
     expect(whatsapp.sendCampaignMessage).toHaveBeenCalledWith(
       expect.objectContaining({ to: '573112223344' }),
     );
+    // El truncamiento guardado al reclamar se conserva al reanudar.
     expect(result).toMatchObject({
       recipients: 3,
       sent: 2,
       failed: 1,
       skipped: 4,
-      truncated: false,
+      truncated: true,
     });
-    expect(prisma.marketingCampaign.updateMany).toHaveBeenLastCalledWith({
-      where: { id: CAMPAIGN_ID, dispatchLeaseId: expect.any(String) },
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
+      where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sent,
         recipients: 3,
@@ -788,7 +803,16 @@ describe('MarketingService', () => {
     expect(prisma.marketingDelivery.findMany).not.toHaveBeenCalled();
   });
 
-  it('rechaza reanudar mientras otro despacho tiene la concesión', async () => {
+  it('rechaza una concesión vigente y acepta una vencida', async () => {
+    interface AcquireWhere {
+      status?: MarketingCampaignStatus;
+      OR?: Array<{ dispatchLeaseExpiresAt: null | { lt: Date } }>;
+    }
+    const lease = {
+      status: MarketingCampaignStatus.sending,
+      leaseId: 'otro-despacho' as string | null,
+      expiresAt: new Date(Date.now() + 60_000),
+    };
     const { service, prisma, whatsapp } = buildService({
       deliveries: [
         { phone: '573001234567', status: MarketingDeliveryStatus.pending },
@@ -797,13 +821,60 @@ describe('MarketingService', () => {
     prisma.marketingCampaign.findUnique.mockResolvedValue(
       campaignRow({ status: MarketingCampaignStatus.sending }),
     );
-    prisma.marketingCampaign.updateMany.mockResolvedValueOnce({ count: 0 });
+    // La adquisición evalúa el filtro real: si falta la condición de
+    // vencimiento o se ignora el estado, la prueba falla.
+    prisma.marketingCampaign.updateMany.mockImplementation(
+      async ({
+        where,
+        data,
+      }: {
+        where: AcquireWhere;
+        data: Record<string, unknown>;
+      }) => {
+        if (!where.OR) return { count: 1 };
+        const free = where.OR.some((cond) => {
+          const value = cond.dispatchLeaseExpiresAt;
+          if (value === null) return lease.leaseId === null;
+          return (
+            lease.leaseId !== null &&
+            lease.expiresAt.getTime() < value.lt.getTime()
+          );
+        });
+        if (where.status !== lease.status || !free) return { count: 0 };
+        lease.leaseId = data.dispatchLeaseId as string;
+        lease.expiresAt = data.dispatchLeaseExpiresAt as Date;
+        return { count: 1 };
+      },
+    );
 
     await expect(service.resume(CAMPAIGN_ID)).rejects.toMatchObject({
       status: 409,
       code: 'MARKETING_SEND_IN_PROGRESS',
     });
     expect(whatsapp.sendCampaignMessage).not.toHaveBeenCalled();
+    expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: CAMPAIGN_ID,
+          status: MarketingCampaignStatus.sending,
+          OR: expect.arrayContaining([
+            { dispatchLeaseExpiresAt: null },
+            { dispatchLeaseExpiresAt: { lt: expect.any(Date) } },
+          ]),
+        }),
+        data: expect.objectContaining({
+          dispatchLeaseId: expect.any(String),
+          dispatchLeaseExpiresAt: expect.any(Date),
+        }),
+      }),
+    );
+
+    // Concesión vencida: la reanudación la toma y envía el pendiente.
+    lease.expiresAt = new Date(Date.now() - 60_000);
+    const result = await service.resume(CAMPAIGN_ID);
+
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ recipients: 1, sent: 1, failed: 0 });
   });
 
   it('mantiene la campaña reanudable si quedan entregas pendientes', async () => {
@@ -826,7 +897,7 @@ describe('MarketingService', () => {
       failed: 0,
       truncated: false,
     });
-    const calls = prisma.marketingCampaign.updateMany.mock.calls;
+    const calls = prisma.marketingCampaign.update.mock.calls;
     const finalCall = calls[calls.length - 1][0] as {
       data: Record<string, unknown>;
     };
@@ -838,6 +909,82 @@ describe('MarketingService', () => {
       dispatchLeaseExpiresAt: null,
     });
     expect(finalCall.data).not.toHaveProperty('sentAt');
+  });
+
+  it('espera a los workers y conserva lo pendiente si falla la base', async () => {
+    const { service, prisma, whatsapp } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+        { phone: '573112223344', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    const baseUpdateMany = (
+      prisma.marketingDelivery.updateMany as jest.Mock
+    ).getMockImplementation() as unknown as (args: {
+      where: Record<string, unknown>;
+      data: object;
+    }) => Promise<{ count: number }>;
+    prisma.marketingDelivery.updateMany.mockImplementation(
+      async (args: {
+        where: Record<string, unknown>;
+        data: object;
+      }): Promise<{ count: number }> => {
+        if (
+          args.where.id === 'd-2' &&
+          args.where.status === MarketingDeliveryStatus.pending
+        ) {
+          throw new Error('base caida');
+        }
+        return baseUpdateMany(args);
+      },
+    );
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toThrow('base caida');
+
+    // El otro worker terminó su entrega antes de cerrar.
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '573001234567' }),
+    );
+    const calls = prisma.marketingCampaign.update.mock.calls;
+    const finalUpdate = calls[calls.length - 1][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(finalUpdate.data).toMatchObject({
+      status: MarketingCampaignStatus.sending,
+      sentCount: 1,
+      failedCount: 0,
+      dispatchLeaseId: null,
+      dispatchLeaseExpiresAt: null,
+    });
+  });
+
+  it('reparte las entregas sin duplicar con tres pendientes y concurrencia dos', async () => {
+    const { service, prisma, whatsapp } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+        { phone: '573112223344', status: MarketingDeliveryStatus.pending },
+        { phone: '573223334455', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+
+    const result = await service.resume(CAMPAIGN_ID);
+
+    const sentPhones = whatsapp.sendCampaignMessage.mock.calls
+      .map(([message]) => (message as { to: string }).to)
+      .sort();
+    expect(sentPhones).toEqual([
+      '573001234567',
+      '573112223344',
+      '573223334455',
+    ]);
+    expect(result).toMatchObject({ recipients: 3, sent: 3, failed: 0 });
   });
 
   it('no finaliza si otro despacho tomó la concesión', async () => {
@@ -856,6 +1003,7 @@ describe('MarketingService', () => {
       status: 409,
       code: 'MARKETING_SEND_IN_PROGRESS',
     });
+    expect(prisma.marketingCampaign.update).not.toHaveBeenCalled();
     for (const [arg] of prisma.marketingCampaign.updateMany.mock.calls) {
       expect(arg.data).not.toHaveProperty('status');
     }
