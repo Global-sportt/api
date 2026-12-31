@@ -14,6 +14,7 @@ import { PrismaService } from '@/prisma/prisma.service';
 import type {
   PresignAvatarUploadDto,
   PresignImageUploadDto,
+  PresignMarketingBannerDto,
 } from './dto/presign-upload.dto';
 import { presignR2Request } from './r2-presign';
 import { IMAGE_EXTENSIONS } from './uploads.constants';
@@ -127,6 +128,26 @@ export class UploadsService {
 
     return this.issueTicket(storage, actorId, key, image, {
       kind: 'avatar',
+      sizeBytes: dto.sizeBytes,
+    });
+  }
+
+  /**
+   * Banner de una campaña de Marketing. La key queda siempre dentro de
+   * `marketing/banners/`; el permiso lo exige el controlador que la publica.
+   */
+  async presignMarketingBanner(
+    actorId: string,
+    dto: PresignMarketingBannerDto,
+  ): Promise<UploadTicket> {
+    const storage = this.requireStorage();
+    const image = assertImageRequest(dto, storage);
+    assertUuid(actorId, 'userId');
+
+    const key = `marketing/banners/${randomUUID()}.${image.extension}`;
+
+    return this.issueTicket(storage, actorId, key, image, {
+      kind: 'marketing-banner',
       sizeBytes: dto.sizeBytes,
     });
   }

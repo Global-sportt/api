@@ -228,6 +228,15 @@
       "sensitive": false
     },
     {
+      "code": "marketing:manage",
+      "resource": "marketing",
+      "action": "manage",
+      "allowedScopes": [
+        "platform"
+      ],
+      "sensitive": true
+    },
+    {
       "code": "membership:manage",
       "resource": "membership",
       "action": "manage",
@@ -573,6 +582,7 @@
       "eventos:manage",
       "eventos:read",
       "eventos:register",
+      "marketing:manage",
       "membership:manage",
       "membership:read",
       "news:create",

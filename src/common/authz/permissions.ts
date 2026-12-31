@@ -352,6 +352,18 @@ export const PERMISSION_CATALOG = [
     isSensitive: false,
   },
   /**
+   * Marketing del Maestro: campañas publicitarias que se envían por WhatsApp a
+   * los clientes registrados. Es de plataforma y sensible porque escribe a
+   * todos los clientes en nombre de Global Sport y consume la API de WhatsApp.
+   */
+  {
+    code: 'marketing:manage',
+    resource: 'marketing',
+    action: 'manage',
+    allowedScopes: [PermissionScope.platform],
+    isSensitive: true,
+  },
+  /**
    * Noticias generales (sin sede) y noticias de la sede. Publicar una noticia
    * de sede exige además la capacidad `noticias.crear` del plan; el Maestro
    * publica las generales con alcance de plataforma.
