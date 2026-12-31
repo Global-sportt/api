@@ -356,9 +356,10 @@ describe('MarketingService', () => {
 
     const result = await service.send(CAMPAIGN_ID);
 
-    // Reclamo con bloqueo de fila: crea las entregas pendientes y marca `sending`.
-    // El cierre final abre su propia transacción con el mismo bloqueo.
-    expect(prisma.$queryRaw).toHaveBeenCalledTimes(2);
+    // Reclamo con bloqueo de fila: crea las entregas pendientes y marca
+    // `sending`. Cada entrega renueva la concesión y se reclama en su propia
+    // transacción con el mismo bloqueo, y el cierre abre la última.
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(4);
     expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
       where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
@@ -921,6 +922,26 @@ describe('MarketingService', () => {
     prisma.marketingCampaign.findUnique.mockResolvedValue(
       campaignRow({ status: MarketingCampaignStatus.sending }),
     );
+    let releaseSend: (() => void) | undefined;
+    const sendGate = new Promise<void>((resolve) => {
+      releaseSend = resolve;
+    });
+    let claimFailed: (() => void) | undefined;
+    const claimFailure = new Promise<void>((resolve) => {
+      claimFailed = resolve;
+    });
+    let sendStarted: (() => void) | undefined;
+    const sendStart = new Promise<void>((resolve) => {
+      sendStarted = resolve;
+    });
+    whatsapp.sendCampaignMessage.mockImplementation(
+      async ({ to }: { to: string }) => {
+        if (to === '573001234567') {
+          sendStarted!();
+          await sendGate;
+        }
+      },
+    );
     const baseUpdateMany = (
       prisma.marketingDelivery.updateMany as jest.Mock
     ).getMockImplementation() as unknown as (args: {
@@ -936,15 +957,33 @@ describe('MarketingService', () => {
           args.where.id === 'd-2' &&
           args.where.status === MarketingDeliveryStatus.pending
         ) {
+          claimFailed!();
           throw new Error('base caida');
         }
         return baseUpdateMany(args);
       },
     );
 
-    await expect(service.resume(CAMPAIGN_ID)).rejects.toThrow('base caida');
+    let failure: unknown;
+    const outcome = service.resume(CAMPAIGN_ID).then(
+      () => null,
+      (error: unknown) => {
+        failure = error;
+        return error;
+      },
+    );
+    await claimFailure;
+    await sendStart;
 
-    // El otro worker terminó su entrega antes de cerrar.
+    // El segundo reclamo falló, pero el cierre no puede empezar mientras el
+    // primer envío sigue en vuelo.
+    expect(prisma.marketingCampaign.update).not.toHaveBeenCalled();
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+
+    releaseSend!();
+    await outcome;
+
+    expect(failure).toMatchObject({ message: 'base caida' });
     expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
     expect(whatsapp.sendCampaignMessage).toHaveBeenCalledWith(
       expect.objectContaining({ to: '573001234567' }),
@@ -959,6 +998,113 @@ describe('MarketingService', () => {
       failedCount: 0,
       dispatchLeaseId: null,
       dispatchLeaseExpiresAt: null,
+    });
+  });
+
+  it('no reclama ni envía si otro despacho tomó la concesión', async () => {
+    const { service, prisma, whatsapp, deliveryRows } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    // La adquisición gana, pero al reclamar la concesión ya es de otro.
+    prisma.marketingCampaign.updateMany.mockImplementation(
+      async ({ where }: { where: Record<string, unknown> }) =>
+        where.OR ? { count: 1 } : { count: 0 },
+    );
+    prisma.marketingCampaign.findFirst.mockResolvedValue(null);
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toMatchObject({
+      status: 409,
+      code: 'MARKETING_SEND_IN_PROGRESS',
+    });
+    expect(whatsapp.sendCampaignMessage).not.toHaveBeenCalled();
+    expect(prisma.marketingDelivery.updateMany).not.toHaveBeenCalled();
+    expect(deliveryRows[0].status).toBe(MarketingDeliveryStatus.pending);
+  });
+
+  it('si WhatsApp acepta el mensaje, un fallo al guardar sent solo reintenta la escritura', async () => {
+    const { service, prisma, whatsapp, deliveryRows } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    const baseUpdateMany = (
+      prisma.marketingDelivery.updateMany as jest.Mock
+    ).getMockImplementation() as unknown as (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+    let sentWrites = 0;
+    prisma.marketingDelivery.updateMany.mockImplementation(
+      async (args: {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        if (args.data.status === MarketingDeliveryStatus.sent) {
+          sentWrites += 1;
+          if (sentWrites === 1) throw new Error('escritura caida');
+        }
+        return baseUpdateMany(args);
+      },
+    );
+
+    const result = await service.resume(CAMPAIGN_ID);
+
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    expect(sentWrites).toBe(2);
+    expect(deliveryRows[0].status).toBe(MarketingDeliveryStatus.sent);
+    expect(result).toMatchObject({ recipients: 1, sent: 1, failed: 0 });
+  });
+
+  it('si falla dos veces guardar sent, deja la entrega en sending y propaga el error', async () => {
+    const { service, prisma, whatsapp } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.pending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
+    const baseUpdateMany = (
+      prisma.marketingDelivery.updateMany as jest.Mock
+    ).getMockImplementation() as unknown as (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>;
+    let sentWrites = 0;
+    prisma.marketingDelivery.updateMany.mockImplementation(
+      async (args: {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        if (args.data.status === MarketingDeliveryStatus.sent) {
+          sentWrites += 1;
+          throw new Error('disco lleno');
+        }
+        return baseUpdateMany(args);
+      },
+    );
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toThrow('disco lleno');
+
+    expect(sentWrites).toBe(2);
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    // El cierre cuenta como fallida la entrega que quedó en vuelo.
+    const calls = prisma.marketingCampaign.update.mock.calls;
+    const finalUpdate = calls[calls.length - 1][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(finalUpdate.data).toMatchObject({
+      status: MarketingCampaignStatus.failed,
+      sentCount: 0,
+      failedCount: 1,
     });
   });
 

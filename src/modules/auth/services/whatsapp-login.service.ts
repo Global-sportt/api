@@ -221,9 +221,19 @@ export class WhatsAppLoginService {
       );
       throw this.invalidCode();
     }
-    await this.consumeCode(record);
+    // La cuenta se valida antes de abrir la transacción: un rechazo no
+    // revierte el evento `phone_login_failed`.
     const user = await this.accountFor(record, phone, meta);
-    return this.openSession(user, phone, meta, client);
+    const session = await this.openSession(user, record, meta, client);
+    await this.events.record({
+      type: AuthEventType.phone_login_succeeded,
+      userId: user.id,
+      identifier: phone,
+      requestId: meta.requestId,
+      ipHash: meta.ipHash,
+      userAgent: meta.userAgent,
+    });
+    return session;
   }
 
   /**
@@ -296,15 +306,6 @@ export class WhatsAppLoginService {
     }
   }
 
-  /** Un solo uso: si otra petición lo consumió primero, esta falla. */
-  private async consumeCode(record: PhoneLoginCode): Promise<void> {
-    const consumed = await this.prisma.phoneLoginCode.updateMany({
-      where: { id: record.id, consumedAt: null },
-      data: { consumedAt: new Date() },
-    });
-    if (consumed.count !== 1) throw this.invalidCode();
-  }
-
   /** La cuenta es la que se resolvió al emitir el código. */
   private async accountFor(
     record: PhoneLoginCode,
@@ -348,23 +349,34 @@ export class WhatsAppLoginService {
     return user;
   }
 
+  /**
+   * Consume el código y abre la sesión en una sola transacción: el consumo
+   * condicional (`consumedAt: null`), la sesión, su refresh token y el último
+   * acceso se confirman juntos. Si la sesión no se puede escribir, el código
+   * sigue vigente y puede reintentarse; nunca queda un código gastado sin
+   * credenciales ni una sesión creada que no se entregó.
+   */
   private async openSession(
     user: UserWithProfile,
-    phone: string,
+    record: PhoneLoginCode,
     meta: RequestMetadata,
     client: ClientType,
   ): Promise<IssuedSession> {
-    const session = await this.sessions.createSession(user, meta, client);
-    await this.users.touchLastLogin(user.id);
-    await this.events.record({
-      type: AuthEventType.phone_login_succeeded,
-      userId: user.id,
-      identifier: phone,
-      requestId: meta.requestId,
-      ipHash: meta.ipHash,
-      userAgent: meta.userAgent,
+    return this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.phoneLoginCode.updateMany({
+        where: { id: record.id, consumedAt: null },
+        data: { consumedAt: new Date() },
+      });
+      if (consumed.count !== 1) throw this.invalidCode();
+      const session = await this.sessions.createSession(
+        user,
+        meta,
+        client,
+        tx,
+      );
+      await this.users.touchLastLogin(user.id, tx);
+      return session;
     });
-    return session;
   }
 
   private codeMessage(): string {

@@ -306,7 +306,9 @@ export const envSchema = z
 
     // Acceso con código de un solo uso por WhatsApp (Cloud API). Sin
     // WHATSAPP_ENABLED no sale ningún mensaje: en desarrollo se registra una
-    // vista previa y en producción el endpoint responde 503.
+    // vista previa y, en producción, `POST /auth/whatsapp/code` responde 202
+    // igual que siempre y el fallo queda en el log como
+    // `whatsapp_login_delivery_failed` (el usuario no recibe código).
     WHATSAPP_ENABLED: booleanFromEnv.default(false),
     WHATSAPP_API_BASE_URL: z
       .string()

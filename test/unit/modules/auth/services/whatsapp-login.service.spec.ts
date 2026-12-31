@@ -285,7 +285,7 @@ describe('WhatsAppLoginService.requestCode', () => {
 
 describe('WhatsAppLoginService.loginWithCode', () => {
   it('valida el código vigente y abre la sesión de la cuenta ligada al código', async () => {
-    const { service, prisma, sessions, users, events, record } = buildService();
+    const { service, prisma, sessions, users, events, record, tx } = buildService();
     prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
 
     const result = await service.loginWithCode(PHONE, CODE, META, 'mobile');
@@ -304,16 +304,33 @@ describe('WhatsAppLoginService.loginWithCode', () => {
       where: { id: record.id, consumedAt: null },
       data: { consumedAt: expect.any(Date) },
     });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(users.findById).toHaveBeenCalledWith(USER_ID);
     const user = await users.findById.mock.results[0].value;
-    expect(sessions.createSession).toHaveBeenCalledWith(user, META, 'mobile');
-    expect(users.touchLastLogin).toHaveBeenCalledWith(USER_ID);
+    // El consumo, la sesión y el último acceso comparten el cliente transaccional.
+    expect(sessions.createSession).toHaveBeenCalledWith(user, META, 'mobile', tx);
+    expect(users.touchLastLogin).toHaveBeenCalledWith(USER_ID, tx);
     expect(events.record).toHaveBeenCalledWith(
       expect.objectContaining({
         type: AuthEventType.phone_login_succeeded,
         userId: USER_ID,
         identifier: CANONICAL_PHONE,
       }),
+    );
+  });
+
+  it('propaga el fallo al crear la sesión sin registrar el acceso', async () => {
+    const { service, prisma, sessions, users, events, record } = buildService();
+    prisma.phoneLoginCode.findFirst.mockResolvedValue(record);
+    sessions.createSession.mockRejectedValueOnce(new Error('sin base'));
+
+    await expect(
+      service.loginWithCode(PHONE, CODE, META),
+    ).rejects.toThrow('sin base');
+
+    expect(users.touchLastLogin).not.toHaveBeenCalled();
+    expect(events.record).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: AuthEventType.phone_login_succeeded }),
     );
   });
 
@@ -401,6 +418,9 @@ describe('WhatsAppLoginService.loginWithCode', () => {
       sinCuenta.service.loginWithCode(PHONE, CODE, META),
     ).rejects.toMatchObject({ status: 401, code: 'WHATSAPP_CODE_INVALID' });
     expect(sinCuenta.users.findById).not.toHaveBeenCalled();
+    // La cuenta se valida antes de abrir la transacción: no se consume el código.
+    expect(sinCuenta.prisma.$transaction).not.toHaveBeenCalled();
+    expect(sinCuenta.sessions.createSession).not.toHaveBeenCalled();
 
     const borrada = buildService();
     borrada.prisma.phoneLoginCode.findFirst.mockResolvedValue(borrada.record);

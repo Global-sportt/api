@@ -286,23 +286,18 @@ export class MarketingService {
         // `undefined` con una sola entrega restante.
         const delivery = pending[cursor];
         cursor += 1;
-        // La concesión se renueva antes de cada entrega; si otro despacho la
-        // tomó (porque expiró), este worker se detiene sin tocar el resto.
-        const renewed = await this.prisma.marketingCampaign.updateMany({
-          where: { id: campaign.id, dispatchLeaseId: leaseId },
-          data: {
-            dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
-          },
-        });
-        if (renewed.count !== 1) return;
-
-        await deliverOne(
+        // La concesión se renueva y la entrega se reclama en una transacción
+        // corta con la fila de la campaña bloqueada: si otro despacho tomó la
+        // concesión (porque expiró), este worker se detiene sin enviar.
+        const outcome = await deliverOne(
           this.prisma,
           this.whatsapp,
           this.logger,
           campaign,
+          leaseId,
           delivery,
         );
+        if (outcome === 'lease_lost') return;
       }
     };
 
@@ -551,32 +546,65 @@ function assertBannerUrl(raw: string, mediaBaseUrl: string | undefined): string 
   return url;
 }
 
+type DeliveryOutcome = 'done' | 'lease_lost';
+type DeliveryClaim = 'claimed' | 'lease_lost' | 'not_pending';
+
 /**
- * Reclama y envía una entrega. Solo se cierra si sigue en `sending`; un fallo
- * del proveedor se registra con el celular enmascarado y no corta el resto.
+ * Renueva la concesión y reclama la entrega en una sola transacción con la
+ * fila de la campaña bloqueada (`FOR UPDATE`). Si la concesión ya no es de
+ * este despacho devuelve `lease_lost` sin tocar la entrega.
+ */
+async function claimDelivery(
+  prisma: PrismaService,
+  campaignId: string,
+  leaseId: string,
+  deliveryId: string,
+): Promise<DeliveryClaim> {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "marketing_campaigns" WHERE "id" = ${campaignId}::uuid FOR UPDATE`;
+    const owned = await tx.marketingCampaign.updateMany({
+      where: {
+        id: campaignId,
+        status: MarketingCampaignStatus.sending,
+        dispatchLeaseId: leaseId,
+      },
+      data: {
+        dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
+      },
+    });
+    if (owned.count !== 1) return 'lease_lost';
+    const claimed = await tx.marketingDelivery.updateMany({
+      where: { id: deliveryId, status: MarketingDeliveryStatus.pending },
+      data: { status: MarketingDeliveryStatus.sending },
+    });
+    return claimed.count === 1 ? 'claimed' : 'not_pending';
+  });
+}
+
+/**
+ * Reclama y envía una entrega. La llamada a WhatsApp ocurre fuera de la
+ * transacción; solo se cierra si sigue en `sending`. Un fallo del proveedor se
+ * registra con el celular enmascarado y no corta el resto; un fallo al
+ * persistir el resultado propaga el error.
  */
 async function deliverOne(
   prisma: PrismaService,
   whatsapp: WhatsAppService,
   logger: AppLogger,
   campaign: MarketingCampaign,
+  leaseId: string,
   delivery: { id: string; phone: string },
-): Promise<void> {
-  const claimed = await prisma.marketingDelivery.updateMany({
-    where: { id: delivery.id, status: MarketingDeliveryStatus.pending },
-    data: { status: MarketingDeliveryStatus.sending },
-  });
-  if (claimed.count !== 1) return;
+): Promise<DeliveryOutcome> {
+  const claim = await claimDelivery(prisma, campaign.id, leaseId, delivery.id);
+  if (claim === 'lease_lost') return 'lease_lost';
+  if (claim === 'not_pending') return 'done';
+
   try {
     await whatsapp.sendCampaignMessage({
       to: delivery.phone,
       title: campaign.title,
       message: campaign.message,
       bannerUrl: campaign.bannerUrl,
-    });
-    await prisma.marketingDelivery.updateMany({
-      where: { id: delivery.id, status: MarketingDeliveryStatus.sending },
-      data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
     });
   } catch (error) {
     await prisma.marketingDelivery
@@ -595,6 +623,30 @@ async function deliverOne(
       },
       'marketing_delivery_failed',
     );
+    return 'done';
+  }
+
+  // WhatsApp ya aceptó el mensaje: si falla la escritura de `sent` solo se
+  // reintenta esa escritura, nunca el envío. Si el reintento falla, la entrega
+  // queda en `sending` y el error se propaga para que el cierre la cuente como
+  // fallida (resultado incierto).
+  await markDeliverySent(prisma, delivery.id);
+  return 'done';
+}
+
+async function markDeliverySent(
+  prisma: PrismaService,
+  deliveryId: string,
+): Promise<void> {
+  const write = () =>
+    prisma.marketingDelivery.updateMany({
+      where: { id: deliveryId, status: MarketingDeliveryStatus.sending },
+      data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
+    });
+  try {
+    await write();
+  } catch {
+    await write();
   }
 }
 

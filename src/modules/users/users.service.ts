@@ -235,8 +235,12 @@ export class UsersService {
     });
   }
 
-  async touchLastLogin(userId: string): Promise<void> {
-    await this.prisma.user.update({
+  async touchLastLogin(
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const db = tx ?? this.prisma;
+    await db.user.update({
       where: { id: userId },
       data: { lastLoginAt: new Date() },
     });

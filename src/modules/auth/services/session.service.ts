@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { AuthEventType, UserStatus } from '@prisma/client';
+import { AuthEventType, UserStatus, type Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AppConfigService } from '@/config/app-config.service';
 import type { RequestMetadata } from '@/common/http/request-metadata';
@@ -33,6 +33,43 @@ export interface IssuedSession {
   user: PublicUser;
 }
 
+interface SessionRecordInput {
+  sessionId: string;
+  userId: string;
+  meta: RequestMetadata;
+  absoluteExpiresAt: Date;
+  refreshExpiresAt: Date;
+  refreshHash: string;
+}
+
+/**
+ * Escribe la sesión y su primer refresh token con el cliente recibido, que
+ * puede ser transaccional para que la creación de sesión forme parte de una
+ * operación mayor (p. ej. consumir un código de acceso).
+ */
+async function persistSession(
+  db: Prisma.TransactionClient,
+  input: SessionRecordInput,
+): Promise<void> {
+  await db.session.create({
+    data: {
+      id: input.sessionId,
+      userId: input.userId,
+      expiresAt: input.refreshExpiresAt,
+      absoluteExpiresAt: input.absoluteExpiresAt,
+      ipHash: input.meta.ipHash,
+      userAgent: input.meta.userAgent,
+    },
+  });
+  await db.refreshToken.create({
+    data: {
+      sessionId: input.sessionId,
+      tokenHash: input.refreshHash,
+      expiresAt: input.refreshExpiresAt,
+    },
+  });
+}
+
 @Injectable()
 export class SessionService {
   constructor(
@@ -48,6 +85,8 @@ export class SessionService {
     meta: RequestMetadata,
     /** Cliente que inicia la sesión; decide la audiencia del access token. */
     client: ClientType = 'web',
+    /** Cliente transaccional si la sesión hace parte de una operación mayor. */
+    tx?: Prisma.TransactionClient,
   ): Promise<IssuedSession> {
     const sessionId = randomUUID();
     const now = Date.now();
@@ -59,25 +98,19 @@ export class SessionService {
     );
     const initial = this.newRefreshToken(sessionId);
 
-    await this.prisma.$transaction([
-      this.prisma.session.create({
-        data: {
-          id: sessionId,
-          userId: user.id,
-          expiresAt: refreshExpiresAt,
-          absoluteExpiresAt,
-          ipHash: meta.ipHash,
-          userAgent: meta.userAgent,
-        },
-      }),
-      this.prisma.refreshToken.create({
-        data: {
-          sessionId,
-          tokenHash: initial.hash,
-          expiresAt: refreshExpiresAt,
-        },
-      }),
-    ]);
+    const input = {
+      sessionId,
+      userId: user.id,
+      meta,
+      absoluteExpiresAt,
+      refreshExpiresAt,
+      refreshHash: initial.hash,
+    };
+    if (tx) {
+      await persistSession(tx, input);
+    } else {
+      await this.prisma.$transaction((inner) => persistSession(inner, input));
+    }
 
     const access = await this.tokens.signAccessToken({
       userId: user.id,
