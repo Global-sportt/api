@@ -47,6 +47,12 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { OAuthStartQueryDto } from './dto/oauth-start.query';
 import {
+  WhatsAppCodeRequestDto,
+  WhatsAppCodeResponseDto,
+  WhatsAppCodeVerifyDto,
+} from './dto/whatsapp-code.dto';
+import { WhatsAppLoginService } from './services/whatsapp-login.service';
+import {
   AuthResponseDto,
   MessageResponseDto,
   RegisterResponseDto,
@@ -63,6 +69,7 @@ export class AuthController {
     private readonly cookies: AuthCookiesService,
     private readonly logger: AppLogger,
     private readonly config: AppConfigService,
+    private readonly whatsappLogin: WhatsAppLoginService,
   ) {}
 
   @Public()
@@ -120,6 +127,56 @@ export class AuthController {
     // pedir la audiencia móvil. Ver `client-identity.ts`.
     const client = resolveLoginClient(req.headers, dto.client);
     const session = await this.auth.login(dto, requestMetadata(req), client);
+    return this.respondWithSession(req, res, session, client, randomToken(32));
+  }
+
+  @Public()
+  @Post('whatsapp/code')
+  @ApiTags('App móvil')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(202)
+  @ApiOperation({
+    summary: 'Enviar un código de acceso por WhatsApp',
+    description:
+      'Recibe solo el celular. Envía un código de 6 dígitos que vence a los 15 minutos y se valida en POST /auth/whatsapp/verify. La respuesta es genérica para no revelar si el celular tiene cuenta.',
+  })
+  @ApiResponse({ status: 202, type: WhatsAppCodeResponseDto })
+  @ApiResponse({ status: 400, description: 'Celular inválido' })
+  @ApiResponse({ status: 429, description: 'Demasiadas solicitudes' })
+  @ApiResponse({ status: 503, description: 'WhatsApp no configurado' })
+  whatsappCode(
+    @Body() dto: WhatsAppCodeRequestDto,
+    @Req() req: Request,
+  ): Promise<WhatsAppCodeResponseDto> {
+    return this.whatsappLogin.requestCode(dto.phone, requestMetadata(req));
+  }
+
+  @Public()
+  @Post('whatsapp/verify')
+  @ApiTags('App móvil')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Validar el código de WhatsApp e iniciar sesión',
+    description:
+      'Valida el código vigente del celular (15 minutos, un solo uso) y responde la misma sesión que /auth/login: cookies + CSRF para la web y refresh token en el body para la app.',
+  })
+  @ApiOkResponse({ type: AuthResponseDto })
+  @ApiResponse({ status: 401, description: 'Código inválido, vencido o agotado' })
+  @ApiResponse({ status: 403, description: 'Cuenta inactiva o correo sin verificar' })
+  @ApiResponse({ status: 429, description: 'Demasiadas solicitudes' })
+  async whatsappVerify(
+    @Body() dto: WhatsAppCodeVerifyDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponseDto> {
+    const client = resolveLoginClient(req.headers, dto.client);
+    const session = await this.whatsappLogin.loginWithCode(
+      dto.phone,
+      dto.code,
+      requestMetadata(req),
+      client,
+    );
     return this.respondWithSession(req, res, session, client, randomToken(32));
   }
 
@@ -291,10 +348,11 @@ export class AuthController {
   @ApiOperation({
     summary: 'Métodos de autenticación habilitados en el servidor',
   })
-  providers(): { password: boolean; google: boolean } {
+  providers(): { password: boolean; google: boolean; whatsapp: boolean } {
     return {
       password: true,
       google: this.config.googleOAuth !== null,
+      whatsapp: this.config.whatsapp !== null,
     };
   }
 

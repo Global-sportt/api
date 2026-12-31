@@ -11,10 +11,12 @@ import {
   minutesToMs,
   r2ConfigFor,
   smtpFor,
+  whatsappConfigFor,
   type DavipayConfig,
   type GoogleOAuthConfig,
   type R2Config,
   type SmtpConfig,
+  type WhatsAppConfig,
 } from './app-config.blocks';
 import { Env, validateEnv } from './env';
 
@@ -23,6 +25,7 @@ export type {
   GoogleOAuthConfig,
   R2Config,
   SmtpConfig,
+  WhatsAppConfig,
 } from './app-config.blocks';
 
 /**
@@ -49,6 +52,8 @@ export class AppConfigService {
   readonly cardHoldTtlMs: number;
   readonly davipayUseMock: boolean;
   readonly apiPublicUrl: string;
+  /** Vigencia del código de acceso que se envía por WhatsApp. */
+  readonly whatsappCodeTtlMs: number;
 
   constructor() {
     const env = validateEnv(process.env);
@@ -67,6 +72,7 @@ export class AppConfigService {
     this.cardHoldTtlMs = minutesToMs(env.CARD_HOLD_TTL_MINUTES);
     this.davipayUseMock = env.DAVIPAY_USE_MOCK;
     this.apiPublicUrl = apiPublicUrlFor(env);
+    this.whatsappCodeTtlMs = minutesToMs(env.WHATSAPP_CODE_TTL_MINUTES);
   }
 
   get corsOrigins(): string[] {
@@ -84,6 +90,11 @@ export class AppConfigService {
 
   get smtp(): SmtpConfig | null {
     return smtpFor(this.env);
+  }
+
+  /** Null cuando el envío por WhatsApp está apagado o incompleto. */
+  get whatsapp(): WhatsAppConfig | null {
+    return whatsappConfigFor(this.env);
   }
 
   /** Fee schedule used to solve the card total. */

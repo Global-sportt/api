@@ -304,6 +304,29 @@ export const envSchema = z
       .string()
       .default('image/jpeg,image/png,image/webp'),
 
+    // Acceso con código de un solo uso por WhatsApp (Cloud API). Sin
+    // WHATSAPP_ENABLED no sale ningún mensaje: en desarrollo se registra una
+    // vista previa y en producción el endpoint responde 503.
+    WHATSAPP_ENABLED: booleanFromEnv.default(false),
+    WHATSAPP_API_BASE_URL: z
+      .string()
+      .url()
+      .default('https://graph.facebook.com/v20.0'),
+    WHATSAPP_PHONE_NUMBER_ID: optionalString,
+    WHATSAPP_ACCESS_TOKEN: optionalString,
+    // Plantilla aprobada para mensajes iniciados por la empresa. Sin ella se
+    // envía texto libre, válido solo dentro de una ventana de servicio abierta.
+    WHATSAPP_TEMPLATE_NAME: optionalString,
+    WHATSAPP_TEMPLATE_LANGUAGE: z
+      .string()
+      .regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'debe ser un idioma de WhatsApp, por ejemplo es')
+      .default('es'),
+    WHATSAPP_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(5000),
+    // Vigencia del código de acceso. Quince minutos por defecto.
+    WHATSAPP_CODE_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
+    // Intentos fallidos permitidos antes de exigir un código nuevo.
+    WHATSAPP_CODE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+
     // Geocoding (ADR-001). `mapbox` is the only implemented provider; `none`
     // disables the feature without a key. The secret never leaves the server.
     GEOCODING_PROVIDER: z.enum(['mapbox', 'none']).default('mapbox'),
@@ -495,6 +518,30 @@ export const envSchema = z
           path: ['DAVIPAY_VALIDATION_BASE_URL'],
           message:
             'es obligatoria cuando DAVIPAY_ENABLED=true en modo real (sin ella el webhook no puede autenticar el cobro)',
+        });
+      }
+    }
+
+    // WhatsApp: con el interruptor activo hacen falta credenciales completas.
+    // Un envío a medias dejaría al usuario esperando un código que nunca sale.
+    if (env.WHATSAPP_ENABLED) {
+      for (const key of [
+        'WHATSAPP_PHONE_NUMBER_ID',
+        'WHATSAPP_ACCESS_TOKEN',
+      ] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'es obligatoria cuando WHATSAPP_ENABLED=true',
+          });
+        }
+      }
+      if (!/^https:\/\//i.test(env.WHATSAPP_API_BASE_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WHATSAPP_API_BASE_URL'],
+          message: 'debe servirse por https cuando WHATSAPP_ENABLED=true',
         });
       }
     }

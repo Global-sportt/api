@@ -19,6 +19,8 @@ import { SessionService } from './services/session.service';
 import { SessionPermissionsService } from './services/session-permissions.service';
 import { TokenService } from './services/token.service';
 import { VerificationTokenService } from './services/verification-token.service';
+import { WhatsAppLoginService } from './services/whatsapp-login.service';
+import { WhatsAppService } from './services/whatsapp.service';
 
 @Module({
   imports: [
@@ -56,6 +58,8 @@ import { VerificationTokenService } from './services/verification-token.service'
     SessionPermissionsService,
     TokenService,
     VerificationTokenService,
+    WhatsAppService,
+    WhatsAppLoginService,
   ],
   exports: [
     TokenService,

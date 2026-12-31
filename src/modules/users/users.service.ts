@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, ProfileSex, UserStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { normalizeEmail } from '@/common/utils/crypto.util';
+import { nationalMobileDigits } from '@/common/phone/phone-number';
 import { buildDisplayName, DEFAULT_OAUTH_DISPLAY_NAME } from './profile.constants';
 import {
   assignGlobalPlayerGroup,
@@ -64,6 +65,28 @@ export class UsersService {
       where: { email: normalizeEmail(email) },
       include: userWithProfile,
     });
+  }
+
+  /**
+   * Busca la cuenta dueña de un celular.
+   *
+   * El perfil guarda el teléfono como lo escribió la persona (`300 123 4567`,
+   * `+57 300...`), así que se compara por los últimos 10 dígitos y no por el
+   * texto exacto.
+   */
+  async findByPhone(phone: string): Promise<UserWithProfile | null> {
+    const national = nationalMobileDigits(phone);
+    if (!/^3\d{9}$/.test(national)) return null;
+    const rows = await this.prisma.$queryRaw<Array<{ user_id: string }>>`
+      SELECT "user_id"
+      FROM "profiles"
+      WHERE "phone" IS NOT NULL
+        AND right(regexp_replace("phone", '[^0-9]', '', 'g'), 10) = ${national}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    return this.findById(row.user_id);
   }
 
   async findOAuthAccount(

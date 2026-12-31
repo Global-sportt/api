@@ -20,6 +20,14 @@
     "policy": "authenticated-only"
   },
   {
+    "key": "POST /auth/whatsapp/code",
+    "policy": "public"
+  },
+  {
+    "key": "POST /auth/whatsapp/verify",
+    "policy": "public"
+  },
+  {
     "key": "POST /auth/password/change",
     "policy": "authenticated-only"
   },

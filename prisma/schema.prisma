@@ -223,6 +223,9 @@ enum AuthEventType {
   password_change_failed
   oauth_login_succeeded
   oauth_login_failed
+  phone_code_requested
+  phone_login_succeeded
+  phone_login_failed
 }
 
 model User {
@@ -398,6 +401,25 @@ model VerificationToken {
   @@index([userId, type])
   @@index([expiresAt])
   @@map("verification_tokens")
+}
+
+/// Código de un solo uso que se envía por WhatsApp para iniciar sesión.
+///
+/// Vive por celular (`57` + 10 dígitos) y no por usuario: el endpoint de envío
+/// responde igual exista o no la cuenta, así que un número ajeno tampoco deja
+/// fila. El código se guarda con hash (argon2) y vence a los 15 minutos.
+model PhoneLoginCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  phone      String
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([phone, createdAt])
+  @@index([expiresAt])
+  @@map("phone_login_codes")
 }
 
 model AuthEvent {

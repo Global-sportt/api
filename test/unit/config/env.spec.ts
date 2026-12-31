@@ -350,4 +350,44 @@ describe('envSchema', () => {
       ).toBe(true);
     }
   });
+
+  it('exige credenciales completas para enviar códigos por WhatsApp', () => {
+    const enabled = {
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+    };
+
+    const missing = parse({ WHATSAPP_ENABLED: 'true' });
+    expect(missing.success).toBe(false);
+    if (!missing.success) {
+      expect(
+        missing.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_PHONE_NUMBER_ID',
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      parse({ ...enabled, WHATSAPP_API_BASE_URL: 'http://graph.facebook.test/v20.0' })
+        .success,
+    ).toBe(false);
+    expect(parse(enabled).success).toBe(true);
+
+    // Apagado por defecto: sin credenciales la API arranca igual.
+    const off = parse();
+    expect(off.success).toBe(true);
+    if (off.success) {
+      expect(off.data.WHATSAPP_ENABLED).toBe(false);
+      expect(off.data.WHATSAPP_CODE_TTL_MINUTES).toBe(15);
+      expect(off.data.WHATSAPP_CODE_MAX_ATTEMPTS).toBe(5);
+    }
+  });
+
+  it('acota la vigencia y los intentos del código de WhatsApp', () => {
+    expect(parse({ WHATSAPP_CODE_TTL_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_TTL_MINUTES: '61' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '11' }).success).toBe(false);
+  });
 });
