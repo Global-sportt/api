@@ -88,7 +88,7 @@ no se marca como enviada.
 | `POST /admin/marketing/campaigns` | Crea un borrador con `title`, `message`, `bannerUrl` y `audience` opcional. |
 | `PATCH /admin/marketing/campaigns/:campaignId` | Edita un borrador: la escritura también exige `draft`, así que si el envío lo reclamó antes responde `409 MARKETING_CAMPAIGN_LOCKED`. |
 | `POST /admin/marketing/campaigns/:campaignId/send` | Envía la campaña; el cuerpo admite `audience` para elegir con qué audiencia sale (si se omite, la guardada). |
-| `POST /admin/marketing/campaigns/:campaignId/resume` | Reanuda un envío interrumpido (`sending`): solo despacha pendientes, sin repetir a los ya entregados (`409 MARKETING_NOT_IN_PROGRESS` si no está en envío). |
+| `POST /admin/marketing/campaigns/:campaignId/resume` | Reanuda un envío interrumpido (`sending`): toma la concesión si está libre o vencida y despacha solo pendientes (`409 MARKETING_NOT_IN_PROGRESS` si no está en envío; `409 MARKETING_SEND_IN_PROGRESS` si otro despacho tiene la concesión vigente). |
 | `POST /admin/marketing/audience/preview` | Cuenta los clientes que recibirían la campaña con la audiencia indicada. |
 | `POST /admin/marketing/uploads/banner` | Firma la carga del banner (hasta 5 000 000 bytes). |
 
@@ -112,12 +112,21 @@ no se marca como enviada.
   entregó ninguno.
 - **Entregas por destinatario**: `marketing_campaign_deliveries` guarda un
   celular por fila con estado `pending`, `sending`, `sent` o `failed`. Cada
-  entrega se reclama con una escritura condicional antes de enviar, así que dos
-  despachos no envían dos veces al mismo destinatario.
-- **Envío interrumpido**: si el proceso se cae a mitad del despacho, la campaña
-  queda en `sending`. `POST .../resume` reanuda solo las entregas `pending`; las
-  ya `sent` no se repiten y las que quedaron en `sending` se cierran como
-  `failed` (no se reenvían para no duplicar). La campaña nunca vuelve a `draft`.
+  entrega se reclama con una escritura condicional antes de enviar y solo se
+  cierra si sigue en `sending`, así que dos despachos no envían dos veces al
+  mismo destinatario ni se pisan el resultado.
+- **Concesión exclusiva**: al reclamar la campaña se guarda
+  `dispatch_lease_id` y `dispatch_lease_expires_at`; el despacho renueva la
+  concesión antes de cada entrega (vence a los 2 minutos sin actividad). Solo
+  el dueño vigente cierra entregas y finaliza la campaña; si otro despacho la
+  toma, este se detiene sin escribir (`409 MARKETING_SEND_IN_PROGRESS`).
+- **Envío interrumpido o parcial**: si el proceso se cae a mitad del despacho,
+  la campaña queda en `sending` y la concesión expira. `POST .../resume` toma
+  la concesión y despacha solo las entregas `pending`; las ya `sent` no se
+  repiten y las que quedaron en `sending` se cierran como `failed` (resultado
+  incierto: no se reenvían). Si al cerrar aún quedan `pending` (por ejemplo,
+  una entrega que no se pudo reclamar), la campaña **sigue en `sending`** y la
+  concesión se libera para poder reanudarla; nunca vuelve a `draft`.
 - **Fallo por destinatario**: no corta el envío; se registra `marketing_delivery_failed`
   con el celular enmascarado y el mensaje nunca. El resultado devuelve `sent`,
   `failed` y `skipped`.

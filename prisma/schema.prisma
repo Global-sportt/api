@@ -2356,6 +2356,11 @@ model MarketingCampaign {
   failedCount      Int                     @default(0) @map("failed_count")
   skippedCount     Int                     @default(0) @map("skipped_count")
   sentAt           DateTime?               @map("sent_at") @db.Timestamptz(6)
+  /// Concesión exclusiva del despacho: solo quien tiene el lease vigente
+  /// envía y cierra la campaña; si el proceso muere, el lease expira y
+  /// `resume` lo puede tomar para continuar con las entregas pendientes.
+  dispatchLeaseId         String?   @map("dispatch_lease_id") @db.Uuid
+  dispatchLeaseExpiresAt  DateTime? @map("dispatch_lease_expires_at") @db.Timestamptz(6)
   createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 

@@ -37,8 +37,13 @@ const CITY_CODE_MESSAGE =
 /**
  * Parámetros de texto de la plantilla de WhatsApp: la Cloud API rechaza saltos
  * de línea, tabuladores y más de cuatro espacios seguidos.
+ *
+ * La comprobación de espacios usa `[\s\S]` (no `.`) para recorrer toda la
+ * cadena, incluidos U+2028 y U+2029; esos separadores y los demás saltos de
+ * línea también se rechazan en la clase negada.
  */
-const TEMPLATE_TEXT_PATTERN = /^(?!.*[\n\r\t])(?!.* {5,})[^\n\r\t]*$/;
+const TEMPLATE_TEXT_PATTERN =
+  /^(?![\s\S]* {5,})[^\n\r\t\v\f\u0085\u2028\u2029]*$/;
 const TEMPLATE_TEXT_MESSAGE =
   'no puede tener saltos de línea, tabuladores ni más de 4 espacios seguidos.';
 

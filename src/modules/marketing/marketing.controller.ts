@@ -139,7 +139,11 @@ export class MarketingController {
       'Continúa una campaña que quedó en `sending` porque el proceso se interrumpió: despacha solo los destinatarios pendientes; los ya entregados no se repiten y las entregas que quedaron en vuelo se cierran como fallidas.',
   })
   @ApiOkResponse({ description: 'Resultado del envío reanudado.' })
-  @ApiResponse({ status: 409, description: 'La campaña no tiene un envío en curso.' })
+  @ApiResponse({
+    status: 409,
+    description:
+      'La campaña no tiene un envío en curso o hay otro despacho con la concesión vigente.',
+  })
   @ApiResponse({
     status: 503,
     description: 'WhatsApp o la plantilla de Marketing no están configurados.',

@@ -6,6 +6,7 @@ import {
   type MarketingCampaign,
   type Prisma,
 } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
 import { AppError } from '@/common/errors/app-error';
 import { AppLogger } from '@/common/logging/app-logger.service';
 import { isStoredMediaUrl } from '@/common/media/media-url';
@@ -32,6 +33,11 @@ import type {
 const MAX_LISTED = 50;
 const MIN_AGE = 13;
 const MAX_AGE = 100;
+/**
+ * Vigencia de la concesión exclusiva del despacho. Se renueva antes de cada
+ * entrega; si el proceso muere, expira y `resume` puede tomar la concesión.
+ */
+const DISPATCH_LEASE_MS = 2 * 60_000;
 
 /** Audiencia sin filtros: todos los clientes registrados con celular. */
 const ALL_CLIENTS: MarketingAudience = {
@@ -142,31 +148,35 @@ export class MarketingService {
     campaignId: string,
     dto: SendMarketingCampaignDto = {},
   ): Promise<MarketingSendResult> {
-    this.assertCanSend();
-    const started = await this.startSend(campaignId, dto);
+    assertCanSend(this.config);
+    const leaseId = randomUUID();
+    const started = await this.startSend(campaignId, dto, leaseId);
     return this.deliverCampaign(
       started.campaign,
+      leaseId,
       started.skipped,
       started.truncated,
     );
   }
 
   /**
-   * Reanuda un envío interrumpido (el proceso cayó en `sending`): solo despacha
-   * los destinatarios `pending`; los ya `sent` no se repiten y las entregas en
-   * vuelo que quedaron en `sending` se cierran como `failed`.
+   * Reanuda un envío interrumpido (el proceso cayó en `sending`): toma la
+   * concesión de despacho si está libre o vencida, despacha solo los
+   * destinatarios `pending` y no repite a los ya `sent`. Las entregas que
+   * quedaron en `sending` se cierran como `failed` y no se reenvían.
    */
   async resume(campaignId: string): Promise<MarketingSendResult> {
-    this.assertCanSend();
-    const campaign = await this.findOrFail(campaignId);
-    if (campaign.status !== MarketingCampaignStatus.sending) {
-      throw new AppError(
-        409,
-        'MARKETING_NOT_IN_PROGRESS',
-        'La campaña no tiene un envío en curso que reanudar.',
-      );
+    assertCanSend(this.config);
+    const leaseId = randomUUID();
+    if (!(await acquireLease(this.prisma, campaignId, leaseId))) {
+      const current = await this.findOrFail(campaignId);
+      if (current.status !== MarketingCampaignStatus.sending) {
+        throw notInProgress();
+      }
+      throw sendInProgress();
     }
-    return this.deliverCampaign(campaign, campaign.skippedCount, false);
+    const campaign = await this.findOrFail(campaignId);
+    return this.deliverCampaign(campaign, leaseId, campaign.skippedCount, false);
   }
 
   /**
@@ -177,6 +187,7 @@ export class MarketingService {
   private async startSend(
     campaignId: string,
     dto: SendMarketingCampaignDto,
+    leaseId: string,
   ): Promise<{
     campaign: MarketingCampaign;
     skipped: number;
@@ -213,6 +224,8 @@ export class MarketingService {
           failedCount: 0,
           skippedCount: skipped,
           sentAt: null,
+          dispatchLeaseId: leaseId,
+          dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
         },
       });
       return { campaign: updated, skipped, truncated };
@@ -221,26 +234,31 @@ export class MarketingService {
 
   private async deliverCampaign(
     campaign: MarketingCampaign,
+    leaseId: string,
     skipped: number,
     truncated: boolean,
   ): Promise<MarketingSendResult> {
     try {
-      await this.dispatchPending(campaign);
+      await this.dispatchPending(campaign, leaseId);
     } catch (error) {
-      await this.finishSend(campaign.id, skipped, truncated).catch(
+      await this.finishSend(campaign.id, leaseId, skipped, truncated).catch(
         () => undefined,
       );
       throw error;
     }
-    return this.finishSend(campaign.id, skipped, truncated);
+    return this.finishSend(campaign.id, leaseId, skipped, truncated);
   }
 
   /**
-   * Despacha las entregas `pending` con concurrencia acotada. Cada entrega se
-   * reclama con una escritura condicional, así que dos despachos simultáneos no
-   * envían dos veces al mismo destinatario; un fallo no corta el resto.
+   * Despacha las entregas `pending` con concurrencia acotada bajo la concesión
+   * exclusiva. Cada entrega se reclama con una escritura condicional y solo se
+   * cierra si sigue en `sending`: un despacho que perdió la concesión deja de
+   * trabajar y no pisa lo que otro haya cerrado. Un fallo no corta el resto.
    */
-  private async dispatchPending(campaign: MarketingCampaign): Promise<void> {
+  private async dispatchPending(
+    campaign: MarketingCampaign,
+    leaseId: string,
+  ): Promise<void> {
     const pending = await this.prisma.marketingDelivery.findMany({
       where: {
         campaignId: campaign.id,
@@ -257,6 +275,16 @@ export class MarketingService {
 
     const worker = async (): Promise<void> => {
       while (cursor < pending.length) {
+        // La concesión se renueva antes de cada entrega; si otro despacho la
+        // tomó (porque expiró), este worker se detiene sin tocar el resto.
+        const renewed = await this.prisma.marketingCampaign.updateMany({
+          where: { id: campaign.id, dispatchLeaseId: leaseId },
+          data: {
+            dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
+          },
+        });
+        if (renewed.count !== 1) return;
+
         const delivery = pending[cursor];
         cursor += 1;
         const claimed = await this.prisma.marketingDelivery.updateMany({
@@ -271,14 +299,20 @@ export class MarketingService {
             message: campaign.message,
             bannerUrl: campaign.bannerUrl,
           });
-          await this.prisma.marketingDelivery.update({
-            where: { id: delivery.id },
+          await this.prisma.marketingDelivery.updateMany({
+            where: {
+              id: delivery.id,
+              status: MarketingDeliveryStatus.sending,
+            },
             data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
           });
         } catch (error) {
           await this.prisma.marketingDelivery
-            .update({
-              where: { id: delivery.id },
+            .updateMany({
+              where: {
+                id: delivery.id,
+                status: MarketingDeliveryStatus.sending,
+              },
               data: { status: MarketingDeliveryStatus.failed },
             })
             .catch(() => undefined);
@@ -300,20 +334,33 @@ export class MarketingService {
   }
 
   /**
-   * Cierra las entregas que quedaron en vuelo, agrega los contadores desde las
-   * entregas guardadas y deja la campaña en `sent` o `failed`.
+   * Cierra las entregas que quedaron en vuelo (resultado incierto), agrega los
+   * contadores desde las entregas guardadas y decide el estado: si aún quedan
+   * `pending` la campaña sigue en `sending` (reanudable) y se libera la
+   * concesión; si no, pasa a `sent` o `failed`. Todas las escrituras exigen
+   * seguir siendo el dueño de la concesión.
    */
   private async finishSend(
     campaignId: string,
+    leaseId: string,
     skipped: number,
     truncated: boolean,
   ): Promise<MarketingSendResult> {
+    const lease = await this.prisma.marketingCampaign.findFirst({
+      where: { id: campaignId, dispatchLeaseId: leaseId },
+      select: { id: true },
+    });
+    if (!lease) throw sendInProgress();
+
     await this.prisma.marketingDelivery.updateMany({
       where: { campaignId, status: MarketingDeliveryStatus.sending },
       data: { status: MarketingDeliveryStatus.failed },
     });
-    const [recipients, sent, failed] = await Promise.all([
+    const [recipients, pending, sent, failed] = await Promise.all([
       this.prisma.marketingDelivery.count({ where: { campaignId } }),
+      this.prisma.marketingDelivery.count({
+        where: { campaignId, status: MarketingDeliveryStatus.pending },
+      }),
       this.prisma.marketingDelivery.count({
         where: { campaignId, status: MarketingDeliveryStatus.sent },
       }),
@@ -321,29 +368,42 @@ export class MarketingService {
         where: { campaignId, status: MarketingDeliveryStatus.failed },
       }),
     ]);
-    const updated = await this.prisma.marketingCampaign.update({
-      where: { id: campaignId },
+
+    const status =
+      pending > 0
+        ? MarketingCampaignStatus.sending
+        : sent > 0
+          ? MarketingCampaignStatus.sent
+          : MarketingCampaignStatus.failed;
+    const stored = await this.prisma.marketingCampaign.updateMany({
+      where: { id: campaignId, dispatchLeaseId: leaseId },
       data: {
-        status:
-          sent > 0
-            ? MarketingCampaignStatus.sent
-            : MarketingCampaignStatus.failed,
+        status,
         recipients,
         sentCount: sent,
         failedCount: failed,
         skippedCount: skipped,
-        sentAt: new Date(),
+        ...(status === MarketingCampaignStatus.sending
+          ? {}
+          : { sentAt: new Date() }),
+        dispatchLeaseId: null,
+        dispatchLeaseExpiresAt: null,
       },
     });
+    if (stored.count !== 1) throw sendInProgress();
+    const updated = await this.findOrFail(campaignId);
+
     this.logger.raw.info(
       {
         event: 'marketing_campaign_sent',
         campaignId,
+        status,
         recipients,
         sent,
         failed,
         skipped,
         truncated,
+        pending,
       },
       'marketing_campaign_sent',
     );
@@ -379,24 +439,6 @@ export class MarketingService {
       truncated,
       maxRecipients,
     };
-  }
-
-  private assertCanSend(): void {
-    const whatsapp = this.config.whatsapp;
-    if (!whatsapp) {
-      throw new AppError(
-        503,
-        'WHATSAPP_NOT_CONFIGURED',
-        'El envío por WhatsApp no está configurado.',
-      );
-    }
-    if (!whatsapp.marketingTemplateName) {
-      throw new AppError(
-        503,
-        'MARKETING_TEMPLATE_NOT_CONFIGURED',
-        'La plantilla de WhatsApp para Marketing no está configurada.',
-      );
-    }
   }
 
   private async findOrFail(campaignId: string): Promise<MarketingCampaign> {
@@ -440,6 +482,63 @@ function locked(): AppError {
     'MARKETING_CAMPAIGN_LOCKED',
     'La campaña ya se envió o está en envío; no se puede editar.',
   );
+}
+
+function notInProgress(): AppError {
+  return new AppError(
+    409,
+    'MARKETING_NOT_IN_PROGRESS',
+    'La campaña no tiene un envío en curso que reanudar.',
+  );
+}
+
+function sendInProgress(): AppError {
+  return new AppError(
+    409,
+    'MARKETING_SEND_IN_PROGRESS',
+    'El envío de la campaña sigue en curso; espera a que termine o a que expire la concesión.',
+  );
+}
+
+function assertCanSend(config: AppConfigService): void {
+  const whatsapp = config.whatsapp;
+  if (!whatsapp) {
+    throw new AppError(
+      503,
+      'WHATSAPP_NOT_CONFIGURED',
+      'El envío por WhatsApp no está configurado.',
+    );
+  }
+  if (!whatsapp.marketingTemplateName) {
+    throw new AppError(
+      503,
+      'MARKETING_TEMPLATE_NOT_CONFIGURED',
+      'La plantilla de WhatsApp para Marketing no está configurada.',
+    );
+  }
+}
+
+/** Toma la concesión de despacho de la campaña si está libre o vencida. */
+async function acquireLease(
+  prisma: PrismaService,
+  campaignId: string,
+  leaseId: string,
+): Promise<boolean> {
+  const acquired = await prisma.marketingCampaign.updateMany({
+    where: {
+      id: campaignId,
+      status: MarketingCampaignStatus.sending,
+      OR: [
+        { dispatchLeaseExpiresAt: null },
+        { dispatchLeaseExpiresAt: { lt: new Date() } },
+      ],
+    },
+    data: {
+      dispatchLeaseId: leaseId,
+      dispatchLeaseExpiresAt: new Date(Date.now() + DISPATCH_LEASE_MS),
+    },
+  });
+  return acquired.count === 1;
 }
 
 function campaignNotFound(): AppError {
