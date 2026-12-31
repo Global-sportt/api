@@ -381,7 +381,46 @@ describe('envSchema', () => {
       expect(off.data.WHATSAPP_ENABLED).toBe(false);
       expect(off.data.WHATSAPP_CODE_TTL_MINUTES).toBe(15);
       expect(off.data.WHATSAPP_CODE_MAX_ATTEMPTS).toBe(5);
+      expect(off.data.WHATSAPP_TEMPLATE_HAS_BUTTON).toBe(false);
+      expect(off.data.WHATSAPP_PHONE_CODE_MAX).toBe(5);
+      expect(off.data.WHATSAPP_PHONE_CODE_WINDOW_MINUTES).toBe(60);
+      expect(off.data.WHATSAPP_PHONE_FAILURE_MAX).toBe(10);
+      expect(off.data.WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES).toBe(15);
     }
+  });
+
+  it('la plantilla con botón exige nombre de plantilla', () => {
+    const buttonWithoutTemplate = parse({
+      WHATSAPP_TEMPLATE_HAS_BUTTON: 'true',
+    });
+    expect(buttonWithoutTemplate.success).toBe(false);
+    if (!buttonWithoutTemplate.success) {
+      expect(
+        buttonWithoutTemplate.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_TEMPLATE_HAS_BUTTON',
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      parse({
+        WHATSAPP_TEMPLATE_NAME: 'codigo_acceso',
+        WHATSAPP_TEMPLATE_HAS_BUTTON: 'true',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('acota los topes por celular del acceso por WhatsApp', () => {
+    expect(parse({ WHATSAPP_PHONE_CODE_MAX: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_MAX: '51' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_WINDOW_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_WINDOW_MINUTES: '1441' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_MAX: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_MAX: '51' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: '1441' }).success).toBe(
+      false,
+    );
   });
 
   it('acota la vigencia y los intentos del código de WhatsApp', () => {

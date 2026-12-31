@@ -290,6 +290,7 @@ model User {
   eventNotifications          EventNotification[]
   establishmentReviews        EstablishmentReview[]
   marketingCampaigns          MarketingCampaign[]            @relation("MarketingCampaignCreatedBy")
+  phoneLoginCodes             PhoneLoginCode[]               @relation("PhoneLoginCodeUser")
 
   @@index([status])
   @@map("users")
@@ -412,13 +413,17 @@ model VerificationToken {
 model PhoneLoginCode {
   id         String    @id @default(uuid()) @db.Uuid
   phone      String
+  userId     String?   @map("user_id") @db.Uuid
   codeHash   String    @map("code_hash")
   attempts   Int       @default(0)
   expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
   consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  user User? @relation("PhoneLoginCodeUser", fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([phone, createdAt])
+  @@index([userId])
   @@index([expiresAt])
   @@map("phone_login_codes")
 }

@@ -137,13 +137,7 @@ export class MarketingService {
   ): Promise<MarketingSendResult> {
     const campaign = await this.findOrFail(campaignId);
     this.assertCanSend();
-    if (campaign.status !== MarketingCampaignStatus.draft) {
-      throw new AppError(
-        409,
-        'MARKETING_ALREADY_SENT',
-        'La campaña ya se envió o está en envío.',
-      );
-    }
+    if (campaign.status !== MarketingCampaignStatus.draft) throw alreadySent();
 
     // Si el envío trae audiencia, sustituye a la guardada y se persiste.
     const audience = resolveAudience(dto.audience, audienceOf(campaign));
@@ -157,52 +151,21 @@ export class MarketingService {
         ...audienceColumns(audience),
       },
     });
-    if (claimed.count !== 1) {
-      throw new AppError(
-        409,
-        'MARKETING_ALREADY_SENT',
-        'La campaña ya se envió o está en envío.',
-      );
-    }
+    if (claimed.count !== 1) throw alreadySent();
 
     try {
-      const limit = this.config.env.MARKETING_MAX_RECIPIENTS;
-      const { phones, skipped, truncated } = await this.recipients(limit, audience);
-      const { sent, failed } = await this.dispatch(campaign, phones);
-      const updated = await this.prisma.marketingCampaign.update({
-        where: { id: campaignId },
-        data: {
-          status:
-            sent > 0
-              ? MarketingCampaignStatus.sent
-              : MarketingCampaignStatus.failed,
-          recipients: phones.length,
-          sentCount: sent,
-          failedCount: failed,
-          skippedCount: skipped,
-          sentAt: new Date(),
-        },
-      });
-      this.logger.raw.info(
-        {
-          event: 'marketing_campaign_sent',
-          campaignId,
-          recipients: phones.length,
-          sent,
-          failed,
-          skipped,
-          truncated,
-        },
-        'marketing_campaign_sent',
+      const { phones, skipped, truncated } = await this.recipients(
+        this.config.env.MARKETING_MAX_RECIPIENTS,
+        audience,
       );
-      return {
-        campaign: toResponse(updated),
+      const { sent, failed } = await this.dispatch(campaign, phones);
+      return await this.finishSend(campaignId, {
         recipients: phones.length,
         sent,
         failed,
         skipped,
         truncated,
-      };
+      });
     } catch (error) {
       await this.prisma.marketingCampaign
         .updateMany({
@@ -212,6 +175,54 @@ export class MarketingService {
         .catch(() => undefined);
       throw error;
     }
+  }
+
+  /** Guarda el resultado del envío, lo registra y devuelve la respuesta. */
+  private async finishSend(
+    campaignId: string,
+    totals: {
+      recipients: number;
+      sent: number;
+      failed: number;
+      skipped: number;
+      truncated: boolean;
+    },
+  ): Promise<MarketingSendResult> {
+    const { recipients, sent, failed, skipped, truncated } = totals;
+    const updated = await this.prisma.marketingCampaign.update({
+      where: { id: campaignId },
+      data: {
+        status:
+          sent > 0
+            ? MarketingCampaignStatus.sent
+            : MarketingCampaignStatus.failed,
+        recipients,
+        sentCount: sent,
+        failedCount: failed,
+        skippedCount: skipped,
+        sentAt: new Date(),
+      },
+    });
+    this.logger.raw.info(
+      {
+        event: 'marketing_campaign_sent',
+        campaignId,
+        recipients,
+        sent,
+        failed,
+        skipped,
+        truncated,
+      },
+      'marketing_campaign_sent',
+    );
+    return {
+      campaign: toResponse(updated),
+      recipients,
+      sent,
+      failed,
+      skipped,
+      truncated,
+    };
   }
 
   /** Entrega la campaña con concurrencia acotada; un fallo no corta el resto. */
@@ -383,6 +394,14 @@ function toResponse(row: MarketingCampaign): MarketingCampaignResponse {
     updatedAt: row.updatedAt.toISOString(),
     sentAt: row.sentAt ? row.sentAt.toISOString() : null,
   };
+}
+
+function alreadySent(): AppError {
+  return new AppError(
+    409,
+    'MARKETING_ALREADY_SENT',
+    'La campaña ya se envió o está en envío.',
+  );
 }
 
 function audienceOf(row: MarketingCampaign): MarketingAudience {

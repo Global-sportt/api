@@ -16,9 +16,12 @@ export function loginCodeText(code: string, ttlMinutes: number): string {
  * Cuerpo que espera la Cloud API de WhatsApp.
  *
  * Con plantilla aprobada se manda la plantilla (obligatoria para mensajes que
- * inicia la empresa) con el código como variable del cuerpo. Sin plantilla se
- * manda texto libre, que solo se entrega si el número tiene una ventana de
- * servicio abierta; sirve para desarrollo y pruebas locales.
+ * inicia la empresa) con el código como variable del cuerpo. Si la plantilla
+ * trae botón de copiar o autocompletar código (`templateHasButton`), el mismo
+ * código viaja también en el componente `button` (sub_type url, index 0); sin
+ * botón solo se envía el cuerpo. Sin plantilla se manda texto libre, que solo
+ * se entrega si el número tiene una ventana de servicio abierta; sirve para
+ * desarrollo y pruebas locales.
  */
 export function whatsappMessageBody(
   config: WhatsAppConfig,
@@ -40,6 +43,16 @@ export function whatsappMessageBody(
             type: 'body',
             parameters: [{ type: 'text', text: code }],
           },
+          ...(config.templateHasButton
+            ? [
+                {
+                  type: 'button',
+                  sub_type: 'url',
+                  index: '0',
+                  parameters: [{ type: 'text', text: code }],
+                },
+              ]
+            : []),
         ],
       },
     };

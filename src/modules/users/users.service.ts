@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, ProfileSex, UserStatus } from '@prisma/client';
 import { PrismaService } from '@/prisma/prisma.service';
 import { normalizeEmail } from '@/common/utils/crypto.util';
-import { nationalMobileDigits } from '@/common/phone/phone-number';
+import { normalizeColombianMobile } from '@/common/phone/phone-number';
 import { buildDisplayName, DEFAULT_OAUTH_DISPLAY_NAME } from './profile.constants';
 import {
   assignGlobalPlayerGroup,
@@ -68,25 +68,43 @@ export class UsersService {
   }
 
   /**
-   * Busca la cuenta dueña de un celular.
+   * Busca la cuenta activa dueña de un celular.
    *
    * El perfil guarda el teléfono como lo escribió la persona (`300 123 4567`,
-   * `+57 300...`), así que se compara por los últimos 10 dígitos y no por el
-   * texto exacto.
+   * `+57 300...`, `0057 300...`), así que la comparación se hace en el formato
+   * canónico `57` + 10 dígitos reconstruido en SQL: un número de otro país no
+   * coincide por compartir los últimos diez dígitos.
+   *
+   * Solo cuentas activas y una única coincidencia: si dos cuentas activas
+   * comparten el número no se elige una al azar, se devuelve `null` hasta que
+   * los datos se limpien.
    */
   async findByPhone(phone: string): Promise<UserWithProfile | null> {
-    const national = nationalMobileDigits(phone);
-    if (!/^3\d{9}$/.test(national)) return null;
+    const canonical = normalizeColombianMobile(phone);
+    if (!canonical) return null;
     const rows = await this.prisma.$queryRaw<Array<{ user_id: string }>>`
-      SELECT "user_id"
-      FROM "profiles"
-      WHERE "phone" IS NOT NULL
-        AND right(regexp_replace("phone", '[^0-9]', '', 'g'), 10) = ${national}
-      LIMIT 1
+      SELECT user_id
+      FROM (
+        SELECT
+          u."id" AS user_id,
+          CASE
+            WHEN regexp_replace(p."phone", '[^0-9]', '', 'g') LIKE '00%'
+              THEN substr(regexp_replace(p."phone", '[^0-9]', '', 'g'), 3)
+            ELSE regexp_replace(p."phone", '[^0-9]', '', 'g')
+          END AS digits
+        FROM "profiles" p
+        JOIN "users" u ON u."id" = p."user_id"
+        WHERE p."phone" IS NOT NULL
+          AND u."status"::text = ${UserStatus.active}
+      ) candidates
+      WHERE CASE
+        WHEN digits ~ '^57[0-9]{10}$' THEN digits
+        WHEN digits ~ '^[0-9]{10}$' THEN '57' || digits
+      END = ${canonical}
+      LIMIT 2
     `;
-    const row = rows[0];
-    if (!row) return null;
-    return this.findById(row.user_id);
+    if (rows.length !== 1) return null;
+    return this.findById(rows[0].user_id);
   }
 
   async findOAuthAccount(

@@ -954,7 +954,6 @@ describe('OAuthService (T1a: mock JWKS, sin red ni Google)', () => {
         cookies,
         { raw: { warn: jest.fn() } } as never,
         config,
-        {} as never,
       );
       return { controller, oauth };
     }

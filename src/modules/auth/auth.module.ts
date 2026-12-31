@@ -6,6 +6,7 @@ import { UsersModule } from '@/modules/users/users.module';
 import { ResidenceCitiesController } from './residence-cities.controller';
 import { AuthController } from './auth.controller';
 import { SessionPermissionsController } from './session-permissions.controller';
+import { WhatsAppAuthController } from './whatsapp-auth.controller';
 import { AuthService } from './services/auth.service';
 import { RegisterAccountService } from './services/register-account.service';
 import { AuthEventsService } from './services/auth-events.service';
@@ -43,7 +44,12 @@ import { WhatsAppService } from './services/whatsapp.service';
       }),
     }),
   ],
-  controllers: [AuthController, SessionPermissionsController, ResidenceCitiesController],
+  controllers: [
+    AuthController,
+    SessionPermissionsController,
+    ResidenceCitiesController,
+    WhatsAppAuthController,
+  ],
   providers: [
     AuthService,
     RegisterAccountService,

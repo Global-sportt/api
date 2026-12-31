@@ -326,6 +326,26 @@ export const envSchema = z
     WHATSAPP_CODE_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
     // Intentos fallidos permitidos antes de exigir un código nuevo.
     WHATSAPP_CODE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+    // La plantilla aprobada puede traer botón de copiar o autocompletar el
+    // código: con esto encendido el código también viaja en el componente
+    // `button` (sub_type url, index 0).
+    WHATSAPP_TEMPLATE_HAS_BUTTON: booleanFromEnv.default(false),
+    // Límites por celular del canal de WhatsApp: códigos emitidos en la ventana
+    // y verificaciones fallidas antes de responder 429.
+    WHATSAPP_PHONE_CODE_MAX: z.coerce.number().int().min(1).max(50).default(5),
+    WHATSAPP_PHONE_CODE_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1440)
+      .default(60),
+    WHATSAPP_PHONE_FAILURE_MAX: z.coerce.number().int().min(1).max(50).default(10),
+    WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1440)
+      .default(15),
 
     // Plantilla aprobada por WhatsApp para las campañas de Marketing: cabecera
     // de imagen (banner) y cuerpo con `{{1}}` = título y `{{2}}` = mensaje.
@@ -562,6 +582,14 @@ export const envSchema = z
         code: 'custom',
         path: ['WHATSAPP_MARKETING_TEMPLATE_NAME'],
         message: 'requiere WHATSAPP_ENABLED=true',
+      });
+    }
+
+    if (env.WHATSAPP_TEMPLATE_HAS_BUTTON && !env.WHATSAPP_TEMPLATE_NAME) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_TEMPLATE_HAS_BUTTON'],
+        message: 'requiere WHATSAPP_TEMPLATE_NAME',
       });
     }
 

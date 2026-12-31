@@ -1,13 +1,19 @@
 import { Injectable } from '@nestjs/common';
-import { AuthEventType, UserStatus } from '@prisma/client';
+import { AuthEventType, UserStatus, type PhoneLoginCode } from '@prisma/client';
 import { randomInt } from 'node:crypto';
 import { AppError } from '@/common/errors/app-error';
 import type { RequestMetadata } from '@/common/http/request-metadata';
+import { AppLogger } from '@/common/logging/app-logger.service';
 import { normalizeColombianMobile } from '@/common/phone/phone-number';
+import { maskPhoneSuffix } from '@/common/privacy/mask-phone';
 import type { ClientType } from '@/common/types/client';
+import { hashIdentifier } from '@/common/utils/crypto.util';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { UsersService } from '@/modules/users/users.service';
+import {
+  UsersService,
+  type UserWithProfile,
+} from '@/modules/users/users.service';
 import { shouldExposeDevAuthTokens } from '@/modules/auth/auth-dev-tokens';
 import { AuthEventsService } from './auth-events.service';
 import { PasswordService } from './password.service';
@@ -30,9 +36,15 @@ export interface WhatsAppCodeResult {
  * `loginWithCode` valida el código vigente (15 minutos por defecto, un solo
  * uso) y abre la sesión como `auth/login`.
  *
- * El envío nunca revela si el celular tiene cuenta: un número desconocido
- * recibe la misma respuesta y no se le manda nada, para no convertir el
- * endpoint en un oráculo ni en un canal de mensajes a terceros.
+ * `requestCode` responde siempre igual —estado, cuerpo y tiempo— exista o no
+ * una cuenta con ese celular: la búsqueda, el hash, el registro y el envío
+ * corren después de responder, y solo con una cuenta activa y única. Un número
+ * desconocido no deja fila ni recibe mensaje, y tampoco puede distinguirse por
+ * la respuesta.
+ *
+ * El código queda ligado a la cuenta resuelta al pedirlo. El canal de WhatsApp
+ * tiene topes por celular (códigos emitidos y verificaciones fallidas) que no
+ * afectan el acceso con contraseña.
  */
 @Injectable()
 export class WhatsAppLoginService {
@@ -44,74 +56,148 @@ export class WhatsAppLoginService {
     private readonly events: AuthEventsService,
     private readonly whatsapp: WhatsAppService,
     private readonly config: AppConfigService,
+    private readonly logger: AppLogger,
   ) {}
 
-  private get ttlMinutes(): number {
-    return Math.max(1, Math.round(this.config.whatsappCodeTtlMs / 60_000));
-  }
-
+  /**
+   * Pide un código para el celular. La respuesta es inmediata y genérica; la
+   * búsqueda de la cuenta, el hash, el registro y el envío siguen en segundo
+   * plano para no delatar con el tiempo ni con el estado si hay cuenta.
+   */
   async requestCode(
     rawPhone: string,
     meta: RequestMetadata,
   ): Promise<WhatsAppCodeResult> {
     const phone = requireMobilePhone(rawPhone);
-    const now = Date.now();
-    const active = await this.prisma.phoneLoginCode.findFirst({
-      where: { phone, consumedAt: null, expiresAt: { gt: new Date(now) } },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    });
-    if (active && now - active.createdAt.getTime() < RESEND_COOLDOWN_MS) {
-      // Reenvío inmediato: no se gasta otro mensaje ni se rota el código vivo.
-      return { message: this.codeMessage() };
-    }
-
-    const user = await this.users.findByPhone(phone);
-    if (!user || user.status !== UserStatus.active) {
-      return { message: this.codeMessage() };
-    }
-
     const code = randomCode();
-    const codeHash = await this.passwords.hash(code);
+    void this.issueCode(phone, code, meta);
+    return {
+      message: this.codeMessage(),
+      ...(shouldExposeDevAuthTokens(this.config) ? { dev: { code } } : {}),
+    };
+  }
+
+  /**
+   * Emite y envía el código en segundo plano.
+   *
+   * Un bloqueo por celular (`pg_advisory_xact_lock`) serializa las solicitudes
+   * simultáneas: dentro del bloqueo se repite la ventana de reenvío, se cuenta
+   * el tope de códigos por celular y se invalidan los anteriores, así que nunca
+   * quedan dos códigos vigentes ni se duplican mensajes.
+   */
+  private async issueCode(
+    phone: string,
+    code: string,
+    meta: RequestMetadata,
+  ): Promise<void> {
+    try {
+      const user = await this.users.findByPhone(phone);
+      if (!user || user.status !== UserStatus.active) return;
+
+      const now = Date.now();
+      const created = await this.createCode(
+        phone,
+        user.id,
+        await this.passwords.hash(code),
+        now,
+      );
+      if (!created) return;
+      await this.deliverCode(phone, code, created.id, user.id, meta);
+    } catch (error) {
+      this.logger.raw.error(
+        {
+          event: 'whatsapp_login_issue_failed',
+          to: maskPhoneSuffix(phone),
+          err: error,
+        },
+        'whatsapp_login_issue_failed',
+      );
+    }
+  }
+
+  /**
+   * Crea el código dentro de un bloqueo por celular: repite la ventana de
+   * reenvío, aplica el tope de códigos por celular e invalida los anteriores,
+   * así que nunca quedan dos códigos vigentes ni se duplican mensajes.
+   * Devuelve `null` cuando no corresponde emitir.
+   */
+  private createCode(
+    phone: string,
+    userId: string,
+    codeHash: string,
+    now: number,
+  ): Promise<{ id: string } | null> {
     const expiresAt = new Date(now + this.config.whatsappCodeTtlMs);
-    const created = await this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${phone}))`;
+      const active = await tx.phoneLoginCode.findFirst({
+        where: { phone, consumedAt: null, expiresAt: { gt: new Date(now) } },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      });
+      if (active && now - active.createdAt.getTime() < RESEND_COOLDOWN_MS) {
+        // Reenvío inmediato: no se gasta otro mensaje ni se rota el vivo.
+        return null;
+      }
+      const issued = await tx.phoneLoginCode.count({
+        where: {
+          phone,
+          createdAt: {
+            gt: new Date(
+              now - this.config.env.WHATSAPP_PHONE_CODE_WINDOW_MINUTES * 60_000,
+            ),
+          },
+        },
+      });
+      if (issued >= this.config.env.WHATSAPP_PHONE_CODE_MAX) return null;
       // Un código nuevo invalida el anterior: solo sirve el último enviado.
       await tx.phoneLoginCode.updateMany({
         where: { phone, consumedAt: null },
         data: { consumedAt: new Date(now) },
       });
       return tx.phoneLoginCode.create({
-        data: { phone, codeHash, expiresAt },
+        data: { phone, userId, codeHash, expiresAt },
         select: { id: true },
       });
     });
+  }
 
+  /** Envía el código; si el mensaje no sale, invalida la fila emitida. */
+  private async deliverCode(
+    phone: string,
+    code: string,
+    codeId: string,
+    userId: string,
+    meta: RequestMetadata,
+  ): Promise<void> {
     try {
       await this.whatsapp.sendLoginCode(phone, code);
     } catch (error) {
-      // Si el mensaje no salió, el código no puede quedar vivo.
       await this.prisma.phoneLoginCode
         .updateMany({
-          where: { id: created.id, consumedAt: null },
+          where: { id: codeId, consumedAt: null },
           data: { consumedAt: new Date() },
         })
         .catch(() => undefined);
-      throw error;
+      this.logger.raw.error(
+        {
+          event: 'whatsapp_login_delivery_failed',
+          to: maskPhoneSuffix(phone),
+          err: error,
+        },
+        'whatsapp_login_delivery_failed',
+      );
+      return;
     }
 
     await this.events.record({
       type: AuthEventType.phone_code_requested,
-      userId: user.id,
+      userId,
       identifier: phone,
       requestId: meta.requestId,
       ipHash: meta.ipHash,
       userAgent: meta.userAgent,
     });
-
-    return {
-      message: this.codeMessage(),
-      ...(shouldExposeDevAuthTokens(this.config) ? { dev: { code } } : {}),
-    };
   }
 
   async loginWithCode(
@@ -122,38 +208,123 @@ export class WhatsAppLoginService {
   ): Promise<IssuedSession> {
     const phone = requireMobilePhone(rawPhone);
     const now = new Date();
+    await this.assertPhoneNotBlocked(phone);
+    const record = await this.activeCode(phone, now, meta);
+    await this.reserveAttempt(record, now, phone, meta);
+    const valid = await this.passwords.verify(record.codeHash, rawCode);
+    if (!valid) {
+      await this.recordFailure(
+        phone,
+        record.userId ?? undefined,
+        meta,
+        'invalid_code',
+      );
+      throw this.invalidCode();
+    }
+    await this.consumeCode(record);
+    const user = await this.accountFor(record, phone, meta);
+    return this.openSession(user, phone, meta, client);
+  }
+
+  /**
+   * Tope de fallos por celular en la ventana: cuenta los eventos
+   * `phone_login_failed` de todos los códigos del número, no solo del vigente.
+   */
+  private async assertPhoneNotBlocked(phone: string): Promise<void> {
+    const windowMs =
+      this.config.env.WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES * 60_000;
+    const failures = await this.prisma.authEvent.count({
+      where: {
+        identifierHash: hashIdentifier(phone, this.config.env.PII_HASH_SECRET),
+        type: AuthEventType.phone_login_failed,
+        createdAt: { gte: new Date(Date.now() - windowMs) },
+      },
+    });
+    if (failures >= this.config.env.WHATSAPP_PHONE_FAILURE_MAX) {
+      throw new AppError(
+        429,
+        'WHATSAPP_PHONE_BLOCKED',
+        'Demasiados intentos fallidos para este celular. Espera unos minutos o ingresa con tu contraseña.',
+      );
+    }
+  }
+
+  private async activeCode(
+    phone: string,
+    now: Date,
+    meta: RequestMetadata,
+  ): Promise<PhoneLoginCode> {
     const record = await this.prisma.phoneLoginCode.findFirst({
       where: { phone, consumedAt: null, expiresAt: { gt: now } },
       orderBy: { createdAt: 'desc' },
     });
-    if (
-      !record ||
-      record.attempts >= this.config.env.WHATSAPP_CODE_MAX_ATTEMPTS
-    ) {
+    if (!record) {
       await this.recordFailure(phone, undefined, meta, 'no_active_code');
       throw this.invalidCode();
     }
+    return record;
+  }
 
-    const valid = await this.passwords.verify(record.codeHash, rawCode);
-    if (!valid) {
-      await this.prisma.phoneLoginCode.update({
-        where: { id: record.id },
-        data: { attempts: { increment: 1 } },
-      });
-      await this.recordFailure(phone, undefined, meta, 'invalid_code');
+  /**
+   * Reserva el intento antes de comparar: el tope y el incremento son una sola
+   * escritura condicional, así que dos peticiones no gastan el mismo intento.
+   * El quinto intento todavía se admite si es correcto.
+   */
+  private async reserveAttempt(
+    record: PhoneLoginCode,
+    now: Date,
+    phone: string,
+    meta: RequestMetadata,
+  ): Promise<void> {
+    const reserved = await this.prisma.phoneLoginCode.updateMany({
+      where: {
+        id: record.id,
+        consumedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: this.config.env.WHATSAPP_CODE_MAX_ATTEMPTS },
+      },
+      data: { attempts: { increment: 1 } },
+    });
+    if (reserved.count !== 1) {
+      await this.recordFailure(
+        phone,
+        record.userId ?? undefined,
+        meta,
+        'attempts_exhausted',
+      );
       throw this.invalidCode();
     }
+  }
 
-    // Un solo uso: si otra petición lo consumió primero, esta falla.
+  /** Un solo uso: si otra petición lo consumió primero, esta falla. */
+  private async consumeCode(record: PhoneLoginCode): Promise<void> {
     const consumed = await this.prisma.phoneLoginCode.updateMany({
       where: { id: record.id, consumedAt: null },
       data: { consumedAt: new Date() },
     });
     if (consumed.count !== 1) throw this.invalidCode();
+  }
 
-    const user = await this.users.findByPhone(phone);
-    if (!user || user.status !== UserStatus.active) {
-      await this.recordFailure(phone, user?.id, meta, 'account_not_active');
+  /** La cuenta es la que se resolvió al emitir el código. */
+  private async accountFor(
+    record: PhoneLoginCode,
+    phone: string,
+    meta: RequestMetadata,
+  ): Promise<UserWithProfile> {
+    const user = record.userId
+      ? await this.users.findById(record.userId)
+      : null;
+    if (!user) {
+      await this.recordFailure(
+        phone,
+        record.userId ?? undefined,
+        meta,
+        'account_missing',
+      );
+      throw this.invalidCode();
+    }
+    if (user.status !== UserStatus.active) {
+      await this.recordFailure(phone, user.id, meta, 'account_not_active');
       throw new AppError(
         403,
         'ACCOUNT_SUSPENDED',
@@ -168,7 +339,15 @@ export class WhatsAppLoginService {
         'Verifica tu correo antes de iniciar sesión.',
       );
     }
+    return user;
+  }
 
+  private async openSession(
+    user: UserWithProfile,
+    phone: string,
+    meta: RequestMetadata,
+    client: ClientType,
+  ): Promise<IssuedSession> {
     const session = await this.sessions.createSession(user, meta, client);
     await this.users.touchLastLogin(user.id);
     await this.events.record({
@@ -179,12 +358,15 @@ export class WhatsAppLoginService {
       ipHash: meta.ipHash,
       userAgent: meta.userAgent,
     });
-
     return session;
   }
 
   private codeMessage(): string {
-    return `Si el celular tiene una cuenta activa, enviamos un código por WhatsApp. Vence en ${this.ttlMinutes} minutos.`;
+    const ttlMinutes = Math.max(
+      1,
+      Math.round(this.config.whatsappCodeTtlMs / 60_000),
+    );
+    return `Si el celular tiene una cuenta activa, enviamos un código por WhatsApp. Vence en ${ttlMinutes} minutos.`;
   }
 
   private async recordFailure(

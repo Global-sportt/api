@@ -57,6 +57,8 @@ export interface WhatsAppConfig {
   /** Plantilla aprobada para mensajes iniciados por la empresa, si existe. */
   templateName: string | null;
   templateLanguage: string;
+  /** La plantilla trae botón OTP: el código viaja también en `button`. */
+  templateHasButton: boolean;
   /** Plantilla aprobada de Marketing: cabecera de imagen y título + mensaje. */
   marketingTemplateName: string | null;
   marketingTemplateLanguage: string;
@@ -141,6 +143,7 @@ export function whatsappConfigFor(env: Env): WhatsAppConfig | null {
     accessToken: env.WHATSAPP_ACCESS_TOKEN,
     templateName: env.WHATSAPP_TEMPLATE_NAME ?? null,
     templateLanguage: env.WHATSAPP_TEMPLATE_LANGUAGE,
+    templateHasButton: env.WHATSAPP_TEMPLATE_HAS_BUTTON,
     marketingTemplateName: env.WHATSAPP_MARKETING_TEMPLATE_NAME ?? null,
     marketingTemplateLanguage: env.WHATSAPP_MARKETING_TEMPLATE_LANGUAGE,
     timeoutMs: env.WHATSAPP_TIMEOUT_MS,

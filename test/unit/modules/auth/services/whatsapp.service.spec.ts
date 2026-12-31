@@ -1,5 +1,4 @@
 import type { AppConfigService, WhatsAppConfig } from '@/config/app-config.service';
-import { AppError } from '@/common/errors/app-error';
 import {
   WhatsAppService,
   loginCodeText,
@@ -12,6 +11,7 @@ const WHATSAPP: WhatsAppConfig = {
   accessToken: 'token-de-prueba',
   templateName: null,
   templateLanguage: 'es',
+  templateHasButton: false,
   marketingTemplateName: null,
   marketingTemplateLanguage: 'es',
   timeoutMs: 2000,
@@ -49,6 +49,33 @@ describe('whatsappMessageBody', () => {
         language: { code: 'es' },
         components: [
           { type: 'body', parameters: [{ type: 'text', text: '123456' }] },
+        ],
+      },
+    });
+  });
+
+  it('con plantilla de botón envía el código también en el componente button', () => {
+    const body = whatsappMessageBody(
+      { ...WHATSAPP, templateName: 'codigo_acceso', templateHasButton: true },
+      '573001234567',
+      '123456',
+      15,
+    );
+
+    expect(body).toMatchObject({
+      to: '573001234567',
+      type: 'template',
+      template: {
+        name: 'codigo_acceso',
+        language: { code: 'es' },
+        components: [
+          { type: 'body', parameters: [{ type: 'text', text: '123456' }] },
+          {
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [{ type: 'text', text: '123456' }],
+          },
         ],
       },
     });
@@ -148,7 +175,7 @@ describe('WhatsAppService', () => {
     );
   });
 
-  it('traduce un fallo de red a 502', async () => {
+  it('traduce un fallo de red a 502 con el código de entrega', async () => {
     jest
       .spyOn(globalThis, 'fetch')
       .mockRejectedValue(new Error('ETIMEDOUT'));
@@ -156,7 +183,11 @@ describe('WhatsAppService', () => {
 
     await expect(
       service.sendLoginCode('573001234567', '123456'),
-    ).rejects.toBeInstanceOf(AppError);
+    ).rejects.toMatchObject({
+      status: 502,
+      code: 'WHATSAPP_DELIVERY_FAILED',
+      message: 'No pudimos enviar el código por WhatsApp. Intenta de nuevo en unos minutos.',
+    });
   });
 
   it('envía la campaña con la plantilla aprobada: banner en cabecera y título/mensaje en el cuerpo', async () => {
