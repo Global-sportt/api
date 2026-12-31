@@ -27,10 +27,13 @@ import { PresignMarketingBannerDto } from '@/modules/uploads/dto/presign-upload.
 import { UploadsService, type UploadTicket } from '@/modules/uploads/uploads.service';
 import {
   CreateMarketingCampaignDto,
+  PreviewMarketingAudienceDto,
+  SendMarketingCampaignDto,
   UpdateMarketingCampaignDto,
 } from './dto/marketing-campaign.dto';
 import { MarketingService } from './marketing.service';
 import type {
+  MarketingAudiencePreview,
   MarketingCampaignResponse,
   MarketingSendResult,
 } from './marketing.types';
@@ -38,8 +41,9 @@ import type {
 /**
  * Marketing del Maestro (`marketing:manage`, solo plataforma).
  *
- * La vista define la plantilla de la campaña (título, mensaje y banner) y la
- * envía por WhatsApp a los clientes registrados con la plantilla aprobada.
+ * La vista define la plantilla de la campaña (título, mensaje y banner), elige
+ * la audiencia (todos los clientes, una ciudad o un rango de edad) y la envía
+ * por WhatsApp con la plantilla aprobada.
  */
 @ApiTags('marketing', 'Portal web')
 @ApiBearerAuth()
@@ -106,9 +110,13 @@ export class MarketingController {
   @ApiOperation({
     summary: 'Enviar la campaña por WhatsApp a los clientes registrados',
     description:
-      'Envía el banner, el título y el mensaje con la plantilla aprobada a los clientes activos con celular. Un envío no se repite. Devuelve el resultado del despacho.',
+      'Envía el banner, el título y el mensaje con la plantilla aprobada. La audiencia del cuerpo es opcional: si viene, se guarda en la campaña y manda para este envío; si se omite, se usa la guardada. Sin ciudad ni edades llega a todos los clientes con celular; `cityCode` (DIVIPOLA) acota a la ciudad; `minAge` y `maxAge` acotan el rango de edad y se combinan con la ciudad. Un envío no se repite.',
   })
   @ApiOkResponse({ description: 'Resultado del envío.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Audiencia inválida (ciudad inexistente o rango de edad imposible).',
+  })
   @ApiResponse({ status: 409, description: 'La campaña ya se envió o está en envío.' })
   @ApiResponse({
     status: 503,
@@ -118,8 +126,28 @@ export class MarketingController {
   @ApiNotFoundResponse({ description: 'La campaña no existe.' })
   send(
     @Param('campaignId', new ParseUUIDPipe()) campaignId: string,
+    @Body() dto: SendMarketingCampaignDto,
   ): Promise<MarketingSendResult> {
-    return this.marketing.send(campaignId);
+    return this.marketing.send(campaignId, dto);
+  }
+
+  @Post('audience/preview')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Medir la audiencia de Marketing',
+    description:
+      'Cuenta cuántos clientes recibirían una campaña con la audiencia indicada (todos, una ciudad, un rango de edad o la combinación), con los mismos filtros y el mismo tope que el envío. El cuerpo es opcional: sin audiencia cuenta a todos los clientes registrados con celular.',
+  })
+  @ApiOkResponse({ description: 'Clientes que recibirían la campaña.' })
+  @ApiResponse({
+    status: 400,
+    description: 'Audiencia inválida (ciudad inexistente o rango de edad imposible).',
+  })
+  @ApiForbiddenResponse({ description: 'Sin permiso marketing:manage.' })
+  previewAudience(
+    @Body() dto: PreviewMarketingAudienceDto,
+  ): Promise<MarketingAudiencePreview> {
+    return this.marketing.preview(dto);
   }
 
   @Post('uploads/banner')

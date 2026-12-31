@@ -62,6 +62,11 @@
     "permission": "marketing:manage"
   },
   {
+    "key": "POST /admin/marketing/audience/preview",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
     "key": "POST /admin/marketing/uploads/banner",
     "policy": "authorize",
     "permission": "marketing:manage"

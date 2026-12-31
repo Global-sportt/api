@@ -13,26 +13,47 @@ import { maskPhoneSuffix } from '@/common/privacy/mask-phone';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { WhatsAppService } from '@/modules/auth/services/whatsapp.service';
+import { residenceCities } from '@/modules/auth/residence-catalog';
 import type {
   CreateMarketingCampaignDto,
+  MarketingAudienceDto,
+  PreviewMarketingAudienceDto,
+  SendMarketingCampaignDto,
   UpdateMarketingCampaignDto,
 } from './dto/marketing-campaign.dto';
 import type {
+  MarketingAudience,
+  MarketingAudiencePreview,
   MarketingCampaignResponse,
   MarketingSendResult,
 } from './marketing.types';
 
 const MAX_LISTED = 50;
+const MIN_AGE = 13;
+const MAX_AGE = 100;
+
+/** Audiencia sin filtros: todos los clientes registrados con celular. */
+const ALL_CLIENTS: MarketingAudience = {
+  cityCode: null,
+  cityName: null,
+  minAge: null,
+  maxAge: null,
+};
+
+const CITIES_BY_CODE = new Map(
+  residenceCities.map((city) => [city.code, city]),
+);
 
 /**
  * Marketing del Maestro: plantillas publicitarias que se envían por WhatsApp a
  * los clientes registrados.
  *
- * La campaña guarda el título, el mensaje y el banner; el envío usa la
- * plantilla aprobada de WhatsApp (banner como cabecera de imagen y título y
- * mensaje como variables del cuerpo). Un envío no se repite: la campaña pasa de
- * `draft` a `sending` con una actualización condicional y solo entonces se
- * despacha a los destinatarios.
+ * La campaña guarda el título, el mensaje, el banner y la audiencia (ciudad y
+ * rango de edad, ambos opcionales); el envío usa la plantilla aprobada de
+ * WhatsApp (banner como cabecera de imagen y título y mensaje como variables
+ * del cuerpo). Un envío no se repite: la campaña pasa de `draft` a `sending`
+ * con una actualización condicional y solo entonces se despacha a los
+ * destinatarios.
  */
 @Injectable()
 export class MarketingService {
@@ -59,12 +80,14 @@ export class MarketingService {
     actorId: string,
     dto: CreateMarketingCampaignDto,
   ): Promise<MarketingCampaignResponse> {
+    const audience = resolveAudience(dto.audience, ALL_CLIENTS);
     const row = await this.prisma.marketingCampaign.create({
       data: {
         title: dto.title.trim(),
         message: dto.message.trim(),
         bannerUrl: this.assertBannerUrl(dto.bannerUrl),
         createdByUserId: actorId,
+        ...audienceColumns(audience),
       },
     });
     return toResponse(row);
@@ -89,6 +112,10 @@ export class MarketingService {
     if (dto.bannerUrl !== undefined) {
       data.bannerUrl = this.assertBannerUrl(dto.bannerUrl);
     }
+    if (dto.audience !== undefined) {
+      // La audiencia se reemplaza completa: nulo limpia el filtro.
+      Object.assign(data, audienceColumns(resolveAudience(dto.audience, ALL_CLIENTS)));
+    }
     if (Object.keys(data).length === 0) {
       throw new AppError(
         400,
@@ -104,7 +131,10 @@ export class MarketingService {
     return toResponse(updated);
   }
 
-  async send(campaignId: string): Promise<MarketingSendResult> {
+  async send(
+    campaignId: string,
+    dto: SendMarketingCampaignDto = {},
+  ): Promise<MarketingSendResult> {
     const campaign = await this.findOrFail(campaignId);
     this.assertCanSend();
     if (campaign.status !== MarketingCampaignStatus.draft) {
@@ -115,11 +145,17 @@ export class MarketingService {
       );
     }
 
+    // Si el envío trae audiencia, sustituye a la guardada y se persiste.
+    const audience = resolveAudience(dto.audience, audienceOf(campaign));
+
     // Solo un envío gana el paso a `sending`: dos peticiones simultáneas no
     // pueden despachar la misma campaña dos veces.
     const claimed = await this.prisma.marketingCampaign.updateMany({
       where: { id: campaignId, status: MarketingCampaignStatus.draft },
-      data: { status: MarketingCampaignStatus.sending },
+      data: {
+        status: MarketingCampaignStatus.sending,
+        ...audienceColumns(audience),
+      },
     });
     if (claimed.count !== 1) {
       throw new AppError(
@@ -131,7 +167,7 @@ export class MarketingService {
 
     try {
       const limit = this.config.env.MARKETING_MAX_RECIPIENTS;
-      const { phones, skipped, truncated } = await this.recipients(limit);
+      const { phones, skipped, truncated } = await this.recipients(limit, audience);
       const { sent, failed } = await this.dispatch(campaign, phones);
       const updated = await this.prisma.marketingCampaign.update({
         where: { id: campaignId },
@@ -225,18 +261,19 @@ export class MarketingService {
 
   /**
    * Clientes registrados con celular: usuarios activos con teléfono en su
-   * perfil. Los números inválidos o repetidos se cuentan como omitidos.
+   * perfil que cumplen la audiencia (ciudad y rango de edad). Los números
+   * inválidos o repetidos se cuentan como omitidos.
    */
-  private async recipients(limit: number): Promise<{
+  private async recipients(
+    limit: number,
+    audience: MarketingAudience,
+  ): Promise<{
     phones: string[];
     skipped: number;
     truncated: boolean;
   }> {
     const users = await this.prisma.user.findMany({
-      where: {
-        status: UserStatus.active,
-        profile: { is: { phone: { not: null } } },
-      },
+      where: audienceWhere(audience, new Date()),
       select: { profile: { select: { phone: true } } },
       orderBy: { createdAt: 'asc' },
       take: limit + 1,
@@ -259,6 +296,29 @@ export class MarketingService {
     }
 
     return { phones, skipped, truncated };
+  }
+
+  /**
+   * Cuántos clientes recibirían una campaña con la audiencia indicada.
+   *
+   * Usa la misma consulta que el envío, así que el número coincide con lo que
+   * pasaría si se enviara ahora (incluidos los omitidos y el tope).
+   */
+  async preview(dto: PreviewMarketingAudienceDto = {}): Promise<MarketingAudiencePreview> {
+    const audience = resolveAudience(dto.audience, ALL_CLIENTS);
+    const maxRecipients = this.config.env.MARKETING_MAX_RECIPIENTS;
+    const { phones, skipped, truncated } = await this.recipients(
+      maxRecipients,
+      audience,
+    );
+
+    return {
+      audience,
+      recipients: phones.length,
+      skipped,
+      truncated,
+      maxRecipients,
+    };
   }
 
   private assertCanSend(): void {
@@ -314,6 +374,7 @@ function toResponse(row: MarketingCampaign): MarketingCampaignResponse {
     message: row.message,
     bannerUrl: row.bannerUrl,
     status: row.status,
+    audience: audienceOf(row),
     recipients: row.recipients,
     sent: row.sentCount,
     failed: row.failedCount,
@@ -322,4 +383,135 @@ function toResponse(row: MarketingCampaign): MarketingCampaignResponse {
     updatedAt: row.updatedAt.toISOString(),
     sentAt: row.sentAt ? row.sentAt.toISOString() : null,
   };
+}
+
+function audienceOf(row: MarketingCampaign): MarketingAudience {
+  return {
+    cityCode: row.audienceCityCode ?? null,
+    cityName: row.audienceCityName ?? null,
+    minAge: row.audienceMinAge ?? null,
+    maxAge: row.audienceMaxAge ?? null,
+  };
+}
+
+/**
+ * Valida la audiencia recibida y resuelve el nombre de la ciudad con el
+ * catálogo DIVIPOLA. Si no viene audiencia se conserva la de respaldo.
+ */
+function resolveAudience(
+  input: MarketingAudienceDto | undefined,
+  fallback: MarketingAudience,
+): MarketingAudience {
+  if (!input) return fallback;
+
+  const cityCode = input.cityCode ?? null;
+  const city = cityCode ? CITIES_BY_CODE.get(cityCode) : null;
+  if (cityCode && !city) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `cityCode ${cityCode} no existe en el catálogo DIVIPOLA.`,
+      [{ field: 'audience.cityCode', constraints: ['isResidenceCity'] }],
+    );
+  }
+
+  const minAge = input.minAge ?? null;
+  const maxAge = input.maxAge ?? null;
+  if (minAge !== null && (minAge < MIN_AGE || minAge > MAX_AGE)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `minAge debe estar entre ${MIN_AGE} y ${MAX_AGE}.`,
+      [{ field: 'audience.minAge', constraints: ['min', 'max'] }],
+    );
+  }
+  if (maxAge !== null && (maxAge < MIN_AGE || maxAge > MAX_AGE)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      `maxAge debe estar entre ${MIN_AGE} y ${MAX_AGE}.`,
+      [{ field: 'audience.maxAge', constraints: ['min', 'max'] }],
+    );
+  }
+  if (minAge !== null && maxAge !== null && minAge > maxAge) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'La edad mínima no puede superar la edad máxima.',
+      [{ field: 'audience.minAge', constraints: ['maxAge'] }],
+    );
+  }
+
+  return {
+    cityCode,
+    cityName: city?.name ?? null,
+    minAge,
+    maxAge,
+  };
+}
+
+function audienceColumns(audience: MarketingAudience) {
+  return {
+    audienceCityCode: audience.cityCode,
+    audienceCityName: audience.cityName,
+    audienceMinAge: audience.minAge,
+    audienceMaxAge: audience.maxAge,
+  };
+}
+
+/**
+ * Filtro de clientes de la audiencia.
+ *
+ * La ciudad se compara por código DIVIPOLA del perfil; si el perfil no trae
+ * código (cuentas antiguas u OAuth) se acepta el nombre de la ciudad sin
+ * distinguir mayúsculas. El rango de edad exige fecha de nacimiento y usa el
+ * día UTC actual: `edad >= minAge` y `edad <= maxAge`.
+ */
+function audienceWhere(
+  audience: MarketingAudience,
+  now: Date,
+): Prisma.UserWhereInput {
+  const profile: Prisma.ProfileWhereInput = { phone: { not: null } };
+
+  if (audience.cityCode && audience.cityName) {
+    profile.OR = [
+      { residenceCityCode: audience.cityCode },
+      {
+        residenceCityCode: null,
+        residenceCity: { equals: audience.cityName, mode: 'insensitive' },
+      },
+    ];
+  }
+
+  const birthDate = birthDateFilter(audience.minAge, audience.maxAge, now);
+  if (birthDate) profile.birthDate = birthDate;
+
+  return { status: UserStatus.active, profile: { is: profile } };
+}
+
+function birthDateFilter(
+  minAge: number | null,
+  maxAge: number | null,
+  now: Date,
+): Prisma.DateTimeNullableFilter | null {
+  if (minAge === null && maxAge === null) return null;
+
+  const today = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
+  const filter: Prisma.DateTimeNullableFilter = { not: null };
+
+  // Tener al menos `minAge` hoy es haber nacido en o antes de ese día.
+  if (minAge !== null) filter.lte = subtractYears(today, minAge);
+  // Tener como máximo `maxAge` hoy es haber nacido después del día en que
+  // cumpliría `maxAge + 1`.
+  if (maxAge !== null) filter.gt = subtractYears(today, maxAge + 1);
+
+  return filter;
+}
+
+function subtractYears(day: Date, years: number): Date {
+  return new Date(
+    Date.UTC(day.getUTCFullYear() - years, day.getUTCMonth(), day.getUTCDate()),
+  );
 }

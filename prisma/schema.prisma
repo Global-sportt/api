@@ -2330,20 +2330,29 @@ enum MarketingCampaignStatus {
 /// aprobada por WhatsApp: el banner viaja como cabecera de imagen y el título y
 /// el mensaje como `{{1}}` y `{{2}}` del cuerpo. Los contadores guardan el
 /// resultado del último envío.
+///
+/// La audiencia acota el envío: sin ciudad ni edades llega a todos los
+/// clientes; con `audienceCityCode` (DIVIPOLA) solo a esa ciudad; con
+/// `audienceMinAge`/`audienceMaxAge` solo al rango de edad (calculado con
+/// `profiles.birth_date`). Ambas condiciones se combinan con Y.
 model MarketingCampaign {
-  id              String                  @id @default(uuid()) @db.Uuid
-  title           String
-  message         String
-  bannerUrl       String                  @map("banner_url")
-  status          MarketingCampaignStatus @default(draft)
-  createdByUserId String                  @map("created_by_user_id") @db.Uuid
-  recipients      Int                     @default(0)
-  sentCount       Int                     @default(0) @map("sent_count")
-  failedCount     Int                     @default(0) @map("failed_count")
-  skippedCount    Int                     @default(0) @map("skipped_count")
-  sentAt          DateTime?               @map("sent_at") @db.Timestamptz(6)
-  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id               String                  @id @default(uuid()) @db.Uuid
+  title            String
+  message          String
+  bannerUrl        String                  @map("banner_url")
+  status           MarketingCampaignStatus @default(draft)
+  createdByUserId  String                  @map("created_by_user_id") @db.Uuid
+  audienceCityCode String?                 @map("audience_city_code") @db.VarChar(5)
+  audienceCityName String?                 @map("audience_city_name")
+  audienceMinAge   Int?                    @map("audience_min_age")
+  audienceMaxAge   Int?                    @map("audience_max_age")
+  recipients       Int                     @default(0)
+  sentCount        Int                     @default(0) @map("sent_count")
+  failedCount      Int                     @default(0) @map("failed_count")
+  skippedCount     Int                     @default(0) @map("skipped_count")
+  sentAt           DateTime?               @map("sent_at") @db.Timestamptz(6)
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   createdBy User @relation("MarketingCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
 

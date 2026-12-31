@@ -14,6 +14,10 @@ function campaignRow(overrides: Record<string, unknown> = {}) {
     bannerUrl: BANNER,
     status: MarketingCampaignStatus.draft,
     createdByUserId: 'user-admin',
+    audienceCityCode: null,
+    audienceCityName: null,
+    audienceMinAge: null,
+    audienceMaxAge: null,
     recipients: 0,
     sentCount: 0,
     failedCount: 0,
@@ -24,6 +28,13 @@ function campaignRow(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+const NO_AUDIENCE_COLUMNS = {
+  audienceCityCode: null,
+  audienceCityName: null,
+  audienceMinAge: null,
+  audienceMaxAge: null,
+};
 
 function buildService(options?: {
   template?: string | null;
@@ -118,9 +129,76 @@ describe('MarketingService', () => {
         message: 'Inscribe tu equipo en la app.',
         bannerUrl: BANNER,
         createdByUserId: 'user-admin',
+        ...NO_AUDIENCE_COLUMNS,
       },
     });
     expect(created.status).toBe('draft');
+    expect(created.audience).toEqual({
+      cityCode: null,
+      cityName: null,
+      minAge: null,
+      maxAge: null,
+    });
+  });
+
+  it('guarda la audiencia con la ciudad del catálogo DIVIPOLA y el rango de edad', async () => {
+    const { service, prisma } = buildService();
+    prisma.marketingCampaign.create.mockResolvedValue(
+      campaignRow({
+        audienceCityCode: '05001',
+        audienceCityName: 'Medellín',
+        audienceMinAge: 18,
+        audienceMaxAge: 30,
+      }),
+    );
+
+    const created = await service.create('user-admin', {
+      title: 'Torneo de fin de semana',
+      message: 'Inscribe tu equipo en la app.',
+      bannerUrl: BANNER,
+      audience: { cityCode: '05001', minAge: 18, maxAge: 30 },
+    });
+
+    expect(prisma.marketingCampaign.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        audienceCityCode: '05001',
+        audienceCityName: 'Medellín',
+        audienceMinAge: 18,
+        audienceMaxAge: 30,
+      }),
+    });
+    expect(created.audience).toEqual({
+      cityCode: '05001',
+      cityName: 'Medellín',
+      minAge: 18,
+      maxAge: 30,
+    });
+  });
+
+  it('rechaza una ciudad fuera del catálogo o un rango de edad imposible', async () => {
+    const { service, prisma } = buildService();
+    const base = {
+      title: 'Torneo de fin de semana',
+      message: 'Inscribe tu equipo en la app.',
+      bannerUrl: BANNER,
+    };
+
+    await expect(
+      service.create('user-admin', { ...base, audience: { cityCode: '99999' } }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    await expect(
+      service.create('user-admin', {
+        ...base,
+        audience: { minAge: 30, maxAge: 18 },
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    await expect(
+      service.create('user-admin', {
+        ...base,
+        audience: { minAge: 10, maxAge: 20 },
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(prisma.marketingCampaign.create).not.toHaveBeenCalled();
   });
 
   it('rechaza un banner de otro dominio', async () => {
@@ -181,7 +259,10 @@ describe('MarketingService', () => {
 
     expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
       where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
-      data: { status: MarketingCampaignStatus.sending },
+      data: {
+        status: MarketingCampaignStatus.sending,
+        ...NO_AUDIENCE_COLUMNS,
+      },
     });
     expect(
       whatsapp.sendCampaignMessage.mock.calls.map(([message]) => message).sort(
@@ -317,5 +398,177 @@ describe('MarketingService', () => {
     const result = await service.send(CAMPAIGN_ID);
 
     expect(result).toMatchObject({ recipients: 1, sent: 1, truncated: true });
+  });
+
+  it('envía con la audiencia del cuerpo: ciudad y rango de edad', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-31T12:00:00.000Z'));
+    try {
+      const { service, prisma, whatsapp } = buildService({
+        users: [{ profile: { phone: '3001234567' } }],
+      });
+
+      await service.send(CAMPAIGN_ID, {
+        audience: { cityCode: '05001', minAge: 18, maxAge: 30 },
+      });
+
+      expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
+        where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
+        data: {
+          status: MarketingCampaignStatus.sending,
+          audienceCityCode: '05001',
+          audienceCityName: 'Medellín',
+          audienceMinAge: 18,
+          audienceMaxAge: 30,
+        },
+      });
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: 'active',
+            profile: {
+              is: {
+                phone: { not: null },
+                OR: [
+                  { residenceCityCode: '05001' },
+                  {
+                    residenceCityCode: null,
+                    residenceCity: { equals: 'Medellín', mode: 'insensitive' },
+                  },
+                ],
+                birthDate: {
+                  not: null,
+                  lte: new Date('2008-12-31T00:00:00.000Z'),
+                  gt: new Date('1995-12-31T00:00:00.000Z'),
+                },
+              },
+            },
+          },
+        }),
+      );
+      expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('usa la audiencia guardada en la campaña si el envío no trae una', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-31T12:00:00.000Z'));
+    try {
+      const { service, prisma } = buildService({
+        users: [{ profile: { phone: '3001234567' } }],
+      });
+      prisma.marketingCampaign.findUnique.mockResolvedValue(
+        campaignRow({
+          audienceCityCode: '11001',
+          audienceCityName: 'Bogotá',
+          audienceMinAge: 18,
+          audienceMaxAge: null,
+        }),
+      );
+
+      await service.send(CAMPAIGN_ID);
+
+      expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
+        where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
+        data: {
+          status: MarketingCampaignStatus.sending,
+          audienceCityCode: '11001',
+          audienceCityName: 'Bogotá',
+          audienceMinAge: 18,
+          audienceMaxAge: null,
+        },
+      });
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            profile: {
+              is: expect.objectContaining({
+                birthDate: {
+                  not: null,
+                  lte: new Date('2008-12-31T00:00:00.000Z'),
+                },
+              }),
+            },
+          }),
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('un envío con audiencia inválida no reclama la campaña', async () => {
+    const { service, prisma, whatsapp } = buildService();
+
+    await expect(
+      service.send(CAMPAIGN_ID, { audience: { cityCode: '99999' } }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(prisma.marketingCampaign.updateMany).not.toHaveBeenCalled();
+    expect(whatsapp.sendCampaignMessage).not.toHaveBeenCalled();
+  });
+
+  it('mide la audiencia con los mismos filtros del envío', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-31T12:00:00.000Z'));
+    try {
+      const { service, prisma } = buildService({
+        maxRecipients: 2,
+        users: [
+          { profile: { phone: '3001234567' } },
+          { profile: { phone: '3001234567' } },
+          { profile: { phone: '1012345678' } },
+        ],
+      });
+
+      const result = await service.preview({ audience: { minAge: 18 } });
+
+      expect(result).toEqual({
+        audience: { cityCode: null, cityName: null, minAge: 18, maxAge: null },
+        recipients: 1,
+        skipped: 1,
+        truncated: true,
+        maxRecipients: 2,
+      });
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            profile: {
+              is: expect.objectContaining({
+                birthDate: {
+                  not: null,
+                  lte: new Date('2008-12-31T00:00:00.000Z'),
+                },
+              }),
+            },
+          }),
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('sin audiencia mide a todos los clientes con celular', async () => {
+    const { service } = buildService({
+      users: [{ profile: { phone: '3001234567' } }],
+    });
+
+    const result = await service.preview();
+
+    expect(result).toEqual({
+      audience: { cityCode: null, cityName: null, minAge: null, maxAge: null },
+      recipients: 1,
+      skipped: 0,
+      truncated: false,
+      maxRecipients: 50,
+    });
+  });
+
+  it('la medición rechaza una audiencia inválida sin consultar clientes', async () => {
+    const { service, prisma } = buildService();
+
+    await expect(
+      service.preview({ audience: { minAge: 30, maxAge: 18 } }),
+    ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
+    expect(prisma.user.findMany).not.toHaveBeenCalled();
   });
 });
