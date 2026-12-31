@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   MarketingCampaignStatus,
+  MarketingDeliveryStatus,
   UserStatus,
   type MarketingCampaign,
   type Prisma,
@@ -85,7 +86,10 @@ export class MarketingService {
       data: {
         title: dto.title.trim(),
         message: dto.message.trim(),
-        bannerUrl: this.assertBannerUrl(dto.bannerUrl),
+        bannerUrl: assertBannerUrl(
+          dto.bannerUrl,
+          this.config.r2Config?.publicBaseUrl,
+        ),
         createdByUserId: actorId,
         ...audienceColumns(audience),
       },
@@ -98,23 +102,23 @@ export class MarketingService {
     dto: UpdateMarketingCampaignDto,
   ): Promise<MarketingCampaignResponse> {
     const current = await this.findOrFail(campaignId);
-    if (current.status !== MarketingCampaignStatus.draft) {
-      throw new AppError(
-        409,
-        'MARKETING_CAMPAIGN_LOCKED',
-        'La campaña ya se envió o está en envío; no se puede editar.',
-      );
-    }
+    if (current.status !== MarketingCampaignStatus.draft) throw locked();
 
-    const data: Prisma.MarketingCampaignUpdateInput = {};
+    const data: Prisma.MarketingCampaignUpdateManyMutationInput = {};
     if (dto.title !== undefined) data.title = dto.title.trim();
     if (dto.message !== undefined) data.message = dto.message.trim();
     if (dto.bannerUrl !== undefined) {
-      data.bannerUrl = this.assertBannerUrl(dto.bannerUrl);
+      data.bannerUrl = assertBannerUrl(
+        dto.bannerUrl,
+        this.config.r2Config?.publicBaseUrl,
+      );
     }
     if (dto.audience !== undefined) {
       // La audiencia se reemplaza completa: nulo limpia el filtro.
-      Object.assign(data, audienceColumns(resolveAudience(dto.audience, ALL_CLIENTS)));
+      Object.assign(
+        data,
+        audienceColumns(resolveAudience(dto.audience, ALL_CLIENTS)),
+      );
     }
     if (Object.keys(data).length === 0) {
       throw new AppError(
@@ -124,71 +128,199 @@ export class MarketingService {
       );
     }
 
-    const updated = await this.prisma.marketingCampaign.update({
-      where: { id: campaignId },
+    // La escritura también exige `draft`: si el envío reclamó la campaña entre
+    // la lectura y la escritura, no se pisa una campaña que ya salió.
+    const stored = await this.prisma.marketingCampaign.updateMany({
+      where: { id: campaignId, status: MarketingCampaignStatus.draft },
       data,
     });
-    return toResponse(updated);
+    if (stored.count !== 1) throw locked();
+    return toResponse(await this.findOrFail(campaignId));
   }
 
   async send(
     campaignId: string,
     dto: SendMarketingCampaignDto = {},
   ): Promise<MarketingSendResult> {
-    const campaign = await this.findOrFail(campaignId);
     this.assertCanSend();
-    if (campaign.status !== MarketingCampaignStatus.draft) throw alreadySent();
+    const started = await this.startSend(campaignId, dto);
+    return this.deliverCampaign(
+      started.campaign,
+      started.skipped,
+      started.truncated,
+    );
+  }
 
-    // Si el envío trae audiencia, sustituye a la guardada y se persiste.
-    const audience = resolveAudience(dto.audience, audienceOf(campaign));
+  /**
+   * Reanuda un envío interrumpido (el proceso cayó en `sending`): solo despacha
+   * los destinatarios `pending`; los ya `sent` no se repiten y las entregas en
+   * vuelo que quedaron en `sending` se cierran como `failed`.
+   */
+  async resume(campaignId: string): Promise<MarketingSendResult> {
+    this.assertCanSend();
+    const campaign = await this.findOrFail(campaignId);
+    if (campaign.status !== MarketingCampaignStatus.sending) {
+      throw new AppError(
+        409,
+        'MARKETING_NOT_IN_PROGRESS',
+        'La campaña no tiene un envío en curso que reanudar.',
+      );
+    }
+    return this.deliverCampaign(campaign, campaign.skippedCount, false);
+  }
 
-    // Solo un envío gana el paso a `sending`: dos peticiones simultáneas no
-    // pueden despachar la misma campaña dos veces.
-    const claimed = await this.prisma.marketingCampaign.updateMany({
-      where: { id: campaignId, status: MarketingCampaignStatus.draft },
-      data: {
-        status: MarketingCampaignStatus.sending,
-        ...audienceColumns(audience),
-      },
-    });
-    if (claimed.count !== 1) throw alreadySent();
-
-    try {
-      const { phones, skipped, truncated } = await this.recipients(
+  /**
+   * Reclama la campaña con bloqueo de fila: lee la versión vigente, fija la
+   * audiencia y crea las entregas pendientes. Un PATCH confirmado justo antes
+   * del claim no se pisa ni deja contenido viejo en el despacho.
+   */
+  private async startSend(
+    campaignId: string,
+    dto: SendMarketingCampaignDto,
+  ): Promise<{
+    campaign: MarketingCampaign;
+    skipped: number;
+    truncated: boolean;
+  }> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "marketing_campaigns" WHERE "id" = ${campaignId}::uuid FOR UPDATE`;
+      const campaign = await tx.marketingCampaign.findUnique({
+        where: { id: campaignId },
+      });
+      if (!campaign) throw campaignNotFound();
+      if (campaign.status !== MarketingCampaignStatus.draft) {
+        throw alreadySent();
+      }
+      const audience = resolveAudience(dto.audience, audienceOf(campaign));
+      const { phones, skipped, truncated } = await resolveRecipients(
+        this.prisma,
         this.config.env.MARKETING_MAX_RECIPIENTS,
         audience,
       );
-      const { sent, failed } = await this.dispatch(campaign, phones);
-      return await this.finishSend(campaignId, {
-        recipients: phones.length,
-        sent,
-        failed,
-        skipped,
-        truncated,
+      if (phones.length > 0) {
+        await tx.marketingDelivery.createMany({
+          data: phones.map((phone) => ({ campaignId, phone })),
+          skipDuplicates: true,
+        });
+      }
+      const updated = await tx.marketingCampaign.update({
+        where: { id: campaignId },
+        data: {
+          status: MarketingCampaignStatus.sending,
+          ...audienceColumns(audience),
+          recipients: phones.length,
+          sentCount: 0,
+          failedCount: 0,
+          skippedCount: skipped,
+          sentAt: null,
+        },
       });
-    } catch (error) {
-      await this.prisma.marketingCampaign
-        .updateMany({
-          where: { id: campaignId, status: MarketingCampaignStatus.sending },
-          data: { status: MarketingCampaignStatus.failed, sentAt: new Date() },
-        })
-        .catch(() => undefined);
-      throw error;
-    }
+      return { campaign: updated, skipped, truncated };
+    });
   }
 
-  /** Guarda el resultado del envío, lo registra y devuelve la respuesta. */
+  private async deliverCampaign(
+    campaign: MarketingCampaign,
+    skipped: number,
+    truncated: boolean,
+  ): Promise<MarketingSendResult> {
+    try {
+      await this.dispatchPending(campaign);
+    } catch (error) {
+      await this.finishSend(campaign.id, skipped, truncated).catch(
+        () => undefined,
+      );
+      throw error;
+    }
+    return this.finishSend(campaign.id, skipped, truncated);
+  }
+
+  /**
+   * Despacha las entregas `pending` con concurrencia acotada. Cada entrega se
+   * reclama con una escritura condicional, así que dos despachos simultáneos no
+   * envían dos veces al mismo destinatario; un fallo no corta el resto.
+   */
+  private async dispatchPending(campaign: MarketingCampaign): Promise<void> {
+    const pending = await this.prisma.marketingDelivery.findMany({
+      where: {
+        campaignId: campaign.id,
+        status: MarketingDeliveryStatus.pending,
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, phone: true },
+    });
+    const concurrency = Math.min(
+      this.config.env.MARKETING_SEND_CONCURRENCY,
+      pending.length,
+    );
+    let cursor = 0;
+
+    const worker = async (): Promise<void> => {
+      while (cursor < pending.length) {
+        const delivery = pending[cursor];
+        cursor += 1;
+        const claimed = await this.prisma.marketingDelivery.updateMany({
+          where: { id: delivery.id, status: MarketingDeliveryStatus.pending },
+          data: { status: MarketingDeliveryStatus.sending },
+        });
+        if (claimed.count !== 1) continue;
+        try {
+          await this.whatsapp.sendCampaignMessage({
+            to: delivery.phone,
+            title: campaign.title,
+            message: campaign.message,
+            bannerUrl: campaign.bannerUrl,
+          });
+          await this.prisma.marketingDelivery.update({
+            where: { id: delivery.id },
+            data: { status: MarketingDeliveryStatus.sent, sentAt: new Date() },
+          });
+        } catch (error) {
+          await this.prisma.marketingDelivery
+            .update({
+              where: { id: delivery.id },
+              data: { status: MarketingDeliveryStatus.failed },
+            })
+            .catch(() => undefined);
+          // El celular se registra enmascarado y el mensaje nunca.
+          this.logger.raw.warn(
+            {
+              event: 'marketing_delivery_failed',
+              campaignId: campaign.id,
+              to: maskPhoneSuffix(delivery.phone),
+              err: error,
+            },
+            'marketing_delivery_failed',
+          );
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  }
+
+  /**
+   * Cierra las entregas que quedaron en vuelo, agrega los contadores desde las
+   * entregas guardadas y deja la campaña en `sent` o `failed`.
+   */
   private async finishSend(
     campaignId: string,
-    totals: {
-      recipients: number;
-      sent: number;
-      failed: number;
-      skipped: number;
-      truncated: boolean;
-    },
+    skipped: number,
+    truncated: boolean,
   ): Promise<MarketingSendResult> {
-    const { recipients, sent, failed, skipped, truncated } = totals;
+    await this.prisma.marketingDelivery.updateMany({
+      where: { campaignId, status: MarketingDeliveryStatus.sending },
+      data: { status: MarketingDeliveryStatus.failed },
+    });
+    const [recipients, sent, failed] = await Promise.all([
+      this.prisma.marketingDelivery.count({ where: { campaignId } }),
+      this.prisma.marketingDelivery.count({
+        where: { campaignId, status: MarketingDeliveryStatus.sent },
+      }),
+      this.prisma.marketingDelivery.count({
+        where: { campaignId, status: MarketingDeliveryStatus.failed },
+      }),
+    ]);
     const updated = await this.prisma.marketingCampaign.update({
       where: { id: campaignId },
       data: {
@@ -225,90 +357,6 @@ export class MarketingService {
     };
   }
 
-  /** Entrega la campaña con concurrencia acotada; un fallo no corta el resto. */
-  private async dispatch(
-    campaign: MarketingCampaign,
-    phones: readonly string[],
-  ): Promise<{ sent: number; failed: number }> {
-    const concurrency = Math.min(
-      this.config.env.MARKETING_SEND_CONCURRENCY,
-      phones.length,
-    );
-    let sent = 0;
-    let failed = 0;
-    let cursor = 0;
-
-    const worker = async (): Promise<void> => {
-      while (cursor < phones.length) {
-        const phone = phones[cursor];
-        cursor += 1;
-        try {
-          await this.whatsapp.sendCampaignMessage({
-            to: phone,
-            title: campaign.title,
-            message: campaign.message,
-            bannerUrl: campaign.bannerUrl,
-          });
-          sent += 1;
-        } catch (error) {
-          failed += 1;
-          // El celular se registra enmascarado y el mensaje nunca.
-          this.logger.raw.warn(
-            {
-              event: 'marketing_delivery_failed',
-              campaignId: campaign.id,
-              to: maskPhoneSuffix(phone),
-              err: error,
-            },
-            'marketing_delivery_failed',
-          );
-        }
-      }
-    };
-
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
-    return { sent, failed };
-  }
-
-  /**
-   * Clientes registrados con celular: usuarios activos con teléfono en su
-   * perfil que cumplen la audiencia (ciudad y rango de edad). Los números
-   * inválidos o repetidos se cuentan como omitidos.
-   */
-  private async recipients(
-    limit: number,
-    audience: MarketingAudience,
-  ): Promise<{
-    phones: string[];
-    skipped: number;
-    truncated: boolean;
-  }> {
-    const users = await this.prisma.user.findMany({
-      where: audienceWhere(audience, new Date()),
-      select: { profile: { select: { phone: true } } },
-      orderBy: { createdAt: 'asc' },
-      take: limit + 1,
-    });
-
-    const truncated = users.length > limit;
-    const selected = truncated ? users.slice(0, limit) : users;
-    const seen = new Set<string>();
-    const phones: string[] = [];
-    let skipped = 0;
-
-    for (const user of selected) {
-      const phone = normalizeColombianMobile(user.profile?.phone);
-      if (!phone || seen.has(phone)) {
-        skipped += 1;
-        continue;
-      }
-      seen.add(phone);
-      phones.push(phone);
-    }
-
-    return { phones, skipped, truncated };
-  }
-
   /**
    * Cuántos clientes recibirían una campaña con la audiencia indicada.
    *
@@ -318,7 +366,8 @@ export class MarketingService {
   async preview(dto: PreviewMarketingAudienceDto = {}): Promise<MarketingAudiencePreview> {
     const audience = resolveAudience(dto.audience, ALL_CLIENTS);
     const maxRecipients = this.config.env.MARKETING_MAX_RECIPIENTS;
-    const { phones, skipped, truncated } = await this.recipients(
+    const { phones, skipped, truncated } = await resolveRecipients(
+      this.prisma,
       maxRecipients,
       audience,
     );
@@ -350,30 +399,11 @@ export class MarketingService {
     }
   }
 
-  private assertBannerUrl(raw: string): string {
-    const url = raw.trim();
-    if (!isStoredMediaUrl(url, this.config.r2Config?.publicBaseUrl)) {
-      throw new AppError(
-        400,
-        'VALIDATION_ERROR',
-        'bannerUrl debe ser una URL https del dominio de imágenes configurado.',
-        [{ field: 'bannerUrl', constraints: ['isConfiguredDomain'] }],
-      );
-    }
-    return url;
-  }
-
   private async findOrFail(campaignId: string): Promise<MarketingCampaign> {
     const campaign = await this.prisma.marketingCampaign.findUnique({
       where: { id: campaignId },
     });
-    if (!campaign) {
-      throw new AppError(
-        404,
-        'MARKETING_CAMPAIGN_NOT_FOUND',
-        'La campaña no existe.',
-      );
-    }
+    if (!campaign) throw campaignNotFound();
     return campaign;
   }
 }
@@ -402,6 +432,90 @@ function alreadySent(): AppError {
     'MARKETING_ALREADY_SENT',
     'La campaña ya se envió o está en envío.',
   );
+}
+
+function locked(): AppError {
+  return new AppError(
+    409,
+    'MARKETING_CAMPAIGN_LOCKED',
+    'La campaña ya se envió o está en envío; no se puede editar.',
+  );
+}
+
+function campaignNotFound(): AppError {
+  return new AppError(
+    404,
+    'MARKETING_CAMPAIGN_NOT_FOUND',
+    'La campaña no existe.',
+  );
+}
+
+function assertBannerUrl(raw: string, mediaBaseUrl: string | undefined): string {
+  const url = raw.trim();
+  if (!isStoredMediaUrl(url, mediaBaseUrl)) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'bannerUrl debe ser una URL https del dominio de imágenes configurado.',
+      [{ field: 'bannerUrl', constraints: ['isConfiguredDomain'] }],
+    );
+  }
+  return url;
+}
+
+/**
+ * Clientes registrados con celular: usuarios activos con teléfono en su perfil
+ * que cumplen la audiencia (ciudad y rango de edad). Los números inválidos o
+ * repetidos se omiten y no consumen el tope; se pagina sobre los clientes hasta
+ * reunir `limit` teléfonos válidos y únicos, y un cliente válido adicional
+ * marca `truncated`.
+ */
+async function resolveRecipients(
+  prisma: PrismaService,
+  limit: number,
+  audience: MarketingAudience,
+): Promise<{
+  phones: string[];
+  skipped: number;
+  truncated: boolean;
+}> {
+  const where = audienceWhere(audience, new Date());
+  const pageSize = Math.max(limit + 1, 50);
+  const seen = new Set<string>();
+  const phones: string[] = [];
+  let skipped = 0;
+  let cursorId: string | null = null;
+
+  while (phones.length <= limit) {
+    const page: Array<{
+      id: string;
+      profile: { phone: string | null } | null;
+    }> = await prisma.user.findMany({
+      where,
+      select: { id: true, profile: { select: { phone: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: pageSize,
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+    });
+
+    for (const user of page) {
+      const phone = normalizeColombianMobile(user.profile?.phone);
+      if (!phone || seen.has(phone)) {
+        skipped += 1;
+        continue;
+      }
+      if (phones.length >= limit) {
+        return { phones, skipped, truncated: true };
+      }
+      seen.add(phone);
+      phones.push(phone);
+    }
+
+    if (page.length < pageSize) break;
+    cursorId = page[page.length - 1].id;
+  }
+
+  return { phones, skipped, truncated: false };
 }
 
 function audienceOf(row: MarketingCampaign): MarketingAudience {
@@ -530,7 +644,12 @@ function birthDateFilter(
 }
 
 function subtractYears(day: Date, years: number): Date {
+  const year = day.getUTCFullYear() - years;
+  const month = day.getUTCMonth();
+  // 29 de febrero en un año no bisiesto se ajusta al último día del mes de
+  // destino (28 de febrero) en vez de desbordar a marzo.
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return new Date(
-    Date.UTC(day.getUTCFullYear() - years, day.getUTCMonth(), day.getUTCDate()),
+    Date.UTC(year, month, Math.min(day.getUTCDate(), lastDay)),
   );
 }

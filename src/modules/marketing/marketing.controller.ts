@@ -131,6 +131,27 @@ export class MarketingController {
     return this.marketing.send(campaignId, dto);
   }
 
+  @Post('campaigns/:campaignId/resume')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Reanudar un envío de Marketing interrumpido',
+    description:
+      'Continúa una campaña que quedó en `sending` porque el proceso se interrumpió: despacha solo los destinatarios pendientes; los ya entregados no se repiten y las entregas que quedaron en vuelo se cierran como fallidas.',
+  })
+  @ApiOkResponse({ description: 'Resultado del envío reanudado.' })
+  @ApiResponse({ status: 409, description: 'La campaña no tiene un envío en curso.' })
+  @ApiResponse({
+    status: 503,
+    description: 'WhatsApp o la plantilla de Marketing no están configurados.',
+  })
+  @ApiForbiddenResponse({ description: 'Sin permiso marketing:manage.' })
+  @ApiNotFoundResponse({ description: 'La campaña no existe.' })
+  resume(
+    @Param('campaignId', new ParseUUIDPipe()) campaignId: string,
+  ): Promise<MarketingSendResult> {
+    return this.marketing.resume(campaignId);
+  }
+
   @Post('audience/preview')
   @HttpCode(200)
   @ApiOperation({

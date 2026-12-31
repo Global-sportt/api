@@ -17,7 +17,10 @@ import type {
   PresignMarketingBannerDto,
 } from './dto/presign-upload.dto';
 import { presignR2Request } from './r2-presign';
-import { IMAGE_EXTENSIONS } from './uploads.constants';
+import {
+  IMAGE_EXTENSIONS,
+  MARKETING_BANNER_MAX_BYTES,
+} from './uploads.constants';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -144,12 +147,28 @@ export class UploadsService {
     const image = assertImageRequest(dto, storage);
     assertUuid(actorId, 'userId');
 
+    // El banner es la cabecera de imagen de la plantilla de WhatsApp: no puede
+    // superar el límite de imagen (5 MB) aunque el almacenamiento admita más.
+    const maxBytes = Math.min(storage.maxImageBytes, MARKETING_BANNER_MAX_BYTES);
+    if (image.sizeBytes > maxBytes) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `sizeBytes debe estar entre 1 y ${maxBytes} para el banner de Marketing.`,
+        [{ field: 'sizeBytes', constraints: ['max'] }],
+      );
+    }
+
     const key = `marketing/banners/${randomUUID()}.${image.extension}`;
 
-    return this.issueTicket(storage, actorId, key, image, {
-      kind: 'marketing-banner',
-      sizeBytes: dto.sizeBytes,
-    });
+    return this.issueTicket(
+      storage,
+      actorId,
+      key,
+      image,
+      { kind: 'marketing-banner', sizeBytes: image.sizeBytes },
+      maxBytes,
+    );
   }
 
   private requireStorage(): R2Config {
@@ -205,6 +224,7 @@ export class UploadsService {
     key: string,
     image: ImageRequest,
     audit: Record<string, unknown>,
+    maxBytes: number = storage.maxImageBytes,
   ): UploadTicket {
     const presigned = presignR2Request({
       endpoint: storage.endpoint,
@@ -231,7 +251,7 @@ export class UploadsService {
       key,
       publicUrl: buildPublicMediaUrl(storage.publicBaseUrl, key),
       expiresAt: presigned.expiresAt.toISOString(),
-      maxBytes: storage.maxImageBytes,
+      maxBytes,
       sizeBytes: image.sizeBytes,
     };
 

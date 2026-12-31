@@ -62,6 +62,11 @@
     "permission": "marketing:manage"
   },
   {
+    "key": "POST /admin/marketing/campaigns/:campaignId/resume",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
     "key": "POST /admin/marketing/audience/preview",
     "policy": "authorize",
     "permission": "marketing:manage"

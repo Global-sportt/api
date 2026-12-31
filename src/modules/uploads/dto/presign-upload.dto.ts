@@ -1,6 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-import { TENANT_UPLOAD_KINDS, type TenantUploadKind } from '../uploads.constants';
+import {
+  MARKETING_BANNER_MAX_BYTES,
+  TENANT_UPLOAD_KINDS,
+  type TenantUploadKind,
+} from '../uploads.constants';
 
 const MAX_DECLARED_BYTES = 20 * 1024 * 1024;
 
@@ -55,9 +59,9 @@ export class PresignMarketingBannerDto {
   @MaxLength(100)
   contentType!: string;
 
-  @ApiProperty({ example: 1048576, maximum: MAX_DECLARED_BYTES })
+  @ApiProperty({ example: 1048576, maximum: MARKETING_BANNER_MAX_BYTES })
   @IsInt()
   @Min(1)
-  @Max(MAX_DECLARED_BYTES)
+  @Max(MARKETING_BANNER_MAX_BYTES)
   sizeBytes!: number;
 }

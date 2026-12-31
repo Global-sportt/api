@@ -1,4 +1,7 @@
-import { MarketingCampaignStatus } from '@prisma/client';
+import {
+  MarketingCampaignStatus,
+  MarketingDeliveryStatus,
+} from '@prisma/client';
 import type { AppConfigService } from '@/config/app-config.service';
 import { MarketingService } from '@/modules/marketing/marketing.service';
 
@@ -41,8 +44,37 @@ function buildService(options?: {
   whatsappEnabled?: boolean;
   maxRecipients?: number;
   users?: Array<{ profile: { phone: string | null } | null }>;
+  deliveries?: Array<{ phone: string; status: MarketingDeliveryStatus }>;
   sendFails?: (phone: string) => boolean;
 }) {
+  interface DeliveryRow {
+    id: string;
+    campaignId: string;
+    phone: string;
+    status: MarketingDeliveryStatus;
+    sentAt: Date | null;
+  }
+  const deliveryRows: DeliveryRow[] = (options?.deliveries ?? []).map(
+    (row, index) => ({
+      id: `d-${index + 1}`,
+      campaignId: CAMPAIGN_ID,
+      phone: row.phone,
+      status: row.status,
+      sentAt: row.status === MarketingDeliveryStatus.sent ? new Date() : null,
+    }),
+  );
+  const matchesDelivery = (
+    row: DeliveryRow,
+    where: Record<string, unknown>,
+  ): boolean =>
+    (where.campaignId === undefined || row.campaignId === where.campaignId) &&
+    (where.id === undefined || row.id === where.id) &&
+    (where.status === undefined || row.status === where.status);
+
+  const users = (options?.users ?? []).map((user, index) => ({
+    id: `user-${index + 1}`,
+    ...user,
+  }));
   const prisma = {
     marketingCampaign: {
       findMany: jest.fn().mockResolvedValue([campaignRow()]),
@@ -55,10 +87,65 @@ function buildService(options?: {
       ),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    user: {
-      findMany: jest.fn().mockResolvedValue(options?.users ?? []),
+    marketingDelivery: {
+      findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        deliveryRows
+          .filter((row) => matchesDelivery(row, where))
+          .map(({ id, phone }) => ({ id, phone })),
+      ),
+      createMany: jest.fn(
+        async ({ data }: { data: Array<{ campaignId: string; phone: string }> }) => {
+          for (const item of data) {
+            deliveryRows.push({
+              id: `d-${deliveryRows.length + 1}`,
+              campaignId: item.campaignId,
+              phone: item.phone,
+              status: MarketingDeliveryStatus.pending,
+              sentAt: null,
+            });
+          }
+          return { count: data.length };
+        },
+      ),
+      updateMany: jest.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: Record<string, unknown>;
+          data: Partial<DeliveryRow>;
+        }) => {
+          let count = 0;
+          for (const row of deliveryRows) {
+            if (matchesDelivery(row, where)) {
+              Object.assign(row, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+      ),
+      update: jest.fn(
+        async ({ where, data }: { where: { id: string }; data: Partial<DeliveryRow> }) => {
+          const row = deliveryRows.find((item) => item.id === where.id);
+          if (row) Object.assign(row, data);
+          return row;
+        },
+      ),
+      count: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        deliveryRows.filter((row) => matchesDelivery(row, where)).length,
+      ),
     },
+    user: {
+      findMany: jest.fn().mockResolvedValue(users),
+    },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: CAMPAIGN_ID }]),
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation(
+    async (run: (client: typeof prisma) => unknown) => run(prisma),
+  );
+
   const whatsapp = {
     sendCampaignMessage: jest.fn().mockImplementation(async ({ to }: { to: string }) => {
       if (options?.sendFails?.(to)) throw new Error('whatsapp caido');
@@ -93,7 +180,7 @@ function buildService(options?: {
     config,
     logger as never,
   );
-  return { service, prisma, whatsapp, logger };
+  return { service, prisma, whatsapp, logger, deliveryRows };
 }
 
 describe('MarketingService', () => {
@@ -221,8 +308,8 @@ describe('MarketingService', () => {
       service.update(CAMPAIGN_ID, {}),
     ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
     await service.update(CAMPAIGN_ID, { title: ' Nuevo título ' });
-    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
-      where: { id: CAMPAIGN_ID },
+    expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
+      where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
       data: { title: 'Nuevo título' },
     });
 
@@ -231,6 +318,14 @@ describe('MarketingService', () => {
     );
     await expect(
       service.update(CAMPAIGN_ID, { title: 'Tarde' }),
+    ).rejects.toMatchObject({ status: 409, code: 'MARKETING_CAMPAIGN_LOCKED' });
+
+    // Si el envío reclama la campaña entre la lectura y la escritura, el PATCH
+    // tampoco la pisa.
+    prisma.marketingCampaign.findUnique.mockResolvedValue(campaignRow());
+    prisma.marketingCampaign.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      service.update(CAMPAIGN_ID, { title: 'Carrera' }),
     ).rejects.toMatchObject({ status: 409, code: 'MARKETING_CAMPAIGN_LOCKED' });
   });
 
@@ -257,12 +352,23 @@ describe('MarketingService', () => {
 
     const result = await service.send(CAMPAIGN_ID);
 
-    expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
-      where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
-      data: {
+    // Reclamo con bloqueo de fila: crea las entregas pendientes y marca `sending`.
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
+      where: { id: CAMPAIGN_ID },
+      data: expect.objectContaining({
         status: MarketingCampaignStatus.sending,
+        recipients: 2,
+        skippedCount: 3,
         ...NO_AUDIENCE_COLUMNS,
-      },
+      }),
+    });
+    expect(prisma.marketingDelivery.createMany).toHaveBeenCalledWith({
+      data: [
+        { campaignId: CAMPAIGN_ID, phone: '573001234567' },
+        { campaignId: CAMPAIGN_ID, phone: '573112223344' },
+      ],
+      skipDuplicates: true,
     });
     expect(
       whatsapp.sendCampaignMessage.mock.calls.map(([message]) => message).sort(
@@ -289,7 +395,7 @@ describe('MarketingService', () => {
       skipped: 3,
       truncated: false,
     });
-    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
       where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sent,
@@ -315,7 +421,7 @@ describe('MarketingService', () => {
 
     expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(2);
     expect(result).toMatchObject({ recipients: 2, sent: 1, failed: 1 });
-    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
       where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.sent,
@@ -341,7 +447,7 @@ describe('MarketingService', () => {
     const result = await service.send(CAMPAIGN_ID);
 
     expect(result).toMatchObject({ sent: 0, failed: 1 });
-    expect(prisma.marketingCampaign.update).toHaveBeenCalledWith({
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
       where: { id: CAMPAIGN_ID },
       data: expect.objectContaining({
         status: MarketingCampaignStatus.failed,
@@ -361,7 +467,9 @@ describe('MarketingService', () => {
     expect(sent.whatsapp.sendCampaignMessage).not.toHaveBeenCalled();
 
     const raced = buildService();
-    raced.prisma.marketingCampaign.updateMany.mockResolvedValue({ count: 0 });
+    raced.prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending }),
+    );
     await expect(raced.service.send(CAMPAIGN_ID)).rejects.toMatchObject({
       status: 409,
       code: 'MARKETING_ALREADY_SENT',
@@ -382,8 +490,8 @@ describe('MarketingService', () => {
       code: 'WHATSAPP_NOT_CONFIGURED',
     });
 
-    expect(noTemplate.prisma.marketingCampaign.updateMany).not.toHaveBeenCalled();
-    expect(noWhatsapp.prisma.marketingCampaign.updateMany).not.toHaveBeenCalled();
+    expect(noTemplate.prisma.$transaction).not.toHaveBeenCalled();
+    expect(noWhatsapp.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it('avisa cuando hay más clientes que el tope por envío', async () => {
@@ -411,15 +519,15 @@ describe('MarketingService', () => {
         audience: { cityCode: '05001', minAge: 18, maxAge: 30 },
       });
 
-      expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
-        where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
-        data: {
+      expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
+        where: { id: CAMPAIGN_ID },
+        data: expect.objectContaining({
           status: MarketingCampaignStatus.sending,
           audienceCityCode: '05001',
           audienceCityName: 'Medellín',
           audienceMinAge: 18,
           audienceMaxAge: 30,
-        },
+        }),
       });
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -468,15 +576,15 @@ describe('MarketingService', () => {
 
       await service.send(CAMPAIGN_ID);
 
-      expect(prisma.marketingCampaign.updateMany).toHaveBeenCalledWith({
-        where: { id: CAMPAIGN_ID, status: MarketingCampaignStatus.draft },
-        data: {
+      expect(prisma.marketingCampaign.update).toHaveBeenNthCalledWith(1, {
+        where: { id: CAMPAIGN_ID },
+        data: expect.objectContaining({
           status: MarketingCampaignStatus.sending,
           audienceCityCode: '11001',
           audienceCityName: 'Bogotá',
           audienceMinAge: 18,
           audienceMaxAge: null,
-        },
+        }),
       });
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -503,8 +611,31 @@ describe('MarketingService', () => {
     await expect(
       service.send(CAMPAIGN_ID, { audience: { cityCode: '99999' } }),
     ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
-    expect(prisma.marketingCampaign.updateMany).not.toHaveBeenCalled();
+    expect(prisma.marketingCampaign.update).not.toHaveBeenCalled();
+    expect(prisma.marketingDelivery.createMany).not.toHaveBeenCalled();
     expect(whatsapp.sendCampaignMessage).not.toHaveBeenCalled();
+  });
+
+  it('los teléfonos inválidos o repetidos no consumen el tope de destinatarios', async () => {
+    const { service } = buildService({
+      maxRecipients: 2,
+      users: [
+        { profile: { phone: '1012345678' } },
+        { profile: { phone: '3001234567' } },
+        { profile: { phone: '+57 300 123 4567' } },
+        { profile: { phone: '3112223344' } },
+      ],
+    });
+
+    const result = await service.preview();
+
+    expect(result).toEqual({
+      audience: { cityCode: null, cityName: null, minAge: null, maxAge: null },
+      recipients: 2,
+      skipped: 2,
+      truncated: false,
+      maxRecipients: 2,
+    });
   });
 
   it('mide la audiencia con los mismos filtros del envío', async () => {
@@ -524,8 +655,8 @@ describe('MarketingService', () => {
       expect(result).toEqual({
         audience: { cityCode: null, cityName: null, minAge: 18, maxAge: null },
         recipients: 1,
-        skipped: 1,
-        truncated: true,
+        skipped: 2,
+        truncated: false,
         maxRecipients: 2,
       });
       expect(prisma.user.findMany).toHaveBeenCalledWith(
@@ -570,5 +701,82 @@ describe('MarketingService', () => {
       service.preview({ audience: { minAge: 30, maxAge: 18 } }),
     ).rejects.toMatchObject({ status: 400, code: 'VALIDATION_ERROR' });
     expect(prisma.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it('el 29 de febrero no desborda el límite de edad a marzo', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2028-02-29T12:00:00.000Z'));
+    try {
+      const { service, prisma } = buildService({
+        users: [{ profile: { phone: '3001234567' } }],
+      });
+
+      await service.preview({ audience: { minAge: 18 } });
+
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            profile: {
+              is: expect.objectContaining({
+                birthDate: {
+                  not: null,
+                  lte: new Date('2010-02-28T00:00:00.000Z'),
+                },
+              }),
+            },
+          }),
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reanuda un envío interrumpido sin repetir a los ya entregados', async () => {
+    const { service, prisma, whatsapp } = buildService({
+      deliveries: [
+        { phone: '573001234567', status: MarketingDeliveryStatus.sent },
+        { phone: '573112223344', status: MarketingDeliveryStatus.pending },
+        { phone: '573223334455', status: MarketingDeliveryStatus.sending },
+      ],
+    });
+    prisma.marketingCampaign.findUnique.mockResolvedValue(
+      campaignRow({ status: MarketingCampaignStatus.sending, skippedCount: 4 }),
+    );
+
+    const result = await service.resume(CAMPAIGN_ID);
+
+    // Solo el pendiente se reenvía; el entregado no se repite y el que quedó en
+    // vuelo se cierra como fallido.
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledTimes(1);
+    expect(whatsapp.sendCampaignMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '573112223344' }),
+    );
+    expect(result).toMatchObject({
+      recipients: 3,
+      sent: 2,
+      failed: 1,
+      skipped: 4,
+      truncated: false,
+    });
+    expect(prisma.marketingCampaign.update).toHaveBeenLastCalledWith({
+      where: { id: CAMPAIGN_ID },
+      data: expect.objectContaining({
+        status: MarketingCampaignStatus.sent,
+        recipients: 3,
+        sentCount: 2,
+        failedCount: 1,
+        skippedCount: 4,
+      }),
+    });
+  });
+
+  it('solo reanuda campañas que quedaron en envío', async () => {
+    const { service, prisma } = buildService();
+
+    await expect(service.resume(CAMPAIGN_ID)).rejects.toMatchObject({
+      status: 409,
+      code: 'MARKETING_NOT_IN_PROGRESS',
+    });
+    expect(prisma.marketingDelivery.findMany).not.toHaveBeenCalled();
   });
 });

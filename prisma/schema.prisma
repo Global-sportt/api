@@ -2359,9 +2359,39 @@ model MarketingCampaign {
   createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy User @relation("MarketingCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  createdBy  User                @relation("MarketingCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  deliveries MarketingDelivery[]
 
   @@index([createdAt])
   @@index([status])
   @@map("marketing_campaigns")
+}
+
+enum MarketingDeliveryStatus {
+  pending
+  sending
+  sent
+  failed
+}
+
+/// Progreso por destinatario de una campaña de Marketing.
+///
+/// Cada fila es un celular con su estado de entrega. Se crean `pending` al
+/// reclamar la campaña; el despacho las pasa por `sending` y termina en `sent`
+/// o `failed`. Así un envío interrumpido se puede reanudar sin repetir a los
+/// destinatarios ya marcados `sent`.
+model MarketingDelivery {
+  id         String                  @id @default(uuid()) @db.Uuid
+  campaignId String                  @map("campaign_id") @db.Uuid
+  phone      String
+  status     MarketingDeliveryStatus @default(pending)
+  sentAt     DateTime?               @map("sent_at") @db.Timestamptz(6)
+  createdAt  DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  campaign MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, phone])
+  @@index([campaignId, status])
+  @@map("marketing_campaign_deliveries")
 }

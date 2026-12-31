@@ -8,13 +8,21 @@ de plataforma: permiso `marketing:manage` (solo `platform`, sensible).
 
 | Campo | Reglas | Variable de WhatsApp |
 | --- | --- | --- |
-| `title` | 3 a 80 caracteres | `{{1}}` del cuerpo |
-| `message` | 10 a 800 caracteres | `{{2}}` del cuerpo |
+| `title` | 3 a 80 caracteres; sin saltos de línea, tabuladores ni más de 4 espacios seguidos | `{{1}}` del cuerpo |
+| `message` | 10 a 800 caracteres; sin saltos de línea, tabuladores ni más de 4 espacios seguidos | `{{2}}` del cuerpo |
 | `bannerUrl` | URL `https` del dominio de imágenes configurado (`R2_PUBLIC_BASE_URL`) | cabecera de imagen |
 
+Las restricciones de `title` y `message` son las de los parámetros de texto de
+la plantilla de WhatsApp: la Cloud API rechaza saltos de línea, tabuladores y
+más de cuatro espacios seguidos, y un rechazo dejaría la campaña fallida sin
+poder editarse. El `PATCH` rechaza con 400 un `null` explícito en cualquiera de
+los tres campos (solo omite los ausentes).
+
 El banner se sube con `POST /admin/marketing/uploads/banner`: la API firma una
-URL `PUT` y el objeto queda bajo `marketing/banners/`. El mismo validador de
-imágenes de las sedes aplica tipo (JPG, PNG o WebP) y tamaño máximo.
+URL `PUT` y el objeto queda bajo `marketing/banners/`. Se acepta JPG, PNG o
+WebP y hasta **5 000 000 bytes** (el límite de imagen de WhatsApp, inferior al
+tope general del almacenamiento de imágenes), tanto al validar `sizeBytes` como
+en `maxBytes` de la URL firmada.
 
 ## Audiencia
 
@@ -38,11 +46,16 @@ de edad, ambos opcionales:
 - `minAge` y `maxAge` van de 13 a 100, son inclusivos y `minAge` no puede
   superar a `maxAge`. La edad se calcula con `profiles.birth_date` y el día UTC
   actual; los perfiles sin fecha de nacimiento quedan fuera de un rango de edad.
+  El 29 de febrero se ajusta al último día del mes de destino (28 de febrero en
+  años no bisiestos).
 - `null` (o vacío) limpia el filtro. En `PATCH` la audiencia reemplaza la
   completa; si se omite, se conserva la guardada.
 - `POST /admin/marketing/audience/preview` mide la audiencia con los mismos
   filtros y el mismo tope que el envío: devuelve `recipients`, `skipped`,
-  `truncated` y `maxRecipients`.
+  `truncated` y `maxRecipients`. El tope cuenta **destinatarios válidos y
+  únicos**: los celulares inválidos o repetidos se omiten (`skipped`) y no
+  consumen cupo, y `truncated` solo es `true` si existe otro cliente válido
+  además del tope.
 
 ## Plantilla aprobada de WhatsApp
 
@@ -73,25 +86,38 @@ no se marca como enviada.
 | `GET /admin/marketing/campaigns` | Lista las últimas 50 campañas con su estado y resultado. |
 | `GET /admin/marketing/campaigns/:campaignId` | Detalle de una campaña. |
 | `POST /admin/marketing/campaigns` | Crea un borrador con `title`, `message`, `bannerUrl` y `audience` opcional. |
-| `PATCH /admin/marketing/campaigns/:campaignId` | Edita un borrador (solo `draft`; si ya salió responde `409 MARKETING_CAMPAIGN_LOCKED`). |
+| `PATCH /admin/marketing/campaigns/:campaignId` | Edita un borrador: la escritura también exige `draft`, así que si el envío lo reclamó antes responde `409 MARKETING_CAMPAIGN_LOCKED`. |
 | `POST /admin/marketing/campaigns/:campaignId/send` | Envía la campaña; el cuerpo admite `audience` para elegir con qué audiencia sale (si se omite, la guardada). |
+| `POST /admin/marketing/campaigns/:campaignId/resume` | Reanuda un envío interrumpido (`sending`): solo despacha pendientes, sin repetir a los ya entregados (`409 MARKETING_NOT_IN_PROGRESS` si no está en envío). |
 | `POST /admin/marketing/audience/preview` | Cuenta los clientes que recibirían la campaña con la audiencia indicada. |
-| `POST /admin/marketing/uploads/banner` | Firma la carga del banner. |
+| `POST /admin/marketing/uploads/banner` | Firma la carga del banner (hasta 5 000 000 bytes). |
 
 ## Envío
 
 - **Destinatarios**: usuarios activos con celular en su perfil que cumplen la
   audiencia (ciudad y rango de edad). El número se normaliza a `57` + 10 dígitos
   (misma regla que el acceso por WhatsApp). Los números inválidos y los
-  duplicados se cuentan como `skipped`.
+  duplicados se cuentan como `skipped` y no consumen el tope.
 - **Tope**: `MARKETING_MAX_RECIPIENTS` (por defecto 200) por envío. Si hay más
-  clientes, el resultado lo avisa con `truncated: true`; el resto no se envía.
+  clientes válidos, el resultado lo avisa con `truncated: true`; el resto no se
+  envía.
 - **Concurrencia**: `MARKETING_SEND_CONCURRENCY` llamadas simultáneas a la Cloud
   API (por defecto 5).
-- **Un solo envío**: la campaña pasa de `draft` a `sending` con una actualización
-  condicional; una segunda petición simultánea responde `409
-  MARKETING_ALREADY_SENT`. Al terminar queda `sent` si se entregó al menos un
-  mensaje o `failed` si no se entregó ninguno.
+- **Un solo envío, con instantánea**: la campaña se reclama en una transacción
+  con bloqueo de fila (`SELECT ... FOR UPDATE`): se lee la versión vigente, se
+  fija la audiencia y se crean las entregas pendientes. Un `PATCH` confirmado
+  justo antes del claim no se pisa ni deja contenido viejo en el despacho; una
+  segunda petición simultánea responde `409 MARKETING_ALREADY_SENT`. Al
+  terminar queda `sent` si se entregó al menos un mensaje o `failed` si no se
+  entregó ninguno.
+- **Entregas por destinatario**: `marketing_campaign_deliveries` guarda un
+  celular por fila con estado `pending`, `sending`, `sent` o `failed`. Cada
+  entrega se reclama con una escritura condicional antes de enviar, así que dos
+  despachos no envían dos veces al mismo destinatario.
+- **Envío interrumpido**: si el proceso se cae a mitad del despacho, la campaña
+  queda en `sending`. `POST .../resume` reanuda solo las entregas `pending`; las
+  ya `sent` no se repiten y las que quedaron en `sending` se cierran como
+  `failed` (no se reenvían para no duplicar). La campaña nunca vuelve a `draft`.
 - **Fallo por destinatario**: no corta el envío; se registra `marketing_delivery_failed`
   con el celular enmascarado y el mensaje nunca. El resultado devuelve `sent`,
   `failed` y `skipped`.
@@ -102,6 +128,8 @@ no se marca como enviada.
 ## Pruebas
 
 - `test/unit/modules/marketing/marketing.service.spec.ts`
+- `test/unit/modules/marketing/dto/marketing-campaign.dto.spec.ts`
+- `test/unit/modules/uploads/uploads.service.spec.ts`
 - `test/unit/modules/auth/services/whatsapp.service.spec.ts`
 - `test/unit/common/authz/permissions.spec.ts` y `permissions.drift.spec.ts`
 - `test/unit/config/env.spec.ts`

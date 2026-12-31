@@ -433,4 +433,35 @@ describe('UploadsService', () => {
     expect(prisma.profile.upsert).not.toHaveBeenCalled();
     expect(prisma.establishment.update).not.toHaveBeenCalled();
   });
+
+  describe('banner de Marketing', () => {
+    beforeEach(() => {
+      // El almacenamiento admite más que el límite de imagen de WhatsApp.
+      config.r2Config = { ...STORAGE, maxImageBytes: 10_000_000 };
+    });
+
+    it('acota el banner a 5 000 000 bytes y firma con ese tope', async () => {
+      const ticket = await service.presignMarketingBanner(OWNER_ID, {
+        contentType: 'image/jpeg',
+        sizeBytes: 5_000_000,
+      });
+
+      expect(ticket.key).toMatch(
+        /^marketing\/banners\/[0-9a-f-]{36}\.jpg$/,
+      );
+      expect(ticket.maxBytes).toBe(5_000_000);
+    });
+
+    it('rechaza un banner que supera el límite de WhatsApp', async () => {
+      await expectAppError(
+        service.presignMarketingBanner(OWNER_ID, {
+          contentType: 'image/jpeg',
+          sizeBytes: 5_000_001,
+        }),
+        400,
+        'VALIDATION_ERROR',
+      );
+      expect(logger.raw.info).not.toHaveBeenCalled();
+    });
+  });
 });

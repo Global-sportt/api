@@ -9,6 +9,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
@@ -32,6 +33,14 @@ const MIN_AGE = 13;
 const MAX_AGE = 100;
 const CITY_CODE_MESSAGE =
   'cityCode debe ser un código DIVIPOLA de 5 dígitos.';
+
+/**
+ * Parámetros de texto de la plantilla de WhatsApp: la Cloud API rechaza saltos
+ * de línea, tabuladores y más de cuatro espacios seguidos.
+ */
+const TEMPLATE_TEXT_PATTERN = /^(?!.*[\n\r\t])(?!.* {5,})[^\n\r\t]*$/;
+const TEMPLATE_TEXT_MESSAGE =
+  'no puede tener saltos de línea, tabuladores ni más de 4 espacios seguidos.';
 
 /**
  * Audiencia de la campaña: ciudad (DIVIPOLA) y rango de edad, ambos opcionales.
@@ -94,11 +103,13 @@ export class CreateMarketingCampaignDto {
   @Transform(trim)
   @IsString({ message: TITLE_MESSAGE })
   @Length(3, 80, { message: TITLE_MESSAGE })
+  @Matches(TEMPLATE_TEXT_PATTERN, { message: `title ${TEMPLATE_TEXT_MESSAGE}` })
   title!: string;
 
   @Transform(trim)
   @IsString({ message: TEXT_MESSAGE })
   @Length(10, 800, { message: TEXT_MESSAGE })
+  @Matches(TEMPLATE_TEXT_PATTERN, { message: `message ${TEMPLATE_TEXT_MESSAGE}` })
   message!: string;
 
   @Transform(trim)
@@ -122,21 +133,23 @@ export class CreateMarketingCampaignDto {
 /** Edición de una campaña en borrador: solo los campos enviados. */
 export class UpdateMarketingCampaignDto {
   @ApiPropertyOptional({ minLength: 3, maxLength: 80 })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString({ message: TITLE_MESSAGE })
   @Length(3, 80, { message: TITLE_MESSAGE })
+  @Matches(TEMPLATE_TEXT_PATTERN, { message: `title ${TEMPLATE_TEXT_MESSAGE}` })
   title?: string;
 
   @ApiPropertyOptional({ minLength: 10, maxLength: 800 })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString({ message: TEXT_MESSAGE })
   @Length(10, 800, { message: TEXT_MESSAGE })
+  @Matches(TEMPLATE_TEXT_PATTERN, { message: `message ${TEMPLATE_TEXT_MESSAGE}` })
   message?: string;
 
   @ApiPropertyOptional({ maxLength: 500 })
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @Transform(trim)
   @IsString({ message: BANNER_MESSAGE })
   @MaxLength(500, { message: 'bannerUrl no puede superar 500 caracteres.' })
