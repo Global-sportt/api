@@ -57,6 +57,9 @@ export interface WhatsAppConfig {
   /** Plantilla aprobada para mensajes iniciados por la empresa, si existe. */
   templateName: string | null;
   templateLanguage: string;
+  /** Plantilla aprobada de Marketing: cabecera de imagen y título + mensaje. */
+  marketingTemplateName: string | null;
+  marketingTemplateLanguage: string;
   timeoutMs: number;
 }
 
@@ -138,6 +141,8 @@ export function whatsappConfigFor(env: Env): WhatsAppConfig | null {
     accessToken: env.WHATSAPP_ACCESS_TOKEN,
     templateName: env.WHATSAPP_TEMPLATE_NAME ?? null,
     templateLanguage: env.WHATSAPP_TEMPLATE_LANGUAGE,
+    marketingTemplateName: env.WHATSAPP_MARKETING_TEMPLATE_NAME ?? null,
+    marketingTemplateLanguage: env.WHATSAPP_MARKETING_TEMPLATE_LANGUAGE,
     timeoutMs: env.WHATSAPP_TIMEOUT_MS,
   };
 }

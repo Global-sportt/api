@@ -148,6 +148,11 @@ export const SWAGGER_TAGS: readonly SwaggerTagDefinition[] = [
       'Planes y capacidades de la sede: contexto de permisos, capacidades y catálogo.',
   },
   {
+    name: 'marketing',
+    description:
+      'Marketing del Maestro: plantillas publicitarias que se envían por WhatsApp a los clientes registrados.',
+  },
+  {
     name: 'shifts',
     description:
       'Turnos operativos por sede: apertura, cierre con foto, reapertura y responsable.',

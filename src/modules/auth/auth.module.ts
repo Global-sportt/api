@@ -73,6 +73,8 @@ import { WhatsAppService } from './services/whatsapp.service';
     PasswordService,
     VerificationTokenService,
     AuthEventsService,
+    // Marketing reutiliza el transporte de WhatsApp para las campañas.
+    WhatsAppService,
   ],
 })
 export class AuthModule {}

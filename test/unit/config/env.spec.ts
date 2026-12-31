@@ -390,4 +390,41 @@ describe('envSchema', () => {
     expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '0' }).success).toBe(false);
     expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '11' }).success).toBe(false);
   });
+
+  it('la plantilla de Marketing exige WhatsApp encendido', () => {
+    const withoutWhatsapp = parse({
+      WHATSAPP_MARKETING_TEMPLATE_NAME: 'promocion',
+    });
+    expect(withoutWhatsapp.success).toBe(false);
+    if (!withoutWhatsapp.success) {
+      expect(
+        withoutWhatsapp.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_MARKETING_TEMPLATE_NAME',
+        ),
+      ).toBe(true);
+    }
+
+    const enabled = parse({
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+      WHATSAPP_MARKETING_TEMPLATE_NAME: 'promocion',
+    });
+    expect(enabled.success).toBe(true);
+    if (enabled.success) {
+      expect(enabled.data.WHATSAPP_MARKETING_TEMPLATE_LANGUAGE).toBe('es');
+      expect(enabled.data.MARKETING_MAX_RECIPIENTS).toBe(200);
+      expect(enabled.data.MARKETING_SEND_CONCURRENCY).toBe(5);
+    }
+  });
+
+  it('acota el tope y la concurrencia del envío de Marketing', () => {
+    expect(parse({ MARKETING_MAX_RECIPIENTS: '0' }).success).toBe(false);
+    expect(parse({ MARKETING_MAX_RECIPIENTS: '5001' }).success).toBe(false);
+    expect(parse({ MARKETING_SEND_CONCURRENCY: '0' }).success).toBe(false);
+    expect(parse({ MARKETING_SEND_CONCURRENCY: '21' }).success).toBe(false);
+    expect(
+      parse({ WHATSAPP_MARKETING_TEMPLATE_LANGUAGE: 'español' }).success,
+    ).toBe(false);
+  });
 });

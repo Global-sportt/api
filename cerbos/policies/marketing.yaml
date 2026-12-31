@@ -1,0 +1,17 @@
+---
+apiVersion: "api.cerbos.dev/v1"
+resourcePolicy:
+  version: "default"
+  resource: "marketing"
+  rules:
+    # Marketing es de plataforma: solo el Maestro define y envía campañas a los
+    # clientes registrados. No hay rama "establishment" ni "own".
+    - actions: ["manage"]
+      effect: EFFECT_ALLOW
+      roles: ["authenticated"]
+      condition:
+        match:
+          expr: |
+            has(request.principal.attr.permissions) &&
+            "marketing:manage" in request.principal.attr.permissions &&
+            request.principal.attr.permissions["marketing:manage"] == "platform"

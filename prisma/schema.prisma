@@ -289,6 +289,7 @@ model User {
   matchResultsRegistered      MatchResult[]                  @relation("MatchResultRegisteredBy")
   eventNotifications          EventNotification[]
   establishmentReviews        EstablishmentReview[]
+  marketingCampaigns          MarketingCampaign[]            @relation("MarketingCampaignCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -2313,4 +2314,40 @@ model BillingRedemption {
   @@unique([subscriptionId,dueAt])
   @@unique([campaignId,subscriptionId])
   @@map("billing_redemptions")
+}
+
+enum MarketingCampaignStatus {
+  draft
+  sending
+  sent
+  failed
+}
+
+/// Campaña publicitaria del Maestro que se envía por WhatsApp a los clientes
+/// registrados (usuarios activos con celular en su perfil).
+///
+/// El título, el mensaje y el banner son las variables de la plantilla
+/// aprobada por WhatsApp: el banner viaja como cabecera de imagen y el título y
+/// el mensaje como `{{1}}` y `{{2}}` del cuerpo. Los contadores guardan el
+/// resultado del último envío.
+model MarketingCampaign {
+  id              String                  @id @default(uuid()) @db.Uuid
+  title           String
+  message         String
+  bannerUrl       String                  @map("banner_url")
+  status          MarketingCampaignStatus @default(draft)
+  createdByUserId String                  @map("created_by_user_id") @db.Uuid
+  recipients      Int                     @default(0)
+  sentCount       Int                     @default(0) @map("sent_count")
+  failedCount     Int                     @default(0) @map("failed_count")
+  skippedCount    Int                     @default(0) @map("skipped_count")
+  sentAt          DateTime?               @map("sent_at") @db.Timestamptz(6)
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  createdBy User @relation("MarketingCampaignCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
+  @@index([status])
+  @@map("marketing_campaigns")
 }

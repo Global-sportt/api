@@ -327,6 +327,17 @@ export const envSchema = z
     // Intentos fallidos permitidos antes de exigir un código nuevo.
     WHATSAPP_CODE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
 
+    // Plantilla aprobada por WhatsApp para las campañas de Marketing: cabecera
+    // de imagen (banner) y cuerpo con `{{1}}` = título y `{{2}}` = mensaje.
+    WHATSAPP_MARKETING_TEMPLATE_NAME: optionalString,
+    WHATSAPP_MARKETING_TEMPLATE_LANGUAGE: z
+      .string()
+      .regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'debe ser un idioma de WhatsApp, por ejemplo es')
+      .default('es'),
+    // Tope de destinatarios por envío y llamadas simultáneas a la Cloud API.
+    MARKETING_MAX_RECIPIENTS: z.coerce.number().int().min(1).max(5000).default(200),
+    MARKETING_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
+
     // Geocoding (ADR-001). `mapbox` is the only implemented provider; `none`
     // disables the feature without a key. The secret never leaves the server.
     GEOCODING_PROVIDER: z.enum(['mapbox', 'none']).default('mapbox'),
@@ -544,6 +555,14 @@ export const envSchema = z
           message: 'debe servirse por https cuando WHATSAPP_ENABLED=true',
         });
       }
+    }
+
+    if (env.WHATSAPP_MARKETING_TEMPLATE_NAME && !env.WHATSAPP_ENABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_MARKETING_TEMPLATE_NAME'],
+        message: 'requiere WHATSAPP_ENABLED=true',
+      });
     }
 
     // Storage: una configuración a medias firmaría URLs inválidas o guardaría

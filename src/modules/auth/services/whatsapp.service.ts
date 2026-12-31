@@ -54,6 +54,52 @@ export function whatsappMessageBody(
   };
 }
 
+export interface CampaignMessage {
+  /** Celular normalizado (`57` + 10 dígitos). */
+  to: string;
+  title: string;
+  message: string;
+  /** URL pública del banner: cabecera de imagen de la plantilla. */
+  bannerUrl: string;
+}
+
+/**
+ * Mensaje de una campaña de Marketing.
+ *
+ * Usa la plantilla aprobada de WhatsApp: el banner va como cabecera de imagen y
+ * el título y el mensaje como variables `{{1}}` y `{{2}}` del cuerpo. Sin
+ * plantilla aprobada no se puede iniciar la conversación, así que no hay rama
+ * de texto libre.
+ */
+export function campaignMessageBody(
+  config: WhatsAppConfig,
+  campaign: CampaignMessage,
+): Record<string, unknown> {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: campaign.to,
+    type: 'template',
+    template: {
+      name: config.marketingTemplateName,
+      language: { code: config.marketingTemplateLanguage },
+      components: [
+        {
+          type: 'header',
+          parameters: [{ type: 'image', image: { link: campaign.bannerUrl } }],
+        },
+        {
+          type: 'body',
+          parameters: [
+            { type: 'text', text: campaign.title },
+            { type: 'text', text: campaign.message },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 /**
  * Envío de mensajes por la Cloud API de WhatsApp.
  *
@@ -97,6 +143,58 @@ export class WhatsAppService {
       return;
     }
 
+    await this.deliver(
+      whatsappMessageBody(whatsapp, phone, code, ttlMinutes),
+      phone,
+      'No pudimos enviar el código por WhatsApp. Intenta de nuevo en unos minutos.',
+    );
+  }
+
+  /**
+   * Envía una campaña de Marketing a un celular.
+   *
+   * Exige el bloque de WhatsApp y una plantilla de marketing aprobada: un
+   * mensaje publicitario inicia la conversación y WhatsApp solo lo entrega con
+   * plantilla autorizada.
+   */
+  async sendCampaignMessage(campaign: CampaignMessage): Promise<void> {
+    const whatsapp = this.config.whatsapp;
+    if (!whatsapp) {
+      throw new AppError(
+        503,
+        'WHATSAPP_NOT_CONFIGURED',
+        'El envío por WhatsApp no está configurado.',
+      );
+    }
+    if (!whatsapp.marketingTemplateName) {
+      throw new AppError(
+        503,
+        'MARKETING_TEMPLATE_NOT_CONFIGURED',
+        'La plantilla de WhatsApp para Marketing no está configurada.',
+      );
+    }
+
+    await this.deliver(
+      campaignMessageBody(whatsapp, campaign),
+      campaign.to,
+      'No pudimos enviar el mensaje de Marketing por WhatsApp.',
+    );
+  }
+
+  private async deliver(
+    payload: Record<string, unknown>,
+    phone: string,
+    failureMessage: string,
+  ): Promise<void> {
+    const whatsapp = this.config.whatsapp;
+    if (!whatsapp) {
+      throw new AppError(
+        503,
+        'WHATSAPP_NOT_CONFIGURED',
+        'El envío por WhatsApp no está configurado.',
+      );
+    }
+
     const url = `${whatsapp.apiBaseUrl}/${whatsapp.phoneNumberId}/messages`;
     const response = await globalThis
       .fetch(url, {
@@ -105,20 +203,28 @@ export class WhatsAppService {
           Authorization: `Bearer ${whatsapp.accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(
-          whatsappMessageBody(whatsapp, phone, code, ttlMinutes),
-        ),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(whatsapp.timeoutMs),
       })
-      .catch((error: unknown) => this.fail(phone, error));
+      .catch((error: unknown) =>
+        this.fail(phone, failureMessage, error),
+      );
 
     if (!response.ok) {
-      this.fail(phone, new Error(`WhatsApp respondió ${response.status}`));
+      this.fail(
+        phone,
+        failureMessage,
+        new Error(`WhatsApp respondió ${response.status}`),
+      );
     }
   }
 
-  private fail(phone: string, error: unknown): never {
-    // Nunca se registra el código ni el celular completo.
+  private fail(
+    phone: string,
+    message: string,
+    error: unknown,
+  ): never {
+    // Nunca se registra el contenido del mensaje ni el celular completo.
     this.logger.raw.error(
       {
         event: 'whatsapp_delivery_failed',
@@ -127,10 +233,6 @@ export class WhatsAppService {
       },
       'whatsapp_delivery_failed',
     );
-    throw new AppError(
-      502,
-      'WHATSAPP_DELIVERY_FAILED',
-      'No pudimos enviar el código por WhatsApp. Intenta de nuevo en unos minutos.',
-    );
+    throw new AppError(502, 'WHATSAPP_DELIVERY_FAILED', message);
   }
 }

@@ -37,6 +37,36 @@
     "permission": "user:read"
   },
   {
+    "key": "GET /admin/marketing/campaigns",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/campaigns",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "GET /admin/marketing/campaigns/:campaignId",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "PATCH /admin/marketing/campaigns/:campaignId",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/campaigns/:campaignId/send",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/uploads/banner",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
     "key": "POST /admin/users/:userId/password",
     "policy": "authorize",
     "permission": "user:reset-password"

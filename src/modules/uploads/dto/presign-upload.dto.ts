@@ -47,3 +47,17 @@ export class PresignAvatarUploadDto {
   @Max(MAX_DECLARED_BYTES)
   sizeBytes!: number;
 }
+
+/** Petición de URL firmada para el banner de una campaña de Marketing. */
+export class PresignMarketingBannerDto {
+  @ApiProperty({ example: 'image/jpeg', maxLength: 100 })
+  @IsString()
+  @MaxLength(100)
+  contentType!: string;
+
+  @ApiProperty({ example: 1048576, maximum: MAX_DECLARED_BYTES })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_DECLARED_BYTES)
+  sizeBytes!: number;
+}
