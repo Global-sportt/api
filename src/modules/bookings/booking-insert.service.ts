@@ -218,6 +218,20 @@ export class BookingInsertService {
           ? await lockTransferKeyForBooking(tx, input.resolved.establishmentId)
           : null;
 
+      // The exclusion constraint still sees expired pending rows until the
+      // timer runs. Retire overlapping holds atomically before insertion;
+      // confirmed rows and live holds remain protected by PostgreSQL.
+      await tx.booking.updateMany({
+        where: {
+          spaceId: input.resolved.spaceId,
+          status: BookingStatus.pending_payment,
+          expiresAt: { lte: new Date() },
+          startsAt: { lt: input.resolved.endsAt },
+          endsAt: { gt: input.resolved.startsAt },
+        },
+        data: { status: BookingStatus.expired },
+      });
+
       await insertBookingRow(tx, input, draft, transferKeySnapshot, discount);
 
       if (discount) {

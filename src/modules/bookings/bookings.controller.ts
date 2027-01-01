@@ -121,7 +121,7 @@ export class MyBookingsController {
   @Get(':id')
   @Authorize('booking', 'read')
   @ApiOperation({ summary: 'Consultar una reserva propia' })
-  @ApiOkResponse({ description: 'Reserva propia' })
+  @ApiOkResponse({ description: 'Reserva propia con establishment (name, slug, timezone), space (name, slug) y paymentStatus. Null cuando no hay evidencia de pago; no incluye llave ni credenciales.' })
   get(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('id', new ParseUUIDPipe()) id: string,
@@ -134,7 +134,7 @@ export class MyBookingsController {
   @ApiOperation({
     summary: 'Consultar la llave de transferencia de una reserva propia',
     description:
-      'Solo el jugador dueño, solo si la reserva se paga por transferencia y sigue pendiente de pago. Devuelve la llave congelada al crear la reserva; una llave rotada después no cambia reservas existentes. Cualquier otra reserva responde 404 o 409 sin exponer la llave.',
+      'Solo el jugador dueño, solo si la reserva se paga por transferencia y está confirmada o pendiente de pago vigente. Devuelve la llave congelada al crear la reserva; una llave rotada después no cambia reservas existentes. Cualquier otra reserva responde 404 o 409 sin exponer la llave.',
   })
   @ApiOkResponse({
     description: 'Llave de transferencia vigente al crear la reserva',
@@ -145,7 +145,7 @@ export class MyBookingsController {
   })
   @ApiConflictResponse({
     description:
-      'La reserva no es por transferencia, no está pendiente de pago, el hold expiró o no tiene llave asociada.',
+      'La reserva no es por transferencia, no está activa, el hold pendiente expiró o no tiene llave asociada.',
   })
   getTransferInstructions(
     @CurrentUser() user: AuthenticatedPrincipal,

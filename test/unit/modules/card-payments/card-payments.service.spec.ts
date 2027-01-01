@@ -38,6 +38,7 @@ interface Mocks {
     $queryRaw: jest.Mock;
     booking: { update: jest.Mock; findUnique: jest.Mock };
     bookingPayment: {
+      findFirst: jest.Mock;
       findMany: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
@@ -58,6 +59,7 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
     $queryRaw: jest.fn(),
     booking: { update: jest.fn(), findUnique: jest.fn() },
     bookingPayment: {
+      findFirst: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
       update: jest.fn(),
@@ -89,6 +91,11 @@ function buildMocks(overrides: Partial<Record<string, unknown>> = {}): Mocks {
       callback(tx),
     ),
   };
+
+  // Checkout operations now use the locked transaction client.
+  tx.booking.findUnique.mockImplementation((...args) => prisma.booking.findUnique(...args));
+  tx.bookingPayment.findFirst.mockImplementation((...args) => prisma.bookingPayment.findFirst(...args));
+  tx.bookingPayment.create.mockImplementation((...args) => prisma.bookingPayment.create(...args));
 
   const logger = { raw: { info: jest.fn(), warn: jest.fn() } };
   const gateway = {
@@ -251,6 +258,30 @@ describe('CardPaymentsService — inicio del pago', () => {
     );
   });
 
+  it('rechaza un hold sin vencimiento antes de abrir la pasarela', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking({ expiresAt: null }));
+    await expectAppError(service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW), 409, 'BOOKING_HOLD_EXPIRED');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('revalida el estado después de esperar el bloqueo', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValueOnce(booking()).mockResolvedValueOnce(booking({ status: BookingStatus.cancelled }));
+    await expectAppError(service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW), 409, 'BOOKING_NOT_PENDING_PAYMENT');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('no entrega el checkout si vence durante la llamada al proveedor', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    const row = booking();
+    prisma.booking.findUnique.mockResolvedValue(row);
+    gateway.createCheckoutSession.mockResolvedValue({ sessionId: PAYMENT_ID });
+    const clock = jest.fn().mockReturnValueOnce(NOW).mockReturnValue(row.expiresAt);
+    await expectAppError(service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, clock), 409, 'BOOKING_HOLD_EXPIRED');
+    expect(prisma.bookingPayment.create).not.toHaveBeenCalled();
+  });
+
   it('rechaza tarjetas internacionales cuando el interruptor está activo', async () => {
     const { service, prisma } = buildMocks();
     prisma.booking.findUnique.mockResolvedValue(booking());
@@ -290,6 +321,16 @@ describe('CardPaymentsService — inicio del pago', () => {
       internationalCardsAllowed: false,
       checkout: { sessionId: 'session-1', testMode: true },
     });
+  });
+
+  it('no devuelve una sesión previa si vence durante su consulta', async () => {
+    const { service, prisma, gateway } = buildMocks();
+    const row = booking();
+    prisma.booking.findUnique.mockResolvedValue(row);
+    prisma.bookingPayment.findFirst.mockResolvedValue({ id: PAYMENT_ID, reference: PAYMENT_ID, checkoutSessionId: PAYMENT_ID });
+    const clock = jest.fn().mockReturnValueOnce(NOW).mockReturnValue(row.expiresAt);
+    await expectAppError(service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, clock), 409, 'BOOKING_HOLD_EXPIRED');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 
   it('crea la sesión en la pasarela y persiste el desglose completo', async () => {

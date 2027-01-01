@@ -67,7 +67,7 @@ describe('AppConfigService — pagos con tarjeta', () => {
     applyEnv({});
     const config = new AppConfigService();
 
-    expect(config.cardHoldTtlMs).toBe(20 * 60 * 1000);
+    expect(config.cardHoldTtlMs).toBe(8 * 60 * 1000);
     expect(config.cardFeeRates).toEqual({
       platformFeeRate: 0.0265,
       gatewayFeeRate: 0.0264,
@@ -105,7 +105,7 @@ describe('AppConfigService — pagos con tarjeta', () => {
 
     expect(config.cardPaymentsEnabled).toBe(true);
     expect(config.davipayUseMock).toBe(true);
-    expect(config.cardHoldTtlMs).toBe(15 * 60 * 1000);
+    expect(config.cardHoldTtlMs).toBe(8 * 60 * 1000);
     expect(config.davipayConfig).toEqual({
       baseUrl: GATEWAY_BASE_URL,
       checkoutScriptUrl: GATEWAY_CHECKOUT_SCRIPT_URL,

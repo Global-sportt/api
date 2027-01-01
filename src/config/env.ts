@@ -228,9 +228,10 @@ export const envSchema = z
       )
       .default('0.1'),
 
-    // Card payments. The hold is generous on purpose: the customer has to go
-    // through the gateway checkout before the slot is released.
-    CARD_HOLD_TTL_MINUTES: z.coerce.number().int().min(5).max(60).default(20),
+    // Card holds never exceed eight minutes. Clamp legacy deployment values
+    // rather than breaking startup when an existing environment still says 20.
+    CARD_HOLD_TTL_MINUTES: z.coerce.number().int().min(5).max(60)
+      .default(8).transform((minutes) => Math.min(minutes, 8)),
 
     // Fee schedule. Everything here is configuration: the platform fee, the
     // gateway commission and its fixed part, the IVA applied to that commission

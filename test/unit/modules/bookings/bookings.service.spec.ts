@@ -551,6 +551,21 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
       );
     });
 
+    it('entrega la llave de una transferencia confirmada sin cambiar el estado', async () => {
+      const { service, prisma, permissions, authorization } = buildService();
+      const row = transferRow({ status: BookingStatus.confirmed, expiresAt: null });
+      prisma.booking.findUnique.mockResolvedValue(row);
+      permissions.resolve.mockResolvedValue(playerPrincipal);
+      authorization.can.mockResolvedValue(true);
+      await expect(service.getTransferInstructions(USER_ID, BOOKING_ID)).resolves.toMatchObject({
+        status: BookingStatus.confirmed,
+        expiresAt: null,
+        transferKey: row.transferKeySnapshot,
+      });
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+      expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+    });
+
     it('responde 404 cuando la reserva no existe', async () => {
       const { service, prisma, permissions } = buildService();
       prisma.booking.findUnique.mockResolvedValue(null);
@@ -593,10 +608,10 @@ describe('BookingsService — F-01/F-02/F-06 hardening', () => {
       );
     });
 
-    it('rechaza una reserva que ya no está pendiente de pago', async () => {
+    it.each([BookingStatus.cancelled, BookingStatus.expired, BookingStatus.completed, BookingStatus.no_show, BookingStatus.checked_in])('rechaza instrucciones para el estado %s', async (status) => {
       const { service, prisma, permissions, authorization } = buildService();
       prisma.booking.findUnique.mockResolvedValue(
-        transferRow({ status: BookingStatus.confirmed }),
+        transferRow({ status }),
       );
       permissions.resolve.mockResolvedValue(playerPrincipal);
       authorization.can.mockResolvedValue(true);
@@ -688,7 +703,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
   ): {
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
-    booking: { findUniqueOrThrow: jest.Mock };
+    booking: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
   } {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
@@ -697,7 +712,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
       $queryRaw: jest
         .fn()
         .mockResolvedValue([{ transfer_key: 'llave-transferencia-unitaria' }]),
-      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
@@ -1701,7 +1716,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
   interface TxMock {
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
-    booking: { findUniqueOrThrow: jest.Mock };
+    booking: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
   }
 
   /** Runs the `$transaction(callback)` of `insertBooking` against a fake tx. */
@@ -1715,7 +1730,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
     const tx: TxMock = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn().mockResolvedValue(transferRows),
-      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
@@ -3389,7 +3404,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
-      booking: { findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
@@ -3521,7 +3536,7 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
           $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
-          booking: { findUniqueOrThrow: jest.fn() },
+          booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn() },
         }),
     );
 

@@ -1,3 +1,4 @@
+import { ownBookingSelect, toOwnBookingResponse } from './own-booking-response';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   BookingStatus,
@@ -413,9 +414,9 @@ export class BookingsService {
     const page = await findBookingListPage(this.prisma, {
       and: [planFilter, { playerId: actorId }],
       query,
-      select: bookingSelect,
+      select: ownBookingSelect,
     });
-    return mapBookingListPage(page, toBookingResponse);
+    return mapBookingListPage(page, toOwnBookingResponse);
   }
 
   /**
@@ -427,13 +428,13 @@ export class BookingsService {
   async getMine(actorId: string, bookingId: string): Promise<BookingResponse> {
     const row = await this.prisma.booking.findUnique({
       where: { id: bookingId },
-      select: bookingSelect,
+      select: ownBookingSelect,
     });
 
     if (!row) throw bookingNotFound();
     await this.assertCanAccessOwnBooking(actorId, row, 'read');
 
-    return toBookingResponse(row);
+    return toOwnBookingResponse(row);
   }
 
   /**
@@ -441,7 +442,7 @@ export class BookingsService {
    *
    * Only the frozen snapshot is exposed: rotating the establishment key never
    * changes what an existing booking shows. A foreign booking is 404, and a
-   * booking that is not a pending transfer payment is a clear 409 without the
+   * booking that is not an active transfer payment is a clear 409 without the
    * key. The response is deliberately not reused by `/me/bookings` or the
    * tenant listing.
    */
@@ -465,15 +466,22 @@ export class BookingsService {
       );
     }
 
-    if (row.status !== BookingStatus.pending_payment) {
+    if (
+      row.status !== BookingStatus.pending_payment &&
+      row.status !== BookingStatus.confirmed
+    ) {
       throw new AppError(
         409,
         'BOOKING_NOT_PENDING_PAYMENT',
-        'La reserva no está pendiente de pago.',
+        'La reserva no está activa para recibir instrucciones de transferencia.',
       );
     }
 
-    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
+    if (
+      row.status === BookingStatus.pending_payment &&
+      row.expiresAt !== null &&
+      row.expiresAt.getTime() <= Date.now()
+    ) {
       throw new AppError(
         409,
         'BOOKING_EXPIRED',

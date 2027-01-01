@@ -185,7 +185,7 @@ export class CardPaymentsService {
     actorId: string,
     bookingId: string,
     dto: CreateCardPaymentDto,
-    now: Date = new Date(),
+    now: Date | (() => Date) = () => new Date(),
   ): Promise<CardPaymentStartResponse> {
     const booking = await this.loadBooking(bookingId);
 
@@ -193,7 +193,9 @@ export class CardPaymentsService {
       throw new AppError(404, 'BOOKING_NOT_FOUND', 'La reserva no existe.');
     }
 
-    return this.start(actorId, booking, dto, now);
+    return this.startLocked(
+      actorId, booking, dto, typeof now === 'function' ? now : () => now,
+    );
   }
 
   /**
@@ -205,7 +207,7 @@ export class CardPaymentsService {
     establishmentId: string,
     bookingId: string,
     dto: CreateCardPaymentDto,
-    now: Date = new Date(),
+    now: Date | (() => Date) = () => new Date(),
   ): Promise<CardPaymentStartResponse> {
     const booking = await this.loadBooking(bookingId);
 
@@ -213,7 +215,9 @@ export class CardPaymentsService {
       throw new AppError(404, 'BOOKING_NOT_FOUND', 'La reserva no existe.');
     }
 
-    return this.start(actorId, booking, dto, now);
+    return this.startLocked(
+      actorId, booking, dto, typeof now === 'function' ? now : () => now,
+    );
   }
 
   /**
@@ -471,12 +475,36 @@ export class CardPaymentsService {
     }));
   }
 
+  private async startLocked(
+    actorId: string,
+    original: LoadedBooking,
+    dto: CreateCardPaymentDto,
+    clock: () => Date,
+  ): Promise<CardPaymentStartResponse> {
+    return this.prisma.$transaction(async (tx) => {
+      // Serialize checkout retries across instances and re-read after locking.
+      await tx.$queryRaw`
+        SELECT id FROM bookings WHERE id = ${original.id}::uuid FOR UPDATE
+      `;
+      const booking = await this.loadBooking(original.id, tx);
+      if (
+        booking.playerId !== original.playerId ||
+        booking.establishmentId !== original.establishmentId
+      ) {
+        throw new AppError(404, 'BOOKING_NOT_FOUND', 'La reserva no existe.');
+      }
+      return this.start(actorId, booking, dto, clock, tx);
+    }, { timeout: 30_000 });
+  }
+
   private async start(
     actorId: string,
     booking: LoadedBooking,
     dto: CreateCardPaymentDto,
-    now: Date,
+    clock: () => Date,
+    tx: Prisma.TransactionClient,
   ): Promise<CardPaymentStartResponse> {
+    const now = clock();
     const gatewayConfig = this.requireGatewayConfig();
 
     if (booking.paymentMethod !== PaymentMethod.card) {
@@ -495,7 +523,7 @@ export class CardPaymentsService {
       );
     }
 
-    if (booking.expiresAt !== null && booking.expiresAt.getTime() <= now.getTime()) {
+    if (booking.expiresAt === null || booking.expiresAt.getTime() <= now.getTime()) {
       throw new AppError(
         409,
         'BOOKING_HOLD_EXPIRED',
@@ -515,7 +543,7 @@ export class CardPaymentsService {
     }
 
     // Reuse the live attempt: pressing "pay" twice must not create two charges.
-    const existing = await this.prisma.bookingPayment.findFirst({
+    const existing = await tx.bookingPayment.findFirst({
       where: {
         bookingId: booking.id,
         status: CardPaymentStatus.pending,
@@ -526,6 +554,9 @@ export class CardPaymentsService {
     });
 
     if (existing?.checkoutSessionId) {
+      if (booking.expiresAt.getTime() <= clock().getTime()) {
+        throw new AppError(409, 'BOOKING_HOLD_EXPIRED', 'La reserva expiró. Vuelve a seleccionar el horario.');
+      }
       return this.startResponse(booking, {
         id: existing.id,
         reference: existing.reference,
@@ -546,7 +577,12 @@ export class CardPaymentsService {
       confirmationUrl: `${this.config.apiPublicUrl}/webhooks/davipay`,
     });
 
-    const created = await this.prisma.bookingPayment.create({
+    // Do not return a checkout if the provider call outlasted the hold.
+    if (booking.expiresAt === null || booking.expiresAt.getTime() <= clock().getTime()) {
+      throw new AppError(409, 'BOOKING_HOLD_EXPIRED', 'La reserva expiró. Vuelve a seleccionar el horario.');
+    }
+
+    const created = await tx.bookingPayment.create({
       data: {
         bookingId: booking.id,
         establishmentId: booking.establishmentId,
@@ -610,8 +646,11 @@ export class CardPaymentsService {
     return computeCardTotals(booking.totalMinor, this.config.cardFeeRates);
   }
 
-  private async loadBooking(bookingId: string): Promise<LoadedBooking> {
-    const booking = await this.prisma.booking.findUnique({
+  private async loadBooking(
+    bookingId: string,
+    database: Pick<Prisma.TransactionClient, 'booking'> = this.prisma,
+  ): Promise<LoadedBooking> {
+    const booking = await database.booking.findUnique({
       where: { id: bookingId },
       select: {
         id: true,
