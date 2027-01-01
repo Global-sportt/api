@@ -6,6 +6,7 @@ import { UsersModule } from '@/modules/users/users.module';
 import { ResidenceCitiesController } from './residence-cities.controller';
 import { AuthController } from './auth.controller';
 import { SessionPermissionsController } from './session-permissions.controller';
+import { WhatsAppAuthController } from './whatsapp-auth.controller';
 import { AuthService } from './services/auth.service';
 import { RegisterAccountService } from './services/register-account.service';
 import { AuthEventsService } from './services/auth-events.service';
@@ -19,6 +20,8 @@ import { SessionService } from './services/session.service';
 import { SessionPermissionsService } from './services/session-permissions.service';
 import { TokenService } from './services/token.service';
 import { VerificationTokenService } from './services/verification-token.service';
+import { WhatsAppLoginService } from './services/whatsapp-login.service';
+import { WhatsAppService } from './services/whatsapp.service';
 
 @Module({
   imports: [
@@ -41,7 +44,12 @@ import { VerificationTokenService } from './services/verification-token.service'
       }),
     }),
   ],
-  controllers: [AuthController, SessionPermissionsController, ResidenceCitiesController],
+  controllers: [
+    AuthController,
+    SessionPermissionsController,
+    ResidenceCitiesController,
+    WhatsAppAuthController,
+  ],
   providers: [
     AuthService,
     RegisterAccountService,
@@ -56,6 +64,8 @@ import { VerificationTokenService } from './services/verification-token.service'
     SessionPermissionsService,
     TokenService,
     VerificationTokenService,
+    WhatsAppService,
+    WhatsAppLoginService,
   ],
   exports: [
     TokenService,
@@ -69,6 +79,8 @@ import { VerificationTokenService } from './services/verification-token.service'
     PasswordService,
     VerificationTokenService,
     AuthEventsService,
+    // Marketing reutiliza el transporte de WhatsApp para las campañas.
+    WhatsAppService,
   ],
 })
 export class AuthModule {}

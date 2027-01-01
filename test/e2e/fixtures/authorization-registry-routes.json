@@ -20,6 +20,14 @@
     "policy": "authenticated-only"
   },
   {
+    "key": "POST /auth/whatsapp/code",
+    "policy": "public"
+  },
+  {
+    "key": "POST /auth/whatsapp/verify",
+    "policy": "public"
+  },
+  {
     "key": "POST /auth/password/change",
     "policy": "authenticated-only"
   },
@@ -27,6 +35,46 @@
     "key": "GET /admin/users",
     "policy": "authorize",
     "permission": "user:read"
+  },
+  {
+    "key": "GET /admin/marketing/campaigns",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/campaigns",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "GET /admin/marketing/campaigns/:campaignId",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "PATCH /admin/marketing/campaigns/:campaignId",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/campaigns/:campaignId/send",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/campaigns/:campaignId/resume",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/audience/preview",
+    "policy": "authorize",
+    "permission": "marketing:manage"
+  },
+  {
+    "key": "POST /admin/marketing/uploads/banner",
+    "policy": "authorize",
+    "permission": "marketing:manage"
   },
   {
     "key": "POST /admin/users/:userId/password",

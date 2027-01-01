@@ -31,8 +31,7 @@ import { AuthService } from './services/auth.service';
 import { firstQueryValue, oauthFailureRedirect } from './auth-callback';
 import { AuthCookiesService } from './services/auth-cookies.service';
 import { OAuthService } from './services/oauth.service';
-import { SessionService, type IssuedSession } from './services/session.service';
-import type { ClientType } from './auth.constants';
+import { SessionService } from './services/session.service';
 import {
   resolveLoginClient,
   resolveRefreshClient,
@@ -46,6 +45,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { OAuthStartQueryDto } from './dto/oauth-start.query';
+import { respondWithSession } from './session-response';
 import {
   AuthResponseDto,
   MessageResponseDto,
@@ -120,7 +120,14 @@ export class AuthController {
     // pedir la audiencia móvil. Ver `client-identity.ts`.
     const client = resolveLoginClient(req.headers, dto.client);
     const session = await this.auth.login(dto, requestMetadata(req), client);
-    return this.respondWithSession(req, res, session, client, randomToken(32));
+    return respondWithSession({
+      req,
+      res,
+      cookies: this.cookies,
+      session,
+      client,
+      csrfToken: randomToken(32),
+    });
   }
 
   @Public()
@@ -157,12 +164,13 @@ export class AuthController {
       requestMetadata(req),
       resolveRefreshClient(fromBody),
     );
-    return this.respondWithSession(
+    return respondWithSession({
       req,
       res,
+      cookies: this.cookies,
       session,
-      resolveRefreshClient(fromBody),
-    );
+      client: resolveRefreshClient(fromBody),
+    });
   }
 
   @Public()
@@ -291,10 +299,11 @@ export class AuthController {
   @ApiOperation({
     summary: 'Métodos de autenticación habilitados en el servidor',
   })
-  providers(): { password: boolean; google: boolean } {
+  providers(): { password: boolean; google: boolean; whatsapp: boolean } {
     return {
       password: true,
       google: this.config.googleOAuth !== null,
+      whatsapp: this.config.whatsapp !== null,
     };
   }
 
@@ -354,37 +363,5 @@ export class AuthController {
     // no se pueden agregar headers Set-Cookie.
     this.cookies.clearOAuthStateCookie(res);
     res.redirect(302, redirectUrl);
-  }
-
-  private respondWithSession(
-    req: Request,
-    res: Response,
-    session: IssuedSession,
-    client: ClientType,
-    csrfToken?: string,
-  ): AuthResponseDto {
-    const common = {
-      accessToken: session.accessToken,
-      tokenType: 'Bearer' as const,
-      expiresIn: session.accessTokenExpiresIn,
-      accessTokenExpiresAt: session.accessTokenExpiresAt,
-      user: UserResponseDto.from(session.user),
-    };
-
-    if (client === 'web') {
-      const csrf = csrfToken ?? this.cookies.issueCsrfToken(req);
-      this.cookies.setSessionCookies(res, {
-        refreshToken: session.refreshToken,
-        refreshExpiresAt: session.refreshTokenExpiresAt,
-        csrfToken: csrf,
-      });
-      return { ...common, csrfToken: csrf };
-    }
-
-    return {
-      ...common,
-      refreshToken: session.refreshToken,
-      refreshExpiresAt: session.refreshTokenExpiresAt.toISOString(),
-    };
   }
 }

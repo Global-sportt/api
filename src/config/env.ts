@@ -304,6 +304,62 @@ export const envSchema = z
       .string()
       .default('image/jpeg,image/png,image/webp'),
 
+    // Acceso con código de un solo uso por WhatsApp (Cloud API). Sin
+    // WHATSAPP_ENABLED no sale ningún mensaje: en desarrollo se registra una
+    // vista previa y, en producción, `POST /auth/whatsapp/code` responde 202
+    // igual que siempre y el fallo queda en el log como
+    // `whatsapp_login_delivery_failed` (el usuario no recibe código).
+    WHATSAPP_ENABLED: booleanFromEnv.default(false),
+    WHATSAPP_API_BASE_URL: z
+      .string()
+      .url()
+      .default('https://graph.facebook.com/v20.0'),
+    WHATSAPP_PHONE_NUMBER_ID: optionalString,
+    WHATSAPP_ACCESS_TOKEN: optionalString,
+    // Plantilla aprobada para mensajes iniciados por la empresa. Sin ella se
+    // envía texto libre, válido solo dentro de una ventana de servicio abierta.
+    WHATSAPP_TEMPLATE_NAME: optionalString,
+    WHATSAPP_TEMPLATE_LANGUAGE: z
+      .string()
+      .regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'debe ser un idioma de WhatsApp, por ejemplo es')
+      .default('es'),
+    WHATSAPP_TIMEOUT_MS: z.coerce.number().int().min(500).max(15_000).default(5000),
+    // Vigencia del código de acceso. Quince minutos por defecto.
+    WHATSAPP_CODE_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
+    // Intentos fallidos permitidos antes de exigir un código nuevo.
+    WHATSAPP_CODE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(5),
+    // La plantilla aprobada puede traer botón de copiar o autocompletar el
+    // código: con esto encendido el código también viaja en el componente
+    // `button` (sub_type url, index 0).
+    WHATSAPP_TEMPLATE_HAS_BUTTON: booleanFromEnv.default(false),
+    // Límites por celular del canal de WhatsApp: códigos emitidos en la ventana
+    // y verificaciones fallidas antes de responder 429.
+    WHATSAPP_PHONE_CODE_MAX: z.coerce.number().int().min(1).max(50).default(5),
+    WHATSAPP_PHONE_CODE_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1440)
+      .default(60),
+    WHATSAPP_PHONE_FAILURE_MAX: z.coerce.number().int().min(1).max(50).default(10),
+    WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1440)
+      .default(15),
+
+    // Plantilla aprobada por WhatsApp para las campañas de Marketing: cabecera
+    // de imagen (banner) y cuerpo con `{{1}}` = título y `{{2}}` = mensaje.
+    WHATSAPP_MARKETING_TEMPLATE_NAME: optionalString,
+    WHATSAPP_MARKETING_TEMPLATE_LANGUAGE: z
+      .string()
+      .regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'debe ser un idioma de WhatsApp, por ejemplo es')
+      .default('es'),
+    // Tope de destinatarios por envío y llamadas simultáneas a la Cloud API.
+    MARKETING_MAX_RECIPIENTS: z.coerce.number().int().min(1).max(5000).default(200),
+    MARKETING_SEND_CONCURRENCY: z.coerce.number().int().min(1).max(20).default(5),
+
     // Geocoding (ADR-001). `mapbox` is the only implemented provider; `none`
     // disables the feature without a key. The secret never leaves the server.
     GEOCODING_PROVIDER: z.enum(['mapbox', 'none']).default('mapbox'),
@@ -497,6 +553,56 @@ export const envSchema = z
             'es obligatoria cuando DAVIPAY_ENABLED=true en modo real (sin ella el webhook no puede autenticar el cobro)',
         });
       }
+    }
+
+    // WhatsApp: con el interruptor activo hacen falta credenciales completas.
+    // Un envío a medias dejaría al usuario esperando un código que nunca sale.
+    if (env.WHATSAPP_ENABLED) {
+      for (const key of [
+        'WHATSAPP_PHONE_NUMBER_ID',
+        'WHATSAPP_ACCESS_TOKEN',
+      ] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'es obligatoria cuando WHATSAPP_ENABLED=true',
+          });
+        }
+      }
+      if (!/^https:\/\//i.test(env.WHATSAPP_API_BASE_URL)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WHATSAPP_API_BASE_URL'],
+          message: 'debe servirse por https cuando WHATSAPP_ENABLED=true',
+        });
+      }
+      // En producción no hay ventana de servicio abierta: sin plantilla
+      // aprobada el mensaje no se entrega y el usuario espera un código que
+      // nunca llega. En desarrollo se permite texto libre.
+      if (env.NODE_ENV === 'production' && !env.WHATSAPP_TEMPLATE_NAME) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WHATSAPP_TEMPLATE_NAME'],
+          message: 'es obligatoria en producción cuando WHATSAPP_ENABLED=true',
+        });
+      }
+    }
+
+    if (env.WHATSAPP_MARKETING_TEMPLATE_NAME && !env.WHATSAPP_ENABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_MARKETING_TEMPLATE_NAME'],
+        message: 'requiere WHATSAPP_ENABLED=true',
+      });
+    }
+
+    if (env.WHATSAPP_TEMPLATE_HAS_BUTTON && !env.WHATSAPP_TEMPLATE_NAME) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WHATSAPP_TEMPLATE_HAS_BUTTON'],
+        message: 'requiere WHATSAPP_TEMPLATE_NAME',
+      });
     }
 
     // Storage: una configuración a medias firmaría URLs inválidas o guardaría

@@ -49,6 +49,22 @@ export interface SmtpConfig {
   from: string;
 }
 
+/** WhatsApp Cloud API. Null when the block is disabled or incomplete. */
+export interface WhatsAppConfig {
+  apiBaseUrl: string;
+  phoneNumberId: string;
+  accessToken: string;
+  /** Plantilla aprobada para mensajes iniciados por la empresa, si existe. */
+  templateName: string | null;
+  templateLanguage: string;
+  /** La plantilla trae botón OTP: el código viaja también en `button`. */
+  templateHasButton: boolean;
+  /** Plantilla aprobada de Marketing: cabecera de imagen y título + mensaje. */
+  marketingTemplateName: string | null;
+  marketingTemplateLanguage: string;
+  timeoutMs: number;
+}
+
 export function daysToMs(days: number): number {
   return days * 24 * 60 * 60 * 1000;
 }
@@ -104,6 +120,33 @@ export function smtpFor(env: Env): SmtpConfig | null {
     user: env.SMTP_USER,
     pass: env.SMTP_PASS,
     from: env.MAIL_FROM,
+  };
+}
+
+/**
+ * WhatsApp Cloud API. `null` si el envío está apagado o faltan credenciales;
+ * el validador de entorno ya impide un bloque a medias con el interruptor
+ * encendido.
+ */
+export function whatsappConfigFor(env: Env): WhatsAppConfig | null {
+  if (
+    !env.WHATSAPP_ENABLED ||
+    !env.WHATSAPP_PHONE_NUMBER_ID ||
+    !env.WHATSAPP_ACCESS_TOKEN
+  ) {
+    return null;
+  }
+
+  return {
+    apiBaseUrl: env.WHATSAPP_API_BASE_URL.replace(/\/+$/, ''),
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
+    accessToken: env.WHATSAPP_ACCESS_TOKEN,
+    templateName: env.WHATSAPP_TEMPLATE_NAME ?? null,
+    templateLanguage: env.WHATSAPP_TEMPLATE_LANGUAGE,
+    templateHasButton: env.WHATSAPP_TEMPLATE_HAS_BUTTON,
+    marketingTemplateName: env.WHATSAPP_MARKETING_TEMPLATE_NAME ?? null,
+    marketingTemplateLanguage: env.WHATSAPP_MARKETING_TEMPLATE_LANGUAGE,
+    timeoutMs: env.WHATSAPP_TIMEOUT_MS,
   };
 }
 

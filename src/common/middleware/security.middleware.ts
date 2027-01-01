@@ -26,6 +26,10 @@ export class SecurityMiddleware implements NestMiddleware {
       `${prefix}/auth/password/forgot`,
       `${prefix}/auth/password/reset`,
       `${prefix}/auth/verify-email`,
+      // Igual que `auth/login`: son públicas y no dependen de la cookie de
+      // sesión, así que una cookie vieja del navegador no debe frenarlas.
+      `${prefix}/auth/whatsapp/code`,
+      `${prefix}/auth/whatsapp/verify`,
     ]);
   }
 

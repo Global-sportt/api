@@ -350,4 +350,155 @@ describe('envSchema', () => {
       ).toBe(true);
     }
   });
+
+  it('exige credenciales completas para enviar códigos por WhatsApp', () => {
+    const enabled = {
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+    };
+
+    const missing = parse({ WHATSAPP_ENABLED: 'true' });
+    expect(missing.success).toBe(false);
+    if (!missing.success) {
+      expect(
+        missing.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_PHONE_NUMBER_ID',
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      parse({ ...enabled, WHATSAPP_API_BASE_URL: 'http://graph.facebook.test/v20.0' })
+        .success,
+    ).toBe(false);
+    expect(parse(enabled).success).toBe(true);
+
+    // Apagado por defecto: sin credenciales la API arranca igual.
+    const off = parse();
+    expect(off.success).toBe(true);
+    if (off.success) {
+      expect(off.data.WHATSAPP_ENABLED).toBe(false);
+      expect(off.data.WHATSAPP_CODE_TTL_MINUTES).toBe(15);
+      expect(off.data.WHATSAPP_CODE_MAX_ATTEMPTS).toBe(5);
+      expect(off.data.WHATSAPP_TEMPLATE_HAS_BUTTON).toBe(false);
+      expect(off.data.WHATSAPP_PHONE_CODE_MAX).toBe(5);
+      expect(off.data.WHATSAPP_PHONE_CODE_WINDOW_MINUTES).toBe(60);
+      expect(off.data.WHATSAPP_PHONE_FAILURE_MAX).toBe(10);
+      expect(off.data.WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES).toBe(15);
+    }
+  });
+
+  it('exige la plantilla de WhatsApp en producción con WhatsApp encendido', () => {
+    const production = {
+      NODE_ENV: 'production',
+      COOKIE_SECURE: 'true',
+      SMTP_HOST: 'smtp.example.test',
+      MAIL_FROM,
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+    };
+
+    const withoutTemplate = parse(production);
+    expect(withoutTemplate.success).toBe(false);
+    if (!withoutTemplate.success) {
+      expect(
+        withoutTemplate.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_TEMPLATE_NAME',
+        ),
+      ).toBe(true);
+    }
+
+    // En desarrollo el texto libre sigue permitido.
+    expect(
+      parse({
+        WHATSAPP_ENABLED: 'true',
+        WHATSAPP_PHONE_NUMBER_ID: '123456',
+        WHATSAPP_ACCESS_TOKEN: 'token',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      parse({ ...production, WHATSAPP_TEMPLATE_NAME: 'codigo_acceso' }).success,
+    ).toBe(true);
+  });
+
+  it('la plantilla con botón exige nombre de plantilla', () => {
+    const buttonWithoutTemplate = parse({
+      WHATSAPP_TEMPLATE_HAS_BUTTON: 'true',
+    });
+    expect(buttonWithoutTemplate.success).toBe(false);
+    if (!buttonWithoutTemplate.success) {
+      expect(
+        buttonWithoutTemplate.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_TEMPLATE_HAS_BUTTON',
+        ),
+      ).toBe(true);
+    }
+
+    expect(
+      parse({
+        WHATSAPP_TEMPLATE_NAME: 'codigo_acceso',
+        WHATSAPP_TEMPLATE_HAS_BUTTON: 'true',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('acota los topes por celular del acceso por WhatsApp', () => {
+    expect(parse({ WHATSAPP_PHONE_CODE_MAX: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_MAX: '51' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_WINDOW_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_CODE_WINDOW_MINUTES: '1441' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_MAX: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_MAX: '51' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_PHONE_FAILURE_WINDOW_MINUTES: '1441' }).success).toBe(
+      false,
+    );
+  });
+
+  it('acota la vigencia y los intentos del código de WhatsApp', () => {
+    expect(parse({ WHATSAPP_CODE_TTL_MINUTES: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_TTL_MINUTES: '61' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '0' }).success).toBe(false);
+    expect(parse({ WHATSAPP_CODE_MAX_ATTEMPTS: '11' }).success).toBe(false);
+  });
+
+  it('la plantilla de Marketing exige WhatsApp encendido', () => {
+    const withoutWhatsapp = parse({
+      WHATSAPP_MARKETING_TEMPLATE_NAME: 'promocion',
+    });
+    expect(withoutWhatsapp.success).toBe(false);
+    if (!withoutWhatsapp.success) {
+      expect(
+        withoutWhatsapp.error.issues.some(
+          (issue) => issue.path[0] === 'WHATSAPP_MARKETING_TEMPLATE_NAME',
+        ),
+      ).toBe(true);
+    }
+
+    const enabled = parse({
+      WHATSAPP_ENABLED: 'true',
+      WHATSAPP_PHONE_NUMBER_ID: '123456',
+      WHATSAPP_ACCESS_TOKEN: 'token',
+      WHATSAPP_MARKETING_TEMPLATE_NAME: 'promocion',
+    });
+    expect(enabled.success).toBe(true);
+    if (enabled.success) {
+      expect(enabled.data.WHATSAPP_MARKETING_TEMPLATE_LANGUAGE).toBe('es');
+      expect(enabled.data.MARKETING_MAX_RECIPIENTS).toBe(200);
+      expect(enabled.data.MARKETING_SEND_CONCURRENCY).toBe(5);
+    }
+  });
+
+  it('acota el tope y la concurrencia del envío de Marketing', () => {
+    expect(parse({ MARKETING_MAX_RECIPIENTS: '0' }).success).toBe(false);
+    expect(parse({ MARKETING_MAX_RECIPIENTS: '5001' }).success).toBe(false);
+    expect(parse({ MARKETING_SEND_CONCURRENCY: '0' }).success).toBe(false);
+    expect(parse({ MARKETING_SEND_CONCURRENCY: '21' }).success).toBe(false);
+    expect(
+      parse({ WHATSAPP_MARKETING_TEMPLATE_LANGUAGE: 'español' }).success,
+    ).toBe(false);
+  });
 });

@@ -79,6 +79,7 @@ const PLAYER_MATRIX: Record<string, ExpectedScope> = {
   'eventos:register': 'own',
   'eventos:create': null,
   'eventos:manage': null,
+  'marketing:manage': null,
 };
 
 const PLATFORM_ADMIN_MATRIX: Record<string, ExpectedScope> = Object.fromEntries(
@@ -135,6 +136,7 @@ const OWNER_MATRIX: Record<string, ExpectedScope> = {
   'eventos:register': 'own',
   'eventos:create': 'establishment',
   'eventos:manage': 'establishment',
+  'marketing:manage': null,
 };
 
 const STAFF_MATRIX: Record<string, ExpectedScope> = {
@@ -186,6 +188,7 @@ const STAFF_MATRIX: Record<string, ExpectedScope> = {
   'eventos:register': 'own',
   'eventos:create': 'establishment',
   'eventos:manage': 'establishment',
+  'marketing:manage': null,
 };
 
 const MATRICES: Record<GroupName, Record<string, ExpectedScope>> = {
@@ -296,7 +299,7 @@ function resourceAttrs(
   return attrs;
 }
 
-describe('Matriz de autorización M-* (188 celdas, Prisma + Cerbos)', () => {
+describe('Matriz de autorización M-* (192 celdas, Prisma + Cerbos)', () => {
   const prisma = new PrismaClient();
   const resolver = new PermissionResolver(prisma as unknown as PrismaService);
 
@@ -467,15 +470,15 @@ describe('Matriz de autorización M-* (188 celdas, Prisma + Cerbos)', () => {
     return { principal: staffE1, tenantId: establishmentE1 };
   }
 
-  it('genera exactamente 188 IDs M-* únicos (47 permisos × 4 grupos)', () => {
-    expect(CELLS).toHaveLength(188);
-    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(188);
+  it('genera exactamente 192 IDs M-* únicos (48 permisos × 4 grupos)', () => {
+    expect(CELLS).toHaveLength(192);
+    expect(new Set(CELLS.map((cell) => cell.id)).size).toBe(192);
     expect(
       new Set(CELLS.map((cell) => cell.permission)).size,
     ).toBe(PERMISSION_CATALOG.length);
     expect(
       CELLS.filter((cell) => cell.expected === null),
-    ).toHaveLength(62); // El personal puede cerrar turnos (shift:close).
+    ).toHaveLength(65); // El personal puede cerrar turnos (shift:close).
   });
 
   it.each(CELLS)(

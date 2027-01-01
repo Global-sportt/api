@@ -14,9 +14,15 @@ import { PrismaService } from '@/prisma/prisma.service';
 import type {
   PresignAvatarUploadDto,
   PresignImageUploadDto,
+  PresignMarketingBannerDto,
 } from './dto/presign-upload.dto';
 import { presignR2Request } from './r2-presign';
-import { IMAGE_EXTENSIONS } from './uploads.constants';
+import {
+  IMAGE_EXTENSIONS,
+  MARKETING_BANNER_CONTENT_TYPES,
+  MARKETING_BANNER_CONTENT_TYPE_MESSAGE,
+  MARKETING_BANNER_MAX_BYTES,
+} from './uploads.constants';
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -131,6 +137,52 @@ export class UploadsService {
     });
   }
 
+  /**
+   * Banner de una campaña de Marketing. La key queda siempre dentro de
+   * `marketing/banners/`; el permiso lo exige el controlador que la publica.
+   */
+  async presignMarketingBanner(
+    actorId: string,
+    dto: PresignMarketingBannerDto,
+  ): Promise<UploadTicket> {
+    const storage = this.requireStorage();
+    const image = assertImageRequest(dto, storage);
+    assertUuid(actorId, 'userId');
+
+    // El banner es la cabecera de imagen de la plantilla de WhatsApp: solo
+    // JPEG o PNG (WebP no está garantizado) y sin superar el límite de 5 MB,
+    // aunque el almacenamiento admita más.
+    if (
+      !(MARKETING_BANNER_CONTENT_TYPES as readonly string[]).includes(
+        image.contentType,
+      )
+    ) {
+      throw new AppError(400, 'VALIDATION_ERROR', MARKETING_BANNER_CONTENT_TYPE_MESSAGE, [
+        { field: 'contentType', constraints: ['isIn'] },
+      ]);
+    }
+    const maxBytes = Math.min(storage.maxImageBytes, MARKETING_BANNER_MAX_BYTES);
+    if (image.sizeBytes > maxBytes) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `sizeBytes debe estar entre 1 y ${maxBytes} para el banner de Marketing.`,
+        [{ field: 'sizeBytes', constraints: ['max'] }],
+      );
+    }
+
+    const key = `marketing/banners/${randomUUID()}.${image.extension}`;
+
+    return this.issueTicket(
+      storage,
+      actorId,
+      key,
+      image,
+      { kind: 'marketing-banner', sizeBytes: image.sizeBytes },
+      maxBytes,
+    );
+  }
+
   private requireStorage(): R2Config {
     const storage = this.config.r2Config;
     if (!storage) {
@@ -184,6 +236,7 @@ export class UploadsService {
     key: string,
     image: ImageRequest,
     audit: Record<string, unknown>,
+    maxBytes: number = storage.maxImageBytes,
   ): UploadTicket {
     const presigned = presignR2Request({
       endpoint: storage.endpoint,
@@ -210,7 +263,7 @@ export class UploadsService {
       key,
       publicUrl: buildPublicMediaUrl(storage.publicBaseUrl, key),
       expiresAt: presigned.expiresAt.toISOString(),
-      maxBytes: storage.maxImageBytes,
+      maxBytes,
       sizeBytes: image.sizeBytes,
     };
 

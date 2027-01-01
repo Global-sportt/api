@@ -39,6 +39,7 @@ import { UploadsModule } from './modules/uploads/uploads.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { LeadsModule } from './modules/leads/leads.module';
 import { PlansModule } from './modules/plans/plans.module';
+import { MarketingModule } from './modules/marketing/marketing.module';
 import { NewsModule } from './modules/news/news.module';
 import { CallsModule } from './modules/calls/calls.module';
 import { EventosModule } from './modules/eventos/eventos.module';
@@ -88,6 +89,7 @@ import { VenueRecommendationsModule } from './modules/venue-recommendations/venu
     PortalModule,
     LeadsModule,
     PlansModule,
+    MarketingModule,
     NewsModule,
     CallsModule,
     EventosModule,
