@@ -523,13 +523,7 @@ export class CardPaymentsService {
       );
     }
 
-    if (booking.expiresAt === null || booking.expiresAt.getTime() <= now.getTime()) {
-      throw new AppError(
-        409,
-        'BOOKING_HOLD_EXPIRED',
-        'La reserva expiró. Vuelve a seleccionar el horario.',
-      );
-    }
+    assertLiveCardHold(booking.expiresAt, now);
 
     if (
       gatewayConfig.rejectInternational &&
@@ -554,9 +548,7 @@ export class CardPaymentsService {
     });
 
     if (existing?.checkoutSessionId) {
-      if (booking.expiresAt.getTime() <= clock().getTime()) {
-        throw new AppError(409, 'BOOKING_HOLD_EXPIRED', 'La reserva expiró. Vuelve a seleccionar el horario.');
-      }
+      assertLiveCardHold(booking.expiresAt, clock());
       return this.startResponse(booking, {
         id: existing.id,
         reference: existing.reference,
@@ -578,9 +570,7 @@ export class CardPaymentsService {
     });
 
     // Do not return a checkout if the provider call outlasted the hold.
-    if (booking.expiresAt === null || booking.expiresAt.getTime() <= clock().getTime()) {
-      throw new AppError(409, 'BOOKING_HOLD_EXPIRED', 'La reserva expiró. Vuelve a seleccionar el horario.');
-    }
+    assertLiveCardHold(booking.expiresAt, clock());
 
     const created = await tx.bookingPayment.create({
       data: {
@@ -986,4 +976,10 @@ function toCardPaymentEntry(row: CardPaymentRow): CardPaymentEntry {
         }
       : null,
   };
+}
+/** Use the current time after each asynchronous checkout boundary. */
+function assertLiveCardHold(expiresAt: Date | null, now: Date): void {
+  if (expiresAt === null || expiresAt.getTime() <= now.getTime()) {
+    throw new AppError(409, 'BOOKING_HOLD_EXPIRED', 'La reserva expiró. Vuelve a seleccionar el horario.');
+  }
 }
