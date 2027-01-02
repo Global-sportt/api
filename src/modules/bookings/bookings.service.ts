@@ -39,6 +39,7 @@ import {
   assertBookingTransition,
 } from './booking-state';
 import { applyStatusTransition } from './booking-status-transaction';
+import { bookingTransaction } from './booking-transaction';
 import { establishmentNotFound, spaceNotFound } from './booking-errors';
 import { findRequestedRange } from './booking-slot';
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
@@ -491,7 +492,7 @@ export class BookingsService {
     await this.assertBookingDayOpen(row);
     assertCancellableByPlayer(row);
 
-    const updated = await this.prisma.$transaction((tx) =>
+    const updated = await bookingTransaction(this.prisma, (tx) =>
       applyStatusTransition(tx, {
         bookingId: row.id,
         where: {
@@ -1039,7 +1040,7 @@ export class BookingsService {
       );
     }
 
-    const updated = await this.prisma.$transaction((tx) =>
+    const updated = await bookingTransaction(this.prisma, (tx) =>
       applyStatusTransition(tx, {
         bookingId: row.id,
         where: { id: row.id, establishmentId, status: row.status },

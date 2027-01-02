@@ -1021,12 +1021,14 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
     updated: Record<string, unknown>,
     changedCount = 1,
   ): {
+    $queryRaw: jest.Mock;
     booking: {
       updateMany: jest.Mock;
       findUniqueOrThrow: jest.Mock;
     };
   } {
     const tx = {
+      $queryRaw: jest.fn(),
       booking: {
         updateMany: jest.fn().mockResolvedValue({ count: changedCount }),
         findUniqueOrThrow: jest.fn().mockResolvedValue(updated),
@@ -1246,6 +1248,35 @@ describe('BookingsService — transiciones de estado, ocupación y soporte', () 
       );
 
       expect(error.message).toContain('cambió de estado');
+      expect(logger.raw.info).not.toHaveBeenCalled();
+      expect(notifications.notifyCancelled).not.toHaveBeenCalled();
+    });
+
+    it('responde 409 BOOKING_BUSY si el checkout retiene la fila', async () => {
+      const { service, prisma, logger, notifications } = buildService();
+      const row = bookingRow({ status: BookingStatus.confirmed });
+      openDay(prisma);
+      prisma.booking.findFirst.mockResolvedValue(row);
+      const tx = installTransition(prisma, {
+        ...row,
+        status: BookingStatus.cancelled,
+      });
+      tx.booking.updateMany.mockRejectedValue({
+        code: 'P2010',
+        meta: { code: '55P03' },
+      });
+
+      await expectAppError(
+        service.updateStatus(
+          USER_ID,
+          ESTABLISHMENT_ID,
+          BOOKING_ID,
+          BookingStatus.cancelled,
+        ),
+        409,
+        'BOOKING_BUSY',
+      );
+
       expect(logger.raw.info).not.toHaveBeenCalled();
       expect(notifications.notifyCancelled).not.toHaveBeenCalled();
     });
@@ -2355,6 +2386,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       built.permissions.resolve.mockResolvedValue(playerPrincipal);
       built.authorization.can.mockResolvedValue(true);
       const tx = {
+        $queryRaw: jest.fn(),
         booking: {
           updateMany: jest.fn().mockResolvedValue({ count }),
           findUniqueOrThrow: jest
@@ -2633,6 +2665,24 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
       );
 
       expect(permissions.resolve).not.toHaveBeenCalled();
+    });
+
+    it('responde 409 BOOKING_BUSY si otro checkout retiene la fila', async () => {
+      const row = bookingRow({ status: BookingStatus.confirmed });
+      const { service, logger, notifications, tx } = cancellationHarness(row);
+      tx.booking.updateMany.mockRejectedValue({
+        code: 'P2010',
+        meta: { code: '55P03' },
+      });
+
+      await expectAppError(
+        service.cancelMine(USER_ID, BOOKING_ID),
+        409,
+        'BOOKING_BUSY',
+      );
+
+      expect(logger.raw.info).not.toHaveBeenCalled();
+      expect(notifications.notifyCancelled).not.toHaveBeenCalled();
     });
   });
 
