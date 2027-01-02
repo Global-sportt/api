@@ -565,9 +565,7 @@ describe('Reserva extendida: cancha, grilla e inicio/fin elegidos (e2e)', () => 
       ).transferKeySnapshot,
     ).toBeNull();
 
-    // El hold pending_payment es el único estado que entrega la llave; la
-    // reserva creada por la API ya quedó confirmada, así que el fixture la
-    // devuelve al estado de pago pendiente sin tocar el snapshot.
+    // La reserva confirmada entrega su llave sin alterar el estado.
     const transferBooking = await prisma.booking.findFirstOrThrow({
       where: {
         spaceId,
@@ -577,14 +575,6 @@ describe('Reserva extendida: cancha, grilla e inicio/fin elegidos (e2e)', () => 
       select: { id: true, playerId: true },
     });
     expect(transferBooking.playerId).toBe(player.userId);
-
-    await prisma.booking.update({
-      where: { id: transferBooking.id },
-      data: {
-        status: BookingStatus.pending_payment,
-        expiresAt: new Date(Date.now() + 30 * 60_000),
-      },
-    });
 
     const instructions = await bearer(
       request(server()).get(

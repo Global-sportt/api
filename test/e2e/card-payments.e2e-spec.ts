@@ -422,7 +422,7 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     const minutes =
       (new Date(created.body.expiresAt as string).getTime() - Date.now()) / 60_000;
     expect(minutes).toBeGreaterThan(5);
-    expect(minutes).toBeLessThanOrEqual(20);
+    expect(minutes).toBeLessThanOrEqual(8);
 
     const stored = await prisma.booking.findUniqueOrThrow({
       where: { id: created.body.id as string },
@@ -457,8 +457,10 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
     const created = await createOwnBooking(playerA.token, s100, slotAt(day, 11)).expect(201);
     const bookingId = created.body.id as string;
 
-    const first = await startCardPayment(playerA.token, bookingId).expect(201);
-    const second = await startCardPayment(playerA.token, bookingId).expect(201);
+    const [first, second] = await Promise.all([
+      startCardPayment(playerA.token, bookingId).expect(201),
+      startCardPayment(playerA.token, bookingId).expect(201),
+    ]);
 
     expect(second.body.paymentId).toBe(first.body.paymentId);
     expect(second.body.checkout.sessionId).toBe(first.body.checkout.sessionId);
@@ -539,6 +541,13 @@ describe('Pago con tarjeta y libro de liquidación (e2e)', () => {
       select: { status: true, startsAt: true },
     });
     expect(stored.status).toBe('confirmed');
+    const ownDetail = await bearer(
+      request(server()).get(`/api/v1/me/bookings/${created.body.id}`), playerA.token,
+    ).expect(200);
+    expect(ownDetail.body.paymentStatus).toBe('paid');
+    expect(ownDetail.body.status).toBe('confirmed');
+    expect(ownDetail.body).not.toHaveProperty('cardPayments');
+
 
     // La confirmación firmada programa los recordatorios del cliente: sin esto
     // la reserva pagada con tarjeta existía y nadie avisaba al jugador.

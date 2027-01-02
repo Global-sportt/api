@@ -1,3 +1,5 @@
+import { transferKeyForActiveBooking } from './transfer-instructions';
+import { ownBookingSelect, toOwnBookingResponse } from './own-booking-response';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   BookingStatus,
@@ -37,6 +39,7 @@ import {
   assertBookingTransition,
 } from './booking-state';
 import { applyStatusTransition } from './booking-status-transaction';
+import { bookingTransaction } from './booking-transaction';
 import { establishmentNotFound, spaceNotFound } from './booking-errors';
 import { findRequestedRange } from './booking-slot';
 import type { BookingWithPlayerContactResponseDto } from './dto/booking-with-player-contact-response.dto';
@@ -413,9 +416,9 @@ export class BookingsService {
     const page = await findBookingListPage(this.prisma, {
       and: [planFilter, { playerId: actorId }],
       query,
-      select: bookingSelect,
+      select: ownBookingSelect,
     });
-    return mapBookingListPage(page, toBookingResponse);
+    return mapBookingListPage(page, toOwnBookingResponse);
   }
 
   /**
@@ -427,13 +430,13 @@ export class BookingsService {
   async getMine(actorId: string, bookingId: string): Promise<BookingResponse> {
     const row = await this.prisma.booking.findUnique({
       where: { id: bookingId },
-      select: bookingSelect,
+      select: ownBookingSelect,
     });
 
     if (!row) throw bookingNotFound();
     await this.assertCanAccessOwnBooking(actorId, row, 'read');
 
-    return toBookingResponse(row);
+    return toOwnBookingResponse(row);
   }
 
   /**
@@ -441,7 +444,7 @@ export class BookingsService {
    *
    * Only the frozen snapshot is exposed: rotating the establishment key never
    * changes what an existing booking shows. A foreign booking is 404, and a
-   * booking that is not a pending transfer payment is a clear 409 without the
+   * booking that is not an active transfer payment is a clear 409 without the
    * key. The response is deliberately not reused by `/me/bookings` or the
    * tenant listing.
    */
@@ -457,37 +460,7 @@ export class BookingsService {
     if (!row) throw bookingNotFound();
     await this.assertCanAccessOwnBooking(actorId, row, 'read');
 
-    if (row.paymentMethod !== PaymentMethod.transfer) {
-      throw new AppError(
-        409,
-        'PAYMENT_METHOD_NOT_TRANSFER',
-        'La reserva no se paga por transferencia.',
-      );
-    }
-
-    if (row.status !== BookingStatus.pending_payment) {
-      throw new AppError(
-        409,
-        'BOOKING_NOT_PENDING_PAYMENT',
-        'La reserva no está pendiente de pago.',
-      );
-    }
-
-    if (row.expiresAt !== null && row.expiresAt.getTime() <= Date.now()) {
-      throw new AppError(
-        409,
-        'BOOKING_EXPIRED',
-        'El hold de la reserva expiró.',
-      );
-    }
-
-    if (!row.transferKeySnapshot) {
-      throw new AppError(
-        409,
-        'TRANSFER_KEY_NOT_AVAILABLE',
-        'La reserva no tiene una llave de transferencia asociada.',
-      );
-    }
+    const transferKey = transferKeyForActiveBooking(row);
 
     return {
       bookingId: row.id,
@@ -497,7 +470,7 @@ export class BookingsService {
       totalMinor: row.totalMinor.toString(),
       currency: row.currency,
       expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
-      transferKey: row.transferKeySnapshot,
+      transferKey,
     };
   }
 
@@ -519,7 +492,7 @@ export class BookingsService {
     await this.assertBookingDayOpen(row);
     assertCancellableByPlayer(row);
 
-    const updated = await this.prisma.$transaction((tx) =>
+    const updated = await bookingTransaction(this.prisma, (tx) =>
       applyStatusTransition(tx, {
         bookingId: row.id,
         where: {
@@ -1067,7 +1040,7 @@ export class BookingsService {
       );
     }
 
-    const updated = await this.prisma.$transaction((tx) =>
+    const updated = await bookingTransaction(this.prisma, (tx) =>
       applyStatusTransition(tx, {
         bookingId: row.id,
         where: { id: row.id, establishmentId, status: row.status },

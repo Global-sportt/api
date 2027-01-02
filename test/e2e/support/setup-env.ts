@@ -71,4 +71,4 @@ process.env.DAVIPAY_CUSTOMER_ID = 'test-customer-id';
 process.env.DAVIPAY_P_KEY = 'test-p-key';
 process.env.DAVIPAY_BASE_URL = 'https://apify.epayco.test';
 process.env.DAVIPAY_CHECKOUT_SCRIPT_URL = 'https://checkout.epayco.test/checkout-v2.js';
-process.env.CARD_HOLD_TTL_MINUTES = '20';
+process.env.CARD_HOLD_TTL_MINUTES = '8';

@@ -37,8 +37,16 @@ import type {
   ResolvedSlot,
 } from './booking-creation.types';
 import { replayErrorForBooking } from './booking-state';
+import { bookingTransaction } from './booking-transaction';
 
 const MAX_IDEMPOTENCY_INSERT_ATTEMPTS = 3;
+
+/** Hold vencido que la transacción del alta retiró para liberar la franja. */
+interface RetiredHold {
+  id: string;
+  establishmentId: string;
+  spaceId: string;
+}
 
 /**
  * Valores que distinguen un intento de otro: el código público es nuevo en
@@ -92,7 +100,9 @@ export class BookingInsertService {
       const draft = this.buildDraft(input, resolution.discount);
 
       try {
-        const row = await this.writeRow(input, draft, resolution.discount);
+        const written = await this.writeRow(input, draft, resolution.discount);
+        this.auditRetiredHolds(written.retiredHolds);
+        const row = written.row;
         logBookingAudit(this.logger, 'booking.created', {
           actorId: input.actorId,
           bookingId: row.id,
@@ -208,8 +218,8 @@ export class BookingInsertService {
     input: InsertBookingInput,
     draft: BookingDraft,
     discount: BookingDiscountClaim | null,
-  ): Promise<BookingRow> {
-    return this.prisma.$transaction(async (tx) => {
+  ): Promise<{ row: BookingRow; retiredHolds: RetiredHold[] }> {
+    return bookingTransaction(this.prisma, async (tx) => {
       // La instantánea y el insert comparten la transacción. `FOR SHARE` fija
       // la fila de la sede para que una rotación concurrente de la llave no se
       // cuele entre la lectura y la escritura.
@@ -217,6 +227,21 @@ export class BookingInsertService {
         input.paymentMethod === PaymentMethod.transfer
           ? await lockTransferKeyForBooking(tx, input.resolved.establishmentId)
           : null;
+
+      // The exclusion constraint still sees expired pending rows until the
+      // timer runs. Retire overlapping holds atomically before insertion;
+      // confirmed rows and live holds remain protected by PostgreSQL.
+      const retiredHolds = await tx.booking.updateManyAndReturn({
+        where: {
+          spaceId: input.resolved.spaceId,
+          status: BookingStatus.pending_payment,
+          expiresAt: { lte: new Date() },
+          startsAt: { lt: input.resolved.endsAt },
+          endsAt: { gt: input.resolved.startsAt },
+        },
+        data: { status: BookingStatus.expired },
+        select: { id: true, establishmentId: true, spaceId: true },
+      });
 
       await insertBookingRow(tx, input, draft, transferKeySnapshot, discount);
 
@@ -232,11 +257,28 @@ export class BookingInsertService {
         });
       }
 
-      return tx.booking.findUniqueOrThrow({
+      const row = await tx.booking.findUniqueOrThrow({
         where: { id: draft.id },
         select: bookingSelect,
       });
+      return { row, retiredHolds };
     });
+  }
+
+  /**
+   * Auditoría de los holds retirados por el alta. Se registra después de
+   * confirmar el commit: si la transacción se revierte no hubo expiración y no
+   * puede quedar un evento que la afirme.
+   */
+  private auditRetiredHolds(retiredHolds: RetiredHold[]): void {
+    for (const hold of retiredHolds) {
+      logBookingAudit(this.logger, 'booking.expired', {
+        actorId: 'system',
+        bookingId: hold.id,
+        establishmentId: hold.establishmentId,
+        spaceId: hold.spaceId,
+      });
+    }
   }
 
   /**

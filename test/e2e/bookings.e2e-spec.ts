@@ -1,3 +1,4 @@
+import { CerbosClient } from '@/common/authz/cerbos.client';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { BookingStatus, EstablishmentStatus, GroupScope, PaymentMethod, SpaceStatus } from '@prisma/client';
@@ -436,6 +437,16 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       builder
         .overrideProvider(AUTHORIZATION_SERVICE)
         .useValue(scopedPdp());
+    }
+
+    // Local Docker/Windows can exceed the production 200 ms under 20-way load.
+    // This opt-in changes only the test client's timeout, never permissions.
+    if (process.env.E2E_REAL_CERBOS === '1' && process.env.E2E_CERBOS_TIMEOUT_MS) {
+      const timeoutMs = Number(process.env.E2E_CERBOS_TIMEOUT_MS);
+      if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 10_000) {
+        throw new Error('E2E_CERBOS_TIMEOUT_MS must be an integer in 1..10000');
+      }
+      builder.overrideProvider(CerbosClient).useValue(new CerbosClient({ timeoutMs }));
     }
 
     // Booking emails are asserted through a recording double; no SMTP needed.
@@ -1311,7 +1322,16 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
     ).expect(409);
     expect(lateConfirm.body.code).toBe('BOOKING_EXPIRED');
 
-    await expect(expiry.expireHolds()).resolves.toBe(1);
+    const reclaimed = await Promise.all([
+      createOwnBooking(playerA.token, s1, lateSlot, undefined, PaymentMethod.card),
+      createOwnBooking(playerB.token, s1, lateSlot, undefined, PaymentMethod.card),
+    ]);
+    expect(reclaimed.map((response) => response.status).sort()).toEqual([201, 409]);
+    const winner = reclaimed.find((response) => response.status === 201)!;
+    expect(new Date(winner.body.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(8 * 60_000);
+    expect(new Date(winner.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+    await expect(expiry.expireHolds()).resolves.toBe(0);
+
     expect(
       (await prisma.booking.findUnique({ where: { id: lateHold.id } }))?.status,
     ).toBe(BookingStatus.expired);
@@ -1621,6 +1641,23 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
         PaymentMethod.transfer,
       ).expect(201);
       const pendingId = pending.body.id as string;
+      expect(pending.body.status).toBe(BookingStatus.confirmed);
+      const confirmedInstructions = await bearer(
+        request(server()).get(`/api/v1/me/bookings/${pendingId}/transfer-instructions`),
+        playerA.token,
+      ).expect(200);
+      expect(confirmedInstructions.body).toMatchObject({
+        status: BookingStatus.confirmed, transferKey: ROTATED_KEY, expiresAt: null,
+      });
+      const unchanged = await bearer(
+        request(server()).get(`/api/v1/me/bookings/${pendingId}`), playerA.token,
+      ).expect(200);
+      expect(unchanged.body.status).toBe(BookingStatus.confirmed);
+      expect(unchanged.body.establishment).toMatchObject({ name: e4.name, slug: e4.slug, timezone: TIMEZONE });
+      expect(unchanged.body.space.name).toEqual(expect.any(String));
+      expect(unchanged.body).toHaveProperty('paymentStatus');
+      expect(unchanged.body).not.toHaveProperty('transferKey');
+
       const expiresAt = new Date(Date.now() + 10 * 60_000);
 
       await prisma.booking.update({
@@ -1683,7 +1720,7 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
       expect(cashDenied.body.code).toBe('PAYMENT_METHOD_NOT_TRANSFER');
       expect(JSON.stringify(cashDenied.body)).not.toContain(TRANSFER_KEY);
 
-      // A confirmed transfer booking is not payable yet.
+      // Cancelled transfers must never disclose payment instructions.
       const confirmed = await prisma.booking.findFirstOrThrow({
         where: {
           playerId: playerA.userId,
@@ -1692,6 +1729,9 @@ describe('Reservas: concurrencia, idempotencia y expiración (e2e)', () => {
           status: BookingStatus.confirmed,
         },
         select: { id: true },
+      });
+      await prisma.booking.update({
+        where: { id: confirmed.id }, data: { status: BookingStatus.cancelled },
       });
       const confirmedDenied = await bearer(
         request(server()).get(
