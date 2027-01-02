@@ -121,7 +121,7 @@ export class MyBookingsController {
   @Get(':id')
   @Authorize('booking', 'read')
   @ApiOperation({ summary: 'Consultar una reserva propia' })
-  @ApiOkResponse({ description: 'Reserva propia con establishment (name, slug, timezone), space (name, slug) y paymentStatus. Null cuando no hay evidencia de pago; no incluye llave ni credenciales.' })
+  @ApiOkResponse({ description: 'Reserva propia con establishment (name, slug, timezone), space (name, slug) y paymentStatus. Con tarjeta es el estado del último intento y `pending` si todavía no hay intentos; con efectivo o transferencia es null cuando no hay evidencia de pago. No incluye llave ni credenciales.' })
   get(
     @CurrentUser() user: AuthenticatedPrincipal,
     @Param('id', new ParseUUIDPipe()) id: string,

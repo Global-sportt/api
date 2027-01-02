@@ -6,7 +6,7 @@ Complementa [móvil PR 9](https://github.com/Global-sportt/movil/pull/9).
 
 - [Instrucciones para transferencias confirmadas](https://app.clickup.com/t/17tj301mvaq), [consulta del titular](https://app.clickup.com/t/17tj301mvar), [alta y consulta HTTP](https://app.clickup.com/t/17tj301mvat), [permisos y estados](https://app.clickup.com/t/17tj301mvau): implementados; la reserva mantiene su estado confirmado y la llave congelada solo se entrega por el endpoint de instrucciones. Se conserva el acceso a pendientes vigentes, sin exponer llaves en listados o detalles.
 - [Validación en CI](https://app.clickup.com/t/17tj301mvav): requiere el resultado del PR antes de integrar.
-- [Bloqueo de ocho minutos](https://app.clickup.com/t/17tj301mvb1): nuevas reservas limitadas a ocho minutos; migración de pendientes preexistentes y liberación transaccional de solapamientos vencidos. Los reintentos conservan expiresAt. El checkout se serializa por reserva, revalida el estado después de bloquear y no devuelve enlaces si vencen durante la consulta o llamada al proveedor.
+- [Bloqueo de ocho minutos](https://app.clickup.com/t/17tj301mvb1): nuevas reservas limitadas a ocho minutos; migración de pendientes preexistentes y liberación transaccional de solapamientos vencidos. Los reintentos conservan expiresAt. El checkout se serializa por reserva, revalida el estado después de bloquear y no devuelve enlaces si vencen durante la consulta o llamada al proveedor. Si otra petición retiene la fila más de 2 segundos, responde 409 `BOOKING_BUSY` en lugar de un error interno.
 - [Confirmación atómica](https://app.clickup.com/t/17tj301mvb4): se conserva la conciliación existente; pagos tardíos quedan como paid_unmatched sin revivir reservas.
 
 ## Despliegue y datos
@@ -15,7 +15,7 @@ Aplicar `prisma migrate deploy`. La migración `20270101042000_card_hold_eight_m
 
 `GET /me/bookings` y `GET /me/bookings/:id` añaden `establishment: {name, slug, timezone}`, `space: {name, slug}` y `paymentStatus`. El estado de pago procede del último intento de tarjeta o de los abonos de crédito. Cuando no hay evidencia para efectivo/transferencia, es null: confirmed no implica paid.
 
-Los vencidos se conservan como filas expired para mantener idempotencia y las referencias de pagos. Se liberan de la restricción de ocupación dentro de la transacción que crea la reserva sustituta, aunque el proceso periódico no haya corrido. No se realiza borrado físico en cascada de registros financieros.
+Los vencidos se conservan como filas expired para mantener idempotencia y las referencias de pagos. Se liberan de la restricción de ocupación dentro de la transacción que crea la reserva sustituta, aunque el proceso periódico no haya corrido. Cada hold retirado por esa transacción deja su evento `booking.expired` en la auditoría tras el commit. No se realiza borrado físico en cascada de registros financieros.
 
 ## Validación reproducible
 

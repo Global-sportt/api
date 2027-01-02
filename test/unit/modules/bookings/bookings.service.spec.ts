@@ -703,7 +703,7 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
   ): {
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
-    booking: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
+    booking: { updateManyAndReturn: jest.Mock; findUniqueOrThrow: jest.Mock };
   } {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
@@ -712,7 +712,10 @@ describe('CU-17tj301jmm6 — valid own booking creation', () => {
       $queryRaw: jest
         .fn()
         .mockResolvedValue([{ transfer_key: 'llave-transferencia-unitaria' }]),
-      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([]),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(row),
+      },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
@@ -1716,7 +1719,7 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
   interface TxMock {
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
-    booking: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
+    booking: { updateManyAndReturn: jest.Mock; findUniqueOrThrow: jest.Mock };
   }
 
   /** Runs the `$transaction(callback)` of `insertBooking` against a fake tx. */
@@ -1730,7 +1733,10 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
     const tx: TxMock = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn().mockResolvedValue(transferRows),
-      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([]),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(row),
+      },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: TxMock) => Promise<unknown>) => callback(tx),
@@ -2189,7 +2195,9 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
         requestFor(slot, PaymentMethod.transfer),
       );
 
-      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      const queries = tx.$queryRaw.mock.calls.map(([sql]) => String(sql));
+      expect(queries.filter((sql) => sql.includes('FOR SHARE'))).toHaveLength(1);
+      expect(queries.some((sql) => sql.includes('lock_timeout'))).toBe(true);
       expect(insertValues(tx)).toContain('llave-congelada');
     });
 
@@ -2233,7 +2241,9 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
 
       await service.createForPlayer(USER_ID, requestFor(slot));
 
-      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      const queries = tx.$queryRaw.mock.calls.map(([sql]) => String(sql));
+      expect(queries.some((sql) => sql.includes('FOR SHARE'))).toBe(false);
+      expect(queries).toHaveLength(1);
       expect(tx.booking.findUniqueOrThrow).toHaveBeenCalledWith({
         where: { id: expect.any(String) },
         select: expect.objectContaining({ id: true, playerId: true }),
@@ -2247,6 +2257,91 @@ describe('BookingsService — creación, cancelación y resolución de franjas',
           status: BookingStatus.confirmed,
         }),
         'booking.created',
+      );
+    });
+
+    it('retira holds vencidos y audita booking.expired por cada uno tras el commit', async () => {
+      const { service, prisma, slots, logger } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.booking.updateManyAndReturn.mockResolvedValue([
+        { id: 'hold-1', establishmentId: ESTABLISHMENT_ID, spaceId: SPACE_ID },
+        { id: 'hold-2', establishmentId: ESTABLISHMENT_ID, spaceId: SPACE_ID },
+      ]);
+
+      await service.createForPlayer(USER_ID, requestFor(slot));
+
+      const args = tx.booking.updateManyAndReturn.mock.calls[0][0] as {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+        select: Record<string, boolean>;
+      };
+      expect(args.where).toEqual({
+        spaceId: SPACE_ID,
+        status: BookingStatus.pending_payment,
+        expiresAt: { lte: expect.any(Date) },
+        startsAt: { lt: new Date(slot.endsAt) },
+        endsAt: { gt: new Date(slot.startsAt) },
+      });
+      expect(args.data).toEqual({ status: BookingStatus.expired });
+      expect(args.select).toEqual({
+        id: true,
+        establishmentId: true,
+        spaceId: true,
+      });
+      for (const bookingId of ['hold-1', 'hold-2']) {
+        expect(logger.raw.info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: 'booking.expired',
+            actorId: 'system',
+            bookingId,
+            establishmentId: ESTABLISHMENT_ID,
+            spaceId: SPACE_ID,
+            decision: 'allow',
+          }),
+          'booking.expired',
+        );
+      }
+    });
+
+    it('un alta revertida no audita expiraciones', async () => {
+      const { service, prisma, slots, logger } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.booking.updateManyAndReturn.mockResolvedValue([
+        { id: 'hold-1', establishmentId: ESTABLISHMENT_ID, spaceId: SPACE_ID },
+      ]);
+      tx.$executeRaw.mockRejectedValueOnce({ code: '23P01' });
+
+      await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        409,
+        'SLOT_TAKEN',
+      );
+
+      expect(
+        logger.raw.info.mock.calls.some(
+          ([fields]) => fields.event === 'booking.expired',
+        ),
+      ).toBe(false);
+    });
+
+    it('un bloqueo de fila agotado responde 409 BOOKING_BUSY y no 500', async () => {
+      const { service, prisma, slots } = buildService();
+      const slot = slotAt(new Date(Date.now() + 2 * 60 * 60_000));
+      openOwnAgenda(prisma, slots, [slot]);
+      const tx = installTx(prisma, CREATED_ROW());
+      tx.booking.updateManyAndReturn.mockRejectedValue({
+        code: 'P2010',
+        meta: { code: '55P03' },
+      });
+
+      await expectAppError(
+        service.createForPlayer(USER_ID, requestFor(slot)),
+        409,
+        'BOOKING_BUSY',
       );
     });
   });
@@ -3404,7 +3499,10 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
     const tx = {
       $executeRaw: jest.fn().mockResolvedValue(1),
       $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
-      booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn().mockResolvedValue(row) },
+      booking: {
+        updateManyAndReturn: jest.fn().mockResolvedValue([]),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(row),
+      },
     };
     prisma.$transaction.mockImplementation(
       async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx),
@@ -3536,7 +3634,10 @@ describe('CU-17tj301jmkr — reserva con código de descuento', () => {
         callback({
           $executeRaw: jest.fn().mockResolvedValue(1),
           $queryRaw: jest.fn().mockResolvedValue([{ transfer_key: 'llave' }]),
-          booking: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUniqueOrThrow: jest.fn() },
+          booking: {
+            updateManyAndReturn: jest.fn().mockResolvedValue([]),
+            findUniqueOrThrow: jest.fn(),
+          },
         }),
     );
 

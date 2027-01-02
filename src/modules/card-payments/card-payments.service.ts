@@ -15,6 +15,7 @@ import {
 } from '@/common/payments/card-totals';
 import { AppConfigService } from '@/config/app-config.service';
 import { PrismaService } from '@/prisma/prisma.service';
+import { bookingTransaction } from '@/modules/bookings/booking-transaction';
 import {
   PAYMENT_GATEWAY,
   type PaymentGateway,
@@ -481,7 +482,7 @@ export class CardPaymentsService {
     dto: CreateCardPaymentDto,
     clock: () => Date,
   ): Promise<CardPaymentStartResponse> {
-    return this.prisma.$transaction(async (tx) => {
+    return bookingTransaction(this.prisma, async (tx) => {
       // Serialize checkout retries across instances and re-read after locking.
       await tx.$queryRaw`
         SELECT id FROM bookings WHERE id = ${original.id}::uuid FOR UPDATE
@@ -494,7 +495,7 @@ export class CardPaymentsService {
         throw new AppError(404, 'BOOKING_NOT_FOUND', 'La reserva no existe.');
       }
       return this.start(actorId, booking, dto, clock, tx);
-    }, { timeout: 30_000 });
+    });
   }
 
   private async start(

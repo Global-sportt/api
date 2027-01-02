@@ -258,6 +258,19 @@ describe('CardPaymentsService — inicio del pago', () => {
     );
   });
 
+  it('un bloqueo de la reserva agotado responde 409 BOOKING_BUSY sin llamar a la pasarela', async () => {
+    const { service, prisma, tx, gateway } = buildMocks();
+    prisma.booking.findUnique.mockResolvedValue(booking());
+    tx.$queryRaw.mockRejectedValue({ code: 'P2010', meta: { code: '55P03' } });
+
+    await expectAppError(
+      service.startForPlayer(PLAYER_ID, BOOKING_ID, {}, NOW),
+      409,
+      'BOOKING_BUSY',
+    );
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
   it('rechaza un hold sin vencimiento antes de abrir la pasarela', async () => {
     const { service, prisma, gateway } = buildMocks();
     prisma.booking.findUnique.mockResolvedValue(booking({ expiresAt: null }));
